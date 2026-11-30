@@ -9,6 +9,8 @@
 //       IRQ -> nvic@46
 //       DmaUpdate -> gpdma1@81    // request lines (GPDMA1_REQUEST_*)
 //       Ch1 -> step_probe@0       // compare output 1 (the pin in its AF mode)
+//       dcrOffset: 0x48           // TIMx_DCR (DMAR at +4): 0x3DC on the H5/G4 (default), 0x48 on the H7
+//       eventBatch: 64            // see below (default 1: every event at its time)
 //
 // Why an own model: Renode's STM32 timer model has no compare outputs, no DMA requests and no
 // one-pulse mode, and its period is ARR ticks instead of ARR + 1. rto5s generates step pulses
@@ -25,9 +27,25 @@
 //     makes CNT 0, or a tick does; writing CNT never matches
 //   * outputs ChX = reference XOR CCxP while CCxE (and BDTR.MOE on TIM15-17); disabled: low
 //   * IRQ = (SR & DIER) for UIF, CC1IF-CC4IF, TIF
+//   * 16-bit accesses reach the register (zero-extended), as the STM32H7 DMA makes them
+//   * DMA burst: DCR.DBA (first register, in words from CR1) and DBL (registers - 1); each access
+//     to DMAR reaches register DBA + n, n counting 0..DBL and starting over (writing DCR restarts
+//     it) - the DMA serves DMAR with one data item per request. DBSS (H5) is not looked at: the
+//     request that serves DMAR is wired to the DMA like any other
+//   * eventBatch > 1, only while nothing can observe the timing - no interrupt enabled (DIER UIE,
+//     CCxIE, TIE) and no compare output connected: one emulator event handles that many timer events
+//     one after the other (compare matches, updates, their DMA requests in the same order), the
+//     emulator event comes after that many times the distance to the next timer event. A timer that
+//     runs on its own and feeds a DMA (a WS2812 bit stream without an LED model) then costs a few
+//     thousand instead of 800000 emulator events per second; the DMA sees every request, the bit
+//     timing is not kept. No code runs during such an emulator event, so no DMA stream can start or
+//     stop in it: a timer period whose DMA requests wrote nothing into the timer means the rest of the
+//     batch would not either - the batch ends there (the counter just goes on). Use it where the
+//     timer's DMA requests serve the timer's own registers (CCRx, ARR, DMAR)
 // Not modelled: down/center counting, input capture, slave/trigger modes, encoder, RCR, break,
-// complementary outputs, DMA burst (DCR/DMAR), dithering, UIFREMAP (all logged when used).
+// complementary outputs, dithering, UIFREMAP (all logged when used).
 using System;
+using System.Linq;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals.Bus;
@@ -36,10 +54,13 @@ using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.Timers
 {
-    public class STM32H5_TIM : IDoubleWordPeripheral, IKnownSize
+    public class STM32H5_TIM : IDoubleWordPeripheral, IWordPeripheral, IKnownSize
     {
-        public STM32H5_TIM(IMachine machine, long frequency, int counterWidth = 16, int channels = 4)
+        public STM32H5_TIM(IMachine machine, long frequency, int counterWidth = 16, int channels = 4, long dcrOffset = 0x3DC,
+                           int eventBatch = 1)
         {
+            this.dcrOffset = dcrOffset;
+            this.eventBatch = Math.Max(1, eventBatch);
             if(counterWidth != 16 && counterWidth != 32)
             {
                 throw new ArgumentException("counterWidth is 16 or 32");
@@ -67,6 +88,10 @@ namespace Antmicro.Renode.Peripherals.Timers
         }
 
         public long Size => 0x400;
+
+        // half-word accesses (the STM32H7 DMA moves 16-bit items into CCRx/DMAR): the register, zero-extended
+        public ushort ReadWord(long offset) => (ushort)ReadDoubleWord(offset);
+        public void WriteWord(long offset, ushort value) => WriteDoubleWord(offset, value);
         public GPIO IRQ { get; }
         public GPIO Ch1 { get; }
         public GPIO Ch2 { get; }
@@ -84,7 +109,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public void Reset()
         {
             clock.Enabled = false;
-            cr1 = dier = sr = ccmr1 = ccmr2 = ccer = bdtr = 0;
+            cr1 = dier = sr = ccmr1 = ccmr2 = ccer = bdtr = dcr = burstIndex = 0;
             psc = pscActive = 0;
             arr = arrActive = max;
             cntBase = 0;
@@ -103,6 +128,14 @@ namespace Antmicro.Renode.Peripherals.Timers
 
         public uint ReadDoubleWord(long offset)
         {
+            if(offset == dcrOffset)
+            {
+                return dcr;
+            }
+            if(offset == dcrOffset + 4)
+            {
+                return ReadDoubleWord(NextBurstRegister());
+            }
             switch(offset)
             {
                 case 0x00: return cr1;
@@ -126,6 +159,21 @@ namespace Antmicro.Renode.Peripherals.Timers
 
         public void WriteDoubleWord(long offset, uint value)
         {
+            if(inEvent)
+            {
+                ++writesInEvent;  // a DMA request served (eventBatch)
+            }
+            if(offset == dcrOffset)
+            {
+                dcr = value;
+                burstIndex = 0;
+                return;
+            }
+            if(offset == dcrOffset + 4)
+            {
+                WriteDoubleWord(NextBurstRegister(), value);
+                return;
+            }
             switch(offset)
             {
                 case 0x00: WriteCr1(value); break;
@@ -174,27 +222,35 @@ namespace Antmicro.Renode.Peripherals.Timers
                     break;
                 }
                 case 0x44: bdtr = value; DriveOutputs(); break;
-                case 0x3DC: case 0x3E0:
-                    this.Log(LogLevel.Warning, "DMA burst (DCR/DMAR) not modelled");
-                    break;
                 default:
                     this.Log(LogLevel.Warning, "write 0x{0:X} to unmodelled offset 0x{1:X}", value, offset);
                     break;
             }
         }
 
+        /// The register the next DMAR access reaches (DCR.DBA + burst index), and the index advanced.
+        private long NextBurstRegister()
+        {
+            var dba = dcr & 0x1F;
+            var dbl = (dcr >> 8) & 0x1F;
+            var target = (dba + burstIndex) * 4;
+            burstIndex = burstIndex >= dbl ? 0 : burstIndex + 1;
+            return target;
+        }
+
         // ---- counter -----------------------------------------------------------------------
 
         private bool Running => (cr1 & Cen) != 0;
 
-        private ulong Counter => Running && !inEvent ? (cntBase + clock.Value) & max : cntBase;
+        // while batching, the emulator clock covers `repeats` times the distance to the next timer event
+        private ulong Counter => Running && !inEvent ? (cntBase + clock.Value / (ulong)repeats) & max : cntBase;
 
         /// Stop the clock and keep the counter in cntBase.
         private void Freeze()
         {
             if(Running && !inEvent)
             {
-                cntBase = (cntBase + clock.Value) & max;
+                cntBase = (cntBase + clock.Value / (ulong)repeats) & max;
             }
             clock.Enabled = false;
         }
@@ -211,8 +267,19 @@ namespace Antmicro.Renode.Peripherals.Timers
             {
                 return;
             }
+            var next = NextDistance();
+            repeats = Batching ? eventBatch : 1;
+            clock.Divider = (ulong)pscActive + 1;
+            clock.Value = 0;
+            clock.Limit = next * (ulong)repeats;
+            clock.Enabled = true;
+        }
+
+        /// Ticks from CNT (cntBase) to the next timer event: CNT becomes 0 again (past ARR, or past the
+        /// counter's top when CNT is above ARR), or a compare match.
+        private ulong NextDistance()
+        {
             var cnt = cntBase;
-            // ticks until CNT becomes 0 again: past ARR, or (CNT above ARR) past the counter's top
             var next = cnt <= arrActive ? arrActive + 1 - cnt : max + 1 - cnt;
             for(var ch = 0; ch < channels; ch++)
             {
@@ -222,16 +289,36 @@ namespace Antmicro.Renode.Peripherals.Timers
                     next = c - cnt;
                 }
             }
-            clock.Divider = (ulong)pscActive + 1;
-            clock.Value = 0;
-            clock.Limit = next;
-            clock.Enabled = true;
+            return next;
         }
+
+        /// eventBatch applies: no interrupt enabled, no compare output connected.
+        private bool Batching => eventBatch > 1 && (dier & IrqEnables) == 0 && !outputs.Any(o => o.IsConnected);
 
         private void OnEvent()
         {
             inEvent = true;
-            var cnt = cntBase + clock.Limit;
+            var writesBefore = writesInEvent;
+            for(var r = 0; r < repeats && Running; r++)
+            {
+                if(TimerEvent(cntBase + NextDistance()) && repeats > 1)
+                {
+                    if(writesInEvent == writesBefore)
+                    {
+                        break;  // a whole period without a DMA write: the DMA is idle for this batch
+                    }
+                    writesBefore = writesInEvent;
+                }
+            }
+            DriveOutputs();
+            UpdateIrq();
+            inEvent = false;
+            Schedule();
+        }
+
+        /// The timer event at counter value `cnt`: an update past the top (true), or the compare matches.
+        private bool TimerEvent(ulong cnt)
+        {
             if(cnt > arrActive || cnt > max)
             {
                 cntBase = 0;
@@ -243,6 +330,7 @@ namespace Antmicro.Renode.Peripherals.Timers
                         Match(ch);
                     }
                 }
+                return true;
             }
             else
             {
@@ -254,11 +342,8 @@ namespace Antmicro.Renode.Peripherals.Timers
                         Match(ch);
                     }
                 }
+                return false;
             }
-            DriveOutputs();
-            UpdateIrq();
-            inEvent = false;
-            Schedule();
         }
 
         private void Overflow()
@@ -424,6 +509,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         private const uint Cen = 1u << 0, Udis = 1u << 1, Urs = 1u << 2, Opm = 1u << 3, Dir = 1u << 4,
                            Cms = 3u << 5, Arpe = 1u << 7;
         private const uint Uif = 1u << 0, Ug = 1u << 0, Ude = 1u << 8, Moe = 1u << 15;
+        private const uint IrqEnables = 0x7F;  // DIER: UIE, CC1IE-CC4IE, COMIE, TIE
 
         private readonly int channels;
         private readonly bool advanced;
@@ -431,6 +517,11 @@ namespace Antmicro.Renode.Peripherals.Timers
         private readonly LimitTimer clock;
         private readonly GPIO[] outputs;
         private readonly GPIO[] ccDma;
+        private readonly long dcrOffset;
+        private readonly int eventBatch;
+        private int repeats = 1;  ///< timer events the scheduled emulator event handles
+        private ulong writesInEvent;  ///< register writes during emulator events (DMA served the timer)
+        private uint dcr, burstIndex;
         private uint cr1, dier, sr, ccmr1, ccmr2, ccer, bdtr, psc, pscActive;
         private ulong arr, arrActive, cntBase;
         private ulong[] ccr, ccrActive;

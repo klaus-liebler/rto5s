@@ -187,8 +187,150 @@ flashInterface: MTD.STM32H7_FLASH @ sysbus 0x52002000
     flashBase: 0x08000000
     flashSize: 0x200000
 
+// ---- peripherals with own models (stm32h743.resc and fcu_rev3.resc compile them) -------------------
+// Addresses and IRQ numbers: stm32h743xx.h; DMAMUX1 request numbers: stm32h7xx_ll_dmamux.h. Kernel
+// clocks as the FCU revision 3 board sets them (boards/fcu_rev3): timers 200 MHz, PCLK1-4 100 MHz
+// (I2C), PLL1 Q 100 MHz (SPI).
+
+// EXTI lines 0-15 and SYSCFG (EXTICR, PMCR, CCCSR): STM32H7_EXTI_SYSCFG.cs. Every GPIO pin reaches it
+// (input = port x 16 + pin); outputs EXTI0..4, EXTI9_5, EXTI15_10.
+exti: IRQControllers.STM32H7_EXTI_SYSCFG @ sysbus <0x58000000, +0x800>
+    [0-6] -> nvic@[6-10, 23, 40]
+
+gpioPortA:
+    [0-15] -> exti@[0-15]
+
+gpioPortB:
+    [0-15] -> exti@[16-31]
+
+gpioPortC:
+    [0-15] -> exti@[32-47]
+
+gpioPortD:
+    [0-15] -> exti@[48-63]
+
+gpioPortE:
+    [0-15] -> exti@[64-79]
+
+gpioPortF:
+    [0-15] -> exti@[80-95]
+
+gpioPortG:
+    [0-15] -> exti@[96-111]
+
+gpioPortH:
+    [0-15] -> exti@[112-127]
+
+gpioPortI:
+    [0-15] -> exti@[128-143]
+
+gpioPortJ:
+    [0-15] -> exti@[144-159]
+
+gpioPortK:
+    [0-15] -> exti@[160-175]
+
+// DMA1 streams 0-7 behind DMAMUX1 channels 0-7: STM32H7_DMA.cs, STM32H7_DMAMUX.cs (DMA2: not modelled).
+dma1: DMA.STM32H7_DMA @ sysbus 0x40020000
+    [0-7] -> nvic@[11-17, 47]
+
+dmamux1: DMA.STM32H7_DMAMUX @ sysbus 0x40020800
+    [0-7] -> dma1@[0-7]
+
+// Timers: STM32H5_TIM.cs (the same IP; DCR/DMAR at 0x48 on the H7). DMA requests to DMAMUX1.
+tim2: Timers.STM32H5_TIM @ sysbus 0x40000000
+    frequency: 200000000
+    counterWidth: 32
+    dcrOffset: 0x48
+    IRQ -> nvic@28
+    DmaCc1 -> dmamux1@18
+    DmaCc2 -> dmamux1@19
+    DmaCc3 -> dmamux1@20
+    DmaCc4 -> dmamux1@21
+    DmaUpdate -> dmamux1@22
+
+tim3: Timers.STM32H5_TIM @ sysbus 0x40000400
+    frequency: 200000000
+    dcrOffset: 0x48
+    IRQ -> nvic@29
+    DmaCc1 -> dmamux1@23
+    DmaCc2 -> dmamux1@24
+    DmaCc3 -> dmamux1@25
+    DmaCc4 -> dmamux1@26
+    DmaUpdate -> dmamux1@27
+
+tim4: Timers.STM32H5_TIM @ sysbus 0x40000800
+    frequency: 200000000
+    dcrOffset: 0x48
+    IRQ -> nvic@30
+    DmaCc1 -> dmamux1@29
+    DmaCc2 -> dmamux1@30
+    DmaCc3 -> dmamux1@31
+    DmaUpdate -> dmamux1@32
+
+tim5: Timers.STM32H5_TIM @ sysbus 0x40000C00
+    frequency: 200000000
+    counterWidth: 32
+    dcrOffset: 0x48
+    IRQ -> nvic@50
+    DmaCc1 -> dmamux1@55
+    DmaCc2 -> dmamux1@56
+    DmaCc3 -> dmamux1@57
+    DmaCc4 -> dmamux1@58
+    DmaUpdate -> dmamux1@59
+
+tim15: Timers.STM32H5_TIM @ sysbus 0x40014000
+    frequency: 200000000
+    channels: 2
+    dcrOffset: 0x48
+    IRQ -> nvic@116
+    DmaCc1 -> dmamux1@105
+    DmaUpdate -> dmamux1@106
+
+// I2C1-4: STM32H5_I2C.cs (the same IP), kernel clock PCLK1 (I2C1-3) and PCLK4 (I2C4), 100 MHz.
+i2c1: I2C.STM32H5_I2C @ sysbus 0x40005400
+    frequency: 100000000
+    EventIRQ -> nvic@31
+    ErrorIRQ -> nvic@32
+
+i2c2: I2C.STM32H5_I2C @ sysbus 0x40005800
+    frequency: 100000000
+    EventIRQ -> nvic@33
+    ErrorIRQ -> nvic@34
+
+i2c3: I2C.STM32H5_I2C @ sysbus 0x40005C00
+    frequency: 100000000
+    EventIRQ -> nvic@72
+    ErrorIRQ -> nvic@73
+
+i2c4: I2C.STM32H5_I2C @ sysbus 0x58001C00
+    frequency: 100000000
+    EventIRQ -> nvic@95
+    ErrorIRQ -> nvic@96
+
+// SPI2: STM32H5_SPI.cs (the same IP), kernel clock PLL1 Q 100 MHz.
+spi2: SPI.STM32H5_SPI @ sysbus 0x40003800
+    kernelFrequency: 100000000
+    fifoSize: 16
+    IRQ -> nvic@36
+
+// UART5 and USART6: Renode's STM32F7_USART like USART1-3 (kernel clock PCLK1/PCLK2 100 MHz).
+uart5: UART.STM32F7_USART @ sysbus 0x40005000
+    frequency: 100000000
+    IRQ -> nvic@53
+
+usart6: UART.STM32F7_USART @ sysbus 0x40011400
+    frequency: 100000000
+    IRQ -> nvic@71
+
+// ADC1/ADC2 (+ ADC12_Common) and ADC3 (+ ADC3_Common): STM32H7_ADCBlock.cs; inputs set in the monitor
+// (adc12 SetInput 0 18 2048).
+adc12: Analog.STM32H7_ADCBlock @ sysbus <0x40022000, +0x400>
+    IRQ -> nvic@18
+
+adc3: Analog.STM32H7_ADCBlock @ sysbus <0x58026000, +0x400>
+    IRQ -> nvic@127
+
 sysbus:
     init:
-        Tag <0x58000000 0x400> "EXTI"
-        Tag <0x58000400 0x400> "SYSCFG"
         Tag <0x5C001000 0x400> "DBGMCU"

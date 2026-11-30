@@ -18,6 +18,7 @@
 #include "rtos/devices/tmc2209.hpp"
 #include "rtos/devices/vl53l0x.hpp"
 #include "rtos/devices/ws2812.hpp"
+#include "rtos/devices/ch224q.hpp"
 
 namespace {
 
@@ -90,6 +91,51 @@ TEST(Ina226, InitAndReadScaleTheRegisters) {
     EXPECT_EQ(m->power_mw, 5004u);
     FakeI2c::devices.erase(0x40);
     EXPECT_FALSE(Monitor::read().has_value()) << "no device: nullopt";
+}
+
+TEST(Ch224q, ProbeFindsEitherAddress) {
+    FakeI2c::reset();
+    EXPECT_FALSE(Ch224q<FakeI2c>::probe());
+    EXPECT_EQ(Ch224q<FakeI2c>::address(), 0);
+    EXPECT_FALSE(Ch224q<FakeI2c>::status().has_value()) << "no chip: no status";
+    FakeI2c::set(0x23, 0x09, {0x00});
+    ASSERT_TRUE(Ch224q<FakeI2c>::probe());
+    EXPECT_EQ(Ch224q<FakeI2c>::address(), 0x23);
+    FakeI2c::set(0x22, 0x09, {0x00});
+    ASSERT_TRUE(Ch224q<FakeI2c>::probe());
+    EXPECT_EQ(Ch224q<FakeI2c>::address(), 0x22) << "0x22 is tried first";
+}
+
+TEST(Ch224q, StatusCurrentAndRequests) {
+    FakeI2c::reset();
+    using Pd = Ch224q<FakeI2c>;
+    FakeI2c::set(0x22, 0x09, {0x28});  // PD handshaken, EPR offered (datasheet register 0x09)
+    FakeI2c::set(0x22, 0x50, {60});    // 60 x 50 mA
+    ASSERT_TRUE(Pd::probe());
+    const auto s = Pd::status();
+    ASSERT_TRUE(s.has_value());
+    EXPECT_TRUE(s->pd());
+    EXPECT_TRUE(s->epr_offered());
+    EXPECT_FALSE(s->bc() || s->qc2() || s->qc3() || s->epr() || s->avs_offered());
+    EXPECT_TRUE(s->any());
+    EXPECT_EQ(Pd::max_current_ma(), 3000u);
+    ASSERT_TRUE(Pd::request(Ch224Voltage::V20));
+    EXPECT_EQ(FakeI2c::get(0x22, 0x0A), std::vector<std::uint8_t>{4});
+    ASSERT_TRUE(Pd::request_pps(9'000));  // the voltage first (100 mV), then the PPS mode
+    EXPECT_EQ(FakeI2c::get(0x22, 0x53), std::vector<std::uint8_t>{90});
+    EXPECT_EQ(FakeI2c::get(0x22, 0x0A), std::vector<std::uint8_t>{6});
+    EXPECT_FALSE(Pd::request_pps(26'000)) << "above 25.5 V";
+    ASSERT_TRUE(Pd::request_avs(17'500));  // 700 x 25 mV, high byte first
+    EXPECT_EQ(FakeI2c::get(0x22, 0x51), std::vector<std::uint8_t>{0x02});
+    EXPECT_EQ(FakeI2c::get(0x22, 0x52), std::vector<std::uint8_t>{0xBC});
+    EXPECT_EQ(FakeI2c::get(0x22, 0x0A), std::vector<std::uint8_t>{7});
+    std::vector<std::uint8_t> caps(48);
+    for (std::size_t i = 0; i < caps.size(); ++i) caps[i] = static_cast<std::uint8_t>(i);
+    FakeI2c::set(0x22, 0x60, caps);
+    std::array<std::byte, 48> got{};
+    ASSERT_TRUE(Pd::power_data(got));
+    EXPECT_EQ(std::to_integer<int>(got[0]), 0);
+    EXPECT_EQ(std::to_integer<int>(got[47]), 47) << "0x60..0x8F in one read";
 }
 
 TEST(Vl53l0x, StartPollAndClear) {

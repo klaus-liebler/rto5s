@@ -7,13 +7,38 @@ $bin?=@build/arm-h743/apps/stm32h743/net/fcu_net.elf
 using sysbus
 mach create $name
 include $ORIGIN/STM32H7_FLASH.cs
+include $ORIGIN/STM32H7_EXTI_SYSCFG.cs
+include $ORIGIN/STM32H7_DMA.cs
+include $ORIGIN/STM32H7_DMAMUX.cs
+include $ORIGIN/STM32H7_ADCBlock.cs
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32H5_I2C.cs
+include $ORIGIN/STM32H5_SPI.cs
 include $ORIGIN/STM32H5_SDMMC.cs
 include $ORIGIN/STM32_OTG_FS.cs
+include $ORIGIN/INA226.cs
+include $ORIGIN/HX711.cs
+include $ORIGIN/VL53L0X.cs
+include $ORIGIN/TCS34725.cs
+include $ORIGIN/TMC2209.cs
+include $ORIGIN/CH224Q.cs
 machine LoadPlatformDescription $ORIGIN/fcu_rev3.repl
+
 
 macro reset
 """
     sysbus LoadELF $bin
     cpu VectorTableOffset 0x08000000
+    # the plant at rest: light barriers 1/2 free (NPN, high), the eFuse's power good (PA10, active
+    # high), the pressure sensor at 1/4 of the range (ADC1 INP18, 16 bit), the CPU at 35 degrees
+    # (ADC3 INP18 between the calibration points TS_CAL1 30 C / TS_CAL2 110 C that a real chip has
+    # in its system memory - the emulator's is zero-filled)
+    gpioPortB OnGPIO 10 true
+    gpioPortD OnGPIO 11 true
+    gpioPortA OnGPIO 10 true
+    adc12 SetInput 0 18 16384
+    sysbus WriteWord 0x1FF1E820 12000
+    sysbus WriteWord 0x1FF1E840 15600
+    adc3 SetInput 0 18 12225
 """
 runMacro $reset

@@ -7,6 +7,13 @@ $bin?=@build/arm-h743/apps/stm32h743/h743_selftest.elf
 using sysbus
 mach create $name
 include $ORIGIN/STM32H7_FLASH.cs
+include $ORIGIN/STM32H7_EXTI_SYSCFG.cs
+include $ORIGIN/STM32H7_DMA.cs
+include $ORIGIN/STM32H7_DMAMUX.cs
+include $ORIGIN/STM32H7_ADCBlock.cs
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32H5_I2C.cs
+include $ORIGIN/STM32H5_SPI.cs
 machine LoadPlatformDescription $ORIGIN/stm32h743.repl
 
 macro reset

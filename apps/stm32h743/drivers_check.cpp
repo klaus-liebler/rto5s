@@ -10,6 +10,7 @@
 
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
+#include "rtos/devices/ch224q.hpp"
 #include "rtos/motion/timer_stepper.hpp"
 #include "rtos/port/cm7/cache.hpp"
 #include "rtos/port/stm32h7/adc.hpp"
@@ -73,6 +74,7 @@ using Host = h7::Sdmmc<h7::SdmmcId::Sdmmc1, {.kernel_hz = clocks.pll1_q_hz(), .c
 Host sd_host;
 rtos::storage::SdCard<Host> card{sd_host};
 using Current = rtos::devices::Ina226<I2c4, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>;
+using UsbPd = rtos::devices::Ch224q<I2c4>;  // FCU revision 3: on the supply bus with the INA226
 bool scale_ready() noexcept { return !h7::gpio::read({h7::gpio::GpioPort::C, 2}); }
 using Scale = rtos::devices::Hx711<Spi2, &scale_ready>;
 using LedDma = h7::DmaChannel<{.controller = 1, .stream = 2, .request = h7::DmaRequest::Tim15Ch1,
@@ -130,6 +132,15 @@ void drivers_check() noexcept {
     I2c1::on_error_irq();
     if (Current::probe() && Current::init()) {
         (void)Current::read();
+    }
+    if (UsbPd::probe()) {
+        (void)UsbPd::status();
+        (void)UsbPd::max_current_ma();
+        (void)UsbPd::request(rtos::devices::Ch224Voltage::V20);
+        (void)UsbPd::request_pps(9'000);
+        (void)UsbPd::request_avs(17'500);
+        std::array<std::byte, rtos::devices::ch224q::power_data_bytes> caps{};
+        (void)UsbPd::power_data(caps);
     }
 
     Spi2::init();

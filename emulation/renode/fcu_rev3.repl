@@ -25,7 +25,71 @@ led_info: Miscellaneous.LED @ gpioPortE 1
     invert: true
 
 gpioPortE:
-    1 -> led_info@0
+    1 -> led_info@0 | exti@65
+
+// ---- the factory's devices (the plant: values settable in the monitor, see each model) -------------
+// Supply bus I2C3: INA226 at 0x40 (24 V present: the supply gate opens, the steppers home at the
+// start), ALERT on PA9; ToF 3 (VL53L0X) at 0x29.
+ina226: Sensors.INA226 @ i2c3 0x40
+    busMillivolts: 24000
+    shuntMicrovolts: 1000
+    ALERT -> gpioPortA@9
+
+tof3: Sensors.VL53L0X @ i2c3 0x29
+    distanceMillimeters: 300
+
+// The CH224Q USB-PD sink (20 V by CFG1, its status over I2C): PD handshaken, 3 A contract.
+usbpd: Sensors.CH224Q @ i2c3 0x22
+    status: 0x08
+    currentMilliamps: 3000
+
+// I2C1: the colour sensor (TCS34725, 0x29) and ToF 1 (VL53L0X, moved to 0x30 by the firmware's setup).
+color: Sensors.TCS34725 @ i2c1 0x29
+    clear: 800
+    red: 300
+    green: 250
+    blue: 200
+
+tof1: Sensors.VL53L0X @ i2c1 0x30
+    distanceMillimeters: 100
+
+// I2C4: ToF 2 (VL53L0X).
+tof2: Sensors.VL53L0X @ i2c4 0x29
+    distanceMillimeters: 200
+
+// Load cell: HX711 on SPI2 (PD_SCK = MOSI PC3, DOUT = MISO PC2, also read as a GPIO: data ready).
+hx711: Sensors.HX711 @ gpioPortC 2
+    outputDataRate: 10
+    channelA: 0
+    DOUT -> spi2@0 | gpioPortC@2
+
+spi2:
+    MOSI -> hx711@0
+
+// Steppers: two TMC2209 on UART5 (single wire, nodes 0b10 = axis 1, 0b00 = axis 2; the model listens
+// on the UART). STEP from TIM2/TIM3 CH1, DIR PD5/PD4, EN PD3 (both); DIAG to PD6/PE4.
+tmc: Sensors.TMC2209 @ gpioPortD 6
+    uart: uart5
+    nodes: "2,0"
+    startPosition: 1600
+    0 -> gpioPortD@6
+    1 -> gpioPortE@4
+
+// WS2812 (TIM15 CH1/CH2): the firmware lets TIM15 run at 800 kHz and starts DMA streams per frame. No
+// LED model watches the bit timing here, so TIM15 may handle its events in batches (STM32H5_TIM.cs).
+tim15:
+    eventBatch: 4096
+
+tim2:
+    Ch1 -> tmc@0
+
+tim3:
+    Ch1 -> tmc@2
+
+gpioPortD:
+    3 -> tmc@8 | exti@51
+    4 -> tmc@3 | exti@52
+    5 -> tmc@1 | exti@53
 
 phy: Network.EthernetPhysicalLayer @ ethernet 0
     BasicControl: 0x3100

@@ -114,6 +114,7 @@ namespace Antmicro.Renode.Peripherals.I2C
                         bitClock.Enabled = false;
                         state = State.Idle;
                         isr = Txe;
+                        cr2 &= ~(Start | Stop);  // RM0433/RM0481 CR2.START, STOP: cleared when PE = 0
                         writeBuffer.Clear();
                         device?.FinishTransmission();
                         device = null;
