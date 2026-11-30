@@ -1,0 +1,18 @@
+:name: STM32F103 (bare chip)
+:description: rto5s firmware on an STM32F103xB, console USART1. Set $bin to the ELF to run.
+
+$name?="stm32f103"
+$bin?=@build/arm-f103/apps/stm32f103/f103_selftest.elf
+
+using sysbus
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32F1_DMA.cs
+mach create $name
+machine LoadPlatformDescription $ORIGIN/stm32f103.repl
+
+macro reset
+"""
+    sysbus LoadELF $bin
+    cpu VectorTableOffset 0x08000000
+"""
+runMacro $reset
