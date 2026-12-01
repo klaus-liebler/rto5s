@@ -2,7 +2,7 @@
 # of the build tree's chip, board/chip.hpp) and its end-to-end test in Renode over the TAP
 # adapter. RTOS_NET_TEST_ARGS: the board's Renode script and MCU for net_test.py (empty: the
 # revision 1/2 defaults).
-rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_certs)
+rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
 
 # ---- network configuration of fcu_net (generated constexpr header) ----------------
 set(RTOS_NET_SNTP_HOST "pool.ntp.org" CACHE STRING "SNTP server name (when DHCP names no NTP server)")

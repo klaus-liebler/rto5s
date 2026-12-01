@@ -124,6 +124,33 @@ write("ethercat", "eeprom", bytes([8, 1]) + struct.pack("<I", 0) + bytes([8, 0x8
       bytes([8, 2]) + struct.pack("<I", 4))
 write("ethercat", "bad_mailbox_length", preop + bytes([0]) + struct.pack("<HB", 0x1000, 2) + b"\xff\xff" + mbx(b"\x00\x20"))
 
+# ---- bacnet: a B/IP datagram (BVLC + NPDU + APDU), or a bare APDU ------------------------------
+def bip(function: int, body: bytes) -> bytes:
+    return bytes([0x81, function]) + struct.pack(">H", 4 + len(body)) + body
+
+
+def npdu(apdu: bytes, reply: bool = False) -> bytes:
+    return bytes([0x01, 0x04 if reply else 0x00]) + apdu
+
+
+write("bacnet", "who_is", bip(0x0B, npdu(bytes.fromhex("1008"))))
+write("bacnet", "who_is_range", bip(0x0B, npdu(bytes.fromhex("100809001a03e8"))))
+write("bacnet", "who_has_name", bip(0x0B, npdu(bytes.fromhex("10073d03") + b"ai")))
+write("bacnet", "read_property", bip(0x0A, npdu(bytes.fromhex("0005010c0c000000011955"), True)))
+write("bacnet", "rpm_all_device", bytes.fromhex("0005020e0c020000011e09081f"))
+write("bacnet", "write_ao", bytes.fromhex("0005030f0c0040000119553e44422800003f4908"))
+write("bacnet", "wpm_bo", bytes.fromhex("000504100c010000011e09552e91012f1f"))
+write("bacnet", "subscribe_cov", bytes.fromhex("00050505091 21c000000012900393c".replace(" ", "")))
+write("bacnet", "read_range", bytes.fromhex("0005061a0c0500000119833e210131043f"))
+write("bacnet", "get_event_information", bytes.fromhex("0005071d"))
+write("bacnet", "ack_alarm", bytes.fromhex("0005080009011c0000000129033e2ea47e0b1c06b40c0000002f3f4d0100"
+                                           "5e2ea47e0b1c06b40c0000002f5f"))
+write("bacnet", "dcc_disable", bytes.fromhex("0005091109011901 2d0300".replace(" ", "")) + b"pw")
+write("bacnet", "routed", bip(0x0A, bytes.fromhex("010c0009014200050 10c0c000000011955".replace(" ", ""))))
+write("bacnet", "write_bdt", bip(0x01, bytes.fromhex("c0a80101bac0ffffffff")))
+write("bacnet", "recipient_list", bytes.fromhex("00050a0f0c03c0000119663e8201feb400000000b4173b3b631e2100"
+                                                "6506c0a80102bac01f21011082 05e03f".replace(" ", "")))
+
 # ---- plc: the compiler's test images -------------------------------------------------------------
 for img in sorted((HERE.parent / "plc_corpus").glob("*.img")):
     (CORPUS / "plc").mkdir(parents=True, exist_ok=True)

@@ -197,6 +197,7 @@ Choosing the pieces:
 | a web UI | `HttpsServer` with `HttpResource`s from `#embed`, WebSocket handler | [networking](networking.md#https-and-websocket) |
 | Modbus TCP | `RegisterBank` + `ModbusTcpServer` | [modbus](modbus.md) |
 | OPC UA | `constexpr` address space + `OpcUaServer` | [opcua](opcua.md) |
+| BACnet/IP | `PointDef` table + `bacnet::Device` + `BacnetIpServer` | [bacnet](bacnet.md) |
 | a USB serial port, Modbus RTU over USB, Ethernet over USB | `usb::Device` with `CdcAcm`, `RtuService`, `CdcNcm` + `DhcpServer` | [usb](usb.md) |
 | your own TCP protocol | a session class for `TcpServer` | [networking](networking.md#your-own-server) |
 | periodic work next to the services | a struct with `service()` / `next_deadline()` | `AppTasks` in `fcu_net` |

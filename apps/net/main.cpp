@@ -35,6 +35,9 @@
 //            Basic256Sha256 Sign or SignAndEncrypt with a client certificate signed by the CA: read and
 //            write; SecurityPolicy None: read only. RSA-2048 (OPC UA only, see CLAUDE.md).
 //            Subscriptions (data changes) on every variable.
+//   BACnet   BACnet/IP on UDP 47808, device 7 "fcu": Binary Output 1 "Led" (holding 0, priority
+//            array), Analog Input 1 "Uptime" (s, inputs 0..1) - the same registers again; I-Am at
+//            start and on Who-Is, ReadProperty(Multiple), WriteProperty, COV (rtos/bacnet)
 //   SSH      log terminal on port 22: ssh -i certs/ssh_client.key.pem log@fcu.local shows the
 //            log journal (boot log, then live lines); key: certs/ssh_client.pub
 //
@@ -59,9 +62,11 @@
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/dns_resolver.hpp"
 #include "rtos/log/log.hpp"
+#include "rtos/bacnet/device.hpp"
 #include "rtos/modbus/register_bank.hpp"
 #include "rtos/net/https_server.hpp"
 #include "rtos/net/log_terminal.hpp"
+#include "rtos/net/bacnet_ip.hpp"
 #include "rtos/net/modbus_tcp_server.hpp"
 #include "rtos/net/opcua_server.hpp"
 #include "rtos/net/service.hpp"
@@ -137,7 +142,7 @@ using Pool = net::PacketPool<32>;
 constexpr std::size_t eth_rx_descriptors = 8;
 using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
 struct NetConfig : net::DefaultStackConfig {
-    static constexpr std::size_t udp_sockets = 6;  // DHCP, mDNS, SNTP, 2 DNS queries, spare
+    static constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, spare
     // Browsers open several connections per page (spare sockets, keep-alive, the
     // WebSocket); closing ones linger in TIME_WAIT. Plus Modbus and OPC UA clients.
     static constexpr std::size_t tcp_connections = 12;
@@ -343,6 +348,24 @@ constexpr ua::AddressSpace ua_space(ua_nodes, ua_app_references, &ua::kNs0Full);
 // The OpenSecureChannel's RSA-2048 work runs in background steps (opcua_server.hpp). Its
 // wolfCrypt allocations (RNG, CA, client certificate checks) share the TLS pool.
 net::OpcUaServer<Stack, 2> opcua{stack, ua_space, "opc.tcp://fcu.local:4840"};
+
+// ---- BACnet/IP ------------------------------------------------------------------------------
+// The LED as a commandable Binary Output and the uptime as an Analog Input, on the same registers.
+namespace bn = rtos::bacnet;
+constexpr std::array<bn::PointDef, 2> bacnet_points{{
+    {.type = bn::ObjectType::BinaryOutput, .instance = 1, .name = "Led", .description = "the info LED",
+     .value = {Table::Holding, reg_led}, .inactive_text = "off", .active_text = "on"},
+    {.type = bn::ObjectType::AnalogInput, .instance = 1, .name = "Uptime", .description = "seconds since the start",
+     .value = {Table::Input, reg_uptime, 2, false}, .units = bn::Units::Seconds, .min_value = 0,
+     .max_value = 4.294967e9f, .cov_increment = 5},
+}};
+static_assert(bn::points_valid(bacnet_points));
+bn::DeviceStorage<bacnet_points.size(), 0, 0, 0, 4, 2> bacnet_storage;
+bn::Device bacnet{{.instance = 7, .name = "fcu", .description = "rtoos network example", .model_name = "fcu_net"},
+                  {bacnet_points, {}, {}},
+                  bacnet_storage.view(),
+                  registers};
+net::BacnetIpServer<Stack> bacnet_ip{stack, bacnet};
 
 void set_led(bool on, std::string_view source) noexcept {
     led_state = on;
@@ -827,6 +850,10 @@ void net_main(void*) {
         board::print("opcua: listen failed\n");
     }
     runtime.add(opcua, "opcua");
+    if (!bacnet_ip.start()) {
+        board::print("bacnet: bind failed\n");
+    }
+    runtime.add(bacnet_ip, "bacnet");
     if (!log_terminal.start(22)) {
         board::print("ssh: listen failed\n");
     }

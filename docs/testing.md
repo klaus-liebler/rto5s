@@ -25,6 +25,7 @@ Always build through the preset: it puts the GCC DLLs on the PATH, and `cmake --
 | TLS, HTTPS, WebSocket | [tls_test.cpp](../tests/tls_test.cpp), [http_ws_test.cpp](../tests/http_ws_test.cpp), [https_fairness_test.cpp](../tests/https_fairness_test.cpp) (order on the wire under load) |
 | Modbus | [modbus_test.cpp](../tests/modbus_test.cpp) |
 | OPC UA | [opcua_test.cpp](../tests/opcua_test.cpp), `opcua_o6_*_test.cpp`, [opcua_codec_test.cpp](../tests/opcua_codec_test.cpp); 309 test cases ported from open62541 ([OPC UA](opcua.md#tests-from-open62541)) |
+| BACnet | [bacnet_codec_test.cpp](../tests/bacnet_codec_test.cpp), [bacnet_device_test.cpp](../tests/bacnet_device_test.cpp), [bacnet_ip_test.cpp](../tests/bacnet_ip_test.cpp) ([BACnet](bacnet.md#tests)) |
 | USB | [usb_device_test.cpp](../tests/usb_device_test.cpp), [usb_cdc_test.cpp](../tests/usb_cdc_test.cpp), [usb_ncm_test.cpp](../tests/usb_ncm_test.cpp); cases from TinyUSB and the USBX regression tests |
 
 Fixtures: [net_fixture.hpp](../tests/net_fixture.hpp) connects stacks and simulated peers, and checks after every network test that all packet buffers went back to the pool. [usb_fixture.hpp](../tests/usb_fixture.hpp) is a simulated USB host, [opcua_service_harness.hpp](../tests/opcua_service_harness.hpp) calls OPC UA services without TCP.

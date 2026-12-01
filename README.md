@@ -64,6 +64,7 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [EtherCAT](docs/ethercat.md) | slave stack: ESC access, SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
 | [Command terminal](docs/terminal.md) | text commands from a generated catalog: handlers, compile-time completeness check, helpers |
 | [OPC UA](docs/opcua.md) | server, security, address space, subscriptions, tests ported from open62541 |
+| [BACnet](docs/bacnet.md) | BACnet/IP device: register-backed objects, priority arrays, COV, alarms, trend logs, BBMD/foreign device |
 | [PLC](docs/plc.md) | bytecode VM for IEC 61131-3 programs: instruction set, image format, verifier |
 | [USB](docs/usb.md) | device stack, CDC-ACM, CDC-NCM, Modbus RTU over USB, USB Power Delivery sink |
 | [Security](docs/security.md) | certificates and CA, TLS, OPC UA trust, ARP hardening |

@@ -17,7 +17,9 @@ boots the firmware in Renode connected to the TAP adapter "rtoos-tap", and check
   rejection of a cross-origin WebSocket, Modbus TCP, and OPC UA (asyncua: SecurityPolicy
   None read-only, Basic256Sha256/Sign with the client certificate certs/opcua_client.*
   signed by the CA, a self-signed client rejected), and the latency of WebSocket, Modbus
-  and OPC UA requests while 5 downloads run, and the SSH log terminal (port 22) with the
+  and OPC UA requests while 5 downloads run, BACnet/IP (UDP 47808: Who-Is -> I-Am broadcast,
+  ReadProperty, ReadPropertyMultiple, WriteProperty of the LED's Binary Output, an unknown
+  object's Error, SubscribeCOV with its notification), and the SSH log terminal (port 22) with the
   system's OpenSSH client: the boot log and live lines with the key certs/ssh_client.*,
   'q' ends the session, a key that is not authorized is refused.
 Exit code 0 if every check passed, 77 (CTest: skipped) if the TAP adapter with
@@ -345,6 +347,42 @@ def opcua_connect(certs: Path, identity: str | None = None, mode: str = "Sign"):
             client.tloop.stop()
         raise
     return client
+
+
+BACNET_PORT = 47808
+
+
+def bacnet_frame(apdu: bytes, function: int = 0x0A, expecting_reply: bool = True) -> bytes:
+    """BVLC (Original-Unicast/-Broadcast-NPDU) + NPDU without routing + APDU."""
+    npdu = bytes([0x01, 0x04 if expecting_reply else 0x00]) + apdu
+    return bytes([0x81, function]) + struct.pack(">H", 4 + len(npdu)) + npdu
+
+
+def bacnet_apdu(datagram: bytes) -> bytes:
+    """The APDU of a B/IP datagram from the device (no routing information)."""
+    if len(datagram) < 6 or datagram[0] != 0x81 or struct.unpack(">H", datagram[2:4])[0] != len(datagram):
+        raise ValueError(f"not a BVLC message: {datagram.hex()}")
+    return datagram[6:]
+
+
+def bacnet_request(apdu: bytes, timeout: float = 5) -> bytes:
+    """A confirmed request from an ephemeral port; returns the response APDU."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.bind((HOST_IP, 0))
+        s.sendto(bacnet_frame(apdu), (DEVICE_IP, BACNET_PORT))
+        data, _ = s.recvfrom(1500)
+        return bacnet_apdu(data)
+
+
+def bacnet_read_property(invoke: int, object_id: int, prop: int) -> bytes:
+    """ReadProperty (max APDU 1476 accepted); the ComplexACK or the error/reject/abort PDU."""
+    return bacnet_request(bytes([0x00, 0x05, invoke, 0x0C, 0x0C]) + struct.pack(">I", object_id) +
+                          bytes([0x19, prop]))
+
+
+def bacnet_object(object_type: int, instance: int) -> int:
+    return (object_type << 22) | instance
 
 
 def tls_connect(ca: Path) -> ssl.SSLSocket:
@@ -751,6 +789,70 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             check("OPC UA", False, repr(e))
             ua_reader = None
+
+        # BACnet/IP (UDP 47808): device 7 "fcu", Binary Output 1 = the LED (holding 0), Analog
+        # Input 1 = the uptime (inputs 0..1) - the registers of Modbus and OPC UA once more.
+        device = bacnet_object(8, 7)
+        try:
+            # its own block: a PC whose port 47808 another program holds cannot receive the I-Am
+            # broadcast, the unicast checks below run all the same
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as bip:
+                bip.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                bip.bind(("", BACNET_PORT))  # the I-Am goes to the subnet broadcast, port 47808
+                bip.settimeout(5)
+                bip.sendto(bacnet_frame(bytes([0x10, 0x08]), 0x0B, False), (DEVICE_IP, BACNET_PORT))
+                i_am = b""
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not i_am.startswith(b"\x10\x00"):
+                    data, sender = bip.recvfrom(1500)
+                    if sender[0] == DEVICE_IP:
+                        i_am = bacnet_apdu(data)
+            check("BACnet: Who-Is -> I-Am (device 7, max APDU 1024, no segmentation)",
+                  i_am == bytes([0x10, 0x00, 0xC4]) + struct.pack(">I", device) + bytes([0x22, 0x04, 0x00, 0x91, 0x03, 0x21, 0x00]),
+                  i_am.hex())
+        except (OSError, ValueError) as e:
+            check("BACnet: Who-Is -> I-Am (device 7, max APDU 1024, no segmentation)", False,
+                  f"{e!r} (UDP 47808 on this PC taken by another program?)")
+        try:
+            name = bacnet_read_property(1, device, 77)  # Object_Name
+            check("BACnet: ReadProperty Device Object_Name", name == bytes([0x30, 0x01, 0x0C, 0x0C]) +
+                  struct.pack(">I", device) + bytes([0x19, 77, 0x3E, 0x74, 0x00]) + b"fcu" + bytes([0x3F]), name.hex())
+            uptime = bacnet_read_property(2, bacnet_object(0, 1), 85)
+            seconds = struct.unpack(">f", uptime[-5:-1])[0] if len(uptime) == 17 and uptime[10:12] == b"\x3e\x44" else -1.0
+            check("BACnet: ReadProperty Analog Input 1 (uptime, REAL)", seconds > 0, f"{seconds} s")
+            rpm = bacnet_request(bytes([0x00, 0x05, 0x03, 0x0E, 0x0C]) + struct.pack(">I", device) + bytes([0x1E, 0x09, 0x08, 0x1F]))
+            check("BACnet: ReadPropertyMultiple Device ALL (fits into one APDU)", rpm[:3] == bytes([0x30, 0x03, 0x0E]) and
+                  b"rto5s" in rpm and len(rpm) <= 1024, f"{len(rpm)} octets, PDU 0x{rpm[0]:02x}")
+            write = bacnet_request(bytes([0x00, 0x05, 0x04, 0x0F, 0x0C]) + struct.pack(">I", bacnet_object(4, 1)) +
+                                   bytes([0x19, 85, 0x3E, 0x91, 0x01, 0x3F, 0x49, 0x08]))
+            led = mb.read(0x03, 0, 1) if mb is not None else None
+            check("BACnet: WriteProperty Binary Output 1 at priority 8 -> LED + Modbus",
+                  write == bytes([0x20, 0x04, 0x0F]) and led == [1], f"{write.hex()}, holding 0 = {led}")
+            relinquish = bacnet_request(bytes([0x00, 0x05, 0x05, 0x0F, 0x0C]) + struct.pack(">I", bacnet_object(4, 1)) +
+                                        bytes([0x19, 85, 0x3E, 0x00, 0x3F, 0x49, 0x08]))
+            led = mb.read(0x03, 0, 1) if mb is not None else None
+            check("BACnet: relinquish priority 8 -> Relinquish_Default (off)", relinquish == bytes([0x20, 0x05, 0x0F]) and led == [0],
+                  f"{relinquish.hex()}, holding 0 = {led}")
+            unknown = bacnet_read_property(6, bacnet_object(0, 99), 85)
+            check("BACnet: unknown object -> Error object/unknown-object", unknown == bytes([0x50, 0x06, 0x0C, 0x91, 0x01, 0x91, 0x1F]),
+                  unknown.hex())
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as cov:
+                cov.settimeout(5)
+                cov.bind((HOST_IP, 0))
+                cov.sendto(bacnet_frame(bytes([0x00, 0x05, 0x07, 0x05, 0x09, 0x11, 0x1C]) + struct.pack(">I", bacnet_object(0, 1)) +
+                                        bytes([0x29, 0x00, 0x39, 0x3C])), (DEVICE_IP, BACNET_PORT))
+                ack, notification = b"", b""
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not notification:
+                    apdu = bacnet_apdu(cov.recvfrom(1500)[0])
+                    if apdu[:3] == bytes([0x20, 0x07, 0x05]):
+                        ack = apdu
+                    elif apdu[:2] == bytes([0x10, 0x02]):
+                        notification = apdu
+            check("BACnet: SubscribeCOV -> SimpleACK and UnconfirmedCOVNotification",
+                  bool(ack) and notification[2:4] == bytes([0x09, 0x11]), notification.hex())
+        except (OSError, ValueError, struct.error) as e:
+            check("BACnet/IP", False, repr(e))
 
         # Buffer budget under load: 5 parallel 100 KB downloads (5 x 4 segments in
         # flight) while a WebSocket echoes - nothing may stall (receive reserve).
