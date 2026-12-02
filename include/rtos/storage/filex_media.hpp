@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
-// FileX (FAT12/16/32) on a block device - an SD card, a RAM disk, anything with 512-byte
-// blocks that satisfies BlockDevice.
+// FileX (FAT12/16/32) on a block device - an SD card, a RAM disk, internal flash (FlashDisk),
+// anything with 512-byte blocks that satisfies BlockDevice. A device with a flush() (a write-back
+// cache) gets FileX's flush and uninit requests (fx_media_flush(), fx_media_close()).
 //
 //   rtos::storage::FileXMedia<SdCard<Host>> volume{card};
 //   if (volume.open() != FX_SUCCESS) {          // cards come formatted; else:
@@ -115,9 +116,14 @@ private:
     bool request(FX_MEDIA* m) noexcept {
         auto* buffer = reinterpret_cast<std::byte*>(m->fx_media_driver_buffer);
         switch (m->fx_media_driver_request) {
-            case FX_DRIVER_INIT:
             case FX_DRIVER_UNINIT:
-            case FX_DRIVER_FLUSH:
+            case FX_DRIVER_FLUSH:  // a device with a write-back cache (FlashDisk) empties it
+                if constexpr (requires { device_.flush(); }) {
+                    return device_.flush() == SdStatus::Ok;
+                } else {
+                    return true;
+                }
+            case FX_DRIVER_INIT:
             case FX_DRIVER_ABORT:
             case FX_DRIVER_RELEASE_SECTORS: return true;
             case FX_DRIVER_READ:

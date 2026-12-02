@@ -15,6 +15,12 @@
 //            pins (AF11, ST open pin data STM32H563VITx):
 //              PA1 REF_CLK  PA2 MDIO  PC1 MDC  PA7 CRS_DV  PC4 RXD0  PC5 RXD1
 //              PA5 TX_EN    PC10 TXD0 PB15 TXD1        PA0 ETH_RST (GPIO, low active)
+//
+// Revision 0 is the NUCLEO-H563ZI (UM3115, MB1404) as a test rig: STM32H563ZIT6, the same clock tree
+// (HSI), console USART3 PD8/PD9 = its ST-LINK V3 virtual COM port, its LAN8742A (REFCLKO, address 0)
+// with TX_EN on PG11 and TXD0 on PG13 (the other RMII pins as above), no PHY reset line (PA0 is pulsed
+// but only goes to the Zio header), no SD slot (the SDMMC1 pins stay unconnected), UCPD unused - only its
+// dead-battery Rd stays on, so that the host powers the user USB-C port CN13.
 #pragma once
 
 #include <array>
@@ -39,15 +45,24 @@ inline constexpr std::uint32_t pll1_q_hz = clocks.pll1_q_hz();
 static_assert(sysclk_hz == 250'000'000 && pll1_q_hz == 100'000'000);
 inline constexpr std::uint32_t console_baud = 115'200;
 
-/// Hardware revision (CMake cache variable RTOS_FCU_REVISION): 1 = first boards, 2 = current PCB.
+/// Hardware revision (CMake cache variable RTOS_FCU_REVISION): 1 = first boards, 2 = current PCB,
+/// 0 = the NUCLEO-H563ZI test rig.
 inline constexpr unsigned revision = RTOS_FCU_REVISION;
-static_assert(revision == 1 || revision == 2);
-/// The MCU's own USB-PD sink (UCPD1 on the USB-C connector's CC lines); false: a CH224K does it.
+static_assert(revision <= 2);
+inline constexpr bool nucleo = revision == 0;
+/// The MCU's own USB-PD sink (UCPD1 on the USB-C connector's CC lines); false: a CH224K does it (on
+/// the Nucleo nothing beyond the dead-battery Rd).
 inline constexpr bool has_ucpd = revision == 1;
+/// UCPD1's dead-battery pull-downs (Rd on CC1/CC2 = PB13/PB14) stay on: revision 1 (its PD sink starts
+/// from them) and the Nucleo (CN13's CC lines reach PB13/PB14 through its TCPP01; without Rd the host
+/// never switches VBUS on and the USB device never appears). Revision 2 uses these pins otherwise.
+inline constexpr bool keep_dead_battery_rd = revision != 2;
 
+/// LED_INFO. The Nucleo's three user LEDs belong to the product (the test rig's valves): PE15 there,
+/// a pin without a function on that board.
 inline constexpr rtos::port::stm32h5::gpio::Pin led_info_pin =
-    revision == 1 ? rtos::port::stm32h5::gpio::Pin{rtos::port::stm32h5::gpio::GpioPort::E, 15}
-                  : rtos::port::stm32h5::gpio::Pin{rtos::port::stm32h5::gpio::GpioPort::H, 0};
+    revision == 2 ? rtos::port::stm32h5::gpio::Pin{rtos::port::stm32h5::gpio::GpioPort::H, 0}
+                  : rtos::port::stm32h5::gpio::Pin{rtos::port::stm32h5::gpio::GpioPort::E, 15};
 inline constexpr rtos::port::stm32h5::gpio::Pin console_tx_pin{rtos::port::stm32h5::gpio::GpioPort::D, 8};
 inline constexpr rtos::port::stm32h5::gpio::Pin console_rx_pin{rtos::port::stm32h5::gpio::GpioPort::D, 9};
 /// SD card detect switch (J3 DET), revision 2 only; init_sdcard() pulls it up.
@@ -66,15 +81,17 @@ inline constexpr std::array base{
 /// RMII and the PHY reset, held low: init_ethernet()
 inline constexpr gpio::Pin phy_reset{gpio::GpioPort::A, 0};
 inline constexpr std::array ethernet{
-    gpio::alternate({gpio::GpioPort::A, 1}, gpio::Signal::ETH_RMII_REF_CLK, gpio::Speed::VeryHigh),
+    gpio::alternate({gpio::GpioPort::A, 1}, gpio::Signal::ETH_REF_CLK, gpio::Speed::VeryHigh),
     gpio::alternate({gpio::GpioPort::A, 2}, gpio::Signal::ETH_MDIO, gpio::Speed::VeryHigh),
     gpio::alternate({gpio::GpioPort::C, 1}, gpio::Signal::ETH_MDC, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::A, 7}, gpio::Signal::ETH_RMII_CRS_DV, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::C, 4}, gpio::Signal::ETH_RMII_RXD0, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::C, 5}, gpio::Signal::ETH_RMII_RXD1, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::A, 5}, gpio::Signal::ETH_RMII_TX_EN, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::C, 10}, gpio::Signal::ETH_RMII_TXD0, gpio::Speed::VeryHigh),
-    gpio::alternate({gpio::GpioPort::B, 15}, gpio::Signal::ETH_RMII_TXD1, gpio::Speed::VeryHigh),
+    gpio::alternate({gpio::GpioPort::A, 7}, gpio::Signal::ETH_CRS_DV, gpio::Speed::VeryHigh),
+    gpio::alternate({gpio::GpioPort::C, 4}, gpio::Signal::ETH_RXD0, gpio::Speed::VeryHigh),
+    gpio::alternate({gpio::GpioPort::C, 5}, gpio::Signal::ETH_RXD1, gpio::Speed::VeryHigh),
+    nucleo ? gpio::alternate({gpio::GpioPort::G, 11}, gpio::Signal::ETH_TX_EN, gpio::Speed::VeryHigh)
+           : gpio::alternate({gpio::GpioPort::A, 5}, gpio::Signal::ETH_TX_EN, gpio::Speed::VeryHigh),
+    nucleo ? gpio::alternate({gpio::GpioPort::G, 13}, gpio::Signal::ETH_TXD0, gpio::Speed::VeryHigh)
+           : gpio::alternate({gpio::GpioPort::C, 10}, gpio::Signal::ETH_TXD0, gpio::Speed::VeryHigh),
+    gpio::alternate({gpio::GpioPort::B, 15}, gpio::Signal::ETH_TXD1, gpio::Speed::VeryHigh),
     gpio::output(phy_reset, /*initial_high*/ false),
 };
 /// SD card: SDMMC1, 1-bit bus; CMD and D0 pulled up. Revision 2: card detect switch (J3 DET, no
@@ -85,7 +102,7 @@ inline constexpr auto sdcard = [] {
         gpio::alternate({gpio::GpioPort::C, 12}, gpio::Signal::SDMMC1_CK, gpio::Speed::High),
         gpio::alternate({gpio::GpioPort::D, 2}, gpio::Signal::SDMMC1_CMD, gpio::Speed::High, gpio::Pull::Up),
     };
-    if constexpr (revision == 1) {
+    if constexpr (revision != 2) {  // revision 1 and the Nucleo: no card detect
         return bus;
     } else {
         return std::array{bus[0], bus[1], bus[2], gpio::input(sdcard_detect_pin, gpio::Pull::Up)};

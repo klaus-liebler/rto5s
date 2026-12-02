@@ -14,6 +14,7 @@ add_executable(rtos_tests
     usb_pd_test.cpp
     littlefs_test.cpp
     filex_media_test.cpp
+    flash_disk_test.cpp
     sd_card_test.cpp
     motion_test.cpp
     serial_frame_test.cpp
@@ -67,7 +68,7 @@ target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m7/include ${PROJECT_SOURCE_DIR}/port/stm32f103/include
                           ${PROJECT_SOURCE_DIR}/port/stm32f407/include)
 # the STM32G431 pin database is filtered for one package (port/stm32g431/CMakeLists.txt)
-target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RTOS_STM32H743_PACKAGE=LQFP100)
+target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RTOS_STM32H743_PACKAGE=LQFP100 RTOS_STM32H563_PACKAGE=LQFP100)
 # the differential tests' images and traces (docs/plc.md)
 target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plc_corpus")
 target_compile_options(rtos_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

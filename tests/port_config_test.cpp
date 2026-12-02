@@ -136,7 +136,7 @@ TEST(GpioConfig, PinListFoldsIntoOneValuePerPortAndRegister) {
         gpio::output({GpioPort::H, 1}, true),
         gpio::alternate({GpioPort::D, 8}, gpio::Signal::USART3_TX),
         gpio::alternate({GpioPort::D, 9}, gpio::Signal::USART3_RX, gpio::Speed::Low, gpio::Pull::Up),
-        gpio::alternate({GpioPort::C, 10}, gpio::Signal::ETH_RMII_TXD0, gpio::Speed::VeryHigh),
+        gpio::alternate({GpioPort::C, 10}, gpio::Signal::ETH_TXD0, gpio::Speed::VeryHigh),
         gpio::output({GpioPort::A, 0}, false, gpio::Speed::Low, true),
         gpio::analog({GpioPort::A, 3}),
     };

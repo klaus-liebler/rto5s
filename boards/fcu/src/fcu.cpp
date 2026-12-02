@@ -22,9 +22,10 @@ namespace h5 = rtos::port::stm32h5;
 
 // Called by Reset_Handler before .data/.bss/constructors (startup.cpp): register writes only.
 extern "C" void board_early_init() noexcept {
-    if constexpr (!board::has_ucpd) {
+    if constexpr (!board::keep_dead_battery_rd) {
         // After reset the UCPD's dead-battery pull-downs (Rd, ~5.1 kOhm to GND) sit on CC1/CC2
-        // (PB13/PB14) and listen on DB1/DB2 (PA9/PC9). Revision 2 leaves PD to the CH224K and uses
+        // (PB13/PB14) and listen on DB1/DB2 (PA9/PC9); revision 1 and the Nucleo keep them
+        // (board::keep_dead_battery_rd). Revision 2 leaves PD to the CH224K and uses
         // these pins otherwise - PB13 is the active-low UEXT_CS: switch the dead-battery logic off
         // as early as possible (RM0481 PWR_UCPDR.UCPD_DBDIS, SVD: "it is recommended to disable it
         // in all case"). PWR needs no clock enable.
