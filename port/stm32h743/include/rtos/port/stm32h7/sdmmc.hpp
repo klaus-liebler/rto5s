@@ -10,7 +10,7 @@
 // FMC) - not the DTCM, not SRAM1-4; SDMMC2, in D2, the SRAM1-3 too. The data cache must not hold
 // the buffers either. Each instance therefore has one non-cacheable window (SdmmcHw::dma_base):
 // SDMMC1 the .sdmmc_buffer section (RTOS_SDMMC_BUFFER, chip.hpp), SDMMC2 the .dma_buffer
-// section (RTOS_DMA_BUFFER); Sdmmc::dma_reachable() tells, FileXMedia bounces the rest.
+// section (RTOS_DMA_BUFFER); Sdmmc::dma_reachable() tells, rtos::fs::Fat copies the rest through its cache.
 // Kernel clock: RCC_D1CCIPR.SDMMCSEL reset selection pll1_q (ST's stm32h7xx_ll_rcc.h).
 #pragma once
 

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 //
-// A disk of 512-byte blocks on raw NOR flash (FlashMemory: the STM32H5's 8 KB sectors), for FileX
-// where there is no SD card (FileXMedia<FlashDisk<Region>>):
+// A disk of 512-byte blocks on raw NOR flash (FlashMemory: the STM32H5's 8 KB sectors), for a FAT
+// volume where there is no SD card:
 //
 //   FlashDisk<Region> disk{region};
-//   FileXMedia<FlashDisk<Region>> volume{disk};
-//   if (volume.open() != FX_SUCCESS) { volume.format_fat("FLASH", 2); volume.open(); }
+//   rtos::fs::Fat<FlashDisk<Region>> fs{disk};
+//   if (!fs.mount()) { fs.format(); fs.mount(); }
 //
-// One erase block is cached in RAM (write-back): writes to it collect there, and flush() - FileX's
-// FX_DRIVER_FLUSH, fx_media_flush() - or a write to another erase block puts it into the flash.
+// One erase block is cached in RAM (write-back): writes to it collect there, and flush() - which
+// Fat::sync() calls - or a write to another erase block puts it into the flash.
 // That erases the block only if a changed program unit (16 bytes on the H5) is no longer erased in
 // the flash: a unit can be programmed once per erase (H5 ECC), but data appended into erased space
 // costs no erase. An erase rewrites the whole block: power lost in between loses that block's

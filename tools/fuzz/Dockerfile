@@ -2,13 +2,15 @@
 #
 # Linux build environment for the sanitizer and fuzzing presets (linux-asan, linux-afl; see
 # docs/fuzzing.md): GCC 16 (the project's one compiler) with AddressSanitizer, which MinGW lacks,
-# and AFL++ built against GCC 16's plugin API (afl-g++-fast: edge coverage, persistent mode).
+# and AFL++ built against GCC 16's plugin API (afl-g++-fast: edge coverage, persistent mode); dosfstools
+# and mtools for the FAT compatibility test (tools/fat_compat.py).
 #
 #   docker build -t rto5s-fuzz rto5s/tools/fuzz
 FROM gcc:16.2.0
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake ninja-build python3 openssl git ca-certificates \
+    dosfstools mtools \
  && rm -rf /var/lib/apt/lists/*
 
 # AFL++: afl-fuzz, its tools and the GCC plugin (no LLVM in this image). SIMPLE_FILES: findings

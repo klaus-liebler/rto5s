@@ -113,7 +113,7 @@ public:
     SdCommandResult stop(SdResponse r) noexcept { return run(12, 0, r, sdmmc_detail::cmdr_cmdstop); }
 
     /// The IDMA can move data to or from [p, p + bytes) (SdmmcHw::dma_base): otherwise copy
-    /// through a buffer that it can (rtos::storage::FileXMedia does).
+    /// through a buffer that it can (rtos::fs::Fat does).
     [[nodiscard]] static constexpr bool dma_reachable(const void* p, std::size_t bytes) noexcept {
         if constexpr (Hw.dma_bytes == 0) {
             return true;

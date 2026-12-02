@@ -1,7 +1,7 @@
 # AFL++ harnesses (docs/fuzzing.md). RTOS_FUZZ=ON: with afl-g++-fast (preset linux-afl) they are
 # fuzz targets; with g++ (preset linux-asan) they replay their corpus and the regression inputs of
 # fixed findings under ASan + UBSan: ctest fuzz_replay_<harness>.
-set(rtos_fuzz_harnesses http websocket dns dhcp modbus opcua ethercat plc bacnet)
+set(rtos_fuzz_harnesses http websocket dns dhcp modbus opcua ethercat plc bacnet fat)
 
 foreach(h IN LISTS rtos_fuzz_harnesses)
     add_executable(fuzz_${h} ${h}.cpp)

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28)
 #   cmake --preset arm   -> STM32H563 image
 #
 # As a subproject of a product (add_subdirectory, see docs/integration.md) rto5s provides
-# its libraries (rtos_kernel, rtos_tls, rtos_opcua, rtos_bacnet, rtos_plc, rtos_wolfssl, rtos_filex, rtos_littlefs, the chip and board
+# its libraries (rtos_kernel, rtos_tls, rtos_opcua, rtos_bacnet, rtos_plc, rtos_wolfssl, rtos_littlefs, the chip and board
 # packages, rtos_add_firmware, rtos_certificates) and, with RTOS_BUILD_EXAMPLES, its own
 # example firmware and tests.
 project(rto5s LANGUAGES C CXX)
@@ -65,7 +65,6 @@ include(cmake/wolfssl.cmake)
 if(RTOS_SSH)
     include(cmake/wolfssh.cmake)
 endif()
-include(cmake/filex.cmake)
 include(cmake/littlefs.cmake)
 
 # ---- certificates (tools/make_certs.py, checked at every configure) -------------

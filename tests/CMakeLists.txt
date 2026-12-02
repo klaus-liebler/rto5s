@@ -13,8 +13,9 @@ add_executable(rtos_tests
     usb_otg_fs_test.cpp
     usb_pd_test.cpp
     littlefs_test.cpp
-    filex_media_test.cpp
     flash_disk_test.cpp
+    fs_path_test.cpp
+    fat_test.cpp
     sd_card_test.cpp
     motion_test.cpp
     serial_frame_test.cpp
@@ -59,7 +60,7 @@ add_executable(rtos_tests
     plc_vm_test.cpp
     plc_corpus_test.cpp
     plc_slot_store_test.cpp)
-target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_opcua rtos_bacnet rtos_plc rtos_filex rtos_littlefs rtos_certs GTest::gtest_main)
+target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_opcua rtos_bacnet rtos_plc rtos_littlefs rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include
@@ -81,7 +82,18 @@ endif()  # address: set for the whole build (CMakeLists.txt)
 
 include(GoogleTest)
 gtest_discover_tests(rtos_tests)
-# ssh_test.cpp includes wolfSSH's headers (see cmake/wolfssh.cmake)
+
+# rtos::fs::Fat against a PC's FAT: dosfstools and mtools check what fat_tool writes, fat_tool reads
+# what they write (tools/fat_compat.py). They are in the rto5s-fuzz image (presets linux-asan); on
+# Windows the test reports "skipped".
+add_executable(fat_tool fat_compat/fat_tool.cpp)
+target_link_libraries(fat_tool PRIVATE rtos_kernel)
+target_compile_options(fat_tool PRIVATE -Wall -Wextra -Wpedantic -Werror)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME fat_compat COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/fat_compat.py $<TARGET_FILE:fat_tool>)
+    set_tests_properties(fat_compat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()# ssh_test.cpp includes wolfSSH's headers (see cmake/wolfssh.cmake)
 if(RTOS_WOLFSSH_HOST_FLAGS)
     set_source_files_properties(ssh_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
 endif()

@@ -6,9 +6,11 @@
 
 Inserts a card image into SDMMC1 (emulation/renode/STM32H5_SDMMC.cs: writes go straight to
 the image file) and runs fcu_sdcard, which initialises the card, then writes, reads back and compares
-a single block and an eight-block run at the card's end. The test passes if the firmware
-reports PASS with the card's capacity and the image file holds the patterns at the blocks
-the firmware wrote - the data really went through the controller to the card.
+a single block and an eight-block run at the card's end, then formats it with rtos::fs::Fat and
+writes files. The test passes if the firmware reports PASS with the card's capacity and the image
+file holds the patterns at the blocks the firmware wrote - the data really went through the
+controller to the card - and a FAT volume where it belongs: in a partition at 4 MB on the 64 MB card,
+from sector 0 on the 32 MB one, with the files' entries (a long name too) and contents.
 
 Exit code 0 = pass, 1 = fail.
 """
@@ -112,13 +114,24 @@ def main() -> int:
         check(data[single:single + BLOCK] == pattern(BLOCK, 1), "the image holds the single block")
         run_at = (blocks - 1 - 8) * BLOCK
         check(data[run_at:run_at + 8 * BLOCK] == pattern(8 * BLOCK, 2), "the image holds the eight-block run")
-        # the file system: a FAT boot sector at sector 0 (no partition table), both files' contents
-        # (the BPB fields that count - the type string at 54/82 is informational and FileX leaves it blank)
-        check(data[0] in (0xEB, 0xE9) and int.from_bytes(data[11:13], "little") == 512 and data[16] == 2
-              and data[510:512] == b"\x55\xAA", "FAT boot sector: jump, 512 bytes per sector, 2 FATs, 55 AA")
+        # the file system: the 64 MB card gets a partition table (the first partition at 4 MB, as a PC
+        # formats SD cards), the 32 MB one a volume from sector 0; the BPB fields that count
+        partitioned = card_bytes >= 64 * 1024 * 1024
+        boot = 0
+        if partitioned:
+            check(data[510:512] == b"\x55\xAA" and data[0x1C2] in (0x06, 0x0B, 0x0C, 0x0E)
+                  and int.from_bytes(data[0x1C6:0x1CA], "little") == 8192, "MBR: one FAT partition from sector 8192")
+            boot = int.from_bytes(data[0x1C6:0x1CA], "little") * BLOCK
+        check(data[boot] in (0xEB, 0xE9) and int.from_bytes(data[boot + 11:boot + 13], "little") == 512
+              and data[boot + 16] == 2 and data[boot + 510:boot + 512] == b"\x55\xAA",
+              "FAT boot sector: jump, 512 bytes per sector, 2 FATs, 55 AA")
+        check(b"HELLO   TXT" in data and b"LOGS       " in data and b"DATA    BIN" in data,
+              "short entries of hello.txt, logs and data.bin")
+        check("Measu".encode("utf-16-le") in data,
+              "the long name's first characters (UTF-16, an LFN entry's first five)")
         check(b"rto5s on the Factory Control Unit\n" in data, "hello.txt's content is on the card")
         check(pattern(20_000, 3)[:4096] in data, "logs/data.bin's content is on the card")
-        check(m is not None and "fs: FAT" in console and "read back" in console, "firmware read both files back")
+        check(m is not None and "fs: FAT" in console and "read back" in console, "firmware read the files back")
 
     print("SDCARD TEST", "PASS" if failures == 0 else f"FAIL ({failures})")
     return 0 if failures == 0 else 1

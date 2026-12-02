@@ -2,8 +2,8 @@
 //
 // SD card check for the Factory Control Unit: initialises the card in the SDMMC1 slot, writes,
 // reads back and compares test patterns - one block and a multi-block run - at the card's last
-// blocks, then formats the card with FAT (FileX), writes two files (one in a directory),
-// remounts and reads them back. Ends with one line:
+// blocks, then formats the card with FAT (rtos::fs::Fat: a 64 MB card gets a partition table), writes
+// three files (one under a long name, two in a directory), remounts and reads them back. Ends with one line:
 //
 //     SDCARD RESULT: PASS (<blocks> blocks, SDHC|SDSC)      or      SDCARD RESULT: FAIL <step>
 //
@@ -18,7 +18,7 @@
 #include "rtos/port/cm33/port.hpp"
 #include "rtos/port/stm32h5/sdmmc.hpp"
 #include "rtos/rtos.hpp"
-#include "rtos/storage/filex_media.hpp"
+#include "rtos/fs/fat.hpp"
 #include "rtos/storage/sd_card.hpp"
 
 namespace {
@@ -43,7 +43,8 @@ using rtos::storage::SdStatus;
 using Host = h5::Sdmmc<h5::SdmmcId::Sdmmc1, {.kernel_hz = board::pll1_q_hz, .cpu_hz = board::sysclk_hz}>;
 Host host;
 rtos::storage::SdCard<Host> card{host};
-rtos::storage::FileXMedia<rtos::storage::SdCard<Host>> volume{card};
+rtos::fs::Fat<rtos::storage::SdCard<Host>> volume{card};
+using rtos::fs::OpenMode;
 
 constexpr char greeting[] = "rto5s on the Factory Control Unit\n";
 constexpr std::size_t data_bytes = 20'000;
@@ -94,25 +95,23 @@ void fill(std::span<std::byte> b, std::uint32_t seed) {
     }
 }
 
-bool write_file(const char* path, std::span<const std::byte> content) {
-    FX_FILE file{};
-    return fx_file_create(volume.media(), const_cast<CHAR*>(path)) == FX_SUCCESS &&
-           fx_file_open(volume.media(), &file, const_cast<CHAR*>(path), FX_OPEN_FOR_WRITE) == FX_SUCCESS &&
-           fx_file_write(&file, const_cast<std::byte*>(content.data()), static_cast<ULONG>(content.size())) == FX_SUCCESS &&
-           fx_file_close(&file) == FX_SUCCESS;
+bool write_file(const rtos::fs::Path& path, std::span<const std::byte> content) {
+    auto f = volume.open(path, rtos::fs::replace);
+    return f && f->write(content).value_or(0) == content.size() && f->close();
 }
 
-std::size_t read_file(const char* path, std::span<std::byte> out) {
-    FX_FILE file{};
-    ULONG got = 0;
-    if (fx_file_open(volume.media(), &file, const_cast<CHAR*>(path), FX_OPEN_FOR_READ) != FX_SUCCESS) {
-        return 0;
+std::size_t read_file(const rtos::fs::Path& path, std::span<std::byte> out) {
+    auto f = volume.open(path, OpenMode::read);
+    std::size_t got = 0;
+    while (f && got < out.size()) {
+        const std::size_t n = f->read(out.subspan(got)).value_or(0);
+        if (n == 0) {
+            break;
+        }
+        got += n;
     }
-    (void)fx_file_read(&file, out.data(), static_cast<ULONG>(out.size()), &got);
-    (void)fx_file_close(&file);
     return got;
 }
-
 void check(void*) {
     board::print("sd: identification ");
     board::print_dec(Host::identification_clock_hz / 1000);
@@ -153,31 +152,35 @@ void check(void*) {
         finish("compare run", SdStatus::CardError);
     }
 
-    // file system: format, two files, remount, read back
-    if (volume.format_fat("FCU", 8) != FX_SUCCESS || volume.open() != FX_SUCCESS) {
+    // file system: format, three files, remount, read back
+    if (!volume.format({.label = "FCU"}) || !volume.mount()) {
         finish("format", SdStatus::CardError);
     }
     fill(data_out, 3);
-    if (!write_file("hello.txt", std::as_bytes(std::span(greeting, sizeof greeting - 1))) ||
-        fx_directory_create(volume.media(), const_cast<CHAR*>("logs")) != FX_SUCCESS ||
-        !write_file("logs/data.bin", data_out) || volume.close() != FX_SUCCESS) {
+    const auto text_out = std::as_bytes(std::span(greeting, sizeof greeting - 1));
+    if (!write_file("/hello.txt", text_out) || !volume.create_directory("/logs") || !write_file("/logs/data.bin", data_out) ||
+        !write_file("/logs/Measurement 2026-12-02.csv", text_out) || !volume.unmount()) {
         finish("write files", SdStatus::CardError);
     }
-    if (volume.open() != FX_SUCCESS) {
+    if (!volume.mount()) {
         finish("remount", SdStatus::CardError);
     }
     std::array<std::byte, sizeof greeting - 1> text{};
-    if (read_file("hello.txt", text) != text.size() || !std::ranges::equal(text, std::as_bytes(std::span(greeting, sizeof greeting - 1)))) {
+    if (read_file("/hello.txt", text) != text.size() || !std::ranges::equal(text, text_out)) {
         finish("read hello.txt", SdStatus::CardError);
     }
-    if (read_file("logs/data.bin", data_in) != data_bytes || data_in != data_out) {
+    if (read_file("/logs/data.bin", data_in) != data_bytes || data_in != data_out) {
         finish("read logs/data.bin", SdStatus::CardError);
     }
+    text.fill(std::byte{0});
+    if (read_file("/LOGS/measurement 2026-12-02.CSV", text) != text.size() || !std::ranges::equal(text, text_out)) {
+        finish("read the long name", SdStatus::CardError);
+    }
     board::print("fs: FAT");
-    board::print_dec(volume.media()->fx_media_32_bit_FAT ? 32u : (volume.media()->fx_media_12_bit_FAT ? 12u : 16u));
-    board::print(", hello.txt and logs/data.bin read back\n");
-    (void)volume.close();
-    finish(nullptr, SdStatus::Ok);
+    board::print_dec(volume.type() == rtos::fs::fat::FatType::Fat12 ? 12u : volume.type() == rtos::fs::fat::FatType::Fat16 ? 16u : 32u);
+    board::print(volume.volume_start() != 0 ? " in a partition" : " without a partition table");
+    board::print(", hello.txt, logs/data.bin and a long name read back\n");
+    (void)volume.unmount();    finish(nullptr, SdStatus::Ok);
 }
 
 }  // namespace

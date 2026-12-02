@@ -147,7 +147,7 @@ struct FakeHost {
 };
 static_assert(SdHost<FakeHost>);
 
-// SdCard passes the host's DMA reach on (FileXMedia bounces what it does not reach); a host
+// SdCard passes the host's DMA reach on (rtos::fs::Fat copies through its cache what it does not reach); a host
 // without a limit reaches everything.
 struct WindowHost : FakeHost {
     static constexpr bool dma_reachable(const void*, std::size_t bytes) noexcept { return bytes <= 512; }

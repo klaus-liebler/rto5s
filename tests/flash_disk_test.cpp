@@ -3,15 +3,15 @@
 // rtos::storage::FlashDisk: 512-byte disk blocks on a simulated NOR flash with the STM32H5's rules
 // (erase sets an 8 KB block to 0xFF, a 16-byte unit can be programmed once per erase; a second
 // program is refused, like PGSERR). Erases only where the flash needs one, a block's other disk
-// blocks survive a rewrite, and FileX on it through FileXMedia: its flush reaches the flash (a
-// fresh disk on the same flash sees the files), many rewrites never program a unit twice.
+// blocks survive a rewrite, and rtos::fs::Fat on it: its sync reaches the flash (a fresh disk on the
+// same flash sees the files), many rewrites never program a unit twice.
 #include <gtest/gtest.h>
 
 #include <cstring>
 #include <string>
 #include <vector>
 
-#include "rtos/storage/filex_media.hpp"
+#include "rtos/fs/fat.hpp"
 #include "rtos/storage/flash_disk.hpp"
 
 namespace {
@@ -141,71 +141,69 @@ TEST(FlashDisk, BlocksBeyondTheDiskAreRefused) {
     EXPECT_EQ(disk.write(disk.blocks(), b), SdStatus::CardError);
 }
 
-// ---- FileX on it -------------------------------------------------------------------------------------
+// ---- FAT on it -------------------------------------------------------------------------------------
 
-CHAR* name(const char* s) { return const_cast<CHAR*>(s); }
+using rtos::fs::OpenMode;
 
-void write_file(FX_MEDIA* m, const char* path, const std::string& content) {
-    (void)fx_file_delete(m, name(path));
-    ASSERT_EQ(fx_file_create(m, name(path)), FX_SUCCESS);
-    FX_FILE f{};
-    ASSERT_EQ(fx_file_open(m, &f, name(path), FX_OPEN_FOR_WRITE), FX_SUCCESS);
-    ASSERT_EQ(fx_file_write(&f, const_cast<char*>(content.data()), static_cast<ULONG>(content.size())), FX_SUCCESS);
-    ASSERT_EQ(fx_file_close(&f), FX_SUCCESS);
+template <class Fs>
+void write_file(Fs& fs, const rtos::fs::Path& path, const std::string& content) {
+    auto f = fs.open(path, rtos::fs::replace);
+    ASSERT_TRUE(f);
+    ASSERT_EQ(f->write(std::span(content)).value(), content.size());
+    ASSERT_TRUE(f->close());
 }
 
-std::string read_file(FX_MEDIA* m, const char* path) {
-    FX_FILE f{};
-    if (fx_file_open(m, &f, name(path), FX_OPEN_FOR_READ) != FX_SUCCESS) {
+template <class Fs>
+std::string read_file(Fs& fs, const rtos::fs::Path& path) {
+    auto f = fs.open(path, OpenMode::read);
+    if (!f) {
         return "<missing>";
     }
-    std::string s(f.fx_file_current_file_size, '\0');
-    ULONG got = 0;
-    EXPECT_EQ(fx_file_read(&f, s.data(), static_cast<ULONG>(s.size()), &got), FX_SUCCESS);
-    EXPECT_EQ(fx_file_close(&f), FX_SUCCESS);
-    s.resize(got);
+    std::string s(f->size(), '\0');
+    EXPECT_EQ(f->read(std::span(s)).value(), s.size());
     return s;
 }
 
-// The FCU's test rig: 64 blocks = 512 KB, FAT12 with 1 KB clusters.
+// The FCU's test rig: 64 blocks = 512 KB, FAT12.
 using Flash = NorFlash<64>;
+using Fs = rtos::fs::Fat<FlashDisk<Flash>>;
 
-TEST(FlashDiskFileX, FilesSurviveAFreshMountAfterFxMediaFlush) {
+TEST(FlashDiskFat, FilesSurviveAFreshMountAfterSync) {
     Flash flash;
     {
         FlashDisk disk{flash};
-        FileXMedia<FlashDisk<Flash>> volume{disk};
-        ASSERT_NE(volume.open(), FX_SUCCESS);  // erased flash: no file system
-        ASSERT_EQ(volume.format_fat("FLASH", 2), FX_SUCCESS);
-        ASSERT_EQ(volume.open(), FX_SUCCESS);
-        ASSERT_EQ(fx_directory_create(volume.media(), name("/PLC")), FX_SUCCESS);
-        write_file(volume.media(), "/PLC/PROJECT.JSN", std::string(5000, 'p'));
-        ASSERT_EQ(volume.flush(), FX_SUCCESS);  // no close: the device's cache must be out now
+        Fs fs{disk};
+        ASSERT_EQ(fs.mount().error(), rtos::fs::Error::Corrupt);  // erased flash: no file system
+        ASSERT_TRUE(fs.format());
+        ASSERT_TRUE(fs.mount());
+        EXPECT_EQ(fs.type(), rtos::fs::fat::FatType::Fat12);
+        ASSERT_TRUE(fs.create_directory("/PLC"));
+        write_file(fs, "/PLC/project.fcuplc.json", std::string(5000, 'p'));
+        ASSERT_TRUE(fs.sync());  // no unmount: the device's cache must be out now
     }
     FlashDisk disk{flash};
-    FileXMedia<FlashDisk<Flash>> volume{disk};
-    ASSERT_EQ(volume.open(), FX_SUCCESS);
-    EXPECT_EQ(read_file(volume.media(), "/PLC/PROJECT.JSN"), std::string(5000, 'p'));
+    Fs fs{disk};
+    ASSERT_TRUE(fs.mount());
+    EXPECT_EQ(read_file(fs, "/PLC/project.fcuplc.json"), std::string(5000, 'p'));
     EXPECT_EQ(flash.double_programs, 0);
 }
 
-TEST(FlashDiskFileX, ManyRewritesNeverProgramAUnitTwice) {
+TEST(FlashDiskFat, ManyRewritesNeverProgramAUnitTwice) {
     Flash flash;
     FlashDisk disk{flash};
-    FileXMedia<FlashDisk<Flash>> volume{disk};
-    ASSERT_EQ(volume.format_fat("FLASH", 2), FX_SUCCESS);
-    ASSERT_EQ(volume.open(), FX_SUCCESS);
+    Fs fs{disk};
+    ASSERT_TRUE(fs.format());
+    ASSERT_TRUE(fs.mount());
     for (int i = 0; i < 50; ++i) {
-        write_file(volume.media(), "/MSN.TXT", std::string(static_cast<std::size_t>(100 + 37 * i), static_cast<char>('a' + i % 26)));
-        ASSERT_EQ(volume.flush(), FX_SUCCESS);
+        write_file(fs, "/msn.txt", std::string(static_cast<std::size_t>(100 + 37 * i), static_cast<char>('a' + i % 26)));
+        ASSERT_TRUE(fs.sync());
     }
-    ASSERT_EQ(volume.close(), FX_SUCCESS);
+    ASSERT_TRUE(fs.unmount());
     EXPECT_EQ(flash.double_programs, 0);
 
     FlashDisk again{flash};
-    FileXMedia<FlashDisk<Flash>> reopened{again};
-    ASSERT_EQ(reopened.open(), FX_SUCCESS);
-    EXPECT_EQ(read_file(reopened.media(), "/MSN.TXT"), std::string(100 + 37 * 49, static_cast<char>('a' + 49 % 26)));
+    Fs reopened{again};
+    ASSERT_TRUE(reopened.mount());
+    EXPECT_EQ(read_file(reopened, "/msn.txt"), std::string(100 + 37 * 49, static_cast<char>('a' + 49 % 26)));
 }
-
 }  // namespace

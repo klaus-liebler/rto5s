@@ -50,30 +50,32 @@ lfs_file_close(fs.get(), f.get());
 ## Tests
 
 - **Host** ([sd_card_test.cpp](../tests/sd_card_test.cpp)): the protocol against a simulated card. It covers SDHC, SDSC v2 and v1, a missing card, a card that never gets ready, programming polls after a write, multi-block transfers with CMD12, rejected ranges and CSD capacity.
-- **Host** ([filex_media_test.cpp](../tests/filex_media_test.cpp)): FileX on a RAM disk. It covers FAT16 and FAT32 round-trips across a remount, the first partition of an MBR disk (MBR untouched), and unaligned caller buffers (the RAM disk refuses them, as IDMA does).
+- **Host** ([fat_test.cpp](../tests/fat_test.cpp), [fs_path_test.cpp](../tests/fs_path_test.cpp)): tos::fs::Fat on a RAM disk, every case for FAT12, FAT16 and FAT32: files across a remount, long and short names (8.3 with the NT lower-case bits, `~n` tails for many similar names), directories beyond one cluster, rename and move (also of directories), append/seek/truncate, large aligned and unaligned files with multi-block transfers, a full volume, open-file rules, handles after a remount, a full fixed root directory, MBR and label, a pulled card, an unformatted disk, and 200 rounds of random corruption (every operation fails cleanly). Paths, the format plan per size, the name rules and DOS time are checked at compile time (`static_assert`).
+- **Host** ([flash_disk_test.cpp](../tests/flash_disk_test.cpp)): `FlashDisk` on a simulated NOR flash, and FAT on it (sync reaches the flash, no unit programmed twice).
 - **Renode** ([sdcard_test.py](../emulation/sdcard_test.py)): driver, protocol and file system against the SDMMC + card model with real image files ([Testing](testing.md#sd-card-test-renode)).
 - **Host** ([littlefs_test.cpp](../tests/littlefs_test.cpp)): littlefs on a simulated NOR flash with the H5's rules (erase to 0xFF, each quad-word programmed once). It checks files and directories across a remount, wear levelling over 400 rewrites in 8 sectors, and a power loss after every single program operation of a rewrite (the file is always entirely old or entirely new).
 - **Renode** (`ctest -R flashfs_renode`): [`fcu_flashfs`](../apps/flashfs/main.cpp) formats littlefs in the last 256 KB of bank 2, writes a mission file and 100 counter rewrites (sector erases), remounts, reads back, and finds the superblock in the flash.
 
-## File system: FileX (FAT12/16/32)
+## File system: rtos::fs::Fat (FAT12/16/32 with long names)
 
-[include/rtos/storage/filex_media.hpp](../include/rtos/storage/filex_media.hpp) runs [FileX](https://github.com/eclipse-threadx/filex) (Eclipse ThreadX, MIT; fetched and pinned by [cmake/filex.cmake](../cmake/filex.cmake), configured by [third_party/filex/fx_user.h](../third_party/filex/fx_user.h)) on any `BlockDevice`, such as an `SdCard` or a RAM disk:
+[include/rtos/fs/fat.hpp](../include/rtos/fs/fat.hpp) is the project's own FAT, header only, on any `BlockDevice` ([block_device.hpp](../include/rtos/storage/block_device.hpp): an `SdCard`, a `FlashDisk`, a RAM disk). A PC reads and writes its cards and it reads theirs:
 
 ```cpp
-rtos::storage::FileXMedia<rtos::storage::SdCard<Host>> volume{card};    // link rtos_filex
-if (volume.open() != FX_SUCCESS) {        // cards come formatted
-    volume.format_fat("FCU");             // FAT12/16/32 by cluster count, no partition table
-    volume.open();
+rtos::fs::Fat<rtos::storage::SdCard<Host>> fs{card};
+if (!fs.mount()) { /* a card is the user's to format; a fixed volume: */ fs.format(); fs.mount(); }
+if (auto f = fs.open("/LOGS/Measurement 2026-12-02.csv", OpenMode::write | OpenMode::create | OpenMode::append)) {
+    f->write(std::as_bytes(std::span(line)));
+}                                              // closed (and synced) here
+for (auto d = fs.open_directory("/LOGS"); d;) {
+    auto e = d->next();
+    if (!e || !*e) break;
+    use((*e)->name(), (*e)->size);
 }
-FX_FILE file;
-fx_file_create(volume.media(), const_cast<CHAR*>("log.txt"));
-fx_file_open(volume.media(), &file, const_cast<CHAR*>("log.txt"), FX_OPEN_FOR_WRITE);
-fx_file_write(&file, data, size);
-fx_file_close(&file);
-volume.flush();
 ```
 
-- **Standalone:** no ThreadX, no locks. One thread owns a volume. Dates and times come from the application (`fx_system_date_set`, `fx_system_time_set`), not from a timer.
-- **Partitions:** a card with a partition table is opened at its first partition, an unpartitioned card at sector 0. The driver takes the offset from the MBR, not from the boot sector's hidden-sector count. `format_fat` formats the whole device without a partition table.
-- **Alignment:** FileX transfers directly from and to the caller's buffers. Buffers that aren't word-aligned go through a bounce sector, because the SDMMC's IDMA needs word alignment.
-- **No exFAT:** the open-source FileX has no exFAT. SDXC cards (over 32 GB, exFAT from the factory) must be formatted with `format_fat` (FAT32).
+- **API** ([error.hpp](../include/rtos/fs/error.hpp), [path.hpp](../include/rtos/fs/path.hpp), [types.hpp](../include/rtos/fs/types.hpp)): results are `rtos::fs::Result<T>` (`std::expected<T, Error>`); `File` and `Directory` are RAII handles (closing syncs); paths are absolute and normalized (`rtos::fs::Path`), a literal is checked at compile time - an invalid one does not compile. No current directory. The `FileSystem` concept describes the interface every rtos file system keeps.
+- **Layout** ([fat_layout.hpp](../include/rtos/fs/fat_layout.hpp), all `constexpr`): FAT12/16/32 by cluster count; the first FAT partition of an MBR or a volume from sector 0; long names (VFAT, 255 UTF-16 units) and generated short names with `~n` tails and the NT lower-case bits (a lower-case 8.3 name needs no long entries); both FAT copies written; FSInfo (FAT32). `format()` follows Microsoft's cluster sizes and, from 64 MB, writes a partition table with the volume at 4 MB and the data region on a 4 MB boundary (as PCs format SD cards).
+- **Caching:** `FatConfig::cache_sectors` sectors, write-back, least recently used. Whole sectors of a file go straight between the device and the caller's buffer, several blocks per command where clusters are contiguous, if the buffer is word-aligned and the device's DMA reaches it (`dma_reachable`); everything else goes through the cache. Nothing reaches the medium before `sync()`, `File::sync()`/`close()`, `unmount()` or an eviction.
+- **Time stamps:** a `Clock` (`static DateTime now()`) as template argument; `from_unix_seconds()` converts UTC (SNTP).
+- **One thread per volume**, no locks, no heap. FAT has no journal: a power loss can lose what was not synced; write a new file and `rename()` it over the old one (rename replaces), then `sync()`.
+- **No exFAT:** SDXC cards (over 32 GB, exFAT from the factory) must be formatted as FAT32.

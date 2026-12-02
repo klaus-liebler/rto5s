@@ -19,9 +19,9 @@
 //   RTOS_DMA_BUFFER std::array<std::uint16_t, 24> led_bits;
 //
 // SDMMC1 cannot reach SRAM1/2 (a D1 master: AXI SRAM, QUADSPI, FMC only, ST AN5200): its
-// buffers - a FileXMedia with its sector cache and bounce sector - go to R4:
+// buffers - a FAT volume with its sector cache - go to R4:
 //
-//   RTOS_SDMMC_BUFFER rtos::storage::FileXMedia<rtos::storage::SdCard<Host>> volume{card};
+//   RTOS_SDMMC_BUFFER rtos::fs::Fat<rtos::storage::SdCard<Host>> volume{card};
 //
 // Not shareable: on the Cortex-M7, LDREX/STREX to shareable memory go out as exclusive bus
 // transactions, which the D2 SRAMs (AHB behind the AXI bridge) answer with a bus fault - the

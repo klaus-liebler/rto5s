@@ -7,7 +7,7 @@ rtos_add_firmware(fcu_authbench SOURCES authbench/main.cpp LIBRARIES rtos_board_
 # kernel service latencies (DWT_CYCCNT), run with emulation/run.py --result "KBENCH RESULT"
 rtos_add_firmware(fcu_kbench SOURCES kbench/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_stepper SOURCES stepper/main.cpp LIBRARIES rtos_board_fcu)
-rtos_add_firmware(fcu_sdcard SOURCES sdcard/main.cpp LIBRARIES rtos_board_fcu rtos_filex)
+rtos_add_firmware(fcu_sdcard SOURCES sdcard/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_hx711 SOURCES hx711/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
