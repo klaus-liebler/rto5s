@@ -5,6 +5,8 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 #include "rtos/net/bytes.hpp"
 
@@ -58,6 +60,30 @@ struct Ipv4Address {
 
     friend constexpr auto operator<=>(const Ipv4Address&, const Ipv4Address&) noexcept = default;
 };
+
+/// "192.168.77.1"; nullopt: anything else (a host name).
+[[nodiscard]] constexpr std::optional<Ipv4Address> parse_ipv4(std::string_view s) noexcept {
+    std::uint32_t value = 0;
+    for (int part = 0; part < 4; ++part) {
+        if (part != 0) {
+            if (!s.starts_with('.')) {
+                return std::nullopt;
+            }
+            s.remove_prefix(1);
+        }
+        std::uint32_t octet = 0;
+        std::size_t n = 0;
+        for (; n < s.size() && s[n] >= '0' && s[n] <= '9' && n < 4; ++n) {
+            octet = octet * 10 + static_cast<std::uint32_t>(s[n] - '0');
+        }
+        if (n == 0 || octet > 255 || (n > 1 && s[0] == '0')) {
+            return std::nullopt;
+        }
+        value = value << 8 | octet;
+        s.remove_prefix(n);
+    }
+    return s.empty() ? std::optional(Ipv4Address{value}) : std::nullopt;
+}
 
 /// Static interface configuration (DHCP can fill the same structure later).
 struct Ipv4Config {

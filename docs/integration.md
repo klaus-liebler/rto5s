@@ -196,6 +196,7 @@ Choosing the pieces:
 | wall-clock time | `SntpClient`, `DnsResolver` | |
 | a web UI | `HttpsServer` with `HttpResource`s from `#embed`, WebSocket handler | [networking](networking.md#https-and-websocket) |
 | Modbus TCP | `RegisterBank` + `ModbusTcpServer` | [modbus](modbus.md) |
+| MQTT | `MqttVariable` table + `MqttRegisters`, or `MqttClient` alone | [mqtt](mqtt.md) |
 | OPC UA | `constexpr` address space + `OpcUaServer` | [opcua](opcua.md) |
 | BACnet/IP | `PointDef` table + `bacnet::Device` + `BacnetIpServer` | [bacnet](bacnet.md) |
 | a USB serial port, Modbus RTU over USB, Ethernet over USB | `usb::Device` with `CdcAcm`, `RtuService`, `CdcNcm` + `DhcpServer` | [usb](usb.md) |

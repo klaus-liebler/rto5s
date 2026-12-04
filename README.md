@@ -16,6 +16,7 @@ Built in:
 - **HTTPS** with TLS 1.3 (wolfSSL), including **WebSocket**
 - **SSH log terminal** (wolfSSH): `ssh log@device` shows the log journal live, public-key login
 - **Modbus TCP**
+- **MQTT** client: registers as topics, with a JSON parser and writer
 - **OPC UA** (binary, opc.tcp): Basic256Sha256 (Sign, SignAndEncrypt), sessions, browse, subscriptions
 - **USB device stack** with CDC-ACM (virtual serial port), CDC-NCM (Ethernet over USB) and a **Modbus RTU server** over the CDC serial port
 - **USB Power Delivery sink** on the UCPD: asks a USB-C supply for the voltage the board needs
@@ -57,10 +58,11 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [Kernel](docs/kernel.md) | threads, synchronisation, execution contexts, rules |
 | [Logging](docs/logging.md) | non-blocking log journal with independent readers (console, network) |
 | [Motion](docs/motion.md) | stepper moves with a sigmoid speed ramp computed by the compiler |
-| [Storage](docs/storage.md) | SD cards (protocol, STM32H5 SDMMC driver), own FAT12/16/32 with long names (rtos::fs), littlefs in the internal flash |
+| [Storage](docs/storage.md) | SD cards (protocol, STM32H5 SDMMC driver), own FAT12/16/32 with long names (rtos::fs), littlefs and typed settings (NVS) in the internal flash |
 | [External chips](docs/devices.md) | INA226, VL53L0X, TCS34725, HX711, TMC2209, Feetech servos, WS2812 |
 | [Networking](docs/networking.md) | IP stack, interfaces, services, HTTPS and WebSocket, SSH log terminal, fairness |
 | [Modbus](docs/modbus.md) | Modbus TCP and RTU, register bank |
+| [MQTT](docs/mqtt.md) | MQTT client, registers as topics, JSON |
 | [EtherCAT](docs/ethercat.md) | slave stack: ESC access, SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
 | [Command terminal](docs/terminal.md) | text commands from a generated catalog: handlers, compile-time completeness check, helpers |
 | [OPC UA](docs/opcua.md) | server, security, address space, subscriptions, tests ported from open62541 |

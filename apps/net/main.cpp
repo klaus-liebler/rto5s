@@ -38,6 +38,8 @@
 //   BACnet   BACnet/IP on UDP 47808, device 7 "fcu": Binary Output 1 "Led" (holding 0, priority
 //            array), Analog Input 1 "Uptime" (s, inputs 0..1) - the same registers again; I-Am at
 //            start and on Who-Is, ReadProperty(Multiple), WriteProperty, COV (rtos/bacnet)
+//   MQTT     client of the broker fcu_net_config::mqtt_host (none: off), base topic "fcu": Led (holding 0)
+//            and Uptime (inputs 0..1), Led is published when it changes (rtos/net/mqtt_registers.hpp)
 //   SSH      log terminal on port 22: ssh -i certs/ssh_client.key.pem log@fcu.local shows the
 //            log journal (boot log, then live lines); key: certs/ssh_client.pub
 //
@@ -68,6 +70,7 @@
 #include "rtos/net/log_terminal.hpp"
 #include "rtos/net/bacnet_ip.hpp"
 #include "rtos/net/modbus_tcp_server.hpp"
+#include "rtos/net/mqtt_registers.hpp"
 #include "rtos/net/opcua_server.hpp"
 #include "rtos/net/service.hpp"
 #include "rtos/net/mdns.hpp"
@@ -288,6 +291,15 @@ net::ModbusTcpServer<Stack, 2> modbus{stack, registers};
 constexpr std::uint16_t reg_led = 0;
 constexpr std::uint16_t reg_uptime = 0, reg_ws_clients = 2, reg_https_requests = 3, reg_modbus_requests = 4,
                         reg_opcua_messages = 5;
+
+// ---- MQTT -----------------------------------------------------------------------------
+constexpr std::array<net::MqttVariable, 2> mqtt_variables{{
+    {.name = "Led", .table = rtos::modbus::Table::Holding, .address = reg_led, .writable = true},
+    {.name = "Uptime", .table = rtos::modbus::Table::Input, .address = reg_uptime, .words = 2},
+}};
+static_assert(net::valid_mqtt_variables(mqtt_variables));
+net::MqttRegisters<Stack, mqtt_variables.size()> mqtt{stack, dns, registers, mqtt_variables,
+                                                      []() noexcept { return sntp.unix_ms(kernel.now()); }};
 
 // ---- OPC UA ---------------------------------------------------------------------------
 // Objects/FCU: variables backed by the Modbus registers above (rtos/opcua/registers.hpp).
@@ -854,6 +866,11 @@ void net_main(void*) {
         board::print("bacnet: bind failed\n");
     }
     runtime.add(bacnet_ip, "bacnet");
+    if constexpr (!fcu_net_config::mqtt_host.empty()) {
+        mqtt.select(0b01);  // Led
+        mqtt.start({.client = {.host = fcu_net_config::mqtt_host, .connect = {.client_id = "fcu"}}, .base = "fcu"});
+    }
+    runtime.add(mqtt, "mqtt");
     if (!log_terminal.start(22)) {
         board::print("ssh: listen failed\n");
     }

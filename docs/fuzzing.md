@@ -37,6 +37,8 @@ with `g++` a replay of files and directories. The input format is described at t
 | `dns` | DNS names: compression, labels (resolver, mDNS) | offset + message |
 | `dhcp` | DHCP options (client and server) | options |
 | `modbus` | PDU server; RTU framing with silences | mode + PDU or RTU stream |
+| `json` | JSON parser: an accepted text is walked completely | the text |
+| `mqtt` | `MqttClient` and `MqttRegisters` | segment size + what the broker sends |
 | `opcua` | `opcua::Connection`: Hello, SecureChannel (None, Basic256Sha256), Session, all services, subscriptions | the client's byte stream, cut into UA TCP messages as the server does |
 | `ethercat` | `ethercat::Slave` over the simulated ESC: AL state machine, SII EEPROM, mailbox, CoE SDO + SDO information, PDO assignment, process data, watchdog | a hostile master's operations (any SyncManager configuration) |
 | `bacnet` | BVLC, NPDU and `bacnet::Device` (services, alarms, trend logs), BDT parsing | one B/IP datagram, or a bare APDU |

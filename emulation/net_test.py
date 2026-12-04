@@ -19,7 +19,8 @@ boots the firmware in Renode connected to the TAP adapter "rtoos-tap", and check
   signed by the CA, a self-signed client rejected), and the latency of WebSocket, Modbus
   and OPC UA requests while 5 downloads run, BACnet/IP (UDP 47808: Who-Is -> I-Am broadcast,
   ReadProperty, ReadPropertyMultiple, WriteProperty of the LED's Binary Output, an unknown
-  object's Error, SubscribeCOV with its notification), and the SSH log terminal (port 22) with the
+  object's Error, SubscribeCOV with its notification), MQTT (the firmware is the client, the script
+  the broker mqtt.test: status, get, set, publish on change), and the SSH log terminal (port 22) with the
   system's OpenSSH client: the boot log and live lines with the key certs/ssh_client.*,
   'q' ends the session, a key that is not authorized is refused.
 Exit code 0 if every check passed, 77 (CTest: skipped) if the TAP adapter with
@@ -281,7 +282,7 @@ def dns_server(stop: threading.Event, zone: dict[str, str], log: list[str]) -> N
 def start_servers(stop: threading.Event, dhcp_log: list[str], dns_log: list[str]) -> None:
     threading.Thread(target=sntp_server, args=(stop,), daemon=True).start()
     threading.Thread(target=dhcp_server, args=(stop, dhcp_log), daemon=True).start()
-    threading.Thread(target=dns_server, args=(stop, {"pool.ntp.org": HOST_IP}, dns_log), daemon=True).start()
+    threading.Thread(target=dns_server, args=(stop, {"pool.ntp.org": HOST_IP, "mqtt.test": HOST_IP}, dns_log), daemon=True).start()
 
 
 # ---- HTTPS ------------------------------------------------------------------------------
@@ -322,6 +323,71 @@ class ModbusClient:
 
     def close(self) -> None:
         self.sock.close()
+
+
+class MqttBroker:
+    """Minimal MQTT 3.1.1 broker for one client: accepts it, records what it publishes."""
+
+    def __init__(self) -> None:
+        self.published: list[tuple[str, str, bool]] = []
+        self.subscribed: list[str] = []
+        self.will = b""
+        self.client: socket.socket | None = None
+        self.listener = socket.create_server((HOST_IP, 1883))
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                client, _ = self.listener.accept()
+                self._serve(client)
+            except OSError:
+                if self.listener.fileno() < 0:
+                    return
+
+    def _serve(self, client: socket.socket) -> None:
+        stream = client.makefile("rb")
+        while head := stream.read(1):
+            length = shift = 0
+            while True:
+                b = stream.read(1)[0]
+                length |= (b & 0x7F) << shift
+                shift += 7
+                if b < 0x80:
+                    break
+            body = stream.read(length)
+            kind = head[0] >> 4
+            if kind == 1:
+                self.will = body
+                client.sendall(b"\x20\x02\x00\x00")
+            elif kind == 8:
+                self.subscribed.append(body[4:-1].decode())
+                client.sendall(b"\x90\x03" + body[:2] + b"\x01")
+                self.client = client
+            elif kind == 3:
+                n = 2 + struct.unpack(">H", body[:2])[0]
+                self.published.append((body[2:n].decode(), body[n:].decode(), bool(head[0] & 1)))
+            elif kind == 12:
+                client.sendall(b"\xd0\x00")
+
+    def send(self, topic: str, payload: str) -> None:
+        """PUBLISH with QoS 1 (the acknowledgment is not checked)."""
+        body = struct.pack(">H", len(topic)) + topic.encode() + b"\x00\x01" + payload.encode()
+        assert self.client is not None
+        self.client.sendall(bytes([0x32, len(body)]) + body)
+
+    def wait_for(self, topic: str, payload: str, seconds: float = 5) -> bool:
+        """A message with `payload` at its start; forgets everything received so far."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if any(t == topic and p.startswith(payload) for t, p, _ in self.published):
+                self.published.clear()
+                return True
+            time.sleep(0.02)
+        return False
+
+    def close(self) -> None:
+        self.listener.close()
 
 
 OPCUA_URL = f"opc.tcp://{DEVICE_IP}:4840"
@@ -532,6 +598,7 @@ def main() -> int:
     dhcp_log: list[str] = []
     dns_log: list[str] = []
     start_servers(stop, dhcp_log, dns_log)
+    broker = MqttBroker()
     proc, console = start_renode(renode, elf)
     try:
         if not check("boot: link up and HTTPS server", console.wait_for("https://fcu.local/", 60) and console.wait_for("link up", 30)):
@@ -854,6 +921,19 @@ def main() -> int:
         except (OSError, ValueError, struct.error) as e:
             check("BACnet/IP", False, repr(e))
 
+        # MQTT: the firmware looked up mqtt.test and is connected since the DHCP lease.
+        check("MQTT: connected, status online (retained)", broker.wait_for("fcu/status", "online", 30)
+              and broker.subscribed[:2] == ["fcu/set/#", "fcu/get/#"] and b"offline" in broker.will, f"{broker.subscribed}")
+        if broker.client is not None:
+            broker.send("fcu/get/Uptime", "")
+            check("MQTT: get -> value with time", broker.wait_for("fcu/value/Uptime", '{"value":'))
+            broker.send("fcu/set/Led", "1")
+            check("MQTT: set -> register, change published", broker.wait_for("fcu/value/Led", '{"value":1,"time":'))
+            broker.send("fcu/set", '{"Led":0}')
+            check("MQTT: set with an object", broker.wait_for("fcu/value/Led", '{"value":0,'))
+            broker.send("fcu/set/Uptime", "1")
+            check("MQTT: a read-only variable reports an error", broker.wait_for("fcu/error", '{"name":"Uptime","error":"read only"}'))
+
         # Buffer budget under load: 5 parallel 100 KB downloads (5 x 4 segments in
         # flight) while a WebSocket echoes - nothing may stall (receive reserve).
         ws, _ = ws_open(ca, "https://fcu.local")
@@ -961,6 +1041,7 @@ def main() -> int:
             check("network thread stack report", False, "no report")
     finally:
         stop.set()
+        broker.close()
         proc.kill()
         proc.wait()
 

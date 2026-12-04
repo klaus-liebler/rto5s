@@ -48,6 +48,24 @@ write("websocket", "fragments_ping", b"\x03" + ws(1, b"a", fin=False) + ws(9, b"
 write("websocket", "close", b"\x1f" + ws(8, b"\x03\xe8"))
 write("websocket", "binary_300", b"\x10" + ws(2, bytes(range(256)) + bytes(44)))
 
+# ---- json: the text ------------------------------------------------------------------------------
+write("json", "object", rb'{"host":"192.168.1.2","port":1883,"on":true,"x":null,"names":["a\u00e4\n",-1.5e3,{}]}')
+write("json", "surrogates", rb'["\ud83d\ude00","\ud83d","\\\""]')
+write("json", "nested", b"[" * 32 + b"]" * 32)
+
+
+# ---- mqtt: segment byte + what the broker sends --------------------------------------------------
+def mqtt_publish(topic: bytes, payload: bytes, packet_id: int = 0, retain: int = 0) -> bytes:
+    body = struct.pack(">H", len(topic)) + topic + (struct.pack(">H", packet_id) if packet_id else b"") + payload
+    return bytes([0x30 | (2 if packet_id else 0) | retain, len(body)]) + body
+
+
+write("mqtt", "set", b"\xff" + mqtt_publish(b"x/set/a", b"5", 1) + mqtt_publish(b"x/set/b", b'{"value":-2}'))
+write("mqtt", "set_object", b"\x03" + mqtt_publish(b"x/set", b'{"a":true,"b":7}', 2))
+write("mqtt", "get", b"\x10" + mqtt_publish(b"x/get/a", b"") + mqtt_publish(b"x/get", b'["a","b"]') + mqtt_publish(b"x/get", b""))
+write("mqtt", "oversized", b"\x20" + mqtt_publish(b"x/set/a", b" " * 100, 3) + mqtt_publish(b"t" * 90, b"") + b"\xd0\x00")
+write("mqtt", "acks", b"\x00\x90\x03\x00\x01\x80\xd0\x00" + mqtt_publish(b"x/set/a", b"1", 1, 1))
+
 # ---- dns: offset byte + message -----------------------------------------------------------------
 name = b"\x03fcu\x05local\x00"
 query = struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + name + struct.pack(">HH", 1, 1)

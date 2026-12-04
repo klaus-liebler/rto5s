@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
-// TCP (RFC 793/1122/6298), server side: passive open on listening ports.
+// TCP (RFC 793/1122/6298): passive open on listening ports (listen()), active open for
+// clients (connect()).
 //
 // Zero copy
 //   * Received in-order payload stays in its PacketBuffer and is queued on the
@@ -18,6 +19,7 @@
 //     min(peer window, Cfg::tx_segments * MSS) per connection, which is also the
 //     bound on buffer usage.
 //   * No TCP options except MSS.
+//   * No simultaneous open: a SYN that crosses ours is ignored.
 //
 // Zero window (RFC 1122 4.2.2.17): while the peer's window is closed and nothing is
 // in flight, a persist timer sends window probes (an ACK with seq = SND.NXT - 1,
@@ -25,10 +27,11 @@
 // backoff, so a lost window update cannot stall the connection.
 //
 // Events (TcpHandler, all invoked from Stack::poll in the network thread):
-//   accepted   connection established; set conn.user
+//   accepted   connection established (either way); set conn.user
 //   received   new in-order data or end of stream (conn.eof())
 //   writable   send space became available (data acknowledged)
-//   closed     the connection is gone (after this call the slot is reused)
+//   closed     the connection is gone (after this call the slot is reused); also a connect()
+//              that failed: Reset (refused) or Timeout (no answer)
 #pragma once
 
 #include <algorithm>
@@ -50,6 +53,7 @@ namespace rtos::net {
 
 enum class TcpState : std::uint8_t {
     Closed,
+    SynSent,
     SynReceived,
     Established,
     CloseWait,
@@ -258,6 +262,7 @@ protected:
 ///                                              (through the interface owning src)
 ///   std::uint32_t now_ms()
 ///   std::uint32_t random32()
+///   InterfaceId route(Ipv4Address), Ipv4Address local_address(InterfaceId)   (connect())
 template <class Ip, class Cfg>
 class Tcp {
 public:
@@ -419,6 +424,42 @@ public:
         }
     }
 
+    /// Open a connection to `remote`:`port` from a random local port (RFC 6056). Returns it in state
+    /// SynSent - set its `user` now; the handler reports accepted() or closed() later, never from
+    /// here. nullptr: no route, no free connection or no buffer. The SYN is retransmitted for minutes:
+    /// a client that does not want to wait aborts. The handler must outlive the connection.
+    [[nodiscard]] Connection* connect(Ipv4Address remote, std::uint16_t port, const TcpHandler& handler) noexcept {
+        const InterfaceId interface = ip_.route(remote);
+        if (interface == any_interface) {
+            return nullptr;
+        }
+        PacketRef p = ip_.allocate();
+        if (!p) {
+            return nullptr;  // before free_slot(): it may drop a half-open connection
+        }
+        Connection* c = free_slot();
+        if (c == nullptr) {
+            return nullptr;
+        }
+        auto local_port = static_cast<std::uint16_t>(first_ephemeral_port + ip_.random32() % ephemeral_ports);
+        while (find(remote, port, local_port) != nullptr) {  // at most max_connections are taken
+            local_port = local_port == 0xFFFF ? first_ephemeral_port : static_cast<std::uint16_t>(local_port + 1);
+        }
+        c->reset_state();
+        c->listener_ = &handler;
+        c->state_ = TcpState::SynSent;
+        c->opened_ms_ = ip_.now_ms();
+        c->remote_ip_ = remote;
+        c->local_ip_ = ip_.local_address(interface);
+        c->remote_port_ = port;
+        c->local_port_ = local_port;
+        c->interface_ = interface;
+        c->mss_ = local_mss;  // until the SYN-ACK: the receive window we offer
+        c->iss_ = c->snd_una_ = c->snd_nxt_ = ip_.random32();
+        queue_syn(*c, std::move(p), tcp_flag::syn);
+        return c;
+    }
+
     [[nodiscard]] std::size_t active_connections() const noexcept {
         std::size_t n = 0;
         for (const auto& c : connections_) {
@@ -518,6 +559,9 @@ public:
     }
 
 private:
+    static constexpr std::uint16_t first_ephemeral_port = 49152;
+    static constexpr std::uint32_t ephemeral_ports = 65536 - first_ephemeral_port;
+
     struct Listener {
         std::uint16_t port = 0;
         InterfaceSet on = InterfaceSet::none();
@@ -643,14 +687,55 @@ private:
             c.reset_state();
             return;
         }
+        queue_syn(c, std::move(p), tcp_flag::syn | tcp_flag::ack);
+    }
+
+    /// Our SYN or SYN-ACK, with the MSS option.
+    void queue_syn(Connection& c, PacketRef p, std::uint8_t flags) noexcept {
         std::byte* opt = p->append(4);
         opt[0] = std::byte{2};
         opt[1] = std::byte{4};
         store_be16(opt + 2, local_mss);
-        queue_segment(c, std::move(p), tcp_flag::syn | tcp_flag::ack, 1, 4);
+        queue_segment(c, std::move(p), flags, 1, 4);
+    }
+
+    /// The answer to our SYN (RFC 9293 3.10.7.3).
+    void process_syn_sent(Connection& c, const Incoming& seg) noexcept {
+        const bool acks_syn = (seg.flags & tcp_flag::ack) && seg.ack == c.iss_ + 1;
+        if ((seg.flags & tcp_flag::ack) && !acks_syn) {
+            if (!(seg.flags & tcp_flag::rst)) {
+                send_reset(seg);  // an old connection of the peer: it resets that, our SYN is repeated
+            }
+            return;
+        }
+        if (seg.flags & tcp_flag::rst) {
+            if (acks_syn) {
+                terminate(c, TcpCloseReason::Reset);  // refused; a RST without our ACK may be forged
+            }
+            return;
+        }
+        if (!(seg.flags & tcp_flag::syn) || !acks_syn) {
+            return;
+        }
+        c.rcv_nxt_ = seg.seq + 1;
+        c.mss_ = std::clamp(seg.mss, min_peer_mss, local_mss);
+        c.tx_window_limit_ = static_cast<std::uint32_t>(tx_segments) * c.mss_;
+        c.snd_wnd_ = seg.window;
+        c.state_ = TcpState::Established;
+        c.ack_pending_ = true;  // data on the SYN-ACK is not taken: the peer repeats it
+        if (c.listener_->accepted != nullptr) {
+            c.listener_->accepted(c.listener_->context, c);
+        }
+        if (c.state_ != TcpState::Closed) {  // else the application aborted
+            acknowledge(c, seg);             // releases the SYN; may report "writable"
+        }
     }
 
     void process(Connection& c, Incoming seg, PacketRef segment) noexcept {
+        if (c.state_ == TcpState::SynSent) {
+            process_syn_sent(c, seg);
+            return;
+        }
         if (c.state_ == TcpState::SynReceived) {
             if (seg.flags & tcp_flag::rst) {
                 c.reset_state();
@@ -1009,7 +1094,9 @@ private:
         if (c.state_ == TcpState::Closed) {
             return;
         }
-        send_control(c, tcp_flag::rst | tcp_flag::ack);
+        if (c.state_ != TcpState::SynSent) {  // nothing to reset there yet
+            send_control(c, tcp_flag::rst | tcp_flag::ack);
+        }
         terminate(c, reason);
     }
 

@@ -8,6 +8,8 @@ rto5s is tested on three levels. Each level covers what the level below it canno
 | 2: QEMU | own machine `fcu` | the kernel on the real CPU mechanisms: PendSV, lazy FPU, interrupt priorities and BASEPRI, SysTick, PSPLIM | `ctest --preset arm` (`selftest_qemu`) |
 | 3: Renode | FCU platform with Ethernet, timers, SPI with an HX711 and an SD card, on a TAP network | everything that involves the CPU's peripherals: the same self-test, the end-to-end network test of the real firmware, the stepper ramp measured on the STEP pin, the SD card driver against a card image, littlefs and the PLC's program slots in the internal flash, the HX711 behind a bit-timed SPI, interrupt-driven I2C against an INA226, GPIO edge interrupts | `ctest --preset arm` (`selftest_renode`, `net_renode`, `stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `i2c_renode`, `exti_renode`) |
 
+`python tools/test.py` runs the tests a change needs: everything for the changed packages, the basic tests (the first of each test file) for the others; `--all` runs everything, `--dry-run` shows the selection.
+
 Every change to the kernel, a port, the chip or the board must pass `ctest --preset host` and `ctest --preset arm`; a change to the kernel, the shared code (`port/cortex_m`, `port/stm32`) or the STM32G431 also `ctest --preset arm-g431` (the self-test on the Cortex-M4 in both emulators); a change to the kernel, the shared code, the Cortex-M4/M7 ports, the STM32H743 or the FCU revision 3 board also `ctest --preset arm-h743` (the self-test on the Cortex-M7 in both emulators and `h743_plcslots_renode`: the PLC's program slots against the flash interface model [STM32H7_FLASH.cs](../emulation/renode/STM32H7_FLASH.cs); `net_renode`: `fcu_net` on the FCU revision 3, [fcu_rev3.repl](../emulation/renode/fcu_rev3.repl), with the same end-to-end checks as on the H563; `usb_renode`: `h743_usb`, a CDC-ACM echo device on USB2_OTG_FS, enumerated and exercised by the host in [STM32_OTG_FS.cs](../emulation/renode/STM32_OTG_FS.cs)); a change to the kernel, the shared code, the Cortex-M4/M3 ports or the STM32F103 also `ctest --preset arm-f103` (the self-test on the Cortex-M3 in both emulators). `net_renode` reports *skipped* without the TAP adapter, and a skip does not count as a pass for network changes.
 
 ## Level 1: host unit tests
@@ -24,6 +26,8 @@ Always build through the preset: it puts the GCC DLLs on the PATH, and `cmake --
 | IP stack | [net_test.cpp](../tests/net_test.cpp), [net_services_test.cpp](../tests/net_services_test.cpp), [dhcp_dns_test.cpp](../tests/dhcp_dns_test.cpp), [dhcp_server_test.cpp](../tests/dhcp_server_test.cpp), [tcp_server_test.cpp](../tests/tcp_server_test.cpp): malformed headers, sequence number wrap, RFC 5961, zero-window probes, SYN flood, ARP spoofing, address conflicts; ideas from the lwIP, NetX Duo and FreeRTOS-Plus-TCP test suites |
 | TLS, HTTPS, WebSocket | [tls_test.cpp](../tests/tls_test.cpp), [http_ws_test.cpp](../tests/http_ws_test.cpp), [https_fairness_test.cpp](../tests/https_fairness_test.cpp) (order on the wire under load) |
 | Modbus | [modbus_test.cpp](../tests/modbus_test.cpp) |
+| MQTT, JSON | [mqtt_test.cpp](../tests/mqtt_test.cpp), [json_test.cpp](../tests/json_test.cpp) with JSONTestSuite and cases of RapidJSON ([json_suite.tsv](../tests/json_suite.tsv)) |
+| Storage | [nvs_test.cpp](../tests/nvs_test.cpp), [littlefs_test.cpp](../tests/littlefs_test.cpp), [flash_disk_test.cpp](../tests/flash_disk_test.cpp), [fat_test.cpp](../tests/fat_test.cpp), [fs_path_test.cpp](../tests/fs_path_test.cpp), [sd_card_test.cpp](../tests/sd_card_test.cpp) |
 | OPC UA | [opcua_test.cpp](../tests/opcua_test.cpp), `opcua_o6_*_test.cpp`, [opcua_codec_test.cpp](../tests/opcua_codec_test.cpp); 309 test cases ported from open62541 ([OPC UA](opcua.md#tests-from-open62541)) |
 | BACnet | [bacnet_codec_test.cpp](../tests/bacnet_codec_test.cpp), [bacnet_device_test.cpp](../tests/bacnet_device_test.cpp), [bacnet_ip_test.cpp](../tests/bacnet_ip_test.cpp) ([BACnet](bacnet.md#tests)) |
 | USB | [usb_device_test.cpp](../tests/usb_device_test.cpp), [usb_cdc_test.cpp](../tests/usb_cdc_test.cpp), [usb_ncm_test.cpp](../tests/usb_ncm_test.cpp); cases from TinyUSB and the USBX regression tests |
@@ -113,6 +117,7 @@ ctest --preset arm -R net_renode -V
 - WebSocket upgrade, status, 100 echoes (1–511 bytes), LED command, rejection of foreign origins (403)
 - a WebSocket despite 7 idle keep-alive connections (eviction), and closing a silent WebSocket client after ping interval plus pong timeout
 - Modbus TCP read and write
+- MQTT: the script is the broker (status, get, set, publishing on change, errors)
 - OPC UA with asyncua: None read-only, Sign and SignAndEncrypt with the client certificate, rejection of a self-signed client
 - 5 parallel 100 KB downloads plus WebSocket echo, Modbus and OPC UA response times (buffer budget and fairness)
 - no failed allocation in the wolfSSL pool under all of this load

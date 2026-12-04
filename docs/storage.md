@@ -1,4 +1,4 @@
-# Storage: SD cards, FAT and littlefs in flash
+# Storage: SD cards, FAT, littlefs and settings in flash
 
 [include/rtos/storage/sd_card.hpp](../include/rtos/storage/sd_card.hpp) implements the SD memory card protocol (SD Physical Layer Simplified Specification) over any host controller that satisfies the `SdHost` concept. [port/stm32h563/.../sdmmc.hpp](../port/stm32h563/include/rtos/port/stm32h5/sdmmc.hpp) is the STM32H5 host controller.
 
@@ -47,7 +47,35 @@ lfs_file_close(fs.get(), f.get());
 - **Flash programming** ([flash_program.hpp](../port/stm32h563/include/rtos/port/stm32h5/flash_program.hpp)): `flash::Writer` unlocks the flash for its lifetime. It erases 8 KB sectors and programs quad-words (16 bytes, once per erase), and invalidates the ICACHE afterwards. It refuses to work when the banks are swapped (SWAP_BANK). Erasing or programming the bank the CPU runs from stalls the CPU; a region in bank 2 keeps code in bank 1 running.
 - **`flash::Region<Base, Bytes, CpuHz>`:** a data area checked at compile time to be whole sectors, inside one bank and inside the flash. Keep the image out of it with `rtos_add_firmware(... FLASH_DATA_START <Base>)`: the link fails if the code reaches into the area.
 
+## Settings (NVS)
+
+[include/rtos/storage/nvs.hpp](../include/rtos/storage/nvs.hpp) stores settings as `namespace.name` = value in the MCU's flash, like the NVS library of the ESP-IDF. The key carries the type and the default:
+
+```cpp
+inline constexpr storage::NvsKey<std::uint16_t>    mqtt_port{"mqtt.port", 1883};
+inline constexpr storage::NvsKey<std::string_view> mqtt_host{"mqtt.host"};
+
+flash::Region<0x0814'0000, 2 * flash::sector_bytes, board::sysclk_hz> region;   // two sectors or more
+storage::Nvs nvs{region};
+nvs.mount();
+std::uint16_t port = nvs.get(mqtt_port);                  // the default until something was stored
+std::array<char, 64> buffer;
+std::string_view host = nvs.get(mqtt_host, buffer);
+nvs.set(mqtt_port, 8883);                                 // NvsStatus::Ok, Full or Flash
+nvs.erase(mqtt_port);                                     // back to the default
+nvs.erase_namespace("mqtt");
+```
+
+- **Types:** integers, `bool`, enumerations, floating point, strings, and trivially copyable structs without padding. Another type for a key does not compile; a value that an older firmware stored with another type counts as not there.
+- **Power loss:** every `set()` is atomic. Settings that must change together go into one struct.
+- **Flash:** two areas, records are appended; a full area is erased after its newest values moved to the other one. Keep the image out of it with `FLASH_DATA_START`.
+- **One thread** uses an `Nvs`. `set()` blocks while the flash programs, and sometimes erases (up to seconds on the STM32H7): not from the network thread.
+
+Use littlefs for files, `Nvs` for single values.
+
 ## Tests
+
+- **Host** ([nvs_test.cpp](../tests/nvs_test.cpp)): every type across a restart, areas that fill up, a power loss at every flash operation.
 
 - **Host** ([sd_card_test.cpp](../tests/sd_card_test.cpp)): the protocol against a simulated card. It covers SDHC, SDSC v2 and v1, a missing card, a card that never gets ready, programming polls after a write, multi-block transfers with CMD12, rejected ranges and CSD capacity.
 - **Host** ([fat_test.cpp](../tests/fat_test.cpp), [fs_path_test.cpp](../tests/fs_path_test.cpp)): tos::fs::Fat on a RAM disk, every case for FAT12, FAT16 and FAT32: files across a remount, long and short names (8.3 with the NT lower-case bits, `~n` tails for many similar names), directories beyond one cluster, rename and move (also of directories), append/seek/truncate, large aligned and unaligned files with multi-block transfers, a full volume, open-file rules, handles after a remount, a full fixed root directory, MBR and label, a pulled card, an unformatted disk, and 200 rounds of random corruption (every operation fails cleanly). Paths, the format plan per size, the name rules and DOS time are checked at compile time (`static_assert`).

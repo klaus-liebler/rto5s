@@ -7,6 +7,7 @@ rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rto
 # ---- network configuration of fcu_net (generated constexpr header) ----------------
 set(RTOS_NET_SNTP_HOST "pool.ntp.org" CACHE STRING "SNTP server name (when DHCP names no NTP server)")
 set(RTOS_NET_SNTP_PORT "123" CACHE STRING "SNTP server port")
+set(RTOS_NET_MQTT_HOST "" CACHE STRING "MQTT broker, name or address (port 1883); empty: no MQTT")
 set(RTOS_NET_WS_PING_MS "20000" CACHE STRING "WebSocket: ping a peer silent for this long (ms)")
 set(RTOS_NET_WS_PONG_TIMEOUT_MS "10000" CACHE STRING "WebSocket: close if nothing arrives this long after the ping (ms)")
 foreach(var RTOS_NET_WS_PING_MS RTOS_NET_WS_PONG_TIMEOUT_MS)

@@ -35,6 +35,7 @@ A **service** is anything with `void service() noexcept` and `std::uint32_t next
 | HTTP, WebSocket | [http.hpp](../include/rtos/net/http.hpp), [websocket.hpp](../include/rtos/net/websocket.hpp) | parsers checked by the fuzzer |
 | HTTPS server | [https_server.hpp](../include/rtos/net/https_server.hpp) | static resources with content encoding, one WebSocket endpoint |
 | Modbus TCP | [modbus_tcp_server.hpp](../include/rtos/net/modbus_tcp_server.hpp) | see [Modbus](modbus.md) |
+| MQTT client | [mqtt_client.hpp](../include/rtos/net/mqtt_client.hpp) | see [MQTT](mqtt.md) |
 | OPC UA | [opcua_server.hpp](../include/rtos/net/opcua_server.hpp) | see [OPC UA](opcua.md) |
 | BACnet/IP | [bacnet_ip.hpp](../include/rtos/net/bacnet_ip.hpp) | UDP 47808, BBMD, foreign device; see [BACnet](bacnet.md) |
 

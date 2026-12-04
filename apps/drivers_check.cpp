@@ -28,6 +28,7 @@
 #include "rtos/port/stm32h5/usb_device.hpp"
 #include "rtos/port/stm32h5/flash_program.hpp"
 #include "rtos/plc/slot_store.hpp"
+#include "rtos/storage/nvs.hpp"
 
 namespace h5 = rtos::port::stm32h5;
 
@@ -201,6 +202,7 @@ void drivers_check() noexcept {
 
 // the PLC's program slots in the FCU's flash: the last 256 KB of bank 2 (docs/plc.md)
 template class rtos::plc::SlotStore<h5::flash::Region<0x081C'0000, 256 * 1024, board::sysclk_hz>>;
+template class rtos::storage::Nvs<h5::flash::Region<0x081C'0000, 256 * 1024, board::sysclk_hz>>;
 
 // the LAN9253 EtherCAT slave controller on a bus of the application's (the FCU: SPI by GPIO)
 struct EscBus {

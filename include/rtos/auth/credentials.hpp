@@ -28,6 +28,7 @@
 #include "rtos/auth/access.hpp"
 #include "rtos/auth/pbkdf2.hpp"
 #include "rtos/auth/session.hpp"
+#include "rtos/storage/crc32.hpp"
 #include "rtos/storage/flash_memory.hpp"
 
 namespace rtos::auth {
@@ -99,14 +100,7 @@ struct UserTable {
     }
 };
 
-constexpr std::uint32_t crc32(std::span<const std::byte> data, std::uint32_t crc = 0) noexcept {
-    crc = ~crc;
-    for (std::byte b : data) {
-        crc ^= std::to_integer<std::uint32_t>(b);
-        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-    return ~crc;
-}
+using storage::crc32;
 
 template <storage::FlashMemory Flash, std::size_t MaxUsers>
 class CredentialStore {

@@ -42,6 +42,9 @@ add_executable(rtos_tests
     fuzz_test.cpp
     https_fairness_test.cpp
     modbus_test.cpp
+    json_test.cpp
+    mqtt_test.cpp
+    nvs_test.cpp
     ethercat_test.cpp
     usb_device_test.cpp
     usb_cdc_test.cpp
@@ -71,7 +74,8 @@ target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 # the STM32G431 pin database is filtered for one package (port/stm32g431/CMakeLists.txt)
 target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RTOS_STM32H743_PACKAGE=LQFP100 RTOS_STM32H563_PACKAGE=LQFP100)
 # the differential tests' images and traces (docs/plc.md)
-target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plc_corpus")
+target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plc_corpus"
+                           JSON_SUITE="${CMAKE_CURRENT_SOURCE_DIR}/json_suite.tsv")
 target_compile_options(rtos_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(RTOS_HOST_SANITIZERS STREQUAL "trap")
     # UBSan in trap mode needs no runtime library; static linking makes the test

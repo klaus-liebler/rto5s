@@ -100,6 +100,7 @@ Cases: priority preemption, preemption threshold, FPU context, ISR notify, sleep
 | 502/TCP | Modbus TCP: holding register 0 = LED, input registers 0..5 = uptime and counters |
 | 4840/TCP | OPC UA: `Objects/FCU` with `Led`, `Uptime` and counters, bound to the same registers |
 | SNTP client | server from DHCP option 42, otherwise `RTOS_NET_SNTP_HOST` via DNS |
+| MQTT client | broker `RTOS_NET_MQTT_HOST` (empty: off), base topic `fcu`: `Led`, `Uptime` |
 
 The file is long because it also prints diagnostics. Its structure is what matters:
 
@@ -261,6 +262,7 @@ The network thread needs 20 KB because an OPC UA OpenSecureChannel step runs RSA
 |---|---|---|
 | `RTOS_NET_SNTP_HOST` | `pool.ntp.org` | `pool.ntp.org` |
 | `RTOS_NET_SNTP_PORT` | 12300 (the test script's server; Windows owns port 123) | 123 |
+| `RTOS_NET_MQTT_HOST` | `mqtt.test` (the test script's broker) | empty: no MQTT |
 | `RTOS_NET_STATIC_FALLBACK` | `192.168.77.2/24,192.168.77.1` | empty: DHCP keeps trying |
 | `RTOS_NET_WS_PING_MS`, `RTOS_NET_WS_PONG_TIMEOUT_MS` | 4000, 3000 | 20000, 10000 |
 

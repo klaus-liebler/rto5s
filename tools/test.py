@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Builds and runs the tests a change needs (the rule is in CLAUDE.md, "Which tests run").
+
+  python tools/test.py               changes in the working tree
+  python tools/test.py --since REV   ... and the commits since REV
+  python tools/test.py --all         everything: every host test, every emulator test
+  python tools/test.py --dry-run     only show the selection
+
+A changed package runs all its host tests and the emulator tests that cover it. An unchanged package
+runs its basic tests: the first test of each of its test files. A change that belongs to no package
+(CMake, shared headers, test fixtures) runs all host tests.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TESTS = ROOT / "tests"
+CHIPS = ["arm", "arm-g431", "arm-h743", "arm-f103", "arm-f407"]
+SELFTEST = {preset: "selftest" for preset in CHIPS}
+NET = {"arm-h743": "net_renode"}  # the target hardware (FCU revision 3); the same test on the H563 runs with its port
+
+# package: changed paths, its test files (glob in tests/), emulator tests (preset: ctest -R)
+PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
+    "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32)/|apps/selftest/", ["kernel", "sync", "block_pool"], SELFTEST),
+    "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),
+    "g431": (r"port/(stm32g431|cortex_m4)/|apps/stm32g431/", ["port_config_g4"], {"arm-g431": "."}),
+    "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/stm32h743/", ["port_config_h7"], {"arm-h743": "."}),
+    "f103": (r"port/(stm32f103|cortex_m3)/|apps/stm32f103/", ["port_config_f1"], {"arm-f103": "."}),
+    "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["port_config_f4"], {"arm-f407": "."}),
+    "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
+    "log": (r"include/rtos/log/", ["log"], {}),
+    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",
+            ["net", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "mqtt", "modbus"], NET),
+    "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),
+    "modbus": (r"include/rtos/modbus/", ["modbus"], NET),
+    "json": (r"include/rtos/json/|tests/json_suite", ["json", "mqtt"], {}),
+    "mqtt": (r"include/rtos/(mqtt/|net/mqtt)", ["mqtt"], NET),
+    "opcua": (r"include/rtos/opcua/|src/opcua/|tests/open62541/", ["opcua*"], NET),
+    "bacnet": (r"(include/rtos|src)/bacnet/", ["bacnet*"], NET),
+    "ethercat": (r"include/rtos/ethercat/", ["ethercat"], {}),
+    "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
+    "storage": (r"include/rtos/storage/", ["littlefs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
+    "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk"], {"arm": "sdcard"}),
+    "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
+    "devices": (r"include/rtos/devices/", ["devices"], {"arm": "hx711|i2c"}),
+    "serial": (r"include/rtos/(serial|terminal)/", ["serial_frame", "terminal"], {}),
+    "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode"}),
+}
+NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git|web/"
+
+
+def git(*args: str) -> list[str]:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.split("\n")
+
+
+def suites(file: Path) -> list[tuple[str, str]]:
+    """(suite, test) in the order of the file."""
+    return re.findall(r"^\s*(?:TYPED_)?TEST(?:_F|_P)?\((\w+),\s*(\w+)\)", file.read_text(encoding="utf-8"), re.M)
+
+
+def patterns(suite: str, test: str = "*") -> list[str]:
+    return [f"{suite}.{test}", f"{suite}/*.{test}", f"*/{suite}.{test}/*"]  # plain, typed, parameterized
+
+
+def run(*cmd: str) -> bool:
+    print("$", " ".join(c if len(c) < 200 else c[:200] + "..." for c in cmd), flush=True)
+    return subprocess.run(cmd, cwd=ROOT).returncode == 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--since", default="HEAD")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    changed = [f for f in git("diff", "--name-only", args.since) + git("ls-files", "--others", "--exclude-standard") if f]
+    full_files: set[Path] = set()
+    emulator: dict[str, set[str]] = {}
+    packages, everything = [], args.all
+    for name, (paths, files, emulated) in PACKAGES.items():
+        if any(re.match(paths, f) for f in changed):
+            packages.append(name)
+            full_files |= {p for g in files for p in TESTS.glob(f"{g}_test.cpp")}
+            for preset, regex in emulated.items():
+                emulator.setdefault(preset, set()).add(regex)
+    for f in changed:
+        if re.fullmatch(r"tests/\w+_test\.cpp", f):
+            full_files.add(ROOT / f)
+        elif not re.match(NO_TESTS, f) and not any(re.match(p[0], f) for p in PACKAGES.values()):
+            print("belongs to no package, all host tests:", f)
+            everything = True
+    if args.all:
+        emulator = {preset: {"."} for preset in CHIPS}
+
+    selected: list[str] = []
+    for file in sorted(TESTS.glob("*_test.cpp")):
+        found = suites(file)
+        if file in full_files:
+            selected += [p for s in dict.fromkeys(s for s, _ in found) for p in patterns(s)]
+        elif found:
+            selected += patterns(*found[0])
+    print("changed packages:", ", ".join(packages) or "none")
+    print("emulator tests:", ", ".join(f"{p}: {'|'.join(sorted(r))}" for p, r in emulator.items()) or "none")
+    if args.dry_run:
+        return 0
+
+    ok = run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
+    exe = str(ROOT / "build/host/tests/rtos_tests.exe")
+    ok = ok and run(exe, "--gtest_brief=1", *([] if everything else ["--gtest_filter=" + ":".join(selected)]))
+    for preset, regex in emulator.items():
+        ok = ok and run("cmake", "--preset", preset) and run("cmake", "--build", "--preset", preset) \
+            and run("ctest", "--preset", preset, "-R", "|".join(sorted(regex)))
+    print("=> passed" if ok else "=> FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

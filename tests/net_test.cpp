@@ -758,6 +758,123 @@ TEST_F(TcpTest, SynFloodRecyclesTheOldestHalfOpenConnection) {
     EXPECT_EQ(server.accepted, 1);
 }
 
+// ---- active open (connect()) ----
+
+class TcpClientTest : public NetTest {
+protected:
+    EchoServer client;  // the same handler, as the opening side
+    TcpHandler handler = client.handler();
+    static constexpr std::uint16_t peer_port = 1883;
+    TestStack::TcpConnection* conn = nullptr;
+    Frame syn{};
+
+    void open() {
+        conn = stack.tcp().connect(peer_ip, peer_port, handler);
+        ASSERT_NE(conn, nullptr);
+        auto f = sent();
+        ASSERT_EQ(f.size(), 1u);
+        syn = f[0];
+    }
+    std::uint16_t local_port() const { return load_be16(syn.l4()); }
+    void answer(std::uint8_t flags, std::uint32_t ack, std::string_view payload = {}) {
+        deliver(tcp(peer_port, local_port(), peer_seq, ack, flags, payload, 8192, 1000));
+    }
+};
+
+TEST_F(TcpClientTest, ThreeWayHandshakeThenDataBothWays) {
+    open();
+    EXPECT_EQ(syn.flags(), tcp_flag::syn);
+    EXPECT_EQ(syn.ack(), 0u);
+    EXPECT_GT(syn.window(), 1460);
+    EXPECT_GE(local_port(), 49152);
+    EXPECT_EQ(load_be16(syn.l4() + 22), 1460);
+    EXPECT_EQ(conn->state(), TcpState::SynSent);
+    EXPECT_FALSE(conn->can_send());
+
+    answer(tcp_flag::syn | tcp_flag::ack, syn.seq() + 1);
+    ++peer_seq;
+    EXPECT_EQ(client.accepted, 1);
+    EXPECT_EQ(conn->mss(), 1000);
+    auto f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].flags(), tcp_flag::ack);
+    EXPECT_EQ(f[0].seq(), syn.seq() + 1);
+    EXPECT_EQ(f[0].ack(), peer_seq);
+
+    EXPECT_EQ(conn->write(as_bytes("hello")), 5u);
+    f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].tcp_payload(), "hello");
+    client.echo = false;
+    answer(tcp_flag::ack | tcp_flag::psh, syn.seq() + 6, "world");
+    EXPECT_EQ(client.received, "world");
+    (void)sent();
+    conn->abort();
+}
+
+TEST_F(TcpClientTest, RefusedConnectionReportsReset) {
+    open();
+    answer(tcp_flag::rst, 0);  // no ACK of our SYN: may be forged, ignored
+    EXPECT_EQ(client.closed, 0);
+    answer(tcp_flag::rst | tcp_flag::ack, syn.seq() + 1);
+    EXPECT_EQ(client.accepted, 0);
+    EXPECT_EQ(client.closed, 1);
+    EXPECT_EQ(client.reason, TcpCloseReason::Reset);
+    EXPECT_EQ(stack.tcp().active_connections(), 0u);
+}
+
+TEST_F(TcpClientTest, SynIsRepeatedAndGivesUp) {
+    open();
+    poll(1000);
+    auto f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].flags(), tcp_flag::syn);
+    EXPECT_EQ(f[0].seq(), syn.seq());
+    for (int i = 0; i < 20 && client.closed == 0; ++i) {
+        poll(61'000);
+        for (const Frame& g : sent()) {
+            if (g.ethertype() == ethertype_ipv4) {
+                EXPECT_FALSE(g.flags() & tcp_flag::rst);
+            }
+        }
+        prime_arp();
+    }
+    EXPECT_EQ(client.closed, 1);
+    EXPECT_EQ(client.reason, TcpCloseReason::Timeout);
+}
+
+// RFC 9293 figure 11: the peer still has an old connection with our port and answers the SYN with
+// an ACK of something else. The RST ends it there; the repeated SYN then opens the new one.
+TEST_F(TcpClientTest, AckOfAnOldConnectionIsResetAndTheSynRepeated) {
+    open();
+    answer(tcp_flag::ack, 4711);
+    auto f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].flags(), tcp_flag::rst);
+    EXPECT_EQ(f[0].seq(), 4711u);
+    EXPECT_EQ(conn->state(), TcpState::SynSent);
+    poll(1000);
+    (void)sent();
+    answer(tcp_flag::syn | tcp_flag::ack, syn.seq() + 1);
+    EXPECT_EQ(client.accepted, 1);
+    (void)sent();
+    conn->abort();
+}
+
+TEST_F(TcpClientTest, NoRouteNoConnection) {
+    stack.set_config(eth, {});
+    EXPECT_EQ(stack.tcp().connect(peer_ip, peer_port, handler), nullptr);
+    EXPECT_EQ(stack.tcp().active_connections(), 0u);
+}
+
+TEST_F(TcpClientTest, SecondConnectionGetsAnotherPort) {  // the fixture's random numbers repeat
+    open();
+    const std::uint16_t first = local_port();
+    open();
+    EXPECT_NE(local_port(), first);
+    EXPECT_EQ(stack.tcp().active_connections(), 2u);
+}
+
 TEST_F(TcpTest, BuffersReturnToPoolAfterClose) {
     const std::size_t before = pool.available();
     connect();

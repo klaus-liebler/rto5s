@@ -18,6 +18,9 @@ inline constexpr std::string_view sntp_host = "@RTOS_NET_SNTP_HOST@";
 /// Windows time service holds 123 on the host).
 inline constexpr std::uint16_t sntp_port = @RTOS_NET_SNTP_PORT@;
 
+/// MQTT broker (name or address); empty: no MQTT.
+inline constexpr std::string_view mqtt_host = "@RTOS_NET_MQTT_HOST@";
+
 /// WebSocket liveness: a silent peer is pinged after this time and closed if
 /// nothing arrives within the pong timeout.
 inline constexpr std::uint32_t ws_ping_interval_ms = @RTOS_NET_WS_PING_MS@;
