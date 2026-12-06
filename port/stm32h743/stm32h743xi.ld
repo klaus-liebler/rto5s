@@ -83,7 +83,7 @@ SECTIONS
     *(.bss .bss.* COMMON)
     . = ALIGN(8);
     _ebss = .;
-  } > RAM
+  } > RAM AT > RAM  /* load = run address: ld would continue .data's flash LMA (tools/check_noload.py) */
 
   /* DMA buffers: zeroed at start-up like .bss (startup.cpp), then __init_array constructs what
      has a constructor. Not loaded: an initial value other than 0 would be lost -

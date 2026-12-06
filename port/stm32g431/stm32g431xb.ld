@@ -67,7 +67,7 @@ SECTIONS
     *(.dma_buffer .dma_buffer.*)
     . = ALIGN(8);
     _ebss = .;
-  } > RAM
+  } > RAM AT > RAM  /* load = run address: ld would continue .data's flash LMA (tools/check_noload.py) */
   /* the DMA buffers are part of .bss here (zeroed with it): no ranges of their own */
   PROVIDE(__dma_start = _ebss);
   PROVIDE(__dma_end = _ebss);

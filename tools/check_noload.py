@@ -8,9 +8,20 @@ the section was not even zeroed, and a stepper read SRAM garbage at boot (locked
 defaults would have been lost either way. Emulators start with zeroed RAM and hide both.
 
 So after the link: every input section of these names (listed in the linker map, contents from the
-object files) holds only zeros. Run by rtos_add_firmware() (port/cortex_m/CMakeLists.txt).
+object files) holds only zeros.
 
-    python check_noload.py <objdump> <image.map> <directory the link ran in>
+Second: no segment that is zeroed rather than loaded (memsz > filesz: .bss, the DMA sections) has a
+load address other than its run address. ld continues the load addresses of a region after
+".data : { } > RAM AT > FLASH" into a following "> RAM" section, NOLOAD or not, so .bss got a
+"load address" in the flash right behind the image. A programmer writes only the file contents, but
+a loader that fills a segment's memsz with zeros there - Renode's LoadELF on every reset - wipes the
+flash behind the image: on the FCU revision 3 the MQTT settings at FLASH_DATA_START, which then did
+not survive a reset (the combination: a large .bss, data flash right behind the image, an ELF loader
+in the reset macro). The linker scripts give these sections "AT > <their RAM>".
+
+Run by rtos_add_firmware() (port/cortex_m/CMakeLists.txt).
+
+    python check_noload.py <objdump> <image.map> <directory the link ran in> <image.elf>
 """
 import re
 import subprocess
@@ -61,13 +72,31 @@ def non_zero(objdump: str, section: str, path: str, cwd: Path) -> bool:
     return False
 
 
+# "    LOAD off    0x00000940 vaddr 0x24009940 paddr 0x080d967c align 2**12"
+# "         filesz 0x00000000 memsz 0x00067108 flags rw-"
+SEGMENT = re.compile(r"^\s*LOAD off\s+0x[0-9a-f]+ vaddr 0x([0-9a-f]+) paddr 0x([0-9a-f]+) align \S+\s*\n"
+                     r"\s*filesz 0x([0-9a-f]+) memsz 0x([0-9a-f]+)", re.M)
+
+
+def zeroed_segments_away_from_ram(objdump: str, elf: str) -> list[str]:
+    """Segments with memsz > filesz whose load address is not their run address."""
+    headers = subprocess.run([objdump, "-p", elf], capture_output=True, text=True, check=True).stdout
+    return [f"vaddr 0x{v} paddr 0x{p} memsz 0x{m}" for v, p, fs, m in SEGMENT.findall(headers)
+            if int(m, 16) > int(fs, 16) and v != p]
+
+
 def main() -> int:
     objdump, map_file, cwd = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    moved = zeroed_segments_away_from_ram(objdump, sys.argv[4]) if len(sys.argv) > 4 else []
+    for seg in moved:
+        print(f"check_noload: a zeroed segment ({seg}) has a load address other than its RAM: an ELF loader "
+              f"would write its zeros there (into the flash behind the image) - give the section "
+              f"\"AT > <its RAM region>\" in the linker script", file=sys.stderr)
     bad = sorted({f"{path} ({section})" for section, path in contributions(map_file) if non_zero(objdump, section, path, cwd)})
     for b in bad:
         print(f"check_noload: {b} gives an object in a DMA section a start value other than 0 - it would "
               f"start at 0 (the section is zeroed, not loaded): give its members 0 as default", file=sys.stderr)
-    return 1 if bad else 0
+    return 1 if bad or moved else 0
 
 
 if __name__ == "__main__":
