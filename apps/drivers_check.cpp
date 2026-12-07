@@ -12,6 +12,7 @@
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
 #include "rtos/devices/tcs34725.hpp"
+#include "rtos/devices/tofsense_f.hpp"
 #include "rtos/devices/vl53l0x.hpp"
 #include "rtos/motion/timer_stepper.hpp"
 #include "rtos/port/stm32h5/adc.hpp"
@@ -73,6 +74,7 @@ RTOS_DMA_BUFFER rtos::motion::TimerStepper<StepTim3, 1, StepDma5, step_ramp> ste
 // external chips on the chip's buses (rtos/devices)
 using Supply = rtos::devices::Ina226<I2c4, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>;
 using Tof = rtos::devices::Vl53l0x<I2c1>;
+using TofSense = rtos::devices::TofSense<I2c4, rtos::devices::tofsense::address(1)>;
 using Color = rtos::devices::Tcs34725<I2c1, {.integration_ms = 154}>;
 bool scale_ready() noexcept { return !h5::gpio::read({h5::gpio::GpioPort::C, 2}); }
 using Scale = rtos::devices::Hx711<Spi2, &scale_ready>;
@@ -188,6 +190,9 @@ void drivers_check() noexcept {
     }
     (void)Tof::start();
     (void)Tof::poll();
+    if (TofSense::probe()) {
+        (void)TofSense::read();
+    }
     (void)Color::power_on();
     (void)Color::read();
     (void)Scale::init();

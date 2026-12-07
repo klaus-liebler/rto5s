@@ -6,6 +6,7 @@
 |---|---|---|---|
 | TI INA226 | [ina226.hpp](../include/rtos/devices/ina226.hpp) | I2C | bus voltage, shunt voltage, current, power; calibration computed and range-checked from shunt and maximum current |
 | ST VL53L0X | [vl53l0x.hpp](../include/rtos/devices/vl53l0x.hpp) | I2C | single-shot distance, non-blocking (`start()`, `poll()`) |
+| Nooploop TOFSense-F/F2 (Waveshare TOF Laser Range Sensor Mini, SKU 28761) | [tofsense_f.hpp](../include/rtos/devices/tofsense_f.hpp) | I2C | laser rangefinder 0.02 .. 7.8 m (F2 Mini), measures continuously: `read()` = distance, status, signal strength in one block read; address 0x08 + ID (set with NAssistant, like the I2C mode); 5 V supply |
 | ams TCS34725 | [tcs34725.hpp](../include/rtos/devices/tcs34725.hpp) | I2C | clear/red/green/blue in one block read; ATIME from the integration time |
 | Avia HX711 | [hx711.hpp](../include/rtos/devices/hx711.hpp) | SPI (MOSI clocks, MISO samples) | 24-bit load cell readings, moving average; the 8 clock bytes run from the TxFIFO without a pause (see below) |
 | Trinamic TMC2209 | [tmc2209.hpp](../include/rtos/devices/tmc2209.hpp) | single-wire UART (with echo) | init (micro steps, StealthChop), currents, internal step generator, sensorless homing with StallGuard4 (StealthChop, CoolStep off, as the datasheet requires): SG_RESULT polled over UART and/or the DIAG output by edge interrupt (stop ~1 ms after the stall; DIAG from a driver error, reset or charge pump undervoltage fails the homing); `velocity()` in full steps/s at the set microstep resolution |

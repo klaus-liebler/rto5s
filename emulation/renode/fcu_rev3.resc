@@ -18,8 +18,7 @@ include $ORIGIN/STM32H5_SDMMC.cs
 include $ORIGIN/STM32_OTG_FS.cs
 include $ORIGIN/INA226.cs
 include $ORIGIN/HX711.cs
-include $ORIGIN/VL53L0X.cs
-include $ORIGIN/TCS34725.cs
+include $ORIGIN/TOFSenseF.cs
 include $ORIGIN/TMC2209.cs
 include $ORIGIN/CH224Q.cs
 machine LoadPlatformDescription $ORIGIN/fcu_rev3.repl

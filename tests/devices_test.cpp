@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// External chip drivers (rtos/devices/) against simulated buses: INA226, VL53L0X, TCS34725 on
+// External chip drivers (rtos/devices/) against simulated buses: INA226, VL53L0X, TOFSense, TCS34725 on
 // a register-file I2C bus; HX711 bit decoding; TMC2209 and Feetech protocol frames and a
 // TMC2209 that answers on a single-wire line (with echo); WS2812 bit slots.
 #include <gtest/gtest.h>
@@ -16,6 +16,7 @@
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/tcs34725.hpp"
 #include "rtos/devices/tmc2209.hpp"
+#include "rtos/devices/tofsense_f.hpp"
 #include "rtos/devices/vl53l0x.hpp"
 #include "rtos/devices/ws2812.hpp"
 #include "rtos/devices/ch224q.hpp"
@@ -150,6 +151,32 @@ TEST(Vl53l0x, StartPollAndClear) {
     FakeI2c::set16(0x29, 0x1E, 312);
     EXPECT_EQ(Tof::poll(), 312);
     EXPECT_EQ(FakeI2c::get(0x29, 0x0B), std::vector<std::uint8_t>{0x01}) << "interrupt cleared";
+}
+
+TEST(TofSense, ProbeAndReading) {
+    FakeI2c::reset();
+    using Tof = TofSense<FakeI2c, tofsense::address(2)>;
+    static_assert(Tof::address == 0x0A);
+    EXPECT_FALSE(Tof::probe()) << "no module";
+    FakeI2c::set(0x0A, 0x0C, {0x00, 0x02, 0xFF, 0xFF});  // UART mode, ID 2
+    EXPECT_FALSE(Tof::probe()) << "not in I2C mode";
+    FakeI2c::set(0x0A, 0x0C, {0x03, 0x05, 0xFF, 0xFF});  // I2C, ID 5
+    EXPECT_FALSE(Tof::probe()) << "another ID than the address says";
+    FakeI2c::set(0x0A, 0x0C, {0x03, 0x02, 0xFF, 0xFF});
+    ASSERT_TRUE(Tof::probe());
+    // distance 0x24 (32 bit) and status/signal 0x28 in one read of 8 bytes, little-endian
+    FakeI2c::set(0x0A, 0x24, {0xAD, 0x08, 0x00, 0x00, 0x01, 0x00, 0x34, 0x12});
+    auto m = Tof::read();
+    ASSERT_TRUE(m.has_value());
+    EXPECT_EQ(m->distance_mm, 2221u);  // the manual's example: ad 08 00
+    EXPECT_TRUE(m->valid);
+    EXPECT_EQ(m->signal_strength, 0x1234);
+    FakeI2c::set(0x0A, 0x24, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+    m = Tof::read();
+    ASSERT_TRUE(m.has_value());
+    EXPECT_FALSE(m->valid) << "distance status 0: invalid";
+    FakeI2c::reset();
+    EXPECT_FALSE(Tof::read().has_value());
 }
 
 TEST(Tcs34725, IntegrationTimeAndBlockRead) {

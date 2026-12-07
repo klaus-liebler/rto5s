@@ -29,33 +29,29 @@ gpioPortE:
 
 // ---- the factory's devices (the plant: values settable in the monitor, see each model) -------------
 // Supply bus I2C3: INA226 at 0x40 (24 V present: the supply gate opens, the steppers home at the
-// start), ALERT on PA9; ToF 3 (VL53L0X) at 0x29.
+// start), ALERT on PA9.
 ina226: Sensors.INA226 @ i2c3 0x40
     busMillivolts: 24000
     shuntMicrovolts: 1000
     ALERT -> gpioPortA@9
-
-tof3: Sensors.VL53L0X @ i2c3 0x29
-    distanceMillimeters: 300
 
 // The CH224Q USB-PD sink (20 V by CFG1, its status over I2C): PD handshaken, 3 A contract.
 usbpd: Sensors.CH224Q @ i2c3 0x22
     status: 0x08
     currentMilliamps: 3000
 
-// I2C1: the colour sensor (TCS34725, 0x29) and ToF 1 (VL53L0X, moved to 0x30 by the firmware's setup).
-color: Sensors.TCS34725 @ i2c1 0x29
-    clear: 800
-    red: 300
-    green: 250
-    blue: 200
-
-tof1: Sensors.VL53L0X @ i2c1 0x30
+// I2C4: ToF 1..3, TOFSense-F2 Mini (Waveshare SKU 28761) at 0x08 + ID, IDs 1..3.
+tof1: Sensors.TOFSenseF @ i2c4 0x09
+    id: 1
     distanceMillimeters: 100
 
-// I2C4: ToF 2 (VL53L0X).
-tof2: Sensors.VL53L0X @ i2c4 0x29
+tof2: Sensors.TOFSenseF @ i2c4 0x0A
+    id: 2
     distanceMillimeters: 200
+
+tof3: Sensors.TOFSenseF @ i2c4 0x0B
+    id: 3
+    distanceMillimeters: 300
 
 // Load cell: HX711 on SPI2 (PD_SCK = MOSI PC3, DOUT = MISO PC2, also read as a GPIO: data ready).
 hx711: Sensors.HX711 @ gpioPortC 2
