@@ -12,7 +12,7 @@ target_link_libraries(rtos_cortex_m_startup PRIVATE rtos_port_cortex_m)
 # Builds <name>.elf plus <name>.bin and a linker map for the chip of this build tree (its package
 # sets RTOS_CHIP_VECTORS, the OBJECT library with its vector table; the linker script comes with
 # the chip library). FLASH_DATA_START keeps the flash from that address to the end free for data
-# (littlefs, settings): the link fails if the image reaches it.
+# (FlashFs, settings): the link fails if the image reaches it.
 function(rtos_add_firmware name)
     cmake_parse_arguments(FW "" "FLASH_DATA_START" "SOURCES;LIBRARIES" ${ARGN})
     if(NOT RTOS_CHIP_VECTORS)

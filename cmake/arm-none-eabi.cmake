@@ -5,7 +5,7 @@
 #   stm32h743  Cortex-M7  + FPv5-D16 (double precision)
 #   stm32f103  Cortex-M3, no FPU (soft float)
 #   stm32f407  Cortex-M4  + FPv4-SP
-# One chip per build tree: every library (wolfSSL, littlefs, ...) is compiled for its CPU.
+# One chip per build tree: every library (wolfSSL, wolfSSH, ...) is compiled for its CPU.
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR arm)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)

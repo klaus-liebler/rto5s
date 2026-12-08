@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Raw NOR flash as the storage layers need it (littlefs, the PLC's program slots): erase blocks,
+// Raw NOR flash as the storage layers need it (rtos::fs::FlashFs, Nvs, the PLC's program slots): erase blocks,
 // program units, read anywhere. Satisfied by the ports' flash::Region (STM32H5, STM32H7) and the
 // RAM fakes of the host tests.
 #pragma once

@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: MIT
 //
-// littlefs in the MCU's own flash, on the Factory Control Unit: the last 256 KB of bank 2 (32
-// sectors, the FCU's mission store) carry a littlefs volume. The firmware mounts it (formats
-// it the first time), writes a mission file in a directory, rewrites a counter file 100 times
-// - more than the free blocks hold, so sectors get erased and reused - remounts and reads both
-// back. Ends with one line:
+// rtos::fs::FlashFs in the MCU's own flash, on the Factory Control Unit: the last 256 KB of bank 2
+// (32 sectors, the FCU's mission store) carry the volume. The firmware mounts it (formats it the
+// first time), writes a mission file in a directory, rewrites a counter file 200 times - more
+// than the volume holds, so the ring goes round and sectors get cleaned, erased and reused -
+// remounts and reads both back. Ends with one line:
 //
 //     FLASHFS RESULT: PASS (<erases> sector erases)      or      FLASHFS RESULT: FAIL <step>
 //
-// emulation/flashfs_test.py runs it in Renode (own flash model: unlock, sector erase).
+// apps/CMakeLists.txt runs it in Renode (flashfs_renode; own flash model: unlock, sector erase).
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 #include "board/fcu.hpp"
+#include "rtos/fs/flash_fs.hpp"
 #include "rtos/port/cm33/cycle_counter.hpp"
 #include "rtos/port/cm33/port.hpp"
 #include "rtos/port/stm32h5/flash_program.hpp"
 #include "rtos/rtos.hpp"
-#include "rtos/storage/littlefs.hpp"
 
 namespace {
 
@@ -38,24 +39,26 @@ RTOS_CM33_BIND_KERNEL(kernel)
 namespace {
 
 namespace flash = rtos::port::stm32h5::flash;
+using rtos::fs::Error;
+using rtos::fs::OpenMode;
 
 // FLASH_DATA_START in apps/CMakeLists.txt keeps the image out of this region
 constexpr std::uintptr_t data_base = 0x081C'0000;
-struct CountingRegion : flash::Region<data_base, 256 * 1024, board::sysclk_hz> {
+constexpr std::uint32_t data_bytes = 256 * 1024;
+struct CountingRegion : flash::Region<data_base, data_bytes, board::sysclk_hz> {
     std::uint32_t erases = 0;
     bool erase(std::uint32_t block) noexcept {
         ++erases;
-        return flash::Region<data_base, 256 * 1024, board::sysclk_hz>::erase(block);
+        return flash::Region<data_base, data_bytes, board::sysclk_hz>::erase(block);
     }
 };
 CountingRegion region;
-rtos::storage::LittleFs<CountingRegion> fs{region};
-using Fs = decltype(fs);
+rtos::fs::FlashFs<CountingRegion> fs{region};
 
 Kernel::Thread check_tcb;
-alignas(8) std::array<std::byte, 4096> check_stack;
+alignas(8) std::array<std::byte, 8192> check_stack;
 
-[[noreturn]] void finish(const char* failed_step, int code) {
+[[noreturn]] void finish(const char* failed_step, Error e = Error::Corrupt) {
     if (failed_step == nullptr) {
         board::print("FLASHFS RESULT: PASS (");
         board::print_dec(region.erases);
@@ -64,7 +67,7 @@ alignas(8) std::array<std::byte, 4096> check_stack;
         board::print("FLASHFS RESULT: FAIL ");
         board::print(failed_step);
         board::print(" (");
-        board::print_dec(static_cast<std::uint32_t>(-code));
+        board::print(rtos::fs::describe(e).data());  // the descriptions are string literals
         board::print(")\n");
     }
     board::flush();
@@ -73,79 +76,81 @@ alignas(8) std::array<std::byte, 4096> check_stack;
     }
 }
 
-int write_file(const char* path, const void* data, std::size_t size) {
-    Fs::File f;
-    if (const int r = fs.open(f, path, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC); r != LFS_ERR_OK) {
-        return r;
+rtos::fs::Result<> write_file(const rtos::fs::Path& path, std::span<const std::byte> content) {
+    auto f = fs.open(path, rtos::fs::replace);
+    if (!f) {
+        return rtos::fs::fail(f.error());
     }
-    const lfs_ssize_t n = lfs_file_write(fs.get(), f.get(), data, static_cast<lfs_size_t>(size));
-    const int c = lfs_file_close(fs.get(), f.get());
-    return n < 0 ? static_cast<int>(n) : c;
+    if (auto n = f->write(content); !n || *n != content.size()) {
+        return rtos::fs::fail(n ? Error::NoSpace : n.error());
+    }
+    return f->close();  // the commit: all or nothing
 }
 
-lfs_ssize_t read_file(const char* path, void* data, std::size_t size) {
-    Fs::File f;
-    if (const int r = fs.open(f, path, LFS_O_RDONLY); r != LFS_ERR_OK) {
-        return r;
+std::size_t read_file(const rtos::fs::Path& path, std::span<std::byte> out) {
+    auto f = fs.open(path, OpenMode::read);
+    std::size_t got = 0;
+    while (f && got < out.size()) {
+        const std::size_t n = f->read(out.subspan(got)).value_or(0);
+        if (n == 0) {
+            break;
+        }
+        got += n;
     }
-    const lfs_ssize_t n = lfs_file_read(fs.get(), f.get(), data, static_cast<lfs_size_t>(size));
-    lfs_file_close(fs.get(), f.get());
-    return n;
+    return got;
 }
 
 std::array<std::uint8_t, 6000> mission_out, mission_in;
+std::array<std::uint32_t, 512> counter;  // 2 KB per rewrite
 
 void check(void*) {
-    if (fs.mount() != LFS_ERR_OK) {
+    if (!fs.mount()) {
         board::print("flashfs: no file system, formatting\n");
-        if (const int r = fs.format(); r != LFS_ERR_OK) {
-            finish("format", r);
+        if (auto r = fs.format(); !r) {
+            finish("format", r.error());
         }
-        if (const int r = fs.mount(); r != LFS_ERR_OK) {
-            finish("mount", r);
+        if (auto r = fs.mount(); !r) {
+            finish("mount", r.error());
         }
     }
     for (std::size_t i = 0; i < mission_out.size(); ++i) {
         mission_out[i] = static_cast<std::uint8_t>(i * 7 + 3);
     }
-    if (const int r = lfs_mkdir(fs.get(), "missions"); r != LFS_ERR_OK && r != LFS_ERR_EXIST) {
-        finish("mkdir", r);
+    if (auto r = fs.create_directory("/missions"); !r && r.error() != Error::Exists) {
+        finish("mkdir", r.error());
     }
-    if (const int r = write_file("missions/pick.bin", mission_out.data(), mission_out.size()); r != LFS_ERR_OK) {
-        finish("write mission", r);
+    if (auto r = write_file("/missions/pick.bin", std::as_bytes(std::span(mission_out))); !r) {
+        finish("write mission", r.error());
     }
-    for (std::uint32_t i = 0; i < 100; ++i) {
-        std::array<std::uint32_t, 512> counter{};  // 2 KB per rewrite
+    for (std::uint32_t i = 0; i < 200; ++i) {
         counter.fill(i);
-        if (const int r = write_file("counter", counter.data(), sizeof counter); r != LFS_ERR_OK) {
-            finish("rewrite counter", r);
+        if (auto r = write_file("/counter", std::as_bytes(std::span(counter))); !r) {
+            finish("rewrite counter", r.error());
         }
     }
-    if (const int r = fs.unmount(); r != LFS_ERR_OK) {
-        finish("unmount", r);
+    if (auto r = fs.unmount(); !r) {
+        finish("unmount", r.error());
     }
-    if (const int r = fs.mount(); r != LFS_ERR_OK) {
-        finish("remount", r);
+    if (auto r = fs.mount(); !r) {
+        finish("remount", r.error());
     }
-    if (read_file("missions/pick.bin", mission_in.data(), mission_in.size()) !=
-            static_cast<lfs_ssize_t>(mission_in.size()) ||
+    if (read_file("/missions/pick.bin", std::as_writable_bytes(std::span(mission_in))) != sizeof mission_in ||
         mission_in != mission_out) {
-        finish("read mission", LFS_ERR_CORRUPT);
+        finish("read mission");
     }
-    std::array<std::uint32_t, 512> counter{};
-    if (read_file("counter", counter.data(), sizeof counter) != static_cast<lfs_ssize_t>(sizeof counter) ||
-        counter[0] != 99 || counter[511] != 99) {
-        finish("read counter", LFS_ERR_CORRUPT);
+    counter.fill(0);
+    if (read_file("/counter", std::as_writable_bytes(std::span(counter))) != sizeof counter || counter[0] != 199 ||
+        counter[511] != 199) {
+        finish("read counter");
     }
-    board::print("flashfs: missions/pick.bin and counter (99) read back after a remount\n");
-    // the superblock is really in the flash: "littlefs" at offset 8 of block 0 or 1
-    const auto magic_at = [](std::uint32_t block) {
-        return std::memcmp(reinterpret_cast<const void*>(data_base + block * flash::sector_bytes + 8), "littlefs", 8) == 0;
-    };
-    if (!magic_at(0) && !magic_at(1)) {
-        finish("superblock in flash", LFS_ERR_CORRUPT);
+    board::print("flashfs: missions/pick.bin and counter (199) read back after a remount\n");
+    // the ring went round: every sector carries a block header ("RFS1") in the flash itself
+    for (std::uint32_t block = 0; block < data_bytes / flash::sector_bytes; ++block) {
+        if (std::memcmp(reinterpret_cast<const void*>(data_base + block * flash::sector_bytes), "RFS1", 4) != 0) {
+            finish("block headers in flash");
+        }
     }
-    finish(nullptr, 0);
+    finish(nullptr);
 }
 
 }  // namespace

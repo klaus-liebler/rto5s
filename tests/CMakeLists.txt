@@ -12,8 +12,8 @@ add_executable(rtos_tests
     usb_drd_fs_test.cpp
     usb_otg_fs_test.cpp
     usb_pd_test.cpp
-    littlefs_test.cpp
     flash_disk_test.cpp
+    flash_fs_test.cpp
     fs_path_test.cpp
     fat_test.cpp
     sd_card_test.cpp
@@ -64,7 +64,7 @@ add_executable(rtos_tests
     plc_vm_test.cpp
     plc_corpus_test.cpp
     plc_slot_store_test.cpp)
-target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_opcua rtos_bacnet rtos_plc rtos_littlefs rtos_certs GTest::gtest_main)
+target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_opcua rtos_bacnet rtos_plc rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include

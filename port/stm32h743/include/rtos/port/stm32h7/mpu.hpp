@@ -29,7 +29,7 @@
 // shareable, the core's local monitor serves them. Without the D-cache in these regions the
 // shareability changes nothing for the DMA masters.
 //
-// The flash data area (rtos_add_firmware(... FLASH_DATA_START ...), littlefs) is writable: keep
+// The flash data area (rtos_add_firmware(... FLASH_DATA_START ...), FlashFs) is writable: keep
 // it 256 KB aligned, or the eighth it shares with the image becomes writable too.
 #pragma once
 

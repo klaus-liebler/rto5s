@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <type_traits>
 
 #include "rtos/fs/error.hpp"
 #include "rtos/fs/path.hpp"
@@ -34,6 +35,11 @@ enum class OpenMode : std::uint8_t {
 }
 /// write | create | truncate: a new file, or an existing one emptied.
 inline constexpr OpenMode replace = OpenMode::write | OpenMode::create | OpenMode::truncate;
+
+/// The element types a file reads into and writes from.
+template <class T>
+concept ByteLike = std::same_as<std::remove_const_t<T>, std::byte> || std::same_as<std::remove_const_t<T>, char> ||
+                   std::same_as<std::remove_const_t<T>, unsigned char>;
 
 /// A calendar time (UTC or local, as the clock delivers it).
 struct DateTime {
