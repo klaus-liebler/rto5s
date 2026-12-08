@@ -48,6 +48,7 @@ add_executable(rtos_tests
     ethercat_test.cpp
     usb_device_test.cpp
     usb_cdc_test.cpp
+    usb_webusb_test.cpp
     usb_ncm_test.cpp
     usb_fuzz_test.cpp
     opcua_test.cpp

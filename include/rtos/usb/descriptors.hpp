@@ -10,6 +10,13 @@
 //
 // configuration_descriptor() fills in wTotalLength and bNumInterfaces. Composite
 // devices use IADs (bDeviceClass 0xEF/2/1).
+//
+// A WebUSB device adds a BOS and a Microsoft OS 2.0 descriptor set (DeviceDescriptors):
+//
+//   constexpr auto device = usb::device_descriptor({.usb_version = 0x0210, ...});
+//   constexpr auto config = usb::configuration_descriptor({}, usb::webusb_function({.interface = 0}));
+//   constexpr auto winusb = usb::ms_os_20_winusb("{6B1E0561-3C7A-4E2B-9B31-5A7C02DE4F1A}");
+//   constexpr auto bos = usb::webusb_bos(winusb);
 #pragma once
 
 #include <algorithm>
@@ -57,6 +64,7 @@ struct DeviceInfo {
     std::uint8_t product_name = 2;
     std::uint8_t serial = 3;
     std::uint8_t ep0_size = 64;
+    std::uint16_t usb_version = 0x0200;  ///< bcdUSB: 0x0210 for a device with a BOS (webusb_bos())
 };
 
 /// Device descriptor of a composite device with IADs (USB 2.0, full speed).
@@ -64,7 +72,7 @@ constexpr Descriptor<18> device_descriptor(const DeviceInfo& d) noexcept {
     using detail::hi, detail::lo;
     return {18,
             descriptor::device,
-            lo(0x0200), hi(0x0200),  // bcdUSB 2.00
+            lo(d.usb_version), hi(d.usb_version),
             0xEF, 0x02, 0x01,        // miscellaneous / common class / IAD
             d.ep0_size,
             lo(d.vendor), hi(d.vendor),
@@ -165,6 +173,101 @@ constexpr Descriptor<85> cdc_ncm_function(const CdcNcmInfo& n) noexcept {
                 interface(d, 1, 2, cdc::data, 0, cdc::protocol_ntb, 0),
                 endpoint(n.in_ep, TransferType::Bulk, n.packet, 0),
                 endpoint(n.out_ep, TransferType::Bulk, n.packet, 0));
+}
+
+// ---- WebUSB (WebUSB 1.0, Microsoft OS 2.0) ------------------------------------------------
+
+struct WebUsbInfo {
+    std::uint8_t interface = 0;
+    std::uint8_t out_ep = 0x01;  ///< bulk OUT
+    std::uint8_t in_ep = 0x81;   ///< bulk IN
+    std::uint8_t string = 0;     ///< interface name
+};
+
+/// Vendor interface (class 0xFF) with a bulk OUT and a bulk IN endpoint of 64 bytes: 23 bytes.
+/// No IAD: a single interface needs none, also in a composite device.
+constexpr Descriptor<23> webusb_function(const WebUsbInfo& w) noexcept {
+    using namespace detail;
+    return join(interface(w.interface, 0, 2, 0xFF, 0, 0, w.string), endpoint(w.out_ep, TransferType::Bulk, 64, 0),
+                endpoint(w.in_ep, TransferType::Bulk, 64, 0));
+}
+
+namespace ms_os_20 {
+inline constexpr std::uint8_t set_header = 0, subset_configuration = 1, subset_function = 2, compatible_id = 3,
+                              registry_property = 4;  ///< wDescriptorType
+}
+
+namespace detail {
+/// Compatible ID "WINUSB" and the registry property DeviceInterfaceGUIDs (REG_MULTI_SZ) = `guid`: 152 bytes.
+constexpr Descriptor<152> winusb_features(const char (&guid)[39]) noexcept {
+    contract_assert(guid[0] == '{' && guid[37] == '}');
+    Descriptor<152> d{};
+    std::size_t at = 0;
+    const auto u16 = [&](std::uint16_t v) {
+        d[at++] = lo(v);
+        d[at++] = hi(v);
+    };
+    const auto utf16z = [&](const char* s, std::size_t n) {  // n characters and a NUL, UTF-16LE
+        for (std::size_t i = 0; i < n; ++i) {
+            u16(static_cast<std::uint8_t>(s[i]));
+        }
+        u16(0);
+    };
+    u16(20);
+    u16(ms_os_20::compatible_id);
+    for (const char c : "WINUSB\0") {  // CompatibleID: 8 bytes
+        d[at++] = static_cast<std::uint8_t>(c);
+    }
+    at += 8;  // SubCompatibleID: zero
+    u16(132);
+    u16(ms_os_20::registry_property);
+    u16(7);  // REG_MULTI_SZ
+    u16(42);
+    utf16z("DeviceInterfaceGUIDs", 20);
+    u16(80);
+    utf16z(guid, 38);
+    u16(0);  // the list ends with a second NUL
+    return d;
+}
+constexpr Descriptor<10> ms_os_20_set_header(std::uint16_t total) noexcept {
+    return {10, 0, ms_os_20::set_header, 0, 0x00, 0x00, 0x03, 0x06, lo(total), hi(total)};  // Windows 8.1 and later
+}
+}  // namespace detail
+
+/// Microsoft OS 2.0 descriptor set that binds WinUSB to a device with one interface: Windows
+/// needs no driver or INF, and browsers can claim the interface. `guid` ("{xxxxxxxx-xxxx-xxxx-
+/// xxxx-xxxxxxxxxxxx}") is the DeviceInterfaceGUID by which WinUSB and libusb applications
+/// find the device: 162 bytes.
+constexpr Descriptor<162> ms_os_20_winusb(const char (&guid)[39]) noexcept {
+    return detail::join(detail::ms_os_20_set_header(162), detail::winusb_features(guid));
+}
+
+/// The same for the WebUSB interface `interface` of a composite device (more than one
+/// interface: Windows loads usbccgp and binds WinUSB to that function only): 178 bytes.
+constexpr Descriptor<178> ms_os_20_winusb(const char (&guid)[39], std::uint8_t interface) noexcept {
+    using detail::hi, detail::lo;
+    return detail::join(detail::ms_os_20_set_header(178),
+                        Descriptor<8>{8, 0, ms_os_20::subset_configuration, 0, 0, 0, lo(168), hi(168)},  // configuration index 0
+                        Descriptor<8>{8, 0, ms_os_20::subset_function, 0, interface, 0, lo(160), hi(160)},
+                        detail::winusb_features(guid));
+}
+
+/// BOS with the WebUSB and the Microsoft OS 2.0 platform capabilities (the device descriptor
+/// needs usb_version 0x0210): browsers list the device for navigator.usb, and Windows fetches
+/// `ms_os_20` with vendor_request::ms_os_20 (wIndex 7), which usb::Device answers. No landing
+/// page (iLandingPage 0). 57 bytes.
+template <std::size_t M>
+constexpr Descriptor<57> webusb_bos(const Descriptor<M>& ms_os_20) noexcept {
+    using detail::hi, detail::lo;
+    const auto set = static_cast<std::uint16_t>(ms_os_20.size());
+    return detail::join(
+        Descriptor<5>{5, descriptor::bos, 57, 0, 2},
+        Descriptor<24>{24, descriptor::device_capability, 5, 0,  // platform: {3408B638-09A9-47A0-8BFD-A0768815B665}
+                       0x38, 0xB6, 0x08, 0x34, 0xA9, 0x09, 0xA0, 0x47, 0x8B, 0xFD, 0xA0, 0x76, 0x88, 0x15, 0xB6, 0x65,
+                       lo(0x0100), hi(0x0100), vendor_request::webusb, 0},
+        Descriptor<28>{28, descriptor::device_capability, 5, 0,  // platform: {D8DD60DF-4589-4CC7-9CD2-659D9E648A9F}
+                       0xDF, 0x60, 0xDD, 0xD8, 0x89, 0x45, 0xC7, 0x4C, 0x9C, 0xD2, 0x65, 0x9D, 0x9E, 0x64, 0x8A, 0x9F,
+                       0x00, 0x00, 0x03, 0x06, lo(set), hi(set), vendor_request::ms_os_20, 0});
 }
 
 }  // namespace rtos::usb
