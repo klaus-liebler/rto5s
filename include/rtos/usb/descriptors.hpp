@@ -182,6 +182,10 @@ struct WebUsbInfo {
     std::uint8_t out_ep = 0x01;  ///< bulk OUT
     std::uint8_t in_ep = 0x81;   ///< bulk IN
     std::uint8_t string = 0;     ///< interface name
+    /// Optional second bulk pair for a data stream (webusb_stream_function): blocks of several
+    /// packets, apart from the packet-per-message endpoints above. 0: none.
+    std::uint8_t stream_out_ep = 0;
+    std::uint8_t stream_in_ep = 0;
 };
 
 /// Vendor interface (class 0xFF) with a bulk OUT and a bulk IN endpoint of 64 bytes: 23 bytes.
@@ -190,6 +194,16 @@ constexpr Descriptor<23> webusb_function(const WebUsbInfo& w) noexcept {
     using namespace detail;
     return join(interface(w.interface, 0, 2, 0xFF, 0, 0, w.string), endpoint(w.out_ep, TransferType::Bulk, 64, 0),
                 endpoint(w.in_ep, TransferType::Bulk, 64, 0));
+}
+
+/// The same vendor interface with a second bulk pair for a data stream (WebUsbInfo::stream_out_ep,
+/// stream_in_ep): 37 bytes. One interface, so WinUSB and the browser's claimInterface cover all four.
+constexpr Descriptor<37> webusb_stream_function(const WebUsbInfo& w) noexcept {
+    contract_assert(w.stream_out_ep != 0 && w.stream_in_ep != 0);
+    using namespace detail;
+    return join(interface(w.interface, 0, 4, 0xFF, 0, 0, w.string), endpoint(w.out_ep, TransferType::Bulk, 64, 0),
+                endpoint(w.in_ep, TransferType::Bulk, 64, 0), endpoint(w.stream_out_ep, TransferType::Bulk, 64, 0),
+                endpoint(w.stream_in_ep, TransferType::Bulk, 64, 0));
 }
 
 namespace ms_os_20 {
