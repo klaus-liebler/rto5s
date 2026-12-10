@@ -28,6 +28,7 @@ void init() noexcept {
     // (it makes the DMA region non-cacheable), then the caches - the D-cache enable invalidates
     // every line; nothing written through it yet - then the clocks.
     h7::apply_errata();
+    h7::enable_debug_in_low_power();  // SWD stays reachable while the kernel idles in WFI
     h7::configure_mpu();
     cache::enable_icache();
     cache::enable_dcache();
