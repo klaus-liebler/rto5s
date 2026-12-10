@@ -256,6 +256,10 @@ public:
         const std::uint32_t rev_id = *reinterpret_cast<const volatile std::uint32_t*>(dbgmcu_idcode) >> 16;
         return temperature_centi_celsius(Sensor::read(), cal1, cal2, rev_id <= 0x1003 ? 110 : 130);
     }
+    /// Diagnostics: the latest raw sample and the factory calibration (TS_CAL1, TS_CAL2).
+    [[nodiscard]] static std::uint16_t raw() noexcept { return Sensor::read(); }
+    [[nodiscard]] static std::uint16_t cal1() noexcept { return *reinterpret_cast<const volatile std::uint16_t*>(ts_cal1_address); }
+    [[nodiscard]] static std::uint16_t cal2() noexcept { return *reinterpret_cast<const volatile std::uint16_t*>(ts_cal2_address); }
 };
 
 }  // namespace rtos::port::stm32h7
