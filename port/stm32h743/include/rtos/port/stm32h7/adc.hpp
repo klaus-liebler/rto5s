@@ -50,6 +50,15 @@ inline constexpr std::uint32_t presc_div[12] = {1, 2, 4, 6, 8, 10, 12, 16, 32, 6
 inline constexpr std::uint32_t isr_adrdy = 1u << 0, isr_eoc = 1u << 2, isr_ovr = 1u << 4;
 inline constexpr std::uint32_t cr_aden = 1u << 0, cr_adstart = 1u << 2, cr_adstp = 1u << 4, cr_adcallin = 1u << 16,
                                cr_advregen = 1u << 28, cr_adcal = 1u << 31;
+/// The commands among ADC_CR's bits (ST's ADC_CR_BITS_PROPERTY_RS): set by software, cleared by
+/// hardware. Every other bit (DEEPPWD, ADVREGEN, LINCALRDYW1..6, ADCALLIN, BOOST) is state that a
+/// command must not overwrite - in particular writing 0 to LINCALRDYWx after the linearity
+/// calibration starts a read-back of that calibration word, and the ADC then never converts.
+inline constexpr std::uint32_t cr_commands = cr_adcal | 1u << 5 | cr_adstp | 1u << 3 | cr_adstart | 1u << 1 | cr_aden;
+/// The value to write to ADC_CR (now: its current value) to issue `commands`, the rest unchanged.
+[[nodiscard]] constexpr std::uint32_t cr_command(std::uint32_t now, std::uint32_t commands) noexcept {
+    return (now & ~cr_commands) | commands;
+}
 inline constexpr std::uint32_t cfgr_ovrmod = 1u << 12, cfgr_cont = 1u << 13;  // RES = 000: 16 bit
 inline constexpr std::uint32_t ccr_presc_pos = 18, ccr_vsenseen = 1u << 23;   // CKMODE = 00: asynchronous
 /// RCC_D3CCIPR.ADCSEL (17:16) = 10: per_ck (ST's LL_RCC_ADC_CLKSOURCE_CLKP).
@@ -113,7 +122,7 @@ public:
         }
         spin_us(4 * 1'000'000 / adc_hz + 1);  // 4 ADC cycles before ADEN
         ISR::write(isr_adrdy);
-        CR::write(cr_advregen | cr_aden);
+        command(cr_aden);
         if (!wait([] { return (ISR::read() & isr_adrdy) != 0; }, 10'000)) {
             return false;
         }
@@ -133,7 +142,7 @@ public:
     static void start_continuous() noexcept {
         using namespace adc_detail;
         CFGR::write(cfgr_ovrmod | cfgr_cont);
-        CR::write(cr_advregen | cr_aden | cr_adstart);
+        command(cr_adstart);
     }
 
     [[nodiscard]] static bool running() noexcept { return (CR::read() & adc_detail::cr_adstart) != 0; }
@@ -144,7 +153,7 @@ public:
     static void stop() noexcept {
         using namespace adc_detail;
         if (running()) {
-            CR::write(cr_advregen | cr_aden | cr_adstp);
+            command(cr_adstp);
             (void)wait([] { return (CR::read() & cr_adstart) == 0; }, 1'000);
         }
     }
@@ -156,7 +165,7 @@ public:
     [[nodiscard]] static bool convert(std::uint16_t& out, std::uint32_t timeout_us = 1'000) noexcept {
         using namespace adc_detail;
         ISR::write(isr_eoc | isr_ovr);
-        CR::write(cr_advregen | cr_aden | cr_adstart);
+        command(cr_adstart);
         if (!wait([] { return (ISR::read() & isr_eoc) != 0; }, timeout_us)) {
             return false;
         }
@@ -174,6 +183,9 @@ public:
     }
 
 private:
+    /// Issue ADC_CR commands, keeping its state bits (adc_detail::cr_command).
+    static void command(std::uint32_t commands) noexcept { CR::write(adc_detail::cr_command(CR::read(), commands)); }
+
     template <class Done>
     static bool wait(Done done, std::uint32_t timeout_us) noexcept {
         const std::uint32_t start = cortex_m::CycleCounter::now();

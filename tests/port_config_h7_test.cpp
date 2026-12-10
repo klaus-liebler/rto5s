@@ -240,6 +240,21 @@ TEST(H7Adc, PrescalerAndTemperatureFormula) {
     EXPECT_FALSE(h7::temperature_centi_celsius(12'000, 0, 0, 130)) << "no calibration: no value";
 }
 
+// Regression: the driver wrote whole ADC_CR values after the linearity calibration
+// (ADVREGEN | ADEN | ADSTART). That writes 0 to LINCALRDYW1..6, which on the H7 starts a
+// read-back of the linearity calibration words; together with ADEN/ADSTART in the same write the
+// ADC on the FCU revision 3 stayed in that state (CR 0x1F000005, LINCALRDYW1/2 cleared) and never
+// converted: CPU temperature -274 degC, pressure raw 0. A command keeps every state bit.
+TEST(H7Adc, CommandsKeepCalibrationState) {
+    namespace d = h7::adc_detail;
+    constexpr std::uint32_t after_calibration = d::cr_advregen | 0x3Fu << 22 | d::cr_adcallin;  // LINCALRDYW1..6 set
+    EXPECT_EQ(d::cr_command(after_calibration, d::cr_aden), after_calibration | d::cr_aden);
+    // ADEN, ADSTART, ... are set-only: a 0 written there does nothing (ADDIS/ADSTP clear them)
+    EXPECT_EQ(d::cr_command(after_calibration | d::cr_aden, d::cr_adstart), after_calibration | d::cr_adstart);
+    EXPECT_EQ(d::cr_command(after_calibration | d::cr_aden | d::cr_adstart, d::cr_adstp), after_calibration | d::cr_adstp);
+    EXPECT_EQ(d::cr_commands, 0x8000'003Fu) << "ST's ADC_CR_BITS_PROPERTY_RS";
+}
+
 TEST(H7Ethernet, InstanceAndMdioClock) {
     EXPECT_EQ(h7::ethernet_hw.base, 0x4002'8000u) << "SVD v2.4 Ethernet_MAC";
     EXPECT_EQ(h7::ethernet_hw.irq, 61u) << "stm32h743xx.h ETH_IRQn";
