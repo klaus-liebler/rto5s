@@ -64,6 +64,7 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [Modbus](docs/modbus.md) | Modbus TCP and RTU, register bank |
 | [MQTT](docs/mqtt.md) | MQTT client, registers as topics, JSON |
 | [EtherCAT](docs/ethercat.md) | slave stack: ESC access, SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
+| [CANopen](docs/canopen.md) | slave over the EtherCAT object dictionary: NMT, heartbeat, SDO server (expedited, segmented, block) |
 | [Command terminal](docs/terminal.md) | text commands from a generated catalog: handlers, compile-time completeness check, helpers |
 | [OPC UA](docs/opcua.md) | server, security, address space, subscriptions, tests ported from open62541 |
 | [BACnet](docs/bacnet.md) | BACnet/IP device: register-backed objects, priority arrays, COV, alarms, trend logs, BBMD/foreign device |

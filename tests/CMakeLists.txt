@@ -48,6 +48,7 @@ add_executable(rtos_tests
     mqtt_test.cpp
     nvs_test.cpp
     ethercat_test.cpp
+    canopen_test.cpp
     usb_device_test.cpp
     usb_cdc_test.cpp
     usb_webusb_test.cpp

@@ -27,6 +27,7 @@
 #include <span>
 
 #include "rtos/ethercat/object_dictionary.hpp"
+#include "rtos/ethercat/od_access.hpp"
 #include "rtos/modbus/modbus.hpp"
 
 namespace rtos::ethercat {
@@ -34,15 +35,6 @@ namespace rtos::ethercat {
 /// CoE services (CoE header bits 15:12).
 namespace coe_service {
 inline constexpr std::uint8_t emergency = 1, sdo_request = 2, sdo_response = 3, sdo_info = 8;
-}
-
-/// SDO abort codes (ETG.1000.6 table 41).
-namespace sdo_abort {
-inline constexpr std::uint32_t toggle = 0x0503'0000, command = 0x0504'0001, unsupported_access = 0x0601'0000,
-                               write_only = 0x0601'0001, read_only = 0x0601'0002, no_object = 0x0602'0000,
-                               length_mismatch = 0x0607'0010, too_long = 0x0607'0012, too_short = 0x0607'0013,
-                               no_subindex = 0x0609'0011, value_range = 0x0609'0030, general = 0x0800'0000,
-                               not_stored = 0x0800'0020, local_control = 0x0800'0021, device_state = 0x0800'0022;
 }
 
 /// SDO information opcodes (ETG.1000.6 5.6.3).
@@ -58,14 +50,6 @@ struct CoeCounters {
     std::uint16_t last_abort_index = 0;
     std::uint8_t last_abort_subindex = 0;
 };
-
-/// The read/write access bit of `access` for an AL state (2 PRE-OP, 4 SAFE-OP, 8 OP).
-[[nodiscard]] constexpr bool may_read(std::uint16_t a, std::uint8_t state) noexcept {
-    return state == 2 ? (a & access::read_preop) != 0 : state == 4 ? (a & access::read_safeop) != 0 : state == 8 ? (a & access::read_op) != 0 : false;
-}
-[[nodiscard]] constexpr bool may_write(std::uint16_t a, std::uint8_t state) noexcept {
-    return state == 2 ? (a & access::write_preop) != 0 : state == 4 ? (a & access::write_safeop) != 0 : state == 8 ? (a & access::write_op) != 0 : false;
-}
 
 template <std::size_t MaxPdos = 32, std::size_t InfoBytes = 1024>
 class CoeServer {
@@ -263,36 +247,9 @@ private:
 
     /// The entry's value, little endian; its length (0: could not be read).
     std::size_t read_value(const OdEntry& e, std::span<std::byte> v) noexcept {
-        switch (e.source) {
-            case Source::constant: {
-                const std::size_t n = std::max<std::size_t>(1, e.bits / 8);
-                for (std::size_t i = 0; i < n && i < 4; ++i) put8(v, i, e.value >> (8 * i));
-                return std::min<std::size_t>(n, 4);
-            }
-            case Source::string: {
-                const std::size_t n = std::min(e.text.size(), v.size());
-                for (std::size_t i = 0; i < n; ++i) v[i] = std::byte(static_cast<unsigned char>(e.text[i]));
-                return n;
-            }
-            case Source::input:
-            case Source::holding: {
-                const std::size_t words = e.bits / 16;
-                std::array<std::uint16_t, 32> w{};
-                if (words == 0 || words > w.size() || 2 * words > v.size()) return 0;
-                const modbus::Table table = e.source == Source::input ? modbus::Table::Input : modbus::Table::Holding;
-                if (std::uint32_t{e.address} + words > map_.size(table)) return 0;
-                if (map_.read(table, e.address, std::span(w).first(words)) != modbus::Exception::None) return 0;
-                if (words == 2 && e.data_type != dtype::octet_string) {  // one 32-bit value: high word first in the map
-                    put32(v, 0, (std::uint32_t{w[0]} << 16) | w[1]);
-                } else {
-                    for (std::size_t i = 0; i < words; ++i) put16(v, 2 * i, w[i]);
-                }
-                return 2 * words;
-            }
-            case Source::rx_assign: put8(v, 0, rx_count_); return 1;
-            case Source::tx_assign: put8(v, 0, tx_count_); return 1;
-        }
-        return 0;
+        if (e.source == Source::rx_assign) return put8(v, 0, rx_count_), 1;
+        if (e.source == Source::tx_assign) return put8(v, 0, tx_count_), 1;
+        return read_entry(e, v, map_);
     }
 
     std::size_t download(std::span<const std::byte> in, std::span<std::byte> out, std::uint8_t state, std::uint8_t cmd,
@@ -337,25 +294,7 @@ private:
         return 10;
     }
 
-    std::uint32_t write_value(const OdEntry& e, std::span<const std::byte> d) noexcept {
-        if (e.source != Source::holding) return sdo_abort::read_only;
-        const std::size_t words = e.bits / 16;
-        std::array<std::uint16_t, 32> w{};
-        if (words == 0 || words > w.size() || d.size() < 2 * words) return sdo_abort::too_short;
-        if (words == 2 && e.data_type != dtype::octet_string) {
-            const std::uint32_t v = u32(d, 0);
-            w[0] = static_cast<std::uint16_t>(v >> 16), w[1] = static_cast<std::uint16_t>(v);
-        } else {
-            for (std::size_t i = 0; i < words; ++i) w[i] = u16(d, 2 * i);
-        }
-        if (std::uint32_t{e.address} + words > map_.size(modbus::Table::Holding)) return sdo_abort::general;
-        switch (map_.write(e.address, std::span<const std::uint16_t>(w.data(), words))) {
-            case modbus::Exception::None: return 0;
-            case modbus::Exception::IllegalDataAddress: return sdo_abort::local_control;  // the write filter (a PLC owns it)
-            case modbus::Exception::IllegalDataValue: return sdo_abort::value_range;
-            default: return sdo_abort::not_stored;
-        }
-    }
+    std::uint32_t write_value(const OdEntry& e, std::span<const std::byte> d) noexcept { return write_entry(e, d, map_); }
 
     std::uint32_t write_assignment(const AssignRef& a, std::uint8_t sub, std::span<const std::byte> d, std::size_t size,
                                    std::uint8_t state) noexcept {
