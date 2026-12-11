@@ -261,7 +261,9 @@ struct FakeStack {
 
 TEST(Ui, NetworkTileShowsTheAddresses) {
     FakeStack s;
-    NetworkTile<FakeStack> tile{s, []() noexcept { return std::string_view{"fcu"}; }};
+    // The name as MdnsResponder::name() gives it, ".local" included: the tile showed "fcu.local.local"
+    // because it appended ".local" to a name that already ended in it (display demo on the FCU).
+    NetworkTile<FakeStack> tile{s, []() noexcept { return std::string_view{"fcu.local"}; }};
     const auto line = [&](std::size_t i) {
         Line l, v;
         tile.row(i, l, v);

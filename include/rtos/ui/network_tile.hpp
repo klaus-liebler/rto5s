@@ -44,8 +44,8 @@ struct NetworkTexts {
 template <class Stack>
 class NetworkTile final : public Tile {
 public:
-    /// `host` returns the mDNS name without ".local" (empty: no name line); it may change after a
-    /// conflict, so it is asked at every picture.
+    /// `host` returns the whole mDNS name as MdnsResponder::name() gives it, ".local" included (empty:
+    /// no name line); it may change after a conflict ("fcu-2.local"), so it is asked at every picture.
     using HostName = std::string_view (*)() noexcept;
 
     constexpr NetworkTile(const Stack& stack, HostName host = nullptr, NetworkTexts texts = {}) noexcept
@@ -59,7 +59,7 @@ public:
         const std::size_t interfaces = stack_.interface_count();
         if (i >= interfaces) {
             label << texts_.name;
-            value << host_() << ".local";
+            value << host_();
             return;
         }
         label << texts_.address;
