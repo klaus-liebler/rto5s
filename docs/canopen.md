@@ -9,6 +9,7 @@ codes, `may_read()`/`may_write()`).
 | Part | Header | What |
 |---|---|---|
 | Value access | `ethercat/od_access.hpp` | one entry's value as bytes, from constants, strings or the application's `modbus::RegisterMap` (through its write filter and hook); SDO abort codes (CiA 301 7.2.4.3.17) |
+| PDO defaults | `canopen/pdo.hpp` | `PdoDefault`: a PDO's communication and mapping parameters after power-on (COB-ID of the pre-defined set or not valid, transmission type, inhibit time, event timer, up to 8 mapped entries); `valid_pdos()`. Generated per device (universal_register_access `CanOpenGenerator`: `register_map_canopen.hpp` and the EDS) |
 | Slave | `canopen/slave.hpp` | `Slave<TxDepth, SegmentBytes>`: NMT slave with boot-up, heartbeat producer (1017h), SDO server (expedited, segmented, block with CRC-16), own objects 1001h, 1017h, 1200h; `standard_objects()` (1000h-1018h without EtherCAT's 1C00h-1C13h), `valid_dictionary()` |
 
 The slave is pure: `receive(frame, now_ms)`, `tick(now_ms)`, `pop(frame)`; the CAN driver

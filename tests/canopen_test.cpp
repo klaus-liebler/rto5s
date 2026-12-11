@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "rtos/canopen/pdo.hpp"
 #include "rtos/canopen/slave.hpp"
 #include "rtos/ethercat/object_dictionary.hpp"
 #include "rtos/modbus/register_bank.hpp"
@@ -438,6 +439,25 @@ TEST_F(CanopenSlave, BlockDownloadClientAbortEndsIt) {
 
 TEST(CanopenCrc, Ccitt) {
     EXPECT_EQ(crc_of("123456789"), 0x31C3);  // CRC-16/XMODEM check value
+}
+
+}  // namespace
+
+namespace {
+
+TEST(CanopenPdo, DefaultsAndTheirInvariants) {
+    constexpr std::array<co::PdoDefault, 2> pdos{{
+        {.number = 1, .function_code = 0x180, .valid = true, .event_ms = 100, .count = 2, .map = {0x60000110, 0x60000220}},
+        {.number = 2, .function_code = 0x280, .valid = false, .count = 1, .map = {0x60320120}},
+    }};
+    static_assert(co::valid_pdos(pdos));
+    EXPECT_EQ(pdos[0].cob_id(0x20), 0x1A0u);
+    EXPECT_EQ(pdos[1].cob_id(0x20), co::cob_invalid);
+    EXPECT_EQ(pdos[0].bits(), 48u);
+    constexpr std::array<co::PdoDefault, 1> too_long{{{.number = 1, .count = 3, .map = {0x60000120, 0x60000220, 0x60000310}}}};
+    static_assert(!co::valid_pdos(too_long));  // 80 bits
+    constexpr std::array<co::PdoDefault, 1> gap{{{.number = 2}}};
+    static_assert(!co::valid_pdos(gap));
 }
 
 }  // namespace
