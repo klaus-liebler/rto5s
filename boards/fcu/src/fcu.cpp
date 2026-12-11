@@ -72,11 +72,16 @@ void init_sdcard() noexcept { h5::gpio::configure<pins::sdcard>(); }
 void init_usb() noexcept { h5::UsbHardware::enable_clocks(); }
 
 rtos::net::MacAddress mac_address() noexcept {
-    // FNV-1a over the 96-bit UID (RM0481: UID_BASE 0x08FFF800, stm32h563xx.h)
-    const auto* uid = reinterpret_cast<const volatile std::uint8_t*>(0x08FF'F800);
+    // FNV-1a over the 96-bit UID (RM0481: UID_BASE 0x08FFF800, stm32h563xx.h), byte by byte from three
+    // 32-bit reads: byte reads of the UID bus-fault (measured on a NUCLEO-H563ZI: PRECISERR, BFAR
+    // 0x08FFF800; the debugger's 8-bit read fails too, its 32-bit read works).
+    const auto* uid = reinterpret_cast<const volatile std::uint32_t*>(0x08FF'F800);
     std::uint64_t hash = 0xCBF2'9CE4'8422'2325ull;
-    for (int i = 0; i < 12; ++i) {
-        hash = (hash ^ uid[i]) * 0x0000'0100'0000'01B3ull;
+    for (int w = 0; w < 3; ++w) {
+        const std::uint32_t word = uid[w];
+        for (int b = 0; b < 4; ++b) {  // little endian: the byte order of the former byte reads
+            hash = (hash ^ ((word >> (8 * b)) & 0xFF)) * 0x0000'0100'0000'01B3ull;
+        }
     }
     return rtos::net::MacAddress::from(0x02,  // locally administered, unicast
                                        static_cast<std::uint8_t>(hash >> 32), static_cast<std::uint8_t>(hash >> 24),
