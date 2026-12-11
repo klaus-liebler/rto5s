@@ -106,7 +106,7 @@ TEST(Ui, MenuWalksWithOneButton) {
     menu.short_press();
     EXPECT_EQ(menu.long_press(), Menu::Result::Stay);  // "Back" in a sub folder
     EXPECT_EQ(menu.depth(), 0u);
-    for (int i = 0; i < 5; ++i) menu.short_press();
+    EXPECT_EQ(menu.selected(), 5u);                     // back on the parent's "Back" line
     EXPECT_EQ(menu.long_press(), Menu::Result::Exit);  // "Back" in the top folder leaves
 }
 

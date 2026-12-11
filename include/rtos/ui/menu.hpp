@@ -300,6 +300,8 @@ public:
                 return Result::Exit;
             }
             --depth_;
+            // back in the parent on its own "Back" line: one more long press leaves it too
+            stack_[depth_].selected = lines(stack_[depth_]) - 1;
             return Result::Stay;
         }
         Item* item = l.folder->items()[l.selected];

@@ -73,7 +73,7 @@ in three layers: inside, contents, outside. The demo's start animation
 - `Menu`: folders, and an editor per kind of setting: `BoolItem`, `NumberItem` (limits, step, decimal
   places, unit), `ChoiceItem` (one of several), `ConfirmItem` ("Sure? Yes"), `ActionItem`, `InfoItem`
   (live value). In a list a short press moves on, a long press opens/edits/runs; while editing a short
-  press changes the value, a long press takes it. Every list ends with "Back". New values reach the
+  press changes the value, a long press takes it. Every list ends with "Back"; leaving a folder selects the parent's "Back". New values reach the
   application through hooks; `NvsSave` stores them with `rtos::storage::Nvs`.
 - `Dashboard`: tiles (symbol, title, "label value" lines, `alert()` outlines the title). A display of
   200 x 200 pixels or more shows 2 x 2 tiles, a wide one 2, a small one one tile per page.
