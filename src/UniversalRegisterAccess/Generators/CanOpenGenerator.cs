@@ -117,24 +117,43 @@ public static class CanOpenGenerator
         }
         sb.Append("}};\n\n");
 
-        void Table(string name, IReadOnlyList<Pdo> pdos, bool tx)
+        // the mapping entries of every PDO in one pool (RPDOs first); each PDO a header of 10 bytes
+        var pool = new List<string>();
+        var firsts = new List<int>();
+        foreach (var p in rpdos.Concat(tpdos))
+        {
+            firsts.Add(pool.Count);
+            pool.AddRange(p.Entries.Select(e => $"0x{MapValue(p, e):X8}"));
+        }
+        sb.Append("/// The mapping entries of all PDOs (index << 16 | subindex << 8 | bits), RPDOs first.\n");
+        sb.Append($"inline constexpr std::array<std::uint32_t, {pool.Count}> pdo_map{{{{\n");
+        for (var i = 0; i < pool.Count; i += 6)
+        {
+            sb.Append("    ").Append(string.Join(", ", pool.Skip(i).Take(6))).Append(",\n");
+        }
+        sb.Append("}};\n\n");
+
+        void Table(string name, IReadOnlyList<Pdo> pdos, bool tx, int offset)
         {
             sb.Append($"inline constexpr std::array<co::PdoDefault, {pdos.Count}> {name}{{{{\n");
-            foreach (var p in pdos)
+            for (var k = 0; k < pdos.Count; k++)
             {
+                var p = pdos[k];
                 var valid = p.Number <= o.ValidPdosPerDirection;
-                var map = string.Join(", ", p.Entries.Select(e => $"0x{MapValue(p, e):X8}"));
+                var code = valid ? $".function_code = 0x{p.FunctionCode:X3}, " : "";
                 var timing = tx ? $", .event_ms = {o.TpdoEventMs}" : "";
-                sb.Append($"    co::PdoDefault{{.number = {p.Number}, .function_code = 0x{p.FunctionCode:X3}, .valid = {(valid ? "true" : "false")}, " +
-                          $".transmission = {o.TransmissionType}{timing}, .count = {p.Entries.Count}, .map = {{{map}}}}},  // {Comment(p.Source.Name)}\n");
+                sb.Append($"    co::PdoDefault{{{code}.transmission = {o.TransmissionType}, .count = {p.Entries.Count}{timing}, .first = {firsts[offset + k]}}},  " +
+                          $"// {p.Number}: {Comment(p.Source.Name)}\n");
             }
-            sb.Append("}};\n");
-            sb.Append($"static_assert(co::valid_pdos({name}));\n\n");
+            sb.Append("}};\n\n");
         }
         sb.Append("/// RPDOs (1400h/1600h + n - 1): the outputs. The first ones valid (200h..500h + node).\n");
-        Table("rpdos", rpdos, false);
+        Table("rpdos", rpdos, false, 0);
         sb.Append("/// TPDOs (1800h/1A00h + n - 1): the inputs. The first ones valid (180h..480h + node).\n");
-        Table("tpdos", tpdos, true);
+        Table("tpdos", tpdos, true, rpdos.Count);
+        sb.Append("/// The PDO defaults for rtos::canopen::Slave (they stay in flash).\n");
+        sb.Append("inline constexpr co::PdoTables pdos{.rpdo = rpdos, .tpdo = tpdos, .map = pdo_map};\n");
+        sb.Append("static_assert(co::valid_pdos(pdos));\n\n");
         sb.Append("}  // namespace register_map::canopen\n");
         return sb.ToString();
     }
