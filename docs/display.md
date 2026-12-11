@@ -58,9 +58,8 @@ cleared and drawn again the same are not sent (a checksum per row of what was se
 
 Hardware scrolling: `Rgb565Framebuffer<240, 240, 320>` holds the whole frame memory, and `scroll(fixed,
 ring, offset)` maps the canvas rows below a fixed top area into a ring of memory rows, as VSCRDEF/VSCSAD
-do on the panel. The demo scrolls the menu list this way (`Menu::first_line()` before drawing): the lines
-still shown stay where they are in memory, only the new line is sent, and VSCSAD glides the picture in
-six steps.
+do on the panel (`Menu::first_line()` tells where the list starts): the lines still shown stay where they
+are in memory, only the new line is sent. (The demo now uses the menu's line backend below instead.)
 
 ## Without a frame buffer: draw list and bands (`rtos/display/draw_list.hpp`)
 
@@ -86,6 +85,24 @@ still going out (regression test `St7789.BandsGoOutInTheBackgroundAndTheNextComm
 must lie where the DMA reaches them (`RTOS_DMA_BUFFER`). In the demo the UI thread renders the next
 band while the previous one goes out and sleeps until it is: the intro runs at 32 frames/s on the
 NUCLEO-H563ZI (with the frame buffer and polled SPI: 19), the UI thread asleep for 44 % of it.
+
+## The menu on a TFT: a line backend (`rtos/ui/menu_lines.hpp`)
+
+On a TFT the menu does not draw a picture: `Menu::render(writer)` tells a `MenuLineWriter` exactly which
+line changed (the ESP-IDF original's line writer): after a short press the line that loses the selection
+and the one that gets it plus the title (it shows the position, e.g. "8/33"); when the list moves by a
+line, the line that comes into view first, then `show(top, glide)`; everything only for a new folder,
+an editor, a jump (from "Back" to the first line) or after `invalidate()`. `Menu::draw()` stays for
+canvases (the OLED).
+
+`TftMenuLines<Panel, W, H, Band>` keeps the lines in the frame memory: the title is the fixed top area
+(VSCRDEF TFA = one line), the list lines lie in a ring of whole lines below it (nine of 30 rows on the
+ST7789: VSA = 270, the last 20 rows fixed and not shown), list line i in slot i mod 9. A line is
+rendered band by band (10 rows) straight from the 4 bpp glyph bitmaps with 16 colours computed per line
+for text and value over the background, into the same two strips the band renderer uses, and sent by
+DMA while the next band is rendered. A step of one line glides in six VSCSAD steps. The dashboard and the
+intro use the same scrolling area with offset 0 (`home()`); the demo invalidates the other side when the
+screen changes.
 
 The dashboard and the menu take their colours from a `ui::Theme` (`rtos/ui/theme.hpp`, members
 `Dashboard::theme`, `Menu::theme`): title bars in accent colours one after the other, an alert in red,
@@ -130,7 +147,8 @@ counts, an info line).
 | SDA | PB9 (Arduino D14) | |
 
 Without an SSD1306 the demo drives an ST7789 240 x 240 in colour (it has no MISO to be asked) through
-a draw list (no frame buffer, the pixel rows by DMA: SPI1 TX on GPDMA1 channel 0 / DMA1 stream 0) with the
+a draw list and the menu's line backend (no frame buffer, the pixel rows by DMA: SPI1 TX on GPDMA1
+channel 0 / DMA1 stream 0) with the
 large font `sans_30` and one tile per page (`Ui` takes the grid; a short press turns the page):
 
 | TFT pin | NUCLEO-H743ZI(2) / NUCLEO-H563ZI | |

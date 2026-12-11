@@ -62,6 +62,12 @@ public:
         std::uint16_t& p = at(x, y);
         p = ink == Ink::On ? wire(pen) : ink == Ink::Off ? wire(paper) : static_cast<std::uint16_t>(~p);
     }
+    /// One pixel in a colour (RGB565), no pens.
+    constexpr void put(int x, int y, std::uint16_t color) noexcept {
+        if (inside(x, y)) {
+            at(x, y) = wire(color);
+        }
+    }
     /// The pen (Ink::On) or the paper (Ink::Off) over the pixel with coverage `a` (0 .. 15).
     constexpr void blend(int x, int y, int a, Ink ink = Ink::On) noexcept {
         if (a <= 0 || !inside(x, y)) {

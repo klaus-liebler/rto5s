@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <span>
+#include <vector>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -15,6 +18,9 @@
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/dashboard.hpp"
 #include "rtos/ui/menu.hpp"
+#include "rtos/ui/menu_lines.hpp"
+#include "rtos/display/color.hpp"
+#include "rtos/display/fonts/font_sans_30.hpp"
 #include "rtos/ui/network_tile.hpp"
 #include "rtos/ui/text.hpp"
 
@@ -279,6 +285,151 @@ TEST(Ui, NetworkTileShowsTheAddresses) {
     EXPECT_EQ(line(1), "IP 2=no link");
     NetworkTile<FakeStack> nameless{s};
     EXPECT_EQ(nameless.rows(), 2u);
+}
+
+
+// ---- the menu through a line backend (menu_lines.hpp) -------------------------------------------
+
+/// Records what the menu writes: "T" title, "L<i>" a list line, "S<top>[g]" a scroll (g: gliding).
+struct LineLog {
+    std::vector<std::string> calls;
+    std::vector<std::string> texts = std::vector<std::string>(64);
+    int rows() const { return 8; }
+    bool title(const MenuLineText&) { return calls.push_back("T"), true; }
+    bool line(std::size_t i, const MenuLineText& t) {
+        texts[i] = std::string{t.left};
+        return calls.push_back("L" + std::to_string(i)), true;
+    }
+    bool show(std::size_t top, bool glide) { return calls.push_back("S" + std::to_string(top) + (glide ? "g" : "")), true; }
+    std::string take() {
+        std::string r;
+        for (const auto& c : calls) r += c + " ";
+        calls.clear();
+        return r;
+    }
+};
+
+struct LongList {
+    std::array<bool, 20> v{};
+    std::array<std::string, 20> names;
+    std::vector<BoolItem> items;
+    std::array<Item*, 20> ptrs{};
+    Folder folder{"Relays", ptrs};
+    std::array<Item*, 1> top_ptrs{&folder};
+    Folder root{"Settings", top_ptrs};
+    Menu menu{root};
+    LongList() {
+        items.reserve(20);
+        for (std::size_t i = 0; i < 20; ++i) {
+            names[i] = "Relay " + std::to_string(i + 1);
+            items.emplace_back(names[i], v[i]);
+            ptrs[i] = &items[i];
+        }
+        menu.long_press();  // into "Relays"
+    }
+};
+
+TEST(Ui, MenuWritesOnlyTheLinesThatChanged) {
+    LongList m;
+    LineLog w;
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "T L0 L1 L2 L3 L4 L5 L6 S0 ");  // a new folder: everything
+    EXPECT_EQ(w.texts[3], "Relay 4");
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "T ");  // nothing changed (the title: the position)
+    m.menu.short_press();
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "L0 L1 T ");  // the selection moved
+    for (int i = 0; i < 6; ++i) {
+        m.menu.short_press();
+    }
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "L7 L1 L7 T S1g ");  // past the bottom: line 7 into its slot, then glide
+    m.menu.short_press();
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "L8 L7 L8 T S2g ");  // the new line first, then the picture glides
+    for (int i = 0; i < 12; ++i) {
+        m.menu.short_press();  // to "Back" (line 20)
+    }
+    ASSERT_TRUE(m.menu.render(w));
+    (void)w.take();
+    m.menu.short_press();  // wraps to the first line: a jump, everything anew
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "T L0 L1 L2 L3 L4 L5 L6 S0 ");
+    m.menu.long_press();  // edit Relay 1
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "T L0 L1 L2 L3 L4 L5 L6 S0 ");
+    m.menu.short_press();  // the value changes: its line only
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.take(), "L0 ");
+    m.menu.invalidate();
+    ASSERT_TRUE(m.menu.render(w));
+    EXPECT_EQ(w.calls.size(), 9u);
+}
+
+/// A panel of 240 x 320 frame memory rows with hardware scrolling, showing rows as the ST7789 does.
+struct ScrollPanel {
+    static inline std::vector<std::uint16_t> memory = std::vector<std::uint16_t>(240 * 320, 0);
+    static inline int tfa = 0, vsa = 320, vsp = 0;
+    static bool write_rows(int row, int rows, std::span<const std::byte> px) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(240 * rows); ++i) {
+            memory[static_cast<std::size_t>(row * 240) + i] =
+                static_cast<std::uint16_t>(std::to_integer<int>(px[2 * i]) << 8 | std::to_integer<int>(px[2 * i + 1]));
+        }
+        return true;
+    }
+    static bool wait() { return true; }
+    static bool define_scroll(std::uint16_t top, std::uint16_t bottom) { return tfa = top, vsa = 320 - top - bottom, true; }
+    static bool scroll_to(std::uint16_t line) { return vsp = line, true; }
+    /// Panel row y as shown (9.1.25: rows below TFA come from VSP on, wrapping in the scrolling area).
+    static std::uint16_t shown(int x, int y) {
+        const int m = y < tfa ? y : tfa + (vsp - tfa + (y - tfa)) % vsa;
+        return memory[static_cast<std::size_t>(m * 240 + x)];
+    }
+};
+
+TEST(Ui, TftLinesShowWhatTheCanvasMenuShows) {
+    using Lines = TftMenuLines<ScrollPanel, 240, 240, 10>;
+    const auto& f30 = rtos::display::fonts::sans_30::font;
+    static Lines::Strip a, b;
+    Lines lines{a, b, f30, nullptr};
+    ASSERT_TRUE(lines.init());
+    EXPECT_EQ(ScrollPanel::tfa, 30);
+    EXPECT_EQ(ScrollPanel::vsa, 270);  // nine whole lines
+    MenuFixture m;  // a short top folder: no scroll bar
+    m.menu.short_press();
+    ASSERT_TRUE(m.menu.render(lines));
+    static rtos::display::Rgb565Framebuffer<240, 240> fb;
+    fb.paper = rtos::display::rgb565(m.menu.theme.background);
+    Canvas c{fb};
+    m.menu.draw(c, f30);
+    int differ = 0;
+    for (int y = 30; y < 240; ++y) {  // the list (the title differs: position instead of a rule)
+        for (int x = 0; x < 240; ++x) {
+            differ += ScrollPanel::shown(x, y) != fb.color(x, y);
+        }
+    }
+    EXPECT_EQ(differ, 0);
+}
+
+TEST(Ui, TftLinesGoIntoTheirRingSlot) {
+    using Lines = TftMenuLines<ScrollPanel, 240, 240, 10>;
+    const auto& f30 = rtos::display::fonts::sans_30::font;
+    static Lines::Strip a, b;
+    Lines lines{a, b, f30, nullptr};
+    ASSERT_TRUE(lines.init());
+    LongList m;
+    ASSERT_TRUE(m.menu.render(lines));
+    for (int i = 0; i < 15; ++i) {  // selection on line 15: lines 9 .. 15 shown
+        m.menu.short_press();
+        ASSERT_TRUE(m.menu.render(lines));
+    }
+    EXPECT_EQ(ScrollPanel::vsp, 30 + (9 % 9) * 30);
+    // the selected line (15) is the last one shown, in the highlight colour
+    const auto hl = rtos::display::rgb565(m.menu.theme.highlight);
+    EXPECT_EQ(ScrollPanel::shown(1, 7 * 30 + 1), hl);
+    EXPECT_EQ(ScrollPanel::memory[static_cast<std::size_t>((30 + (15 % 9) * 30 + 1) * 240 + 1)], hl);
+    EXPECT_NE(ScrollPanel::shown(1, 6 * 30 + 1), hl);
 }
 
 }  // namespace

@@ -53,6 +53,7 @@
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/dashboard.hpp"
 #include "rtos/ui/menu.hpp"
+#include "rtos/ui/menu_lines.hpp"
 #include "rtos/ui/network_tile.hpp"
 #include "target.hpp"
 
@@ -299,12 +300,16 @@ struct LcdBus {
 };
 using Lcd = rtos::devices::St7789<LcdBus, LcdPins, {.width = 240, .height = 240}>;
 
-/// The ST7789 in colour without a frame buffer (rtos/display/draw_list.hpp): the screen is a list of
-/// elements, rendered in bands of 10 rows into two 4.8 KB strips; the DMA sends one while the CPU
-/// renders the next, and only bands whose elements changed are sent. "Invert" switches between a
-/// dark and a light theme; "Contrast" has no meaning without a backlight pin.
+/// The ST7789 in colour without a frame buffer. The menu through its line backend
+/// (rtos/ui/menu_lines.hpp): it writes just the lines that changed, into a ring of whole lines in the
+/// frame memory below the fixed title, and glides the picture (VSCSAD). The dashboard and the intro
+/// through a draw list (rtos/display/draw_list.hpp): bands of 10 rows, only those whose elements
+/// changed. Both render into the same two 4.8 KB strips, and the DMA sends one while the CPU renders
+/// the next. "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a
+/// backlight pin.
 using LcdList = rtos::display::DrawList<Lcd::width, Lcd::height, 512, 1024>;
 using LcdBands = rtos::display::BandRenderer<Lcd::width, Lcd::height, 10, 320>;
+using LcdLines = ui::TftMenuLines<Lcd, Lcd::width, Lcd::height, 10>;
 RTOS_DMA_BUFFER LcdBands::Strip lcd_strip_a;
 RTOS_DMA_BUFFER LcdBands::Strip lcd_strip_b;
 
@@ -313,11 +318,9 @@ struct LcdDisplay {
     static const rtos::display::Font& title_font() noexcept { return rtos::display::fonts::title_48::font; }
     static inline LcdList list;
     static inline LcdBands bands{lcd_strip_a, lcd_strip_b};
-    /// The menu's title line stays (top fixed area), the rest of the frame memory is the ring.
-    static int fixed() noexcept { return font().line_height; }
-    static int ring() noexcept { return 320 - fixed(); }
-    static inline rtos::display::Scroll scroll{};
-    static inline int shown_ = 0;  ///< the ring offset the panel shows
+    static inline LcdLines lines{lcd_strip_a, lcd_strip_b, rtos::display::fonts::sans_30::font,
+                                 [](std::uint32_t ms) { kernel.sleep(ms); }};
+    static inline bool in_menu = false;
     static auto& canvas() noexcept { return list; }
     /// Per cent of the time since `start_ms` the UI thread slept until a band was out.
     static std::uint32_t sleep_share(std::uint32_t start_ms) noexcept {
@@ -330,51 +333,44 @@ struct LcdDisplay {
         board::nvic::ipr(target::LcdSpi::irq) = 7u << (8 - board::irq_priority_bits);
         board::nvic::enable(target::LcdSpi::irq);
         list.target().paper = rtos::display::rgb565(0x0A1628);
-        scroll = {fixed(), ring(), 0};
         bands.invalidate();
-        return Lcd::init(list.target().paper) && Lcd::define_scroll(static_cast<std::uint16_t>(fixed()), 0) &&
-               Lcd::scroll_to(static_cast<std::uint16_t>(fixed()));
+        return Lcd::init(list.target().paper) && lines.init();
     }
-    /// Before drawing: the menu list scrolled to its first line - in the ring of frame memory rows.
-    static void prepare(ui::Ui& screen) noexcept {
-        const int lh = font().line_height;
-        const int first = screen.screen() == ui::Ui::Screen::Menu
-                              ? static_cast<int>(menu.first_line(Lcd::height / lh)) * lh
-                              : 0;
-        shown_ = scroll.offset;
-        scroll.offset = first % ring();
-    }
-    /// The bands that changed (a scrolled list: its new line), then the panel moves the picture: a
-    /// step of a line or two glides in 6 steps, a jump is a jump.
+    /// The draw list in bands; the rows below the title are the menu's ring, shown from its start.
     static bool flush() noexcept {
         if (list.overflowed()) {
             board::print("display: draw list full\n");
         }
-        if (!bands.present<Lcd>(list, scroll)) {
-            return false;
+        return bands.present<Lcd>(list, {lines.line_height(), lines.ring_rows(), 0});
+    }
+    /// The menu by its lines, the dashboard by the draw list; the other one's picture is gone then.
+    static bool show(ui::Ui& screen) noexcept {
+        if (screen.screen() == ui::Ui::Screen::Menu) {
+            if (!in_menu) {
+                in_menu = true;
+                menu.invalidate();
+            }
+            return menu.render(lines);
         }
-        const int target = scroll.offset;
-        int d = target - shown_;
-        d = d > ring() / 2 ? d - ring() : d < -ring() / 2 ? d + ring() : d;  // the short way round
-        const int steps = d != 0 && std::abs(d) <= 2 * font().line_height ? 6 : 1;
-        bool ok = true;
-        for (int k = 1; k <= steps && d != 0; ++k) {
-            const int at = ((shown_ + d * k / steps) % ring() + ring()) % ring();
-            ok = Lcd::scroll_to(static_cast<std::uint16_t>(fixed() + at)) && ok;
-            if (k < steps) {
-                kernel.sleep(12);
+        if (in_menu) {
+            in_menu = false;
+            bands.invalidate();
+            if (!lines.home()) {
+                return false;
             }
         }
-        shown_ = target;
-        return ok;
+        screen.draw(list, font());
+        return flush();
     }
     static void apply() noexcept {
         list.target().paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
         ui::Theme t{};
+        t.background = state.inverted ? 0xE8ECF2 : 0x0A1628;
         if (state.inverted) {  // light background: dark text
             t.text = 0x14202E, t.label = 0x55657A, t.frame = 0xB4C0D0, t.value = 0x00806C, t.highlight = 0xE08A00;
         }
         dashboard.theme = menu.theme = t;
+        menu.invalidate();
     }
 };
 
@@ -455,11 +451,14 @@ template <class Display>
         }
         if (redraw) {
             redraw = false;
-            if constexpr (requires { Display::prepare(screen); }) {
-                Display::prepare(screen);
+            bool ok;
+            if constexpr (requires { Display::show(screen); }) {
+                ok = Display::show(screen);
+            } else {
+                screen.draw(canvas, font);
+                ok = Display::flush();
             }
-            screen.draw(canvas, font);
-            if (!Display::flush()) {
+            if (!ok) {
                 board::print("display: flush failed\n");
             }
         }

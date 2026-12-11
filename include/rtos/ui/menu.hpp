@@ -15,7 +15,8 @@
 //   rtos::ui::Folder root{"Einstellungen", top};
 //   rtos::ui::Menu menu{root};
 //   menu.press(event);                      // ButtonEvent::Short / Long
-//   menu.draw(canvas, font);
+//   menu.draw(canvas, font);                // the whole menu on a canvas (OLED)
+//   menu.render(lines);                     // or: only the lines that changed (TFT: menu_lines.hpp)
 //
 // Values live in the application's variables; `changed` hooks tell it about a new value, e.g. to store it
 // with rtos::storage::Nvs (NvsSave below). Nothing allocates; items are usually static objects.
@@ -249,6 +250,28 @@ private:
     Hook<Line&> format_;
 };
 
+/// One line of the menu as a line backend writes it (menu_lines.hpp): the name on the left, the value
+/// or a symbol on the right (or one centred text), in colours 0xRRGGBB.
+struct MenuLineText {
+    std::string_view left;
+    std::string_view right;
+    bool center = false;
+    std::uint32_t text = 0;        ///< left (and centred) text
+    std::uint32_t value = 0;       ///< right text
+    std::uint32_t background = 0;
+};
+
+/// A backend that keeps the menu's lines on the display itself (the frame memory of a TFT) and is told
+/// exactly which line changed: `title()` the fixed top line, `line(i)` list line i (lines past the end:
+/// empty), `show(top, glide)` scrolls the list so that line `top` comes first.
+template <class W>
+concept MenuLineWriter = requires(W& w, std::size_t i, const MenuLineText& t, bool b) {
+    { w.rows() } -> std::convertible_to<int>;
+    { w.title(t) } -> std::convertible_to<bool>;
+    { w.line(i, t) } -> std::convertible_to<bool>;
+    { w.show(i, b) } -> std::convertible_to<bool>;
+};
+
 class Menu {
 public:
     static constexpr std::size_t max_depth = 6;
@@ -331,7 +354,7 @@ public:
 
     /// The list line shown first on a screen of `rows` lines (the title takes one), scrolled by whole
     /// lines so that the selection is visible - what draw() shows. A display that scrolls in hardware
-    /// asks before drawing (St7789 with a frame buffer ring: color.hpp). 0 while editing.
+    /// asks before drawing (a frame buffer ring: color.hpp). 0 while editing.
     constexpr std::size_t first_line(int rows) noexcept {
         if (editing_ != nullptr) {
             return 0;
@@ -410,7 +433,134 @@ public:
         }
     }
 
+    /// The menu through a line backend: only what changed is written - after a short press the line
+    /// that loses the selection and the one that gets it, and when the list moves the line that comes
+    /// into view (then the backend scrolls); everything only on a new folder or editor, or after
+    /// invalidate(). False if the backend failed (all is written again next time).
+    template <MenuLineWriter W>
+    bool render(W& w) {
+        const int rows = w.rows();
+        const std::size_t visible = static_cast<std::size_t>(std::max(1, rows - 1));
+        const std::size_t top = first_line(rows);
+        const Level& l = stack_[depth_];
+        const Shown now{l.folder, editing_, l.selected, top};
+        bool ok = true;
+        if (!shown_valid_ || now.folder != shown_.folder || now.editing != shown_.editing) {
+            ok = full(w, now, visible);
+        } else if (editing_ != nullptr) {
+            ok = write_editor_value(w);  // a short press changed the value
+        } else {
+            const std::size_t old_top = shown_.top;
+            const std::size_t moved = top > old_top ? top - old_top : old_top - top;
+            if (moved > 1) {  // a jump (from "Back" to the first line): all lines anew
+                ok = full(w, now, visible);
+            } else {
+                // the lines that come into view, into their place outside the picture
+                const std::size_t from = top > old_top ? old_top + visible : top;
+                const std::size_t to = top > old_top ? top + visible : old_top;
+                for (std::size_t i = from; i < to; ++i) {
+                    ok = write_list_line(w, i) && ok;
+                }
+                if (shown_.selected != l.selected) {
+                    ok = write_list_line(w, shown_.selected) && write_list_line(w, l.selected) && ok;
+                }
+                ok = write_title(w) && ok;
+                if (top != old_top) {
+                    ok = w.show(top, moved == 1) && ok;
+                }
+            }
+        }
+        shown_ = now;
+        shown_valid_ = ok;
+        return ok;
+    }
+    /// The backend's display was drawn over (another screen): render() writes everything next time.
+    constexpr void invalidate() noexcept { shown_valid_ = false; }
+
 private:
+    struct Shown {
+        const Folder* folder = nullptr;
+        const Item* editing = nullptr;
+        std::size_t selected = 0;
+        std::size_t top = 0;
+    };
+
+    template <class W>
+    bool full(W& w, const Shown& now, std::size_t visible) {
+        bool ok = write_title(w);
+        if (editing_ != nullptr) {
+            ok = write_editor_value(w) && ok;
+            const int rows = w.rows();
+            for (std::size_t i = 1; i < visible; ++i) {
+                MenuLineText t = plain();
+                if (rows >= 4 && i == visible - 2) {
+                    t.left = style_.hint_change, t.text = theme.label;
+                } else if (rows >= 4 && i == visible - 1) {
+                    t.left = style_.hint_take, t.text = theme.label;
+                }
+                ok = w.line(i, t) && ok;
+            }
+            return w.show(0, false) && ok;
+        }
+        for (std::size_t i = now.top; i < now.top + visible; ++i) {
+            ok = write_list_line(w, i) && ok;
+        }
+        return w.show(now.top, false) && ok;
+    }
+
+    [[nodiscard]] constexpr MenuLineText plain() const noexcept {
+        MenuLineText t;
+        t.text = theme.text, t.value = theme.value, t.background = theme.background;
+        return t;
+    }
+
+    template <class W>
+    bool write_title(W& w) {
+        MenuLineText t = plain();
+        t.text = t.value = theme.highlight;
+        Line pos;
+        if (editing_ != nullptr) {
+            t.left = editing_->name();
+        } else {
+            t.left = folder().name();
+            pos << (selected() + 1) << '/' << lines(stack_[depth_]);
+            t.right = pos;
+        }
+        return w.title(t);
+    }
+
+    template <class W>
+    bool write_editor_value(W& w) {
+        Line v;
+        editing_->edit_value(v, style_);
+        MenuLineText t;
+        t.left = v, t.center = true, t.text = t.value = theme.background, t.background = theme.highlight;
+        return w.line(0, t);
+    }
+
+    template <class W>
+    bool write_list_line(W& w, std::size_t i) {
+        const Level& l = stack_[depth_];
+        MenuLineText t = plain();
+        Line back, v;
+        if (i < lines(l)) {
+            if (i == l.selected) {
+                t.background = theme.highlight;
+                t.text = t.value = theme.background;
+            }
+            if (i == l.folder->items().size()) {
+                back << style_.sym_back << ' ' << style_.back;
+                t.left = back;
+            } else {
+                const Item& item = *l.folder->items()[i];
+                item.value(v, style_);
+                t.left = item.name();
+                t.right = v;
+            }
+        }
+        return w.line(i, t);
+    }
+
     struct Level {
         Folder* folder = nullptr;
         std::size_t selected = 0;
@@ -422,6 +572,8 @@ private:
     std::array<Level, max_depth> stack_{};
     std::size_t depth_ = 0;
     Item* editing_ = nullptr;
+    Shown shown_{};
+    bool shown_valid_ = false;
 };
 
 }  // namespace rtos::ui

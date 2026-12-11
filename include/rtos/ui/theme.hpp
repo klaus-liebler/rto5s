@@ -15,6 +15,7 @@ namespace rtos::ui {
 
 /// 0xRRGGBB. The paper (background, Ink::Off) is the frame buffer's own.
 struct Theme {
+    std::uint32_t background = 0x0A1628; ///< for backends that draw whole lines (menu_lines.hpp)
     std::uint32_t text = 0xF2F5F8;      ///< values, menu lines
     std::uint32_t label = 0x93A4B8;     ///< row labels, hints
     std::uint32_t frame = 0x34465C;     ///< tile frames, scroll bar
