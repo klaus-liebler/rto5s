@@ -43,6 +43,7 @@
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 #include "rtos/display/fonts/font_sans_30.hpp"
+#include "rtos/display/fonts/font_title_48.hpp"
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/mdns.hpp"
 #include "rtos/net/service.hpp"
@@ -279,6 +280,7 @@ using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .heigh
 /// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
 struct LcdDisplay {
     static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_30::font; }
+    static const rtos::display::Font& title_font() noexcept { return rtos::display::fonts::title_48::font; }
     /// 240 x 240 for the canvas in 320 memory rows (the frame memory: rows for hardware scrolling).
     static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height, 320> framebuffer;
     /// The menu's title line stays (top fixed area), the rest of the frame memory is the ring.
@@ -354,7 +356,11 @@ template <class Display>
     std::uint32_t frames = 0;
     for (float t = 0; t < intro::seconds;) {
         canvas.clear();
-        intro::draw(canvas, font, t);
+        if constexpr (requires { Display::title_font(); }) {
+            intro::draw(canvas, font, t, &Display::title_font());
+        } else {
+            intro::draw(canvas, font, t);
+        }
         (void)Display::flush();
         ++frames;
         const auto now = static_cast<std::uint32_t>(kernel.now());

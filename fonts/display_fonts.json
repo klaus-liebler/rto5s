@@ -113,6 +113,27 @@
           ]
         }
       ]
+    },
+    {
+      "name": "title_48",
+      "format": "Column8",
+      "rotation": 0,
+      "lineHeight": 48,
+      "text": {
+        "file": "LiberationSans-Bold.ttf",
+        "pixelSize": 44,
+        "ranges": [
+          "0x20",
+          "0x46",
+          "0x61-0x63",
+          "0x69",
+          "0x6E-0x6F",
+          "0x72",
+          "0x74",
+          "0x78-0x79"
+        ],
+        "kerning": true
+      }
     }
   ]
 }

@@ -88,7 +88,8 @@ void circle(Canvas& c, int cx, int cy, int r, bool filled = false) noexcept {
 
 /// Draws the frame at `t` seconds (the canvas cleared by the caller).
 template <class Canvas>
-void draw(Canvas& c, const Font& font, float t) noexcept {
+void draw(Canvas& c, const Font& font, float t, const Font* title_font = nullptr) noexcept {
+    const Font& tf = title_font != nullptr ? *title_font : font;  // the title, if larger
     using namespace detail;
     constexpr float pi = std::numbers::pi_v<float>;
     const float w = static_cast<float>(c.width()), h = static_cast<float>(c.height());
@@ -109,10 +110,10 @@ void draw(Canvas& c, const Font& font, float t) noexcept {
         v.cx = w / 2.f + (w * 0.26f - w / 2.f) * aside;
         v.cy = h / 2.f + (8.f + 3.f * aside) * unit;  // the box low, room above for the lid
     } else {  // up and a little smaller, to just above the title's two lines
-        const float title_top = h - 2.f * static_cast<float>(font.line_height) - 6.f;
+        const float title_top = h - 2.f * static_cast<float>(tf.line_height) - 4.f;
         v.cx = w / 2.f;
-        v.cy = h / 2.f + 12.f * unit + (0.52f * title_top - h / 2.f - 12.f * unit) * aside;
-        v.focal *= 1.f - 0.18f * aside;
+        v.cy = h / 2.f + 12.f * unit + (0.56f * title_top - h / 2.f - 12.f * unit) * aside;
+        v.focal *= 1.f - (1.f - std::min(1.f, title_top / (0.8f * h))) * aside;  // as much smaller as needed
     }
 
     // Three layers instead of one depth sort: the inside of the box (walls seen from inside, floor,
@@ -189,17 +190,17 @@ void draw(Canvas& c, const Font& font, float t) noexcept {
     }
 
     // the title slides in from the right
-    const int line = font.line_height;
+    const int line = tf.line_height;
     const auto slide = [&](float in, int x_end, int top, std::string_view text, std::uint32_t rgb) {
         if (in > 0.f) {
             pen(c, rgb);
-            c.text(font, static_cast<int>(w + (static_cast<float>(x_end) - w) * in), top, text);
+            c.text(tf, static_cast<int>(w + (static_cast<float>(x_end) - w) * in), top, text);
         }
     };
     const float in1 = ease_out(phase(t, 3.3f, 4.0f)), in2 = ease_out(phase(t, 3.6f, 4.3f));
     if (wide) {
         const int text_x = std::min(static_cast<int>(w * 0.52f),
-                                    c.width() - 1 - std::max(font.text_width("Factory"), font.text_width("in a box")));
+                                    c.width() - 1 - std::max(tf.text_width("Factory"), tf.text_width("in a box")));
         const int top = static_cast<int>(h / 2.f) - line;
         if (in1 > 0.f) {
             c.fill_rect(static_cast<int>(w + (text_x - 3 - w) * in1), top - 2, c.width(), 2 * line + 4, Ink::Off);
@@ -207,9 +208,9 @@ void draw(Canvas& c, const Font& font, float t) noexcept {
         slide(in1, text_x, top, "Factory", colors::title);
         slide(in2, text_x, top + line, "in a box", colors::subtitle);
     } else {
-        const int top = c.height() - 2 * line - 6;
-        slide(in1, (c.width() - font.text_width("Factory")) / 2, top, "Factory", colors::title);
-        slide(in2, (c.width() - font.text_width("in a box")) / 2, top + line, "in a box", colors::subtitle);
+        const int top = c.height() - 2 * line - 4;
+        slide(in1, (c.width() - tf.text_width("Factory")) / 2, top, "Factory", colors::title);
+        slide(in2, (c.width() - tf.text_width("in a box")) / 2, top + line, "in a box", colors::subtitle);
     }
 }
 
