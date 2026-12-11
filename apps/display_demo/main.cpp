@@ -5,7 +5,7 @@
 // ST7789 TFT (240 x 240, SPI) with the one-button UI of rtos/ui - dashboard pages, settings menu - on
 // the user button B1. The chip's part (I2C instance,
 // pins) is target.hpp in stm32h743/ or stm32h563/; both Nucleo-144 boards wire the same pins.
-// On the Factory Control Unit revision 3 (preset arm-h743, h743_fcu_display_demo) target.hpp in
+// On the Factory Control Unit revision 3 (preset fcu-rev3, h743_fcu_display_demo) target.hpp in
 // fcu_rev3/: only the ST7789 on the UEXT jack J15 (SPI4), no SSD1306 and no I2C (pins there).
 //
 //   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.

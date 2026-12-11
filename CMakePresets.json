@@ -215,6 +215,17 @@
     }
 ,
     {
+      "name": "fcu-rev3",
+      "inherits": "arm-base",
+      "displayName": "STM32H743 firmware for the real FCU revision 3 (no emulator settings), e.g. h743_fcu_display_demo",
+      "binaryDir": "${sourceDir}/build/fcu-rev3",
+      "cacheVariables": {
+        "RTOS_CHIP": "stm32h743",
+        "RTOS_NET_STATIC_FALLBACK": "192.168.250.2/24,192.168.250.1"
+      }
+    }
+,
+    {
       "name": "nucleo-h563",
       "inherits": "board",
       "displayName": "STM32H563 firmware for a NUCLEO-H563ZI (FCU revision 0, LQFP144), e.g. fcu_display_demo",
@@ -284,6 +295,11 @@
     {
       "name": "nucleo-h743",
       "configurePreset": "nucleo-h743"
+    }
+,
+    {
+      "name": "fcu-rev3",
+      "configurePreset": "fcu-rev3"
     }
 ,
     {
