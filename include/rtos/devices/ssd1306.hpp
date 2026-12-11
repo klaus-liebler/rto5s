@@ -44,9 +44,10 @@ inline constexpr std::uint8_t memory_mode = 0x20, page_addressing = 0x02, start_
 
 /// The initialisation of the application note's flow chart (Figure 2), with the multiplex ratio and the
 /// COM pin configuration for the panel's height (DAh: 12h alternative for 64 rows, 02h sequential for
-/// 32), page addressing set explicitly, scrolling off, the charge pump before display on (8Dh 14h, AFh).
+/// 32), page addressing set explicitly, scrolling off, the charge pump (8Dh 14h). Display on (AFh) follows
+/// in init() once the GDDRAM is cleared.
 template <Ssd1306Config C>
-inline constexpr std::array<std::uint8_t, 23> init_sequence{
+inline constexpr std::array<std::uint8_t, 22> init_sequence{
     control_commands,
     display_off,
     multiplex, static_cast<std::uint8_t>(C.height - 1),
@@ -62,7 +63,6 @@ inline constexpr std::array<std::uint8_t, 23> init_sequence{
     memory_mode, page_addressing,
     deactivate_scroll,
     charge_pump, C.external_vcc ? charge_pump_off : charge_pump_on,
-    display_on,
 };
 }  // namespace ssd1306
 
@@ -92,11 +92,27 @@ public:
     /// Something answers at the address (a NOP command is acknowledged).
     [[nodiscard]] static bool probe() noexcept { return commands(std::array{ssd1306::nop}); }
 
-    /// Configures the controller and switches the display on; the GDDRAM keeps what it had, so flush a
-    /// frame buffer marked all dirty afterwards.
+    /// Configures the controller, clears the GDDRAM (it holds random data after power-up, and a fresh
+    /// frame buffer is all dark and clean: flush() would never send the dark parts) and switches the
+    /// display on.
     static bool init() noexcept {
         const auto& seq = ssd1306::init_sequence<C>;
-        return ok(Bus::write_read(C.address, std::as_bytes(std::span{seq}), {}));
+        return ok(Bus::write_read(C.address, std::as_bytes(std::span{seq}), {})) && clear() &&
+               commands(std::array{ssd1306::display_on});
+    }
+
+    /// Writes zeros to the whole GDDRAM (the frame buffer is not touched).
+    static bool clear() noexcept {
+        std::array<std::byte, C.width + 1> tx{};
+        tx[0] = std::byte{ssd1306::control_data};
+        for (int p = 0; p < Framebuffer::pages; ++p) {
+            if (!commands(std::array{static_cast<std::uint8_t>(ssd1306::page_start | p), std::uint8_t{0x00},
+                                     std::uint8_t{0x10}}) ||
+                !ok(Bus::write_read(C.address, tx, {}))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Sends the changed columns of every changed page, then marks the buffer clean.

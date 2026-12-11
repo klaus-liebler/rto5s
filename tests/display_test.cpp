@@ -19,6 +19,7 @@
 #include "display/font_row1.hpp"
 #include "rtos/devices/ssd1306.hpp"
 #include "rtos/display/canvas.hpp"
+#include "rtos/display/render3d.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 
 namespace {
@@ -207,6 +208,7 @@ struct Ssd1306Model {
     static inline int page = 0, column = 0;
     static inline bool on = false, charge_pump = false, page_mode = false;
     static inline std::size_t data_bytes = 0, transfers = 0;
+    static inline std::size_t data_bytes_when_on = 0;  // GDDRAM bytes written before the display went on
     static inline std::vector<std::uint8_t> commands;
 
     static Result write_read(std::uint8_t a, std::span<const std::byte> tx, std::span<std::byte>) {
@@ -228,7 +230,7 @@ struct Ssd1306Model {
             if (b >= 0xB0 && b <= 0xB7) page = b - 0xB0;
             else if (b <= 0x0F) column = (column & 0xF0) | b;
             else if (b >= 0x10 && b <= 0x1F) column = (column & 0x0F) | ((b & 0x0F) << 4);
-            else if (b == 0xAF) on = true;
+            else if (b == 0xAF) on = true, data_bytes_when_on = data_bytes;
             else if (b == 0xAE) on = false;
             else if (b == 0x20 && i + 1 < tx.size()) page_mode = std::to_integer<std::uint8_t>(tx[++i]) == 0x02;
             else if (b == 0x8D && i + 1 < tx.size()) charge_pump = std::to_integer<std::uint8_t>(tx[++i]) == 0x14;
@@ -237,10 +239,10 @@ struct Ssd1306Model {
         return Result::Ok;
     }
     static void reset() {
-        gddram = {};
+        for (auto& p : gddram) p.fill(0xA5);  // the GDDRAM after power-up: whatever it holds
         page = column = 0;
         on = charge_pump = page_mode = false;
-        data_bytes = transfers = 0;
+        data_bytes = transfers = data_bytes_when_on = 0;
         commands.clear();
     }
 };
@@ -260,9 +262,25 @@ TEST(Ssd1306, InitSwitchesOnWithChargePump) {
     static_assert(rtos::devices::ssd1306::init_sequence<rtos::devices::Ssd1306Config{.height = 32}>[10] == 0x02);
 }
 
+// Seen on hardware: after power-up the last line showed garbage. The GDDRAM holds random data, the frame
+// buffer starts clean (all dark, nothing dirty), so flush() never sends what the first picture leaves dark.
+TEST(Ssd1306, InitClearsTheGddramBeforeSwitchingOn) {
+    using Oled = rtos::devices::Ssd1306<Ssd1306Model>;
+    Ssd1306Model::reset();
+    ASSERT_TRUE(Oled::init());
+    for (const auto& p : Ssd1306Model::gddram) {
+        for (const auto b : p) {
+            ASSERT_EQ(b, 0);
+        }
+    }
+    EXPECT_EQ(Ssd1306Model::data_bytes_when_on, 128u * 8u);  // cleared while still dark
+}
+
 TEST(Ssd1306, FlushSendsTheChangedColumnsOnly) {
     using Oled = rtos::devices::Ssd1306<Ssd1306Model>;
     Ssd1306Model::reset();
+    ASSERT_TRUE(Oled::init());
+    Ssd1306Model::data_bytes = 0;
     Oled::Framebuffer fb;
     Canvas c{fb};
     c.text(rtos::display::fonts::sans_16::font, 0, 0, "Hallo " G_WIFI);
@@ -282,6 +300,51 @@ TEST(Ssd1306, FlushSendsTheChangedColumnsOnly) {
     EXPECT_TRUE(Oled::flush(fb));
     EXPECT_EQ(Ssd1306Model::data_bytes, 1u);
     EXPECT_EQ(Ssd1306Model::gddram[7][127], 0x80);
+}
+
+// ---- 3D: polygon fill, dithering, face orientation ---------------------------------------------
+
+TEST(Render3d, FillsPixelCentresInsideWithDitheredBrightness) {
+    rtos::display::MonoFramebuffer<16, 8> fb;
+    Canvas c{fb};
+    const std::array<float, 4> xs{2, 6, 6, 2}, ys{1, 1, 5, 5};
+    rtos::display::fill_convex(c, xs, ys, 4, 16);
+    int lit = 0;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            const bool inside = x >= 2 && x < 6 && y >= 1 && y < 5;
+            EXPECT_EQ(fb.get(x, y), inside) << x << "," << y;
+            lit += fb.get(x, y) ? 1 : 0;
+        }
+    }
+    EXPECT_EQ(lit, 16);
+    rtos::display::fill_convex(c, xs, ys, 4, 8);  // half: 8 of the 16 Bayer cells
+    lit = 0;
+    for (int y = 1; y < 5; ++y) {
+        for (int x = 2; x < 6; ++x) lit += fb.get(x, y) ? 1 : 0;
+    }
+    EXPECT_EQ(lit, 8);
+    rtos::display::fill_convex(c, xs, ys, 4, 0);  // dark covers what was there
+    for (int y = 1; y < 5; ++y) {
+        for (int x = 2; x < 6; ++x) EXPECT_FALSE(fb.get(x, y));
+    }
+}
+
+TEST(Render3d, ABoxShowsOnlyTheFacesTurnedToTheViewer) {
+    using namespace rtos::display;
+    const auto visible = [](View v) {
+        Scene<8> s;
+        s.box(v, {-1, -1, -1}, {1, 1, 1});
+        return s.size();
+    };
+    EXPECT_EQ(visible({}), 1u);                                  // straight on: the front
+    EXPECT_EQ(visible({.yaw = 0.6f}), 2u);                       // turned: front and a side
+    EXPECT_EQ(visible({.yaw = 0.6f, .pitch = -0.4f}), 3u);       // and from above: the top too
+    Scene<8> inside;                                             // an open box: its inner walls
+    const View v{.pitch = -0.4f};
+    inside.quad_facing(v, {0, 0, 1}, {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}, Scene<8>::Back::Only);
+    inside.quad_facing(v, {0, 0, -1}, {-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, Scene<8>::Back::Only);
+    EXPECT_EQ(inside.size(), 1u);  // the back wall, seen from inside; the front one shows its outside
 }
 
 }  // namespace
