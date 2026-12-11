@@ -60,7 +60,7 @@
     },
     {
       "name": "sans_30",
-      "format": "Column8",
+      "format": "Row4",
       "rotation": 0,
       "lineHeight": 30,
       "text": {
@@ -116,7 +116,7 @@
     },
     {
       "name": "title_48",
-      "format": "Column8",
+      "format": "Row4",
       "rotation": 0,
       "lineHeight": 48,
       "text": {

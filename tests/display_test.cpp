@@ -23,6 +23,7 @@
 #include "rtos/display/color.hpp"
 #include "rtos/display/render3d.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
+#include "rtos/display/fonts/font_sans_30.hpp"
 
 namespace {
 
@@ -427,6 +428,30 @@ TEST(Rgb565, OnlyChangedPixelsWidenTheDirtyRectangle) {
     const auto b = fb.row_bytes(20, 10, 10);           // big-endian on the wire (8.8.42)
     EXPECT_EQ(std::to_integer<int>(b[0]), rgb565(0xFF8000) >> 8);
     EXPECT_EQ(rgb565(0xFFFFFF, 0.5f), rgb565(0x80, 0x80, 0x80));
+}
+
+TEST(Rgb565, FourBitFontsAreDrawnWithSmoothEdges) {
+    static rtos::display::Rgb565Framebuffer<64, 40> fb;
+    using rtos::display::rgb565;
+    fb.paper = rgb565(0x000000);
+    fb.pen = rgb565(0xFFFFFF);
+    Canvas c{fb};
+    c.clear();
+    ASSERT_EQ(fonts::sans_30::font.format, BitmapFormat::Row4);
+    c.text(fonts::sans_30::font, 2, 2, "Oa");
+    int full = 0, partial = 0;
+    for (int y = 0; y < 40; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            const auto v = fb.color(x, y);
+            full += v == fb.pen;
+            partial += v != fb.pen && v != fb.paper;
+        }
+    }
+    EXPECT_GT(full, 50);
+    EXPECT_GT(partial, 20);  // grey edge pixels between pen and paper
+    fb.paper = rgb565(0xFF0000);
+    c.clear();
+    c.text(fonts::sans_30::font, 2, 2, "O", Ink::Off);  // paper-coloured text blends too (on a bar)
 }
 
 TEST(St7789, FlushSendsTheChangedRectangleOfAColourFramebuffer) {

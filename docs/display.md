@@ -52,7 +52,8 @@ its `paper`, so text and rectangles need nothing new. The pixels are stored as t
 (big-endian), and only a pixel that changes its value widens the dirty rectangle, which
 `St7789::flush(fb)` sends: an animation that clears and redraws every frame sends only what moved.
 240 x 240 take 115 KB of RAM (`.bss`: every member starts at zero). On such a canvas `render3d` fills
-each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering. Rows that were
+each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering. Fonts in the 4 bpp format
+`Row4` (`sans_30`, `title_48`) are mixed with what is under them: smooth edges. Rows that were
 cleared and drawn again the same are not sent (a checksum per row of what was sent).
 
 Hardware scrolling: `Rgb565Framebuffer<240, 240, 320>` holds the whole frame memory, and `scroll(fixed,

@@ -71,6 +71,30 @@ public:
             touch(x, y);
         }
     }
+    /// The pen (Ink::On) or the paper (Ink::Off) over the pixel with coverage `a` (0 .. 15):
+    /// anti-aliased text from 4 bpp fonts (Row4).
+    constexpr void blend(int x, int y, int a, Ink ink = Ink::On) noexcept {
+        if (a <= 0 || x < 0 || y < 0 || x >= Width || y >= Height) {
+            return;
+        }
+        if (a >= 15) {
+            set(x, y, ink);
+            return;
+        }
+        const std::uint16_t color = ink == Ink::Off ? paper : pen;
+        y = memory_row(y);
+        std::uint16_t& p = data_[index(x, y)];
+        const std::uint16_t under = wire(p);
+        const auto mix = [&](int shift, int mask) {
+            const int f = (color >> shift) & mask, b = (under >> shift) & mask;
+            return ((b * (15 - a) + f * a + 7) / 15) << shift;
+        };
+        const auto v = wire(static_cast<std::uint16_t>(mix(11, 31) | mix(5, 63) | mix(0, 31)));
+        if (p != v) {
+            p = v;
+            touch(x, y);
+        }
+    }
     constexpr void fill(Rect r, Ink ink) noexcept {
         const Rect c = r.intersect({0, 0, Width, Height});
         for (int y = c.y; y < c.y + c.h; ++y) {

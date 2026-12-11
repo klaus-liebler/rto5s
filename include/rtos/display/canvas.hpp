@@ -206,6 +206,18 @@ private:
         const Rect pclip = to_physical<R, logical_width, logical_height>(visible);
         const std::span<const std::uint8_t> bits = font.glyph_bitmap(g);
         const int sw = pbox.w;
+        // 4 bpp coverage on a target that mixes colours (color.hpp): smooth edges
+        if constexpr (requires(Target& t) { t.blend(0, 0, 0, Ink::On); }) {
+            if (font.format == BitmapFormat::Row4 && ink != Ink::Invert) {
+                for (int sy = pclip.y - pbox.y; sy < pclip.y - pbox.y + pclip.h; ++sy) {
+                    for (int sx = pclip.x - pbox.x; sx < pclip.x - pbox.x + pclip.w; ++sx) {
+                        const int a = (bits[static_cast<std::size_t>(sy * ((sw + 1) / 2) + sx / 2)] >> (sx % 2 == 0 ? 4 : 0)) & 0xF;
+                        target_.blend(pbox.x + sx, pbox.y + sy, a, ink);
+                    }
+                }
+                return;
+            }
+        }
         for (int sy = pclip.y - pbox.y; sy < pclip.y - pbox.y + pclip.h; ++sy) {
             for (int sx = pclip.x - pbox.x; sx < pclip.x - pbox.x + pclip.w; ++sx) {
                 if (stored_pixel(font.format, bits, sw, sx, sy)) {
