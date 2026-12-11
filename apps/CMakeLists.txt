@@ -13,7 +13,7 @@ rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
 # SSD1306 on I2C1 (PB8/PB9) with the one-button UI on B1 (PC13): NUCLEO-H563ZI, preset nucleo-h563
 rtos_add_firmware(fcu_display_demo SOURCES display_demo/main.cpp LIBRARIES rtos_board_fcu)
-target_include_directories(fcu_display_demo PRIVATE display_demo/stm32h563)
+target_include_directories(fcu_display_demo PRIVATE display_demo/stm32h563 display_demo ${CMAKE_BINARY_DIR}/generated)
 # rtos::fs::FlashFs in the last 256 KB of bank 2: the image must stay below it
 rtos_add_firmware(fcu_flashfs SOURCES flashfs/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 # the PLC's A/B program slots in the same flash region (docs/plc.md "Program store")

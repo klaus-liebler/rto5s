@@ -15,7 +15,7 @@ rtos_add_firmware(h743_usb SOURCES usb_echo.cpp LIBRARIES rtos_board_fcu)
 # SSD1306 OLED on I2C1 (PB8/PB9) with the one-button UI on B1 (PC13): for a NUCLEO-H743ZI(2),
 # preset nucleo-h743 (docs/display.md "Demo on the NUCLEO-H743ZI")
 rtos_add_firmware(h743_display_demo SOURCES ../display_demo/main.cpp LIBRARIES rtos_board_fcu)
-target_include_directories(h743_display_demo PRIVATE ../display_demo/stm32h743)
+target_include_directories(h743_display_demo PRIVATE ../display_demo/stm32h743 ../display_demo ${CMAKE_BINARY_DIR}/generated)
 
 rtos_add_firmware(h743_plcslots SOURCES ../plcslots/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 

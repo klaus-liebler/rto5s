@@ -10,10 +10,16 @@
 //          the usual modules bring their own.
 //   Button B1 USER on PC13 (UM2407; the board's default solder bridges). The level at start is taken
 //          as "released", so the demo works whichever way round the board wires it.
-//   Console USART3 on the ST-LINK VCP, 115200 Bd: start, the found display, every button event.
+//   Console USART3 on the ST-LINK VCP, 115200 Bd: start, the found display, every button event, the
+//          network address.
+//   Network the board's Ethernet: DHCP, after 10 s without a server the static fallback of the preset
+//          (RTOS_NET_STATIC_FALLBACK), mDNS name "fcu" (fcu.local). The first dashboard page shows the
+//          addresses.
 //
+// At start a 3D animation "Factory in a box" (intro.hpp, computed per frame); a press skips it.
 // Short press: next dashboard page, in the menu the next line or value. Long press (400 ms): menu,
 // in the menu open / edit / take. The menu leaves by its "Back" line or after 60 s without a press.
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -21,20 +27,27 @@
 
 #include "board/chip.hpp"
 #include "board/fcu.hpp"
+#include "fcu_net_config.hpp"
+#include "intro.hpp"
 #include "rtos/devices/ssd1306.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
+#include "rtos/net/dhcp.hpp"
+#include "rtos/net/mdns.hpp"
+#include "rtos/net/service.hpp"
+#include "rtos/net/stack.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/dashboard.hpp"
 #include "rtos/ui/menu.hpp"
+#include "rtos/ui/network_tile.hpp"
 #include "target.hpp"
 
 namespace {
 
 struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 1;
+    static constexpr std::size_t max_threads = 2;
     static constexpr std::size_t notify_slots = 1;
 };
 using Kernel = rtos::Kernel<board::Port, Config>;
@@ -54,6 +67,82 @@ using OledB = rtos::devices::Ssd1306<Bus, {.address = 0x3D}>;
 static_assert(sizeof(OledA::Framebuffer) == sizeof(OledB::Framebuffer));
 
 const rtos::display::Font& font = rtos::display::fonts::sans_16::font;
+
+// ---- network: Ethernet, DHCP (static fallback), mDNS ----------------------------------------
+namespace net = rtos::net;
+using Pool = net::PacketPool<16>;
+constexpr std::size_t eth_rx_descriptors = 6;
+using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
+struct NetConfig : net::DefaultStackConfig {
+    static constexpr std::size_t udp_sockets = 2;  // DHCP, mDNS
+    static constexpr std::size_t tcp_connections = 1;
+    static constexpr std::size_t tcp_listeners = 1;
+};
+using Stack = net::Stack<Pool, NetConfig>;
+static_assert(Pool::capacity() >= eth_rx_descriptors + NetConfig::rx_reserve + NetConfig::tcp_connections);
+constexpr net::InterfaceId eth_if = 0;
+constexpr std::uint32_t dhcp_fallback_ms = 10'000;
+constexpr std::size_t slot_wake = 0;
+
+RTOS_DMA_BUFFER Pool packet_pool;
+RTOS_DMA_BUFFER Ethernet ethernet{packet_pool, board::mac_address(), board::phy_address};
+Stack stack{packet_pool};
+net::MdnsResponder<Stack> mdns{stack, "fcu"};
+
+void print_ip(net::Ipv4Address a) noexcept {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        board::print_dec((a.value >> shift) & 0xFF);
+        if (shift != 0) {
+            board::print(".");
+        }
+    }
+}
+void on_bound(void*, const net::DhcpLease& lease, bool renewed) noexcept {
+    if (!renewed) {
+        board::print("dhcp: bound ");
+        print_ip(lease.config.address);
+        board::print("\n");
+    }
+}
+const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, nullptr, nullptr};
+net::DhcpClient<Stack> dhcp{stack, eth_if, "fcu", dhcp_handler};
+
+/// The PHY's link (MDIO, every 500 ms) and the static fallback when no DHCP server answers.
+struct LinkWatch {
+    std::uint32_t next_poll = 0, fallback_at = 0;
+    bool link = false;
+    void service() noexcept {
+        const std::uint32_t now = stack.now_ms();
+        if (rtos::reached(now, next_poll)) {
+            next_poll = now + 500;
+            if (ethernet.poll_link() != link) {
+                link = !link;
+                board::print(link ? "net: link up\n" : "net: link down\n");
+                if (link && fcu_net_config::static_fallback) {
+                    fallback_at = now + dhcp_fallback_ms;
+                }
+            }
+        }
+        if (fallback_at != 0 && rtos::reached(now, fallback_at)) {
+            fallback_at = 0;
+            using State = net::DhcpClient<Stack>::State;
+            if (dhcp.state() == State::Requesting || dhcp.state() == State::Checking) {
+                fallback_at = now + dhcp_fallback_ms;  // a server answered: let DHCP finish
+            } else if (!dhcp.bound()) {
+                dhcp.stop();
+                stack.claim_address(eth_if, fcu_net_config::fallback);
+                board::print("dhcp: no server, static ");
+                print_ip(fcu_net_config::fallback.address);
+                board::print("\n");
+            }
+        }
+    }
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        return fallback_at != 0 && rtos::earlier(fallback_at, next_poll) ? fallback_at : next_poll;
+    }
+};
+LinkWatch link_watch;
+net::NetRuntime<Stack> runtime{stack};
 
 // ---- what the demo shows and sets -------------------------------------------------------
 struct State {
@@ -107,10 +196,11 @@ struct ClimateTile final : ui::Tile {
     bool alert() const override { return state.alarm; }
 };
 
+ui::NetworkTile<Stack> network_tile{stack, []() noexcept { return mdns.name(); }};
 SystemTile system_tile;
 ButtonTile button_tile;
 ClimateTile climate_tile;
-std::array<ui::Tile*, 3> tiles{&system_tile, &button_tile, &climate_tile};
+std::array<ui::Tile*, 4> tiles{&network_tile, &system_tile, &button_tile, &climate_tile};
 ui::Dashboard dashboard{tiles};
 
 constexpr std::array<std::string_view, 3> modes{"Auto", "Hand", "Off"};
@@ -132,7 +222,7 @@ ui::Ui screen{dashboard, menu, ui::grid_for(128, 64)};
 
 // ---- the UI thread ----------------------------------------------------------------------
 Kernel::Thread ui_tcb;
-alignas(8) std::array<std::byte, 4096> ui_stack;
+alignas(8) std::array<std::byte, 12 * 1024> ui_stack;  // the intro's three scenes: about 4 KB
 OledA::Framebuffer framebuffer;
 
 [[nodiscard]] bool button_level() noexcept { return target::button_level(); }
@@ -145,6 +235,28 @@ template <class Oled>
     Canvas canvas{framebuffer};
     const bool idle = button_level();
     ui::Button button;
+    // the start-up animation; a press skips it
+    const auto start = static_cast<std::uint32_t>(kernel.now());
+    std::uint32_t frames = 0;
+    for (float t = 0; t < intro::seconds;) {
+        canvas.clear();
+        intro::draw(canvas, font, t);
+        (void)Oled::flush(framebuffer);
+        ++frames;
+        const auto now = static_cast<std::uint32_t>(kernel.now());
+        if (button.update(button_level() != idle, now) == ui::ButtonEvent::Pressed) {
+            break;
+        }
+        t = static_cast<float>(now - start) / 1000.f;
+        kernel.sleep(1);
+    }
+    board::print("intro: ");
+    board::print_dec(frames * 1000 / std::max<std::uint32_t>(1, static_cast<std::uint32_t>(kernel.now()) - start));
+    board::print(" frames/s\n");
+    while (button_level() != idle) {  // the skipping press is not a dashboard press
+        kernel.sleep(10);
+    }
+    button = {};
     std::uint32_t last_refresh = 0;
     bool redraw = true;
     for (;;) {
@@ -205,7 +317,38 @@ void ui_main(void*) {
     }
 }
 
+Kernel::Thread net_tcb;
+alignas(8) std::array<std::byte, 4096> net_stack;
+
+void net_main(void*) {
+    board::init_ethernet();
+    if (!ethernet.init(board::hclk_hz)) {
+        board::print("net: ETH DMA reset timed out (no RMII reference clock?)\n");
+        return;
+    }
+    board::Rng::init();
+    (void)stack.attach(ethernet);
+    stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
+    board::nvic::ipr(Ethernet::irq_number) = 6u << (8 - board::irq_priority_bits);
+    board::nvic::enable(Ethernet::irq_number);
+    mdns.start();
+    dhcp.start();
+    runtime.add(link_watch, "link");
+    runtime.add(dhcp, "dhcp");
+    runtime.add(mdns, "mdns");
+    for (;;) {
+        const std::uint32_t wake = runtime.run_once(kernel.now());
+        (void)kernel.notify_wait(slot_wake, runtime.sleep_ms(wake, kernel.now()));
+    }
+}
+
 }  // namespace
+
+extern "C" void ETH_IRQHandler() noexcept {
+    if (ethernet.irq()) {
+        kernel.notify_from_isr(net_tcb, slot_wake, 1, rtos::NotifyAction::SetBits);
+    }
+}
 
 int main() {
     board::init();
@@ -214,6 +357,7 @@ int main() {
     board::print("\n");
     board::CycleCounter::enable();
     board::Port::configure(board::sysclk_hz, 1000);
-    kernel.create_thread(ui_tcb, {.name = "ui", .entry = &ui_main, .stack = ui_stack, .priority = 8});
+    kernel.create_thread(net_tcb, {.name = "net", .entry = &net_main, .stack = net_stack, .priority = 8});
+    kernel.create_thread(ui_tcb, {.name = "ui", .entry = &ui_main, .stack = ui_stack, .priority = 10});
     kernel.start();
 }

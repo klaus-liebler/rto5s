@@ -209,7 +209,8 @@
       "binaryDir": "${sourceDir}/build/nucleo-h743",
       "cacheVariables": {
         "RTOS_FCU_REV3_ON_NUCLEO": "ON",
-        "RTOS_STM32H743_PACKAGE": "LQFP144"
+        "RTOS_STM32H743_PACKAGE": "LQFP144",
+        "RTOS_NET_STATIC_FALLBACK": "192.168.250.2/24,192.168.250.1"
       }
     }
 ,
@@ -220,7 +221,8 @@
       "binaryDir": "${sourceDir}/build/nucleo-h563",
       "cacheVariables": {
         "RTOS_FCU_REVISION": "0",
-        "RTOS_STM32H563_PACKAGE": "LQFP144"
+        "RTOS_STM32H563_PACKAGE": "LQFP144",
+        "RTOS_NET_STATIC_FALLBACK": "192.168.250.2/24,192.168.250.1"
       }
     }
   ],

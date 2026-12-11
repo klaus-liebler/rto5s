@@ -15,6 +15,7 @@
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/dashboard.hpp"
 #include "rtos/ui/menu.hpp"
+#include "rtos/ui/network_tile.hpp"
 #include "rtos/ui/text.hpp"
 
 namespace {
@@ -236,6 +237,48 @@ TEST(Ui, ShortTurnsPagesLongOpensTheMenuTimeoutCloses) {
     EXPECT_EQ(ui.screen(), Ui::Screen::Dashboard);
     EXPECT_TRUE(m.s.dhcp);  // the edit was dropped
     EXPECT_FALSE(m.menu.editing());
+}
+
+struct FakeStack {
+    struct If {
+        bool link = false, claiming = false;
+        rtos::net::Ipv4Address address{};
+    };
+    std::array<If, 2> ifs{};
+    std::size_t count = 1;
+    std::size_t interface_count() const noexcept { return count; }
+    bool link_up(rtos::net::InterfaceId i) const noexcept { return ifs[i].link; }
+    bool claiming(rtos::net::InterfaceId i) const noexcept { return ifs[i].claiming; }
+    bool configured(rtos::net::InterfaceId i) const noexcept { return ifs[i].address.value != 0; }
+    rtos::net::Ipv4Address local_address(rtos::net::InterfaceId i) const noexcept { return ifs[i].address; }
+};
+
+TEST(Ui, NetworkTileShowsTheAddresses) {
+    FakeStack s;
+    NetworkTile<FakeStack> tile{s, []() noexcept { return std::string_view{"fcu"}; }};
+    const auto line = [&](std::size_t i) {
+        Line l, v;
+        tile.row(i, l, v);
+        return std::string(l.view()) + "=" + std::string(v.view());
+    };
+    ASSERT_EQ(tile.rows(), 2u);
+    EXPECT_EQ(line(0), "IP=no link");
+    EXPECT_TRUE(tile.alert());
+    s.ifs[0].link = true;
+    EXPECT_EQ(line(0), "IP=DHCP ...");
+    s.ifs[0].claiming = true;
+    EXPECT_EQ(line(0), "IP=checking");
+    s.ifs[0].claiming = false;
+    s.ifs[0].address = rtos::net::Ipv4Address::from(192, 168, 250, 2);
+    EXPECT_EQ(line(0), "IP=192.168.250.2");
+    EXPECT_EQ(line(1), "Name=fcu.local");
+    EXPECT_FALSE(tile.alert());
+    s.count = 2;
+    ASSERT_EQ(tile.rows(), 3u);
+    EXPECT_EQ(line(0), "IP 1=192.168.250.2");
+    EXPECT_EQ(line(1), "IP 2=no link");
+    NetworkTile<FakeStack> nameless{s};
+    EXPECT_EQ(nameless.rows(), 2u);
 }
 
 }  // namespace
