@@ -76,9 +76,14 @@ public:
     /// Colours on a colour canvas (theme.hpp).
     Theme theme{};
 
+    /// Draws the current page, tiles laid out as `grid_for` the canvas suggests.
     template <class Canvas>
     void draw(Canvas& c, const display::Font& f) {
-        const Grid g = grid_for(c.width(), c.height());
+        draw(c, f, grid_for(c.width(), c.height()));
+    }
+    /// The same with the grid given (one tile per page with a large font on a 240 x 240 display).
+    template <class Canvas>
+    void draw(Canvas& c, const display::Font& f, Grid g) {
         page_ = std::min(page_, pages(g) - 1);
         c.clear();
         const int tw = c.width() / g.columns, th = c.height() / g.rows;
@@ -188,7 +193,7 @@ public:
         if (screen_ == Screen::Menu) {
             menu_.draw(c, f);
         } else {
-            dashboard_.draw(c, f);
+            dashboard_.draw(c, f, grid_);
         }
     }
 

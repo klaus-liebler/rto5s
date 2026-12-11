@@ -40,6 +40,7 @@
 #include "rtos/display/color.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
+#include "rtos/display/fonts/font_sans_30.hpp"
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/mdns.hpp"
 #include "rtos/net/service.hpp"
@@ -73,7 +74,6 @@ using OledA = rtos::devices::Ssd1306<Bus, {.address = 0x3C}>;
 using OledB = rtos::devices::Ssd1306<Bus, {.address = 0x3D}>;
 static_assert(sizeof(OledA::Framebuffer) == sizeof(OledB::Framebuffer));
 
-const rtos::display::Font& font = rtos::display::fonts::sans_16::font;
 
 // ---- network: Ethernet, DHCP (static fallback), mDNS ----------------------------------------
 namespace net = rtos::net;
@@ -226,13 +226,14 @@ std::array<ui::Item*, 6> top_items{&display_folder, &setpoint_item, &mode_item, 
 ui::Folder root{"Settings", top_items};
 ui::Menu menu{root};
 ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
-ui::Ui lcd_screen{dashboard, menu, ui::grid_for(240, 240)};
+ui::Ui lcd_screen{dashboard, menu, {1, 1}};  // one tile per page: the large font needs the room
 
 // ---- the displays: a canvas, flush, and what the menu's "Display" folder sets ------------------
 OledA::Framebuffer oled_framebuffer;
 
 template <class Oled>
 struct OledDisplay {
+    static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_16::font; }
     static auto& canvas() noexcept {
         static Canvas c{oled_framebuffer};
         return c;
@@ -255,6 +256,7 @@ using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .heigh
 /// The ST7789 in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
 /// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
 struct LcdDisplay {
+    static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_30::font; }
     static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height> framebuffer;
     static auto& canvas() noexcept {
         static Canvas c{framebuffer};
@@ -287,6 +289,7 @@ template <class Display>
         board::print("display: init failed\n");
     }
     auto& canvas = Display::canvas();
+    const rtos::display::Font& font = Display::font();
     const bool idle = button_level();
     ui::Button button;
     // the start-up animation; a press skips it

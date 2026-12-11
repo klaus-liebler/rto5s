@@ -108,9 +108,11 @@ void draw(Canvas& c, const Font& font, float t) noexcept {
     if (wide) {
         v.cx = w / 2.f + (w * 0.26f - w / 2.f) * aside;
         v.cy = h / 2.f + (8.f + 3.f * aside) * unit;  // the box low, room above for the lid
-    } else {
+    } else {  // up and a little smaller, to just above the title's two lines
+        const float title_top = h - 2.f * static_cast<float>(font.line_height) - 6.f;
         v.cx = w / 2.f;
-        v.cy = h / 2.f + (12.f - 14.f * aside) * unit;
+        v.cy = h / 2.f + 12.f * unit + (0.52f * title_top - h / 2.f - 12.f * unit) * aside;
+        v.focal *= 1.f - 0.18f * aside;
     }
 
     // Three layers instead of one depth sort: the inside of the box (walls seen from inside, floor,
@@ -205,7 +207,7 @@ void draw(Canvas& c, const Font& font, float t) noexcept {
         slide(in1, text_x, top, "Factory", colors::title);
         slide(in2, text_x, top + line, "in a box", colors::subtitle);
     } else {
-        const int top = static_cast<int>(h * 0.8f) - line;
+        const int top = c.height() - 2 * line - 6;
         slide(in1, (c.width() - font.text_width("Factory")) / 2, top, "Factory", colors::title);
         slide(in2, (c.width() - font.text_width("in a box")) / 2, top + line, "in a box", colors::subtitle);
     }

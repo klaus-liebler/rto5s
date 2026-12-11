@@ -96,8 +96,8 @@ counts, an info line).
 | SCL | PB8 (Arduino D15) | I2C1, 400 kHz |
 | SDA | PB9 (Arduino D14) | |
 
-Without an SSD1306 the demo drives an ST7789 240 x 240 (it has no MISO to be asked; the dashboard then
-shows two by two tiles):
+Without an SSD1306 the demo drives an ST7789 240 x 240 in colour (it has no MISO to be asked) with the
+large font `sans_30` and one tile per page (`Ui` takes the grid; a short press turns the page):
 
 | TFT pin | NUCLEO-H743ZI(2) / NUCLEO-H563ZI | |
 |---|---|---|
