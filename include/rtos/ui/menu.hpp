@@ -32,6 +32,7 @@
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/text.hpp"
+#include "rtos/ui/theme.hpp"
 
 namespace rtos::ui {
 
@@ -323,6 +324,9 @@ public:
     [[nodiscard]] constexpr const Folder& folder() const noexcept { return *stack_[depth_].folder; }
     [[nodiscard]] constexpr const MenuStyle& style() const noexcept { return style_; }
 
+    /// Colours on a colour canvas (theme.hpp).
+    Theme theme{};
+
     /// The menu on the whole canvas: a title line, then the list (the selected line inverted), or the
     /// editor of the value being edited with a hint for the button.
     template <class Canvas>
@@ -332,6 +336,7 @@ public:
         const int lh = f.line_height;
         const int rows = c.height() / lh;
         c.clear();
+        pen(c, theme.highlight);
         c.text_in(f, {0, 0, c.width(), lh}, editing_ != nullptr ? editing_->name() : folder().name(), Align::Left);
         c.fill_rect(0, lh - 1, c.width(), 1);
         if (editing_ != nullptr) {
@@ -341,6 +346,7 @@ public:
             c.fill_rect(0, y, c.width(), lh);
             c.text_in(f, {0, y, c.width(), lh}, v, Align::Center, Ink::Off);
             if (rows >= 4) {  // what the button does, one line each
+                pen(c, theme.label);
                 c.text_in(f, {0, (rows - 2) * lh, c.width(), lh}, style_.hint_change, Align::Left);
                 c.text_in(f, {0, (rows - 1) * lh, c.width(), lh}, style_.hint_take, Align::Left);
             }
@@ -360,8 +366,10 @@ public:
             const bool sel = line == l.selected;
             const Ink ink = sel ? Ink::Off : Ink::On;
             if (sel) {
+                pen(c, theme.highlight);
                 c.fill_rect(0, y, c.width(), lh);
             }
+            pen(c, theme.text);
             const int pad = 2;
             if (line == l.folder->items().size()) {
                 Line b;
@@ -374,6 +382,7 @@ public:
             item.value(v, style_);
             const int vw = f.text_width(v);
             c.text_in(f, {pad, y, c.width() - 3 * pad - vw, lh}, item.name(), Align::Left, ink);
+            pen(c, theme.value);
             c.text_in(f, {c.width() - pad - vw, y, vw, lh}, v, Align::Right, ink);
         }
         // scroll bar when the list is longer than the screen
@@ -381,7 +390,9 @@ public:
             const int track = lh * static_cast<int>(visible);
             const int bar = std::max(3, track * static_cast<int>(visible) / static_cast<int>(lines(l)));
             const int pos = (track - bar) * static_cast<int>(l.top) / static_cast<int>(lines(l) - visible);
-            c.fill_rect(c.width() - 1, lh + pos, 1, bar, Ink::Invert);
+            pen(c, theme.label);
+            c.fill_rect(c.width() - 1, lh + pos, 1, bar,
+                        display::ColorTarget<std::remove_cvref_t<decltype(c.target())>> ? Ink::On : Ink::Invert);
         }
     }
 

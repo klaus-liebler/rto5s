@@ -30,6 +30,7 @@
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/menu.hpp"
 #include "rtos/ui/text.hpp"
+#include "rtos/ui/theme.hpp"
 
 namespace rtos::ui {
 
@@ -72,6 +73,9 @@ public:
     constexpr void next_page(Grid g) noexcept { page_ = (page_ + 1) % pages(g); }
     constexpr void first_page() noexcept { page_ = 0; }
 
+    /// Colours on a colour canvas (theme.hpp).
+    Theme theme{};
+
     template <class Canvas>
     void draw(Canvas& c, const display::Font& f) {
         const Grid g = grid_for(c.width(), c.height());
@@ -81,28 +85,34 @@ public:
         const std::size_t first = page_ * static_cast<std::size_t>(g.per_screen());
         for (int i = 0; i < g.per_screen() && first + static_cast<std::size_t>(i) < tiles_.size(); ++i) {
             const display::Rect r{i % g.columns * tw, i / g.columns * th, tw, th};
-            tile(c, f, *tiles_[first + static_cast<std::size_t>(i)], r, g.per_screen() > 1);
+            tile(c, f, *tiles_[first + static_cast<std::size_t>(i)], r, g.per_screen() > 1,
+                 theme.accent(first + static_cast<std::size_t>(i)));
         }
         if (pages(g) > 1) {  // page number in the top right corner of the screen's first title bar
             Line p;
             p << page_ + 1 << '/' << pages(g);
             const int w = f.text_width(p);
-            c.text_in(f, {tw - w - 2, 0, w, f.line_height}, p, Canvas::Align::Right, display::Ink::Invert);
+            pen(c, theme.text);  // in colour: the paper colour on the bar (Invert would mix colours)
+            c.text_in(f, {tw - w - 2, 0, w, f.line_height}, p, Canvas::Align::Right,
+                      display::ColorTarget<std::remove_cvref_t<decltype(c.target())>> ? display::Ink::Off
+                                                                                       : display::Ink::Invert);
         }
     }
 
 private:
     template <class Canvas>
-    static void tile(Canvas& c, const display::Font& f, const Tile& t, display::Rect r, bool framed) {
+    void tile(Canvas& c, const display::Font& f, const Tile& t, display::Rect r, bool framed, std::uint32_t accent) {
         using display::Ink;
         using Align = typename Canvas::Align;
         const int lh = f.line_height;
         const int inset = framed ? 2 : 0;
         if (framed) {
+            pen(c, theme.frame);
             c.frame_rect(r.x, r.y, r.w - 1, r.h - 1);
         }
         const display::Rect inner{r.x + inset, r.y + inset, r.w - 2 * inset - (framed ? 1 : 0), r.h - 2 * inset - (framed ? 1 : 0)};
         // title bar: filled, or outlined when the tile needs attention
+        pen(c, t.alert() ? theme.alert : accent);
         if (t.alert()) {
             c.frame_rect(inner.x, inner.y, inner.w, lh);
         } else {
@@ -121,7 +131,9 @@ private:
             t.row(i, label, value);
             const int y = inner.y + lh * static_cast<int>(i + 1);
             const int vw = f.text_width(value);
+            pen(c, theme.label);
             c.text_in(f, {inner.x + 1, y, inner.w - vw - 4, lh}, label, Align::Left);
+            pen(c, theme.text);
             c.text_in(f, {inner.x + inner.w - vw - 1, y, vw, lh}, value, Align::Right);
         }
     }

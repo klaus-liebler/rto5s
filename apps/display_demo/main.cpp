@@ -228,70 +228,74 @@ ui::Menu menu{root};
 ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
 ui::Ui lcd_screen{dashboard, menu, ui::grid_for(240, 240)};
 
-// ---- the ST7789: two colours from the menu's "Invert" and "Contrast" (the foreground's brightness)
+// ---- the displays: a canvas, flush, and what the menu's "Display" folder sets ------------------
+OledA::Framebuffer oled_framebuffer;
+
+template <class Oled>
+struct OledDisplay {
+    static auto& canvas() noexcept {
+        static Canvas c{oled_framebuffer};
+        return c;
+    }
+    static bool init() noexcept { return Oled::init(); }
+    static bool flush() noexcept { return Oled::flush(oled_framebuffer); }
+    static void apply() noexcept {
+        (void)Oled::invert(state.inverted);
+        (void)Oled::contrast(static_cast<std::uint8_t>(state.contrast));
+    }
+};
+
 struct LcdPins {
     static void dc(bool data) noexcept { target::lcd_dc(data); }
     static void reset(bool active) noexcept { target::lcd_reset(active); }
     static void delay_ms(std::uint32_t ms) noexcept { kernel.sleep(ms); }
 };
 using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .height = 240}>;
+
+/// The ST7789 in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
+/// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
 struct LcdDisplay {
-    using Framebuffer = Lcd::Framebuffer;
-    static rtos::devices::St7789Colors colors() noexcept {
-        const auto k = static_cast<std::uint32_t>(state.contrast);
-        const std::uint16_t fg = rtos::devices::rgb565(static_cast<std::uint8_t>(255 * k / 255),
-                                                       static_cast<std::uint8_t>(214 * k / 255),
-                                                       static_cast<std::uint8_t>(150 * k / 255));
-        const std::uint16_t bg = rtos::devices::rgb565(0, 16, 40);
-        return state.inverted ? rtos::devices::St7789Colors{bg, fg} : rtos::devices::St7789Colors{fg, bg};
+    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height> framebuffer;
+    static auto& canvas() noexcept {
+        static Canvas c{framebuffer};
+        return c;
     }
-    /// The intro in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
-    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height> color_framebuffer;
-    static bool flush_color() noexcept { return Lcd::flush(color_framebuffer); }
     static bool init() noexcept {
-        color_framebuffer.paper = rtos::display::rgb565(0x0A1628);
-        return Lcd::init(color_framebuffer.paper);
+        framebuffer.paper = rtos::display::rgb565(0x0A1628);
+        return Lcd::init(framebuffer.paper);
     }
-    static bool flush(Framebuffer& fb) noexcept { return Lcd::flush(fb, colors()); }
-    static bool invert(bool) noexcept { return true; }       // colors() reads the state; run() repaints
-    static bool contrast(std::uint8_t) noexcept { return true; }
+    static bool flush() noexcept { return Lcd::flush(framebuffer); }
+    static void apply() noexcept {
+        framebuffer.paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
+        ui::Theme t{};
+        if (state.inverted) {  // light background: dark text
+            t.text = 0x14202E, t.label = 0x55657A, t.frame = 0xB4C0D0, t.value = 0x00806C, t.highlight = 0xE08A00;
+        }
+        dashboard.theme = menu.theme = t;
+    }
 };
 
 // ---- the UI thread ----------------------------------------------------------------------
 Kernel::Thread ui_tcb;
 alignas(8) std::array<std::byte, 12 * 1024> ui_stack;  // the intro's three scenes: about 4 KB
-OledA::Framebuffer oled_framebuffer;
-Lcd::Framebuffer lcd_framebuffer;
 
 [[nodiscard]] bool button_level() noexcept { return target::button_level(); }
 
-template <class Oled>
-[[noreturn]] void run(typename Oled::Framebuffer& framebuffer, ui::Ui& screen) {
-    if (!Oled::init()) {
+template <class Display>
+[[noreturn]] void run(ui::Ui& screen) {
+    if (!Display::init()) {
         board::print("display: init failed\n");
     }
-    Canvas canvas{framebuffer};
+    auto& canvas = Display::canvas();
     const bool idle = button_level();
     ui::Button button;
     // the start-up animation; a press skips it
     const auto start = static_cast<std::uint32_t>(kernel.now());
     std::uint32_t frames = 0;
-    auto intro_canvas = [&]() -> auto& {
-        if constexpr (requires { Oled::color_framebuffer; }) {
-            static Canvas color_canvas{Oled::color_framebuffer};  // in colour on the TFT
-            return color_canvas;
-        } else {
-            return canvas;
-        }
-    };
     for (float t = 0; t < intro::seconds;) {
-        intro_canvas().clear();
-        intro::draw(intro_canvas(), font, t);
-        if constexpr (requires { Oled::color_framebuffer; }) {
-            (void)Oled::flush_color();
-        } else {
-            (void)Oled::flush(framebuffer);
-        }
+        canvas.clear();
+        intro::draw(canvas, font, t);
+        (void)Display::flush();
         ++frames;
         const auto now = static_cast<std::uint32_t>(kernel.now());
         if (button.update(button_level() != idle, now) == ui::ButtonEvent::Pressed) {
@@ -307,7 +311,6 @@ template <class Oled>
         kernel.sleep(10);
     }
     button = {};
-    framebuffer.mark_all_dirty();  // the TFT still shows the colour intro
     std::uint32_t last_refresh = 0;
     bool redraw = true;
     for (;;) {
@@ -331,22 +334,15 @@ template <class Oled>
             redraw |= screen.screen() == ui::Ui::Screen::Dashboard;
             board::led_info_toggle();
         }
-        if (apply_invert) {
-            apply_invert = false;
-            (void)Oled::invert(state.inverted);
-            framebuffer.mark_all_dirty();  // the TFT changes its colours by sending everything again
-            redraw = true;
-        }
-        if (apply_contrast) {
-            apply_contrast = false;
-            (void)Oled::contrast(static_cast<std::uint8_t>(state.contrast));
-            framebuffer.mark_all_dirty();
+        if (apply_invert || apply_contrast) {
+            apply_invert = apply_contrast = false;
+            Display::apply();
             redraw = true;
         }
         if (redraw) {
             redraw = false;
             screen.draw(canvas, font);
-            if (!Oled::flush(framebuffer)) {
+            if (!Display::flush()) {
                 board::print("display: flush failed\n");
             }
         }
@@ -359,17 +355,16 @@ void ui_main(void*) {
     Bus::init();
     if (OledA::probe()) {
         board::print("display: SSD1306 at 0x3C\n");
-        run<OledA>(oled_framebuffer, oled_screen);
+        run<OledDisplay<OledA>>(oled_screen);
     }
     if (OledB::probe()) {
         board::print("display: SSD1306 at 0x3D\n");
-        run<OledB>(oled_framebuffer, oled_screen);
+        run<OledDisplay<OledB>>(oled_screen);
     }
     // An ST7789 without MISO cannot be asked whether it is there: with no SSD1306 it is assumed.
     board::print("display: no SSD1306 at 0x3C or 0x3D, ST7789 on SPI1\n");
     target::LcdSpi::init();
-    state.contrast = 255;
-    run<LcdDisplay>(lcd_framebuffer, lcd_screen);
+    run<LcdDisplay>(lcd_screen);
 }
 
 Kernel::Thread net_tcb;

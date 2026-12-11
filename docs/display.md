@@ -54,6 +54,11 @@ its `paper`, so text and rectangles need nothing new. The pixels are stored as t
 240 x 240 take 115 KB of RAM (`.bss`: every member starts at zero). On such a canvas `render3d` fills
 each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering.
 
+The dashboard and the menu take their colours from a `ui::Theme` (`rtos/ui/theme.hpp`, members
+`Dashboard::theme`, `Menu::theme`): title bars in accent colours one after the other, an alert in red,
+labels dimmer than values, the selected menu line highlighted. On a monochrome canvas the theme has no
+effect.
+
 ## 3D on a monochrome display (`rtos/display/render3d.hpp`)
 
 Flat-shaded polygons (Lambert, a light in view space), drawn far to near (painter's algorithm), the
