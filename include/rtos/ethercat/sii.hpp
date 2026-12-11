@@ -46,6 +46,9 @@ struct SiiSyncManager {
 struct SiiConfig {
     std::uint8_t pdi_control = 0;  ///< ESC register 0140h (the PDI the straps select: it must not change)
     std::uint8_t esc_config = 0;   ///< 0141h: 0 = the PDI acknowledges the AL states
+    /// Word 5, ASIC configuration 0142h (LAN9253 DS00003421 table 11-4: bit 14 ERRLED enable, bit 6
+    /// STATE_RUNLED). 0: the ERR LED pin stays un-driven (right where it is tied to GND).
+    std::uint16_t asic_config = 0;
     std::uint32_t vendor_id = 0, product_code = 0, revision = 0, serial = 0;
     /// Standard mailbox (SM0 master -> slave, SM1 slave -> master); size 0: no mailbox.
     std::uint16_t mailbox_out_start = 0, mailbox_out_size = 0, mailbox_in_start = 0, mailbox_in_size = 0;
@@ -77,9 +80,10 @@ template <std::size_t Words>
     for (auto& x : w) x = 0;
     const auto lo = [](std::uint32_t v) { return static_cast<std::uint16_t>(v); };
     const auto hi = [](std::uint32_t v) { return static_cast<std::uint16_t>(v >> 16); };
-    // configuration area: PDI control and ESC configuration; PDI configuration, SYNC impulse length,
-    // extended PDI configuration, station alias: 0 (the defaults)
+    // configuration area: PDI control and ESC configuration, ASIC configuration; PDI configuration,
+    // SYNC impulse length, extended PDI configuration, station alias: 0 (the defaults)
     w[0] = static_cast<std::uint16_t>(c.pdi_control | (c.esc_config << 8));
+    w[5] = c.asic_config;
     w[7] = sii_config_crc(w);
     w[0x08] = lo(c.vendor_id), w[0x09] = hi(c.vendor_id);
     w[0x0A] = lo(c.product_code), w[0x0B] = hi(c.product_code);

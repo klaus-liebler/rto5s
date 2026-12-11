@@ -61,6 +61,17 @@ TEST(EthercatSii, ConfigurationAreaChecksumAndIdentity) {
     EXPECT_EQ(image[0x3E], 3);  // 4 Kbit
 }
 
+TEST(EthercatSii, AsicConfigurationInWord5) {
+    // LAN9253: 0142h is loaded from word 5; bit 14 enables the ERR LED pin. Default 0: un-driven.
+    EXPECT_EQ(image[5], 0);
+    ec::SiiConfig with_err_led = sii_config;
+    with_err_led.asic_config = 0x4000;
+    const auto w = ec::make_sii<256>(with_err_led);
+    EXPECT_EQ(w[5], 0x4000);
+    EXPECT_EQ(w[7] & 0xFF, ec::sii_config_crc(w));
+    EXPECT_NE(w[7], image[7]);  // the CRC covers word 5
+}
+
 TEST(EthercatSii, CategoriesWalkToTheEnd) {
     std::size_t p = 0x40;
     std::vector<std::uint16_t> types;
