@@ -189,47 +189,54 @@ public static class CanOpenGenerator
         }
 
         // ---- communication area ----
-        Var(0x1000, "Device type", U32, "ro", "0x00000000");
-        Var(0x1001, "Error register", U8, "ro", "0x00", 1);
-        Record(0x1003, "Pre-defined error field", "0x8",
-            [("Number of errors", U8, "rw", 0, 0), .. Enumerable.Range(1, o.ErrorHistory).Select(i => ($"Standard error field {i}", U32, "ro", (object)"0x00000000", 0))]);
+        // Names in plain German (ASCII, umlauts written out) instead of the CiA 301 terms: a CANopen tool shows
+        // ParameterName as it is, and "RPDO 3 Kommunikation: Motor-PWM" says more than "RPDO communication
+        // parameter 3". The indexes, types and defaults are those of CiA 301; only the names differ.
+        const string Highest = "Anzahl Eintraege";
+        Var(0x1000, "Geraetetyp (Profilnummer, 0 = kein Profil)", U32, "ro", "0x00000000");
+        Var(0x1001, "Fehlerregister (ein Bit je Fehlerart, 0 = kein Fehler)", U8, "ro", "0x00", 1);
+        Record(0x1003, "Fehlerspeicher (letzte EMCY-Codes, neuester zuerst)", "0x8",
+            [("Anzahl Fehler (0 schreiben loescht)", U8, "rw", 0, 0),
+             .. Enumerable.Range(1, o.ErrorHistory).Select(i => (i == 1 ? "Fehler 1 (neuester)" : $"Fehler {i}", U32, "ro", (object)"0x00000000", 0))]);
         Var(0x1005, "COB-ID SYNC", U32, "rw", "0x00000080");
-        Var(0x1006, "Communication cycle period", U32, "rw", 0);
-        Var(0x1008, "Device name", VS, "const", ec.Name);
-        Var(0x1009, "Hardware version", VS, "const", o.HardwareVersion);
-        Var(0x100A, "Software version", VS, "const", o.SoftwareVersion);
-        Record(0x1010, "Store parameters", "0x8", [("Highest sub-index supported", U8, "ro", 1, 0), ("Save all parameters", U32, "rw", "0x00000001", 0)]);
-        Record(0x1011, "Restore default parameters", "0x8",
-            [("Highest sub-index supported", U8, "ro", 1, 0), ("Restore all default parameters", U32, "rw", "0x00000001", 0)]);
-        Var(0x1014, "COB-ID EMCY", U32, "rw", "$NODEID+0x80");
-        Record(0x1016, "Consumer heartbeat time", "0x8",
-            [("Highest sub-index supported", U8, "ro", o.HeartbeatConsumers, 0),
-             .. Enumerable.Range(1, o.HeartbeatConsumers).Select(i => ($"Consumer heartbeat time {i}", U32, "rw", (object)"0x00000000", 0))]);
-        Var(0x1017, "Producer heartbeat time", U16, "rw", o.HeartbeatMs);
-        Record(0x1018, "Identity", "0x9",
-            [("Highest sub-index supported", U8, "ro", 4, 0), ("Vendor-ID", U32, "ro", H(ec.VendorId, 8), 0), ("Product code", U32, "ro", H(ec.ProductCode, 8), 0),
-             ("Revision number", U32, "ro", H(ec.Revision, 8), 0), ("Serial number", U32, "ro", "0x00000000", 0)]);
-        Record(0x1029, "Error behavior", "0x8", [("Highest sub-index supported", U8, "ro", 1, 0), ("Communication error", U8, "rw", 0, 0)]);
-        Record(0x1200, "SDO server parameter", "0x9",
-            [("Highest sub-index supported", U8, "ro", 2, 0), ("COB-ID client to server", U32, "ro", "$NODEID+0x600", 0),
-             ("COB-ID server to client", U32, "ro", "$NODEID+0x580", 0)]);
+        Var(0x1006, "SYNC-Zykluszeit in us (0 = sendet kein SYNC)", U32, "rw", 0);
+        Var(0x1008, "Geraetename", VS, "const", ec.Name);
+        Var(0x1009, "Hardware-Version", VS, "const", o.HardwareVersion);
+        Var(0x100A, "Software-Version", VS, "const", o.SoftwareVersion);
+        Record(0x1010, "Parameter speichern", "0x8", [(Highest, U8, "ro", 1, 0), ("Alle speichern ('save' schreiben)", U32, "rw", "0x00000001", 0)]);
+        Record(0x1011, "Werkseinstellung laden", "0x8",
+            [(Highest, U8, "ro", 1, 0), ("Alle zuruecksetzen ('load' schreiben, wirkt nach Neustart)", U32, "rw", "0x00000001", 0)]);
+        Var(0x1014, "COB-ID EMCY (Fehlerbotschaft)", U32, "rw", "$NODEID+0x80");
+        Record(0x1016, "Heartbeat-Ueberwachung anderer Knoten", "0x8",
+            [(Highest, U8, "ro", o.HeartbeatConsumers, 0),
+             .. Enumerable.Range(1, o.HeartbeatConsumers).Select(i => ($"Ueberwachung {i}: Node-ID (Bit 16-23), Hoechstabstand in ms (Bit 0-15)", U32, "rw", (object)"0x00000000", 0))]);
+        Var(0x1017, "Heartbeat-Abstand in ms (0 = aus)", U16, "rw", o.HeartbeatMs);
+        Record(0x1018, "Identitaet", "0x9",
+            [(Highest, U8, "ro", 4, 0), ("Hersteller-ID", U32, "ro", H(ec.VendorId, 8), 0), ("Produktcode", U32, "ro", H(ec.ProductCode, 8), 0),
+             ("Revisionsnummer", U32, "ro", H(ec.Revision, 8), 0), ("Seriennummer", U32, "ro", "0x00000000", 0)]);
+        Record(0x1029, "Fehlerverhalten", "0x8", [(Highest, U8, "ro", 1, 0), ("Bei Kommunikationsfehler (0 = Pre-Operational)", U8, "rw", 0, 0)]);
+        Record(0x1200, "SDO-Server", "0x9",
+            [(Highest, U8, "ro", 2, 0), ("COB-ID Anfrage (Client an Server)", U32, "ro", "$NODEID+0x600", 0),
+             ("COB-ID Antwort (Server an Client)", U32, "ro", "$NODEID+0x580", 0)]);
 
         string Cob(Pdo p) => p.Number <= o.ValidPdosPerDirection ? $"$NODEID+{H(p.FunctionCode, 3)}" : "0x80000000";
+        string CobName(Pdo p) => p.Number <= o.ValidPdosPerDirection ? "COB-ID" : "COB-ID (Bit 31 gesetzt = abgeschaltet)";
+        string Transmission(bool tx) => tx ? "Uebertragungsart (254 = bei Aenderung und nach Ereignis-Timer)" : "Uebertragungsart (254 = wirkt sofort)";
         List<(string, int, string, object, int)> Mapping(Pdo p) =>
-            [("Number of mapped objects", U8, "rw", p.Entries.Count, 0),
-             .. p.Entries.Select((e, k) => ($"Mapped object {k + 1}", U32, "rw", (object)H(MapValue(p, e), 8), 0))];
+            [("Anzahl abgebildeter Werte", U8, "rw", p.Entries.Count, 0),
+             .. p.Entries.Select((e, k) => ($"Wert {k + 1}: {Naming.ScreamingSnake(e.Register.Name)}", U32, "rw", (object)H(MapValue(p, e), 8), 0))];
         foreach (var p in rpdos)
         {
-            Record(0x1400 + p.Number - 1, $"RPDO communication parameter {p.Number}", "0x9",
-                [("Highest sub-index supported", U8, "ro", 2, 0), ("COB-ID used by RPDO", U32, "rw", Cob(p), 0), ("Transmission type", U8, "rw", o.TransmissionType, 0)]);
-            Record(0x1600 + p.Number - 1, $"RPDO mapping parameter {p.Number} ({Ascii(p.Source.Name)})", "0x9", Mapping(p));
+            Record(0x1400 + p.Number - 1, $"RPDO {p.Number} Kommunikation: {Region(p)}", "0x9",
+                [(Highest, U8, "ro", 2, 0), (CobName(p), U32, "rw", Cob(p), 0), (Transmission(false), U8, "rw", o.TransmissionType, 0)]);
+            Record(0x1600 + p.Number - 1, $"RPDO {p.Number} Abbildung: {Region(p)}", "0x9", Mapping(p));
         }
         foreach (var p in tpdos)
         {
-            Record(0x1800 + p.Number - 1, $"TPDO communication parameter {p.Number}", "0x9",
-                [("Highest sub-index supported", U8, "ro", 5, 0), ("COB-ID used by TPDO", U32, "rw", Cob(p), 0), ("Transmission type", U8, "rw", o.TransmissionType, 0),
-                 ("Inhibit time", U16, "rw", 0, 0), ("Reserved", U8, "rw", 0, 0), ("Event timer", U16, "rw", o.TpdoEventMs, 0)]);
-            Record(0x1A00 + p.Number - 1, $"TPDO mapping parameter {p.Number} ({Ascii(p.Source.Name)})", "0x9", Mapping(p));
+            Record(0x1800 + p.Number - 1, $"TPDO {p.Number} Kommunikation: {Region(p)}", "0x9",
+                [(Highest, U8, "ro", 5, 0), (CobName(p), U32, "rw", Cob(p), 0), (Transmission(true), U8, "rw", o.TransmissionType, 0),
+                 ("Sperrzeit in 100 us", U16, "rw", 0, 0), ("reserviert", U8, "rw", 0, 0), ("Ereignis-Timer in ms (spaetestens dann senden)", U16, "rw", o.TpdoEventMs, 0)]);
+            Record(0x1A00 + p.Number - 1, $"TPDO {p.Number} Abbildung: {Region(p)}", "0x9", Mapping(p));
         }
 
         // ---- application area (as CoE) ----
@@ -238,7 +245,7 @@ public static class CanOpenGenerator
             var rw = obj.Class != EtherCatGenerator.Class.Input;
             var mappable = obj.Class is EtherCatGenerator.Class.Input or EtherCatGenerator.Class.Output;
             Record(obj.Index, Ascii(obj.Name), "0x9",
-                [("Highest sub-index supported", U8, "ro", obj.Entries.Count, 0),
+                [(Highest, U8, "ro", obj.Entries.Count, 0),
                  .. obj.Entries.Select(e => (Naming.ScreamingSnake(e.Register.Name), EdsType(e.DataType), rw ? "rw" : "ro",
                                              (object)(e.Mappable ? "0" : ""), mappable && e.Mappable ? 1 : 0))]);
         }
@@ -276,6 +283,9 @@ public static class CanOpenGenerator
         foreach (var (k, v) in kv) sb.Append($"{k}={v}\n");
         sb.Append('\n');
     }
+
+    /// <summary>The region of a PDO for its name, without the class suffix: "Pneumatikventile (outputs)" -> "Pneumatikventile".</summary>
+    private static string Region(Pdo p) => Ascii(System.Text.RegularExpressions.Regex.Replace(p.Source.Name, @"\s*\((inputs|outputs)\)$", ""));
 
     /// <summary>Names as in the C++ dictionary (VISIBLE_STRING: ASCII, anything else '?').</summary>
     private static string Ascii(string s) => new(s.Select(ch => ch < 0x20 || ch > 0x7E ? '?' : ch).ToArray());
