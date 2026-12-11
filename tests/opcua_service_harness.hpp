@@ -122,7 +122,8 @@ static_assert(ua::AllTypedNodesHaveDataType(kNodes));
 static_assert(ua::AllDataTypesResolve(kNodes));
 static_assert(ua::AllReferenceTypesHaveInverseName(kNodes));
 static_assert(ua::AllReferencesResolve(kNodes, kReferences));
-inline constexpr ua::AddressSpace kSpace(kNodes, kReferences);
+inline constexpr auto kIndexedReferences = ua::IndexReferences(kNodes, kReferences);
+inline constexpr ua::AddressSpace kSpace(kNodes, kIndexedReferences);
 
 /// A decoded response: TypeId, ResponseHeader fields, and a reader at the body.
 struct Response {

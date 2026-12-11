@@ -12,6 +12,9 @@
 // in place" path. This keeps every constexpr node table trivially placeable in Flash (.rodata)
 // with zero RAM cost, and makes "is this node's storage mutable" a question answered entirely
 // by whether it has a WriteCallback, not by inspecting AddressSpace internals.
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <span>
 
 #include "rtos/opcua/node_ids.hpp"
@@ -86,8 +89,146 @@ struct ReferenceEntry {
     NodeId targetId;
 };
 
-/// A node of an AddressSpace: a Node entry, or a node of the compact namespace 0
-/// (ns0_compact.hpp). A small value (two pointers) that stays valid as long as the tables do -
+/// An application node as an AddressSpace keeps it in flash: 40 bytes instead of the 184 of a
+/// Node (the FCU's 359 generated nodes took 66 KB). Holds an Object or a scalar Variable with a
+/// numeric NodeId, its BrowseName in the NodeId's namespace, a DisplayName in the table's
+/// locale, a namespace-0 DataType and no constant value. CompactNodes converts Node entries at
+/// compile time and refuses any other node.
+struct CompactAppNode {
+    UInt32 id = 0;
+    UInt16 namespaceIndex = 0;
+    std::uint8_t nodeClass = 0;
+    Byte accessLevel = 0;
+    std::uint16_t dataType = 0; ///< Variables: ns=0;i=dataType
+    std::string_view browseName;
+    std::string_view displayName;
+    ReadCallback readCallback = nullptr;
+    WriteCallback writeCallback = nullptr;
+    void *userContext = nullptr;
+};
+static_assert(sizeof(void *) != 4 || sizeof(CompactAppNode) == 40);
+
+/// A table of CompactAppNode entries and the locale of their DisplayNames (from CompactNodes).
+struct CompactAppNodes {
+    std::span<const CompactAppNode> nodes;
+    std::string_view locale;
+};
+
+template <std::size_t N>
+struct CompactAppNodeTable {
+    std::array<CompactAppNode, N> nodes{};
+    std::string_view locale;
+
+    constexpr operator CompactAppNodes() const { return {nodes, locale}; }
+};
+
+namespace detail {
+// Not constexpr: reached during CompactNodes' constant evaluation, it stops the compilation
+// there (a node CompactAppNode cannot hold).
+inline void NodeNotCompact() {}
+
+constexpr NodeId AppNodeId(const CompactAppNode &n) { return NodeId(n.namespaceIndex, n.id); }
+} // namespace detail
+
+/// `nodes` as CompactAppNode entries, for AddressSpace(..., app) at compile time:
+///   constexpr auto kAppNodes = CompactNodes(myNodes);
+template <std::size_t N>
+consteval CompactAppNodeTable<N> CompactNodes(const std::array<Node, N> &nodes) {
+    CompactAppNodeTable<N> out{};
+    if constexpr(N > 0) out.locale = nodes[0].displayName.locale;
+    for(std::size_t i = 0; i < N; ++i) {
+        const Node &n = nodes[i];
+        const bool variable = n.nodeClass == NodeClass::Variable;
+        if(n.nodeId.type != NodeIdType::Numeric || (n.nodeClass != NodeClass::Object && !variable) ||
+           n.browseName.namespaceIndex != n.nodeId.namespaceIndex || n.displayName.locale != out.locale ||
+           !n.staticValue.IsEmpty() || n.valueRank != -1 || n.isAbstract || n.symmetric || !n.inverseName.text.empty() ||
+           (variable && (n.dataType.namespaceIndex != 0 || n.dataType.type != NodeIdType::Numeric ||
+                         n.dataType.numeric > 0xFFFF)) ||
+           (!variable && !n.dataType.IsNull()))
+            detail::NodeNotCompact();
+        out.nodes[i] = {.id = n.nodeId.numeric, .namespaceIndex = n.nodeId.namespaceIndex,
+                        .nodeClass = static_cast<std::uint8_t>(n.nodeClass), .accessLevel = n.accessLevel,
+                        .dataType = static_cast<std::uint16_t>(n.dataType.numeric), .browseName = n.browseName.name,
+                        .displayName = n.displayName.text, .readCallback = n.readCallback,
+                        .writeCallback = n.writeCallback, .userContext = n.userContext};
+    }
+    return out;
+}
+
+/// A reference as an AddressSpace keeps it in flash: its three nodes as 16-bit numbers, 8 bytes
+/// instead of the 100 of a ReferenceEntry (three full NodeIds; the FCU's 1198 references took
+/// 120 KB). IndexReferences builds the table from ReferenceEntry tables at compile time.
+struct IndexedReference {
+    /// A node: the index of its Node entry, or past them of its CompactAppNode entry, or (its
+    /// kNs0 flag set) the id of a node of the compact namespace 0.
+    std::uint16_t source = 0, type = 0, target = 0;
+    std::uint8_t flags = 0;
+
+    static constexpr std::uint8_t kForward = 1, kSourceNs0 = 2, kTypeNs0 = 4, kTargetNs0 = 8;
+};
+static_assert(sizeof(IndexedReference) == 8);
+
+namespace detail {
+/// Index of the node with this id: of its Node entry, or nodes.size() plus that of its
+/// CompactAppNode entry; -1 if there is none. The first wins, as in AddressSpace::FindNode.
+constexpr int NodeIndex(std::span<const Node> nodes, CompactAppNodes app, const NodeId &id) {
+    for(std::size_t i = 0; i < nodes.size(); ++i) {
+        if(nodes[i].nodeId == id) return static_cast<int>(i);
+    }
+    if(id.type == NodeIdType::Numeric) {
+        for(std::size_t i = 0; i < app.nodes.size(); ++i) {
+            if(app.nodes[i].id == id.numeric && app.nodes[i].namespaceIndex == id.namespaceIndex)
+                return static_cast<int>(nodes.size() + i);
+        }
+    }
+    return -1;
+}
+
+constexpr bool IsCompactNs0Id(const NodeId &id) {
+    return id.namespaceIndex == 0 && id.type == NodeIdType::Numeric && id.numeric <= 0xFFFF;
+}
+
+// Not constexpr: reached during IndexReferences' constant evaluation, it stops the compilation
+// there (a reference names a node that is neither a Node entry, a CompactAppNode nor a compact
+// namespace-0 node, or there are more than 65536 Node and CompactAppNode entries).
+inline void ReferenceNodeUnresolved() {}
+
+/// `id` as an IndexedReference holds it; sets `ns0Flag` in `flags` for a compact namespace-0 node.
+constexpr std::uint16_t IndexNode(std::span<const Node> nodes, CompactAppNodes app, const CompactNs0 *ns0,
+                                  const NodeId &id, std::uint8_t ns0Flag, std::uint8_t &flags) {
+    const int index = NodeIndex(nodes, app, id);
+    if(index >= 0 && index <= 0xFFFF) return static_cast<std::uint16_t>(index);
+    if(index < 0 && ns0 != nullptr && ns0->Find(id) != nullptr) {
+        flags |= ns0Flag;
+        return static_cast<std::uint16_t>(id.numeric);
+    }
+    ReferenceNodeUnresolved();
+    return 0;
+}
+} // namespace detail
+
+/// The references for AddressSpace(nodes, ..., ns0, app) at compile time, e.g.
+///   constexpr auto kIndexedReferences = IndexReferences(kNodes, kReferences);
+/// Fails to compile if a reference names a node that `nodes` (or `ns0`, `app`) does not have.
+template <std::size_t N>
+consteval std::array<IndexedReference, N> IndexReferences(std::span<const Node> nodes,
+                                                          const std::array<ReferenceEntry, N> &references,
+                                                          const CompactNs0 *ns0 = nullptr,
+                                                          CompactAppNodes app = {}) {
+    std::array<IndexedReference, N> out{};
+    for(std::size_t i = 0; i < N; ++i) {
+        const ReferenceEntry &r = references[i];
+        IndexedReference &x = out[i];
+        x.flags = r.isForward ? IndexedReference::kForward : 0;
+        x.source = detail::IndexNode(nodes, app, ns0, r.sourceId, IndexedReference::kSourceNs0, x.flags);
+        x.type = detail::IndexNode(nodes, app, ns0, r.referenceTypeId, IndexedReference::kTypeNs0, x.flags);
+        x.target = detail::IndexNode(nodes, app, ns0, r.targetId, IndexedReference::kTargetNs0, x.flags);
+    }
+    return out;
+}
+
+/// A node of an AddressSpace: a Node entry, a CompactAppNode, or a node of the compact namespace
+/// 0 (ns0_compact.hpp). A small value (a few pointers) that stays valid as long as the tables do -
 /// static lifetime - so it can be kept across requests (Browse continuation points, monitored
 /// items). The attributes services encode often (BrowseName, NodeClass ...) have accessors;
 /// Get() assembles the whole attribute record.
@@ -96,27 +237,46 @@ public:
     constexpr NodeRef() = default;
     constexpr NodeRef(const Node *node) : full_(node) {}
     constexpr NodeRef(const CompactNs0 *ns0, const CompactNode *node) : ns0_(ns0), compact_(node) {}
+    /// `locale`: of the CompactAppNodes table the node is in.
+    constexpr NodeRef(const CompactAppNode *node, std::string_view locale) : app_(node), locale_(locale) {}
 
-    constexpr explicit operator bool() const { return full_ != nullptr || compact_ != nullptr; }
+    constexpr explicit operator bool() const { return full_ != nullptr || app_ != nullptr || compact_ != nullptr; }
     friend constexpr bool operator==(const NodeRef &a, const NodeRef &b) {
-        return a.full_ == b.full_ && a.compact_ == b.compact_;
+        return a.full_ == b.full_ && a.app_ == b.app_ && a.compact_ == b.compact_;
     }
 
-    constexpr NodeId nodeId() const { return full_ ? full_->nodeId : NodeId(0, compact_->id); }
+    constexpr NodeId nodeId() const {
+        return full_ ? full_->nodeId : app_ ? detail::AppNodeId(*app_) : NodeId(0, compact_->id);
+    }
     constexpr NodeClass nodeClass() const {
-        return full_ ? full_->nodeClass : static_cast<NodeClass>(compact_->nodeClass);
+        return full_ ? full_->nodeClass : static_cast<NodeClass>(app_ ? app_->nodeClass : compact_->nodeClass);
     }
     constexpr QualifiedName browseName() const {
-        return full_ ? full_->browseName : QualifiedName(0, ns0_->Text(compact_->browseName));
+        return full_  ? full_->browseName
+               : app_ ? QualifiedName(app_->namespaceIndex, app_->browseName)
+                      : QualifiedName(0, ns0_->Text(compact_->browseName));
     }
     constexpr LocalizedText displayName() const {
-        return full_ ? full_->displayName : LocalizedText({}, ns0_->Text(compact_->displayName));
+        return full_  ? full_->displayName
+               : app_ ? LocalizedText(locale_, app_->displayName)
+                      : LocalizedText({}, ns0_->Text(compact_->displayName));
     }
-    constexpr NodeId dataType() const { return full_ ? full_->dataType : NodeId(0, compact_->dataType); }
+    constexpr NodeId dataType() const {
+        if(full_) return full_->dataType;
+        if(app_) return HasDataType(nodeClass()) ? NodeId(0, app_->dataType) : NodeId();
+        return NodeId(0, compact_->dataType);
+    }
 
-    /// Every attribute (a copy for a compact node: no value, read as Good without one).
+    /// Every attribute (a copy for a compact node of namespace 0: no value, read as Good without
+    /// one; for a CompactAppNode with its callbacks).
     constexpr Node Get() const {
         if(full_) return *full_;
+        if(app_) {
+            return Node{.nodeId = nodeId(), .nodeClass = nodeClass(), .browseName = browseName(),
+                        .displayName = displayName(), .dataType = dataType(), .accessLevel = app_->accessLevel,
+                        .readCallback = app_->readCallback, .writeCallback = app_->writeCallback,
+                        .userContext = app_->userContext};
+        }
         const CompactNode &c = *compact_;
         Node n{.nodeId = NodeId(0, c.id), .nodeClass = static_cast<NodeClass>(c.nodeClass),
                .browseName = browseName(), .displayName = displayName()};
@@ -131,7 +291,7 @@ public:
         return n;
     }
 
-    /// The Node entry, or nullptr for a compact node.
+    /// The Node entry, or nullptr for a compact node (CompactAppNode, namespace 0).
     constexpr const Node *full() const { return full_; }
 
 private:
@@ -140,6 +300,8 @@ private:
     }
 
     const Node *full_ = nullptr;
+    const CompactAppNode *app_ = nullptr;
+    std::string_view locale_;
     const CompactNs0 *ns0_ = nullptr;
     const CompactNode *compact_ = nullptr;
 };
@@ -149,14 +311,15 @@ public:
     /// `ns0`: namespace 0 in compact tables (ns0_full.hpp), or none - then the Node entries
     /// carry namespace 0 too (ns0_base.hpp: kBaseNodes). Node entries come first: one with a
     /// namespace-0 NodeId replaces the compact node of that id (a live value).
-    constexpr AddressSpace(std::span<const Node> nodes, std::span<const ReferenceEntry> references,
-                           const CompactNs0 *ns0 = nullptr)
-        : nodes_(nodes), references_(references), ns0_(ns0) {}
+    /// `app`: application nodes in compact form (CompactNodes), after the Node entries.
+    /// `references`: from IndexReferences over the same `nodes`, `ns0` and `app`.
+    constexpr AddressSpace(std::span<const Node> nodes, std::span<const IndexedReference> references,
+                           const CompactNs0 *ns0 = nullptr, CompactAppNodes app = {})
+        : nodes_(nodes), app_(app), references_(references), ns0_(ns0) {}
 
     constexpr NodeRef FindNode(const NodeId &id) const {
-        for(const Node &n : nodes_) {
-            if(n.nodeId == id) return NodeRef(&n);
-        }
+        const int index = detail::NodeIndex(nodes_, app_, id);
+        if(index >= 0) return Ref(static_cast<std::size_t>(index));
         if(ns0_ != nullptr) {
             if(const CompactNode *c = ns0_->Find(id)) return NodeRef(ns0_, c);
         }
@@ -165,12 +328,25 @@ public:
 
     // Invokes fn(const ReferenceEntry&) for every reference where sourceId matches "nodeId" in
     // the requested direction (isForward == wantForward) -- the core of the Browse service.
-    // The entry passed for a reference of the compact namespace 0 is a temporary.
+    // The entry passed is a temporary.
     template <typename F>
     constexpr void ForEachReference(const NodeId &nodeId, bool wantForward, F &&fn) const {
-        for(const ReferenceEntry &ref : references_) {
-            if(ref.sourceId == nodeId && ref.isForward == wantForward)
-                fn(ref);
+        // The node as the references name it (IndexReferences): its Node or CompactAppNode entry,
+        // else its compact namespace-0 id.
+        const int index = detail::NodeIndex(nodes_, app_, nodeId);
+        if(index >= 0 || detail::IsCompactNs0Id(nodeId)) {
+            const bool ns0 = index < 0;
+            const std::uint16_t key = ns0 ? static_cast<std::uint16_t>(nodeId.numeric) : static_cast<std::uint16_t>(index);
+            for(const IndexedReference &ref : references_) {
+                if(ref.source == key && ((ref.flags & IndexedReference::kSourceNs0) != 0) == ns0 &&
+                   ((ref.flags & IndexedReference::kForward) != 0) == wantForward) {
+                    const ReferenceEntry e{nodeId,
+                                           Resolve(ref.type, (ref.flags & IndexedReference::kTypeNs0) != 0),
+                                           wantForward,
+                                           Resolve(ref.target, (ref.flags & IndexedReference::kTargetNs0) != 0)};
+                    fn(e);
+                }
+            }
         }
         if(ns0_ != nullptr && nodeId.namespaceIndex == 0 && nodeId.type == NodeIdType::Numeric &&
            nodeId.numeric <= 0xFFFF) {
@@ -187,8 +363,17 @@ public:
     constexpr const CompactNs0 *Ns0() const { return ns0_; }
 
 private:
+    constexpr NodeRef Ref(std::size_t index) const {
+        return index < nodes_.size() ? NodeRef(&nodes_[index]) : NodeRef(&app_.nodes[index - nodes_.size()], app_.locale);
+    }
+    constexpr NodeId Resolve(std::uint16_t node, bool ns0) const {
+        if(ns0) return NodeId(0, node);
+        return node < nodes_.size() ? nodes_[node].nodeId : detail::AppNodeId(app_.nodes[node - nodes_.size()]);
+    }
+
     std::span<const Node> nodes_;
-    std::span<const ReferenceEntry> references_;
+    CompactAppNodes app_;
+    std::span<const IndexedReference> references_;
     const CompactNs0 *ns0_ = nullptr;
 };
 

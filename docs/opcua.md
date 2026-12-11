@@ -32,7 +32,8 @@ static_assert(ua::AllDataTypesResolve(nodes, &ua::kNs0Full));
 static_assert(ua::AllReferencesResolve(nodes, app_references, &ua::kNs0Full));
 static_assert(ua::NodesReplaceNs0Consistently(nodes, &ua::kNs0Full));
 static_assert(ua::NoReferenceRepeatsNs0(app_references, &ua::kNs0Full));
-constexpr ua::AddressSpace space(nodes, app_references, &ua::kNs0Full);
+constexpr auto indexed_references = ua::IndexReferences(nodes, app_references, &ua::kNs0Full);  // 8 bytes each in flash
+constexpr ua::AddressSpace space(nodes, indexed_references, &ua::kNs0Full);
 
 rtos::net::OpcUaServer<Stack, 2> opcua{stack, space, "opc.tcp://my-device.local:4840"};
 
@@ -79,6 +80,18 @@ Two ways to provide namespace 0, the nodes of the specification itself:
 | Usage | `JoinNodes(kNs0LiveNodes, app)`, `AddressSpace(nodes, refs, &kNs0Full)` | `JoinNodes(kBaseNodes, app)`, `JoinReferences(kBaseReferences, app_refs)` |
 
 The full namespace does not fit the generic `ua::Node` (184 bytes on the Cortex-M, 5477 of them: 1 MB) and `ua::ReferenceEntry` (100 bytes, listed in both directions: 2.6 MB). [ns0_compact.hpp](../include/rtos/opcua/ns0_compact.hpp) stores what namespace 0 needs and nothing else: a node is 20 bytes (16-bit NodeId, class, flags, AccessLevel, ValueRank, DataType, and BrowseName/DisplayName/InverseName as offset and length into one string pool), a reference 6 bytes and is stored once. Browse in the forward direction finds it in the table sorted by source, the inverse direction through an index sorted by target (2 bytes per reference). Lookups are binary searches.
+
+The application's own references are written as `ua::ReferenceEntry` (three full NodeIds, 100 bytes) but kept in flash as `ua::IndexedReference` (8 bytes): `IndexReferences` turns them at compile time into the index of each node's `Node` entry, or the id of a compact namespace-0 node. The FCU's 1198 references take 9.6 KB instead of 120 KB.
+
+Application nodes that are Objects or scalar Variables with a numeric NodeId, a namespace-0 DataType and no constant value (every node a register map generates) fit `ua::CompactAppNode` (40 bytes instead of 184): `CompactNodes(nodes)` converts them at compile time and refuses any other node. They come after the `Node` entries:
+
+```cpp
+constexpr auto app = ua::CompactNodes(register_nodes);
+constexpr auto refs = ua::IndexReferences(ua::kBaseNodes, references, nullptr, app);
+constexpr ua::AddressSpace space(ua::kBaseNodes, refs, nullptr, app);
+```
+
+The FCU's 359 generated nodes take 14 KB instead of 66 KB.
 
 [tools/gen_ns0_compact.py](../tools/gen_ns0_compact.py) generates the tables from the NodeSet of the OPC Foundation and checks that every reference and DataType ends at a node of the set; the header carries a `static_assert` for the ordering the binary searches depend on. To update to a newer specification: fetch the new `Opc.Ua.NodeSet2.xml` (UA-Nodeset, `performance_comparisons/fetch_sources.py` pins the commit) and run `python tools/gen_ns0_compact.py <NodeSet2.xml> include/rtos/opcua/ns0_full.hpp`.
 

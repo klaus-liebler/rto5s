@@ -355,7 +355,8 @@ static_assert(ua::AllDataTypesResolve(ua_nodes, &ua::kNs0Full));
 static_assert(ua::AllReferencesResolve(ua_nodes, ua_app_references, &ua::kNs0Full));
 static_assert(ua::NodesReplaceNs0Consistently(ua_nodes, &ua::kNs0Full));
 static_assert(ua::NoReferenceRepeatsNs0(ua_app_references, &ua::kNs0Full));
-constexpr ua::AddressSpace ua_space(ua_nodes, ua_app_references, &ua::kNs0Full);
+constexpr auto ua_references = ua::IndexReferences(ua_nodes, ua_app_references, &ua::kNs0Full);
+constexpr ua::AddressSpace ua_space(ua_nodes, ua_references, &ua::kNs0Full);
 
 // The OpenSecureChannel's RSA-2048 work runs in background steps (opcua_server.hpp). Its
 // wolfCrypt allocations (RNG, CA, client certificate checks) share the TLS pool.

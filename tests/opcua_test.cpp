@@ -136,7 +136,8 @@ constexpr auto kReferences = ua::JoinReferences(ua::kBaseReferences, kAppReferen
 static_assert(ua::AllTypedNodesHaveDataType(kNodes));
 static_assert(ua::AllDataTypesResolve(kNodes));
 static_assert(ua::AllReferencesResolve(kNodes, kReferences));
-constexpr ua::AddressSpace kSpace(kNodes, kReferences);
+constexpr auto kIndexedReferences = ua::IndexReferences(kNodes, kReferences);
+constexpr ua::AddressSpace kSpace(kNodes, kIndexedReferences);
 
 constexpr std::string_view kEndpoint = "opc.tcp://192.168.77.2:4840";
 constexpr char kBasic256Sha256[] = "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256";

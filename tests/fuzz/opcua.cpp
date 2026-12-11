@@ -68,7 +68,8 @@ constexpr std::array kAppReferences = {
 };
 constexpr auto kNodes = ua::JoinNodes(ua::kBaseNodes, kAppNodes);
 constexpr auto kReferences = ua::JoinReferences(ua::kBaseReferences, kAppReferences);
-constexpr ua::AddressSpace kSpace(kNodes, kReferences);
+constexpr auto kIndexedReferences = ua::IndexReferences(kNodes, kReferences);
+constexpr ua::AddressSpace kSpace(kNodes, kIndexedReferences);
 
 // Deterministic: the same input takes the same path (nonces, timestamps).
 std::uint64_t g_now_ms = 0;

@@ -98,7 +98,8 @@ StatusCode WriteNodeAttribute(const ServiceContext &ctx, const NodeId &nodeId, U
     const NodeRef ref = ctx.addressSpace.FindNode(nodeId);
     if(!ref) return StatusCode::BadNodeIdUnknown;
     if(attributeId == 0 || attributeId > ns0::ATTRIBUTE_ID_MAX) return StatusCode::BadAttributeIdInvalid;
-    // a node of the compact namespace 0 has no WriteCallback: not writable (below)
+    // a compact node: its copy (a node of the compact namespace 0 has no WriteCallback: not
+    // writable, below)
     const Node copy = ref.full() ? Node{} : ref.Get();
     const Node *node = ref.full() ? ref.full() : &copy;
     // An attribute the node class does not have is invalid; one it has is not writable
