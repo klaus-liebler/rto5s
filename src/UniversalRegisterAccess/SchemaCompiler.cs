@@ -30,7 +30,8 @@ public static class SchemaCompiler
     /// Markdown register overview.</summary>
     public static void Compile(IReadOnlyList<string> sourceFiles, string opcUaRootName, string registerMapCppOutputFilePath, string tsOutputFilePath, string opcUaCppOutputFilePath, string? markdownOutputFilePath = null,
                                EtherCatOptions? etherCat = null, string? etherCatCppOutputFilePath = null, string? esiOutputFilePath = null,
-                               string? bacnetCppOutputFilePath = null)
+                               string? bacnetCppOutputFilePath = null,
+                               CanOpenOptions? canOpen = null, string? canOpenCppOutputFilePath = null, string? edsOutputFilePath = null)
     {
         var regions = SchemaParser.Parse(sourceFiles);
         AddressAssignment.Assign(regions);
@@ -41,6 +42,9 @@ public static class SchemaCompiler
         // EtherCAT (opt-in): the CoE object dictionary for rtoos (register_map_ethercat.hpp)
         if (etherCat is not null && etherCatCppOutputFilePath is not null) WriteFile(etherCatCppOutputFilePath, EtherCatGenerator.Generate(regions, etherCat));
         if (etherCat is not null && esiOutputFilePath is not null) WriteFile(esiOutputFilePath, EtherCatGenerator.GenerateEsi(regions, etherCat));
+        // CANopen (opt-in, needs the EtherCAT identity): PDO defaults for rtoos (register_map_canopen.hpp) and the EDS
+        if (canOpen is not null && etherCat is not null && canOpenCppOutputFilePath is not null) WriteFile(canOpenCppOutputFilePath, CanOpenGenerator.Generate(regions, canOpen));
+        if (canOpen is not null && etherCat is not null && edsOutputFilePath is not null) WriteFile(edsOutputFilePath, CanOpenGenerator.GenerateEds(regions, etherCat, canOpen));
         // BACnet (opt-in per register: [BacnetObject]): the objects of rtos::bacnet (register_map_bacnet.hpp)
         if (bacnetCppOutputFilePath is not null) WriteFile(bacnetCppOutputFilePath, BacnetGenerator.Generate(regions));
     }
