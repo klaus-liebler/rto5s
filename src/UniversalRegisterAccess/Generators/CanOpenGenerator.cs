@@ -86,7 +86,7 @@ public static class CanOpenGenerator
             // The CANopen description of the register map (universal_register_access CanOpenGenerator): the
             // application objects of the CoE dictionary (register_map_ethercat.hpp, the same entry tables and
             // indexes) and the PDO defaults (rtos/canopen/pdo.hpp). Joined in the firmware with
-            // rtos::canopen::standard_objects(); the slave serves 1001h, 1017h, 1200h itself.
+            // rtos::canopen::standard_objects(); the slave serves the communication objects itself (slave_object()).
             #pragma once
 
             #include <array>
