@@ -21,7 +21,8 @@ static_assert(ua::AllReferencesResolve(kFullNodes, kAppReferences, &ua::kNs0Full
 static_assert(ua::AllDataTypesResolve(kFullNodes, &ua::kNs0Full));
 static_assert(ua::NodesReplaceNs0Consistently(kFullNodes, &ua::kNs0Full));
 static_assert(ua::NoReferenceRepeatsNs0(kAppReferences, &ua::kNs0Full));
-constexpr ua::AddressSpace kFullSpace(kFullNodes, kAppReferences, &ua::kNs0Full);
+constexpr auto kFullIndexedReferences = ua::IndexReferences(kFullNodes, kAppReferences, &ua::kNs0Full);
+constexpr ua::AddressSpace kFullSpace(kFullNodes, kFullIndexedReferences, &ua::kNs0Full);
 
 // The hand-written base skeleton (ns0_base.hpp) is the specification's namespace 0: every node
 // it has is the node of the same id in the NodeSet (class, BrowseName, DataType).

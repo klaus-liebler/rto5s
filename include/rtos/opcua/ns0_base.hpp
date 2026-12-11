@@ -7,7 +7,8 @@
 //   constexpr auto kNodes = opcua::JoinNodes(opcua::kBaseNodes, myNodes);
 //   constexpr auto kReferences = opcua::JoinReferences(opcua::kBaseReferences, myReferences);
 //   static_assert(opcua::AllReferencesResolve(kNodes, kReferences));
-//   constexpr opcua::AddressSpace space(kNodes, kReferences);
+//   constexpr auto kIndexed = opcua::IndexReferences(kNodes, kReferences);
+//   constexpr opcua::AddressSpace space(kNodes, kIndexed);
 //
 // Application objects are organized under Objects (ns0::ObjectsFolder).
 //
@@ -19,7 +20,8 @@
 //   static_assert(opcua::AllReferencesResolve(kNodes, myReferences, &opcua::kNs0Full));
 //   static_assert(opcua::NodesReplaceNs0Consistently(kNodes, &opcua::kNs0Full));
 //   static_assert(opcua::NoReferenceRepeatsNs0(myReferences, &opcua::kNs0Full));
-//   constexpr opcua::AddressSpace space(kNodes, myReferences, &opcua::kNs0Full);
+//   constexpr auto kIndexed = opcua::IndexReferences(kNodes, myReferences, &opcua::kNs0Full);
+//   constexpr opcua::AddressSpace space(kNodes, kIndexed, &opcua::kNs0Full);
 #include <algorithm>
 #include <array>
 #include <cstddef>

@@ -55,6 +55,15 @@ inline void apply_errata() noexcept {
     }
 }
 
+/// DBGMCU_CR (SVD: DBGMCU 0x5C00'1000 + 0x04, reset 0): DBGSLEEP_D1, DBGSTOP_D1, DBGSTBY_D1 (bits
+/// 0-2) keep the D1 domain's debug access while the core waits in WFI (the kernel's idle) or stops.
+/// Without them a running firmware is out of the debugger's reach: STM32_Programmer_CLI reports
+/// "Unable to get core ID" while the firmware keeps running.
+inline void enable_debug_in_low_power() noexcept {
+    using DBGMCU_CR = Reg<0x5C00'1004>;
+    DBGMCU_CR::write(DBGMCU_CR::read() | 0x7u);
+}
+
 /// NVIC interrupt numbers used by the kernel ports/boards (full list: vectors.cpp).
 enum class Irq : std::uint8_t {
     TIM2 = 28,

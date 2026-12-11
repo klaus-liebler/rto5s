@@ -58,6 +58,7 @@ add_executable(rtos_tests
     opcua_o6_attributes_test.cpp
     opcua_o6_subscriptions_test.cpp
     opcua_ns0_full_test.cpp
+    opcua_compact_nodes_test.cpp
     opcua_codec_test.cpp
     bacnet_codec_test.cpp
     bacnet_device_test.cpp
