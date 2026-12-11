@@ -1,0 +1,62 @@
+{
+  "namespace": "rtos::display::fonts",
+  "symbolPrefix": "G_",
+  "fonts": [
+    {
+      "name": "sans_16",
+      "format": "Column8",
+      "rotation": 0,
+      "lineHeight": 16,
+      "text": {
+        "file": "LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xA0-0xFF",
+          "0x20AC"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "close",
+            "checkbox",
+            "checkbox-on",
+            "chevron-right",
+            "arrow-left",
+            "folder",
+            "wifi",
+            "link",
+            "signal",
+            "thermometer",
+            "cpu",
+            "memory-stick",
+            "zap",
+            "plug",
+            "power",
+            "clock",
+            "hourglass",
+            "warning-diamond",
+            "bell",
+            "gear",
+            "play",
+            "pause",
+            "stop",
+            "home",
+            "server",
+            "chart",
+            "reload",
+            "lock",
+            "minus",
+            "plus",
+            "info-box"
+          ]
+        }
+      ]
+    }
+  ]
+}
