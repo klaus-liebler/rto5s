@@ -11,6 +11,7 @@
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
+#include "rtos/devices/ssd1306.hpp"
 #include "rtos/devices/tcs34725.hpp"
 #include "rtos/devices/tofsense_f.hpp"
 #include "rtos/devices/vl53l0x.hpp"
@@ -163,6 +164,19 @@ void drivers_check() noexcept {
     I2c4Irq::on_event_irq();
     I2c4Irq::on_error_irq();
     (void)rtos::devices::Ina226<I2c4Irq, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>::read();
+    {
+        using Oled = rtos::devices::Ssd1306<I2c4, {.height = 64, .rotate180 = true}>;
+        static Oled::Framebuffer fb;
+        rtos::display::Canvas<Oled::Framebuffer, rtos::display::Rotation::R0> canvas{fb};
+        canvas.fill_rect(0, 0, 8, 8);
+        (void)Oled::probe();
+        (void)Oled::init();
+        (void)Oled::flush(fb);
+        (void)Oled::power(true);
+        (void)Oled::contrast(0x40);
+        (void)Oled::invert(false);
+        (void)Oled::scroll_to(8);
+    }
     stepper_a.init();
     (void)stepper_a.start(100);
     stepper_a.on_dma_irq();

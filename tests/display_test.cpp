@@ -4,7 +4,11 @@
 // fonts/display_fonts.json), UTF-8, kerning, the page frame buffer and the Canvas in every mounting.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstddef>
+#include <span>
 #include <string>
+#include <vector>
 #include <string_view>
 
 #include "display/display_symbols.hpp"
@@ -13,6 +17,7 @@
 #include "display/font_r270.hpp"
 #include "display/font_r90.hpp"
 #include "display/font_row1.hpp"
+#include "rtos/devices/ssd1306.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 
@@ -190,6 +195,93 @@ TEST(Display, InvertedTextOnALitLine) {
     const Glyph& h = f.glyphs[f.glyph_index('H')];
     EXPECT_FALSE(fb.get(h.x, 16 + f.ascent - 1));  // stem dark
     EXPECT_TRUE(fb.get(h.x + h.width + 1, 16 + f.ascent - 1));
+}
+
+// ---- SSD1306: a model of the controller on the I2C bus (datasheet 8.1.5.2, 10.1: control byte,
+// page addressing, column pointer that advances per data byte) ------------------------------------
+
+struct Ssd1306Model {
+    enum class Result { Ok, Nack };
+    static inline std::uint8_t address = 0x3C;
+    static inline std::array<std::array<std::uint8_t, 128>, 8> gddram{};
+    static inline int page = 0, column = 0;
+    static inline bool on = false, charge_pump = false, page_mode = false;
+    static inline std::size_t data_bytes = 0, transfers = 0;
+    static inline std::vector<std::uint8_t> commands;
+
+    static Result write_read(std::uint8_t a, std::span<const std::byte> tx, std::span<std::byte>) {
+        if (a != address || tx.empty()) {
+            return Result::Nack;
+        }
+        ++transfers;
+        const auto control = std::to_integer<std::uint8_t>(tx[0]);
+        EXPECT_EQ(control & 0x80, 0) << "Co must be 0 for a stream";
+        for (std::size_t i = 1; i < tx.size(); ++i) {
+            const auto b = std::to_integer<std::uint8_t>(tx[i]);
+            if (control & 0x40) {
+                gddram[static_cast<std::size_t>(page)][static_cast<std::size_t>(column)] = b;
+                column = (column + 1) % 128;
+                ++data_bytes;
+                continue;
+            }
+            commands.push_back(b);
+            if (b >= 0xB0 && b <= 0xB7) page = b - 0xB0;
+            else if (b <= 0x0F) column = (column & 0xF0) | b;
+            else if (b >= 0x10 && b <= 0x1F) column = (column & 0x0F) | ((b & 0x0F) << 4);
+            else if (b == 0xAF) on = true;
+            else if (b == 0xAE) on = false;
+            else if (b == 0x20 && i + 1 < tx.size()) page_mode = std::to_integer<std::uint8_t>(tx[++i]) == 0x02;
+            else if (b == 0x8D && i + 1 < tx.size()) charge_pump = std::to_integer<std::uint8_t>(tx[++i]) == 0x14;
+            else if ((b == 0xA8 || b == 0xD3 || b == 0xDA || b == 0x81 || b == 0xD5) && i + 1 < tx.size()) ++i;
+        }
+        return Result::Ok;
+    }
+    static void reset() {
+        gddram = {};
+        page = column = 0;
+        on = charge_pump = page_mode = false;
+        data_bytes = transfers = 0;
+        commands.clear();
+    }
+};
+
+TEST(Ssd1306, InitSwitchesOnWithChargePump) {
+    using Oled = rtos::devices::Ssd1306<Ssd1306Model>;
+    Ssd1306Model::reset();
+    EXPECT_TRUE(Oled::probe());
+    ASSERT_TRUE(Oled::init());
+    EXPECT_TRUE(Ssd1306Model::on);
+    EXPECT_TRUE(Ssd1306Model::charge_pump);
+    EXPECT_TRUE(Ssd1306Model::page_mode);
+    // the application note: the charge pump before display on
+    const auto& c = Ssd1306Model::commands;
+    EXPECT_LT(std::ranges::find(c, 0x8D), std::ranges::find(c, 0xAF));
+    EXPECT_FALSE((rtos::devices::Ssd1306<Ssd1306Model, {.address = 0x3D}>::probe()));
+    static_assert(rtos::devices::ssd1306::init_sequence<rtos::devices::Ssd1306Config{.height = 32}>[10] == 0x02);
+}
+
+TEST(Ssd1306, FlushSendsTheChangedColumnsOnly) {
+    using Oled = rtos::devices::Ssd1306<Ssd1306Model>;
+    Ssd1306Model::reset();
+    Oled::Framebuffer fb;
+    Canvas c{fb};
+    c.text(rtos::display::fonts::sans_16::font, 0, 0, "Hallo " G_WIFI);
+    c.fill_rect(100, 40, 10, 20);
+    ASSERT_TRUE(Oled::flush(fb));
+    for (int p = 0; p < 8; ++p) {
+        for (int x = 0; x < 128; ++x) {
+            ASSERT_EQ(Ssd1306Model::gddram[static_cast<std::size_t>(p)][static_cast<std::size_t>(x)], fb.page(p)[static_cast<std::size_t>(x)]) << p << "," << x;
+        }
+    }
+    const std::size_t full = Ssd1306Model::data_bytes;
+    EXPECT_LT(full, 128u * 8u);  // the text's width, not whole pages
+    Ssd1306Model::data_bytes = 0;
+    EXPECT_TRUE(Oled::flush(fb));  // nothing changed: nothing sent
+    EXPECT_EQ(Ssd1306Model::data_bytes, 0u);
+    c.pixel(127, 63);
+    EXPECT_TRUE(Oled::flush(fb));
+    EXPECT_EQ(Ssd1306Model::data_bytes, 1u);
+    EXPECT_EQ(Ssd1306Model::gddram[7][127], 0x80);
 }
 
 }  // namespace
