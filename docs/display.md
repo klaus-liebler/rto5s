@@ -29,6 +29,14 @@ and clipped in a box, rectangles, inverted areas) for every mounting. The font's
 columns of changed pages (a value that changes costs a few bytes, not 1 KB), `scroll_to()` sets the
 start line (hardware scrolling).
 
+## 3D on a monochrome display (`rtos/display/render3d.hpp`)
+
+Flat-shaded polygons (Lambert, a light in view space), drawn far to near (painter's algorithm), the
+brightness as 4 x 4 Bayer dithering, optional outlines. `Scene::quad_facing` takes the corners in any
+order and an outward direction; `Back::Only` draws only the inside of a face, so an open box is drawn
+in three layers: inside, contents, outside. The demo's start animation
+(`apps/display_demo/intro.hpp`) is computed frame by frame: a few KB of code instead of stored frames.
+
 ## One button (`rtos/ui`)
 
 - `Button`: debounced; `Short` on release before 400 ms, `Long` once the button was held 400 ms.
@@ -39,6 +47,8 @@ start line (hardware scrolling).
   application through hooks; `NvsSave` stores them with `rtos::storage::Nvs`.
 - `Dashboard`: tiles (symbol, title, "label value" lines, `alert()` outlines the title). A display of
   200 x 200 pixels or more shows 2 x 2 tiles, a wide one 2, a small one one tile per page.
+- `NetworkTile<Stack>` (`rtos/ui/network_tile.hpp`): the IPv4 address of every interface (or "no
+  link", "checking", "DHCP ...") and the mDNS name.
 - `Ui`: dashboard and menu: short press turns the page, long press opens the menu; leaving the menu or
   a minute without a press returns to the dashboard (an unfinished edit is dropped).
 
