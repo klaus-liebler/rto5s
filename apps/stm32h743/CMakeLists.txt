@@ -17,7 +17,7 @@ rtos_add_firmware(h743_usb SOURCES usb_echo.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(h743_display_demo SOURCES ../display_demo/main.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(h743_display_demo PRIVATE ../display_demo/stm32h743 ../display_demo ${CMAKE_BINARY_DIR}/generated)
 # the same demo on the FCU revision 3 (preset arm-h743): ST7789 on the UEXT jack J15 (SPI4), button on
-# J30 "Gpio1" (PE2 through the ISO6720), no SSD1306/I2C4 (display_demo/fcu_rev3/target.hpp)
+# J31 "Gpio2" (PE3 through the ISO6720), no SSD1306/I2C4 (display_demo/fcu_rev3/target.hpp)
 rtos_add_firmware(h743_fcu_display_demo SOURCES ../display_demo/main.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(h743_fcu_display_demo PRIVATE ../display_demo/fcu_rev3 ../display_demo ${CMAKE_BINARY_DIR}/generated)
 
