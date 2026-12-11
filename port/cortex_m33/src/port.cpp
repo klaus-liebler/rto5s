@@ -16,9 +16,10 @@
 
 extern "C" {
 
-std::uint32_t rtos_port_start_ctx[2];
+// gnu::used: referenced only from inline assembly, which link-time optimisation does not see.
+[[gnu::used]] std::uint32_t rtos_port_start_ctx[2];
 /// EXC_RETURN used for threads that have never run. Written once by SVC_Handler.
-std::uint32_t rtos_port_exc_return_template;
+[[gnu::used]] std::uint32_t rtos_port_exc_return_template;
 
 std::uint64_t rtos_port_switch(void* sp) noexcept;  // RTOS_CM33_BIND_KERNEL
 

@@ -57,7 +57,7 @@ static_assert(rtos::CpuPort<Cm33Port>);
 /// rtos_port_switch is called from the PendSV assembly; it returns the next thread's
 /// PSP in r0 and its PSPLIM in r1 (AAPCS: 64-bit result in r0:r1).
 #define RTOS_CM33_BIND_KERNEL(kernel_object)                                                      \
-    extern "C" std::uint64_t rtos_port_switch(void* sp) noexcept {                                \
+    extern "C" [[gnu::used]] std::uint64_t rtos_port_switch(void* sp) noexcept {                  \
         auto& next = (kernel_object).switch_context(sp);                                          \
         return (static_cast<std::uint64_t>(next.stack_limit) << 32) |                             \
                static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(next.sp));             \

@@ -64,5 +64,5 @@ static_assert(rtos::CpuPort<Cm4Port>);
 ///
 /// rtos_port_switch is called from the PendSV assembly; it returns the next thread's PSP.
 #define RTOS_CM4_BIND_KERNEL(kernel_object)                                                       \
-    extern "C" void* rtos_port_switch(void* sp) noexcept { return (kernel_object).switch_context(sp).sp; } \
+    extern "C" [[gnu::used]] void* rtos_port_switch(void* sp) noexcept { return (kernel_object).switch_context(sp).sp; } \
     extern "C" void SysTick_Handler() noexcept { (kernel_object).tick(); }

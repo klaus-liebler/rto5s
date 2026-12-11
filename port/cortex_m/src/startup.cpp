@@ -38,9 +38,12 @@ int main();
 /// A chip with ST's "SRAM write error" erratum (ES0431 2.2.6, STM32G431: after a reset at a
 /// critical instant the first access to an SRAM instance restores it - and a write there is
 /// lost) defines it in its vector-table objects; default: none.
-[[gnu::weak]] extern const std::uintptr_t rtos_sram_first_reads[] = {0};
+[[gnu::weak, gnu::used]] extern const std::uintptr_t rtos_sram_first_reads[] = {0};
 
 [[noreturn]] void rtos_reset_body() noexcept;
+
+// gnu::used here (rtos_sram_first_reads, rtos_reset_body, _sbrk): referenced only from assembly or
+// by newlib, which link-time optimisation does not see.
 
 /// The reset vector: the reads of rtos_sram_first_reads in registers only - the first write to
 /// RAM (a stack push) comes after them - then the C++ start-up.
@@ -55,7 +58,7 @@ int main();
         "   .ltorg                           \n");
 }
 
-[[noreturn]] void rtos_reset_body() noexcept {
+[[noreturn, gnu::used]] void rtos_reset_body() noexcept {
     rtos_chip_early_init();
     board_early_init();
 
@@ -92,7 +95,7 @@ int main();
     }
 }
 
-void* _sbrk(std::ptrdiff_t) noexcept {
+[[gnu::used]] void* _sbrk(std::ptrdiff_t) noexcept {
     errno = ENOMEM;
     return reinterpret_cast<void*>(-1);
 }
