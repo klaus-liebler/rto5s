@@ -41,3 +41,25 @@ start line (hardware scrolling).
   200 x 200 pixels or more shows 2 x 2 tiles, a wide one 2, a small one one tile per page.
 - `Ui`: dashboard and menu: short press turns the page, long press opens the menu; leaving the menu or
   a minute without a press returns to the dashboard (an unfinished edit is dropped).
+
+## Demo on the NUCLEO-H743ZI
+
+`apps/stm32h743/display_demo.cpp` (target `h743_display_demo`, preset `nucleo-h743`: HSI clock,
+LQFP144) shows three dashboard pages (system, button counts, a climate tile with an alarm) and a
+settings menu (display invert and contrast, a set point, a mode, the alarm, a confirmed reset of the
+counts, an info line).
+
+| OLED pin | NUCLEO-H743ZI(2) | |
+|---|---|---|
+| VCC | 3V3 | |
+| GND | GND | |
+| SCL | PB8 (Arduino D15) | I2C1, 400 kHz |
+| SDA | PB9 (Arduino D14) | |
+
+The button is B1 USER (PC13). The level read at start counts as "released", so the demo works with
+either polarity. The display is looked for at 0x3C, then 0x3D. The console (ST-LINK VCP, 115200 Bd)
+reports the display found and every button event.
+
+    cmake --preset nucleo-h743
+    cmake --build --preset nucleo-h743 --target h743_display_demo
+    STM32_Programmer_CLI -c port=SWD mode=UR -w build/nucleo-h743/apps/stm32h743/h743_display_demo.elf -v -rst
