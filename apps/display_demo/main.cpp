@@ -9,7 +9,7 @@
 //   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.
 //          Address 0x3C or 0x3D, whichever answers. The internal pull-ups are on as a fallback;
 //          the usual modules bring their own.
-//   TFT    ST7789 240 x 240 without CS pin (used when no SSD1306 answers): VCC 3V3, GND, SCL -> PA5
+//   TFT    ST7789 240 x 240 without CS pin, in colour, the menu list scrolled in hardware (used when no SSD1306 answers): VCC 3V3, GND, SCL -> PA5
 //          (D13), SDA -> PB5 (D11), DC -> PD15 (D9), RES -> PD14 (D10), BLK open or 3V3. SPI1, mode 3,
 //          12.5 MHz (st7789.hpp: why mode 3 without CS).
 //   Button B1 USER on PC13 (UM2407; the board's default solder bridges). The level at start is taken
@@ -28,7 +28,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string_view>
+#include <utility>
 
 #include "board/chip.hpp"
 #include "board/fcu.hpp"
@@ -222,7 +224,27 @@ ui::ChoiceItem mode_item{"Mode", state.mode, modes};
 ui::BoolItem alarm_item{"Alarm", state.alarm};
 ui::ConfirmItem clear_item{"Clear counts", {[](void*) { state.presses = state.longs = 0; }, nullptr}};
 ui::InfoItem chip_item{"Chip", {[](void*, ui::Line& l) { l << board::mcu_name; }, nullptr}};
-std::array<ui::Item*, 6> top_items{&display_folder, &setpoint_item, &mode_item, &alarm_item, &clear_item, &chip_item};
+// a long list: 32 relays, so the list scrolls (in hardware on the ST7789)
+constexpr std::size_t relay_count = 32;
+constexpr auto relay_names = [] {
+    std::array<std::array<char, 9>, relay_count> n{};
+    for (std::size_t i = 0; i < relay_count; ++i) {
+        n[i] = {'R', 'e', 'l', 'a', 'y', ' ', static_cast<char>('0' + (i + 1) / 10), static_cast<char>('0' + (i + 1) % 10)};
+    }
+    return n;
+}();
+std::array<bool, relay_count> relays{};
+auto relay_items = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<ui::BoolItem, relay_count>{
+        ui::BoolItem{std::string_view{relay_names[I].data(), 8}, relays[I]}...};
+}(std::make_index_sequence<relay_count>{});
+auto relay_list = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<ui::Item*, relay_count>{&relay_items[I]...};
+}(std::make_index_sequence<relay_count>{});
+ui::Folder relay_folder{"Relays", relay_list};
+
+std::array<ui::Item*, 7> top_items{&display_folder, &relay_folder, &setpoint_item, &mode_item,
+                                   &alarm_item,     &clear_item,   &chip_item};
 ui::Folder root{"Settings", top_items};
 ui::Menu menu{root};
 ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
@@ -257,16 +279,51 @@ using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .heigh
 /// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
 struct LcdDisplay {
     static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_30::font; }
-    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height> framebuffer;
+    /// 240 x 240 for the canvas in 320 memory rows (the frame memory: rows for hardware scrolling).
+    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height, 320> framebuffer;
+    /// The menu's title line stays (top fixed area), the rest of the frame memory is the ring.
+    static int fixed() noexcept { return font().line_height; }
+    static int ring() noexcept { return 320 - fixed(); }
+    static inline int shown_ = 0;  ///< the ring offset the panel shows
     static auto& canvas() noexcept {
         static Canvas c{framebuffer};
         return c;
     }
     static bool init() noexcept {
         framebuffer.paper = rtos::display::rgb565(0x0A1628);
-        return Lcd::init(framebuffer.paper);
+        framebuffer.scroll(fixed(), ring(), 0);
+        return Lcd::init(framebuffer.paper) && Lcd::define_scroll(fixed(), 0) && Lcd::scroll_to(fixed());
     }
-    static bool flush() noexcept { return Lcd::flush(framebuffer); }
+    /// Before drawing: the menu list scrolled to its first line - in the ring of frame memory rows.
+    static void prepare(ui::Ui& screen) noexcept {
+        const int lh = font().line_height;
+        const int first = screen.screen() == ui::Ui::Screen::Menu
+                              ? static_cast<int>(menu.first_line(Lcd::height / lh)) * lh
+                              : 0;
+        shown_ = framebuffer.scroll_offset();
+        framebuffer.scroll(fixed(), ring(), first);
+    }
+    /// The changed pixels (a scrolled list: its new line), then the panel moves the picture: a step of
+    /// a line or two glides in 6 steps, a jump is a jump.
+    static bool flush() noexcept {
+        if (!Lcd::flush(framebuffer)) {
+            return false;
+        }
+        const int target = framebuffer.scroll_offset();
+        int d = target - shown_;
+        d = d > ring() / 2 ? d - ring() : d < -ring() / 2 ? d + ring() : d;  // the short way round
+        const int steps = d != 0 && std::abs(d) <= 2 * font().line_height ? 6 : 1;
+        bool ok = true;
+        for (int k = 1; k <= steps && d != 0; ++k) {
+            const int at = ((shown_ + d * k / steps) % ring() + ring()) % ring();
+            ok = Lcd::scroll_to(static_cast<std::uint16_t>(fixed() + at)) && ok;
+            if (k < steps) {
+                kernel.sleep(12);
+            }
+        }
+        shown_ = target;
+        return ok;
+    }
     static void apply() noexcept {
         framebuffer.paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
         ui::Theme t{};
@@ -344,6 +401,9 @@ template <class Display>
         }
         if (redraw) {
             redraw = false;
+            if constexpr (requires { Display::prepare(screen); }) {
+                Display::prepare(screen);
+            }
             screen.draw(canvas, font);
             if (!Display::flush()) {
                 board::print("display: flush failed\n");

@@ -447,6 +447,40 @@ TEST(St7789, FlushSendsTheChangedRectangleOfAColourFramebuffer) {
     EXPECT_EQ(St7789Model::gram[51 * 320 + 103], 0xF800);
 }
 
+TEST(St7789, AListScrolledInTheFrameMemoryRingSendsOnlyItsNewLine) {
+    using Lcd = rtos::devices::St7789<St7789Model, St7789Pins, {.width = 240, .height = 240}>;
+    static rtos::display::Rgb565Framebuffer<240, 240, 320> fb;
+    constexpr int lh = 30, fixed = lh, ring = 320 - lh;
+    // a list of lines, line k filled with colour k + 1, the title row fixed; `top` the first shown
+    const auto draw = [&](int top) {
+        Canvas c{fb};
+        fb.scroll(fixed, ring, top * lh);
+        fb.paper = 0;
+        c.clear();
+        for (int i = 0; i < 7; ++i) {
+            fb.pen = static_cast<std::uint16_t>(top + i + 1);
+            c.fill_rect(0, lh * (i + 1), 240, lh);
+        }
+    };
+    St7789Model::reset();
+    draw(0);
+    ASSERT_TRUE(Lcd::flush(fb));
+    St7789Model::pixels = 0;
+    draw(1);  // one line further: lines 1..6 stay where they are in memory, line 7 is new
+    ASSERT_TRUE(Lcd::flush(fb));
+    EXPECT_EQ(St7789Model::pixels, 240u * lh);
+    EXPECT_EQ(St7789Model::gram[(fixed + 7 * lh) * 320 + 5], 8);  // line 7 in its ring row
+    ASSERT_TRUE(Lcd::scroll_to(static_cast<std::uint16_t>(fixed + fb.scroll_offset())));
+    EXPECT_EQ(St7789Model::params, (std::vector<std::uint8_t>{0, fixed + lh}));  // VSCSAD: line 1 on top
+    // further on, the ring wraps: line k sits at memory row fixed + (k * lh) mod ring
+    for (int top = 2; top <= 8; ++top) {
+        draw(top);
+        ASSERT_TRUE(Lcd::flush(fb));
+    }
+    EXPECT_EQ(St7789Model::gram[(fixed + (14 * lh) % ring) * 320 + 5], 15);
+    EXPECT_EQ(fb.color(5, lh), 9);  // the canvas still sees line 8 at the top of the list
+}
+
 TEST(Render3d, ColourFacesTakeTheirPaintScaledByTheLight) {
     static rtos::display::Rgb565Framebuffer<64, 64> fb;
     fb.paper = 0;

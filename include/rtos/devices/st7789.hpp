@@ -181,7 +181,11 @@ public:
     }
 
     /// A colour frame buffer (color.hpp): sends the rectangle of changed pixels, then marks it clean.
-    static bool flush(display::Rgb565Framebuffer<C.width, C.height>& fb) noexcept {
+    /// With more rows than the panel (up to the frame memory's 320, for hardware scrolling) its memory
+    /// rows go to the frame memory rows from y_offset on.
+    template <int Rows>
+    static bool flush(display::Rgb565Framebuffer<C.width, C.height, Rows>& fb) noexcept {
+        static_assert(C.y_offset + Rows <= st7789::frame_lines);
         const display::Rect r = fb.dirty();
         if (r.empty()) {
             return true;

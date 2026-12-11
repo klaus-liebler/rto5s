@@ -329,6 +329,23 @@ public:
     /// Colours on a colour canvas (theme.hpp).
     Theme theme{};
 
+    /// The list line shown first on a screen of `rows` lines (the title takes one), scrolled by whole
+    /// lines so that the selection is visible - what draw() shows. A display that scrolls in hardware
+    /// asks before drawing (St7789 with a frame buffer ring: color.hpp). 0 while editing.
+    constexpr std::size_t first_line(int rows) noexcept {
+        if (editing_ != nullptr) {
+            return 0;
+        }
+        Level& l = stack_[depth_];
+        const std::size_t visible = static_cast<std::size_t>(std::max(1, rows - 1));
+        if (l.selected < l.top) {
+            l.top = l.selected;
+        } else if (l.selected >= l.top + visible) {
+            l.top = l.selected + 1 - visible;
+        }
+        return l.top;
+    }
+
     /// The menu on the whole canvas: a title line, then the list (the selected line inverted), or the
     /// editor of the value being edited with a hint for the button.
     template <class Canvas>
@@ -356,12 +373,7 @@ public:
         }
         Level& l = stack_[depth_];
         const std::size_t visible = static_cast<std::size_t>(std::max(1, rows - 1));
-        // keep the selection visible, scroll by whole lines
-        if (l.selected < l.top) {
-            l.top = l.selected;
-        } else if (l.selected >= l.top + visible) {
-            l.top = l.selected + 1 - visible;
-        }
+        (void)first_line(rows);
         for (std::size_t i = 0; i < visible && l.top + i < lines(l); ++i) {
             const std::size_t line = l.top + i;
             const int y = lh * static_cast<int>(i + 1);

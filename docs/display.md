@@ -52,7 +52,14 @@ its `paper`, so text and rectangles need nothing new. The pixels are stored as t
 (big-endian), and only a pixel that changes its value widens the dirty rectangle, which
 `St7789::flush(fb)` sends: an animation that clears and redraws every frame sends only what moved.
 240 x 240 take 115 KB of RAM (`.bss`: every member starts at zero). On such a canvas `render3d` fills
-each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering.
+each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering. Rows that were
+cleared and drawn again the same are not sent (a checksum per row of what was sent).
+
+Hardware scrolling: `Rgb565Framebuffer<240, 240, 320>` holds the whole frame memory, and `scroll(fixed,
+ring, offset)` maps the canvas rows below a fixed top area into a ring of memory rows, as VSCRDEF/VSCSAD
+do on the panel. The demo scrolls the menu list this way (`Menu::first_line()` before drawing): the lines
+still shown stay where they are in memory, only the new line is sent, and VSCSAD glides the picture in
+six steps.
 
 The dashboard and the menu take their colours from a `ui::Theme` (`rtos/ui/theme.hpp`, members
 `Dashboard::theme`, `Menu::theme`): title bars in accent colours one after the other, an alert in red,
