@@ -5,6 +5,8 @@
 // ST7789 TFT (240 x 240, SPI) with the one-button UI of rtos/ui - dashboard pages, settings menu - on
 // the user button B1. The chip's part (I2C instance,
 // pins) is target.hpp in stm32h743/ or stm32h563/; both Nucleo-144 boards wire the same pins.
+// On the Factory Control Unit revision 3 (preset arm-h743, h743_fcu_display_demo) target.hpp in
+// fcu_rev3/: only the ST7789 on the UEXT jack J15 (SPI4), no SSD1306 and no I2C (pins there).
 //
 //   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.
 //          Address 0x3C or 0x3D, whichever answers. The internal pull-ups are on as a fallback;
@@ -57,6 +59,14 @@
 #include "rtos/ui/network_tile.hpp"
 #include "target.hpp"
 
+// A target without an SSD1306 (fcu_rev3) sets these in its target.hpp.
+#ifndef DISPLAY_DEMO_OLED
+#define DISPLAY_DEMO_OLED 1
+#endif
+#ifndef DISPLAY_DEMO_LCD_SPI_IRQ_HANDLER
+#define DISPLAY_DEMO_LCD_SPI_IRQ_HANDLER SPI1_IRQHandler
+#endif
+
 namespace {
 
 struct Config : rtos::DefaultConfig {
@@ -74,10 +84,12 @@ namespace {
 
 namespace ui = rtos::ui;
 using rtos::display::Canvas;
+#if DISPLAY_DEMO_OLED
 using target::Bus;
 using OledA = rtos::devices::Ssd1306<Bus, {.address = 0x3C}>;
 using OledB = rtos::devices::Ssd1306<Bus, {.address = 0x3D}>;
 static_assert(sizeof(OledA::Framebuffer) == sizeof(OledB::Framebuffer));
+#endif
 
 
 // ---- network: Ethernet, DHCP (static fallback), mDNS ----------------------------------------
@@ -251,10 +263,13 @@ std::array<ui::Item*, 7> top_items{&display_folder, &relay_folder, &setpoint_ite
                                    &alarm_item,     &clear_item,   &chip_item};
 ui::Folder root{"Settings", top_items};
 ui::Menu menu{root};
+#if DISPLAY_DEMO_OLED
 ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
+#endif
 ui::Ui lcd_screen{dashboard, menu, {1, 1}};  // one tile per page: the large font needs the room
 
 // ---- the displays: a canvas, flush, and what the menu's "Display" folder sets ------------------
+#if DISPLAY_DEMO_OLED
 OledA::Framebuffer oled_framebuffer;
 
 template <class Oled>
@@ -271,6 +286,7 @@ struct OledDisplay {
         (void)Oled::contrast(static_cast<std::uint8_t>(state.contrast));
     }
 };
+#endif
 
 struct LcdPins {
     static void dc(bool data) noexcept { target::lcd_dc(data); }
@@ -280,7 +296,7 @@ struct LcdPins {
 extern Kernel::Thread ui_tcb;
 
 /// The ST7789's bus: commands by polling, pixel rows by DMA; the UI thread sleeps until the SPI's
-/// EOT interrupt (SPI1_IRQHandler) says they are out.
+/// EOT interrupt (SPI1_IRQHandler, on the FCU SPI4_IRQHandler) says they are out.
 struct LcdBus {
     static bool write(std::span<const std::byte> tx) noexcept { return target::LcdSpi::write(tx); }
     static bool start_write(std::span<const std::byte> tx) noexcept {
@@ -468,6 +484,7 @@ template <class Display>
 
 void ui_main(void*) {
     target::configure_pins();
+#if DISPLAY_DEMO_OLED
     Bus::init();
     if (OledA::probe()) {
         board::print("display: SSD1306 at 0x3C\n");
@@ -479,6 +496,9 @@ void ui_main(void*) {
     }
     // An ST7789 without MISO cannot be asked whether it is there: with no SSD1306 it is assumed.
     board::print("display: no SSD1306 at 0x3C or 0x3D, ST7789 on SPI1\n");
+#else
+    board::print("display: ST7789 on SPI4 (UEXT J15)\n");
+#endif
     target::LcdSpi::init();
     run<LcdDisplay>(lcd_screen);
 }
@@ -510,7 +530,7 @@ void net_main(void*) {
 
 }  // namespace
 
-extern "C" void SPI1_IRQHandler() noexcept {
+extern "C" void DISPLAY_DEMO_LCD_SPI_IRQ_HANDLER() noexcept {
     if (target::LcdSpi::finish_dma_write()) {
         kernel.notify_from_isr(ui_tcb, slot_lcd, 1, rtos::NotifyAction::SetBits);
     }

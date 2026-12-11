@@ -16,6 +16,10 @@ rtos_add_firmware(h743_usb SOURCES usb_echo.cpp LIBRARIES rtos_board_fcu)
 # preset nucleo-h743 (docs/display.md "Demo on the NUCLEO-H743ZI")
 rtos_add_firmware(h743_display_demo SOURCES ../display_demo/main.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(h743_display_demo PRIVATE ../display_demo/stm32h743 ../display_demo ${CMAKE_BINARY_DIR}/generated)
+# the same demo on the FCU revision 3 (preset arm-h743): ST7789 on the UEXT jack J15 (SPI4), button on
+# IJ1 pin 3 (PE15), no SSD1306/I2C4 (display_demo/fcu_rev3/target.hpp)
+rtos_add_firmware(h743_fcu_display_demo SOURCES ../display_demo/main.cpp LIBRARIES rtos_board_fcu)
+target_include_directories(h743_fcu_display_demo PRIVATE ../display_demo/fcu_rev3 ../display_demo ${CMAKE_BINARY_DIR}/generated)
 
 rtos_add_firmware(h743_plcslots SOURCES ../plcslots/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 
