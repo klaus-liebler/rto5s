@@ -9,7 +9,7 @@ codes, `may_read()`/`may_write()`).
 | Part | Header | What |
 |---|---|---|
 | Value access | `ethercat/od_access.hpp` | one entry's value as bytes, from constants, strings or the application's `modbus::RegisterMap` (through its write filter and hook); SDO abort codes (CiA 301 7.2.4.3.17) |
-| PDO defaults | `canopen/pdo.hpp` | `PdoDefault`: a PDO's communication and mapping parameters after power-on (COB-ID of the pre-defined set or not valid, transmission type, inhibit time, event timer, up to 8 mapped entries); `valid_pdos()`. Generated per device (universal_register_access `CanOpenGenerator`: `register_map_canopen.hpp` and the EDS) |
+| PDO defaults | `canopen/pdo.hpp` | `PdoTables`: the PDOs after power-on, in flash - per PDO a 10-byte `PdoDefault` (function code of the pre-defined set or not valid, transmission type, inhibit time, event timer, its entries in one shared mapping pool); `valid_pdos()`. Generated per device (universal_register_access `CanOpenGenerator`: `register_map_canopen.hpp` and the EDS) |
 | Slave | `canopen/slave.hpp` | `Slave<TxDepth, SegmentBytes, Rpdos, Tpdos>`: NMT slave with boot-up, heartbeat producer (1017h) and consumer (1016h, error behaviour 1029h), SDO server (expedited, segmented, block with CRC-16), PDOs (1400h-1BFFh), SYNC consumer (1005h, 1006h), EMCY (1014h, history 1003h, 1001h), store/restore of the communication parameters (1010h/1011h); `standard_objects()` (1000h-1018h without EtherCAT's 1C00h-1C13h), `valid_dictionary()` |
 
 The slave is pure: `receive(frame, now_ms)`, `tick(now_ms)`, `pop(frame)`; the CAN driver
@@ -30,6 +30,10 @@ PDOs (the rules of MatPerfekt's virtual FCU, which the FCU is tested against):
 - RPDOs count in OPERATIONAL only; an entry whose bytes changed is written into the map (through its write
   filter); a short RPDO is EMCY 8210h. Synchronous RPDOs take effect at once, not at the next SYNC.
 - Leaving OPERATIONAL (NMT, reset, heartbeat consumer timeout) puts every output of a valid RPDO to 0.
+- RAM: the defaults stay in flash. A PDO's running parameters are 12 bytes; its mapping is read from the
+  flash table until a master changes an entry, then it moves into one of `MapSlots` slots (32 bytes, a
+  further PDO: abort 06040042) until the next reset. 1010h "save" keeps the same compact form. The FCU
+  (23 RPDOs, 58 TPDOs, 8 slots): 4.5 KB instead of 12.8 KB with three full copies.
 
 Heartbeat consumer: a node in 1016h is watched from its first heartbeat; silent for its time it is EMCY
 8130h (1001h bits 0 and 4, its node in the first manufacturer byte), the outputs go to 0, then 1029h:01

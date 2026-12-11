@@ -446,30 +446,40 @@ TEST(CanopenCrc, Ccitt) {
 namespace {
 
 TEST(CanopenPdo, DefaultsAndTheirInvariants) {
-    constexpr std::array<co::PdoDefault, 2> pdos{{
-        {.number = 1, .function_code = 0x180, .valid = true, .event_ms = 100, .count = 2, .map = {0x60000110, 0x60000220}},
-        {.number = 2, .function_code = 0x280, .valid = false, .count = 1, .map = {0x60320120}},
+    static constexpr std::array<std::uint32_t, 3> map{0x60000110, 0x60000220, 0x60320120};
+    static constexpr std::array<co::PdoDefault, 2> pdos{{
+        {.function_code = 0x180, .count = 2, .event_ms = 100, .first = 0},
+        {.count = 1, .first = 2},
     }};
-    static_assert(co::valid_pdos(pdos));
+    constexpr co::PdoTables tables{.tpdo = pdos, .map = map};
+    static_assert(co::valid_pdos(tables));
+    static_assert(sizeof(co::PdoDefault) == 10);
     EXPECT_EQ(pdos[0].cob_id(0x20), 0x1A0u);
     EXPECT_EQ(pdos[1].cob_id(0x20), co::cob_invalid);
-    EXPECT_EQ(pdos[0].bits(), 48u);
-    constexpr std::array<co::PdoDefault, 1> too_long{{{.number = 1, .count = 3, .map = {0x60000120, 0x60000220, 0x60000310}}}};
-    static_assert(!co::valid_pdos(too_long));  // 80 bits
-    constexpr std::array<co::PdoDefault, 1> gap{{{.number = 2}}};
-    static_assert(!co::valid_pdos(gap));
+    EXPECT_EQ(tables.bits(pdos[0]), 48u);
+    EXPECT_EQ(tables.entry(pdos[1], 0), 0x60320120u);
+    EXPECT_EQ(tables.entry(pdos[1], 1), 0u);  // beyond its entries
+    static constexpr std::array<std::uint32_t, 3> long_map{0x60000120, 0x60000220, 0x60000310};
+    static constexpr std::array<co::PdoDefault, 1> too_long{{{.count = 3}}};
+    static_assert(!co::valid_pdos({.rpdo = too_long, .map = long_map}));  // 80 bits
+    static constexpr std::array<co::PdoDefault, 1> outside{{{.count = 2, .first = 2}}};
+    static_assert(!co::valid_pdos({.rpdo = outside, .map = map}));
+    static constexpr std::array<co::PdoDefault, 1> odd_code{{{.function_code = 0x190, .count = 1}}};
+    static_assert(!co::valid_pdos({.rpdo = odd_code, .map = map}));
 }
 
 // ---- PDO, SYNC, EMCY, heartbeat consumer, store/restore -------------------------------------------
-constexpr std::array<co::PdoDefault, 1> rpdo_defaults{{{.number = 1, .function_code = 0x200, .valid = true, .count = 1, .map = {0x70000110}}}};
+constexpr std::array<std::uint32_t, 4> pdo_map{0x70000110, 0x60000110, 0x60000220, 0x10010008};
+constexpr std::array<co::PdoDefault, 1> rpdo_defaults{{{.function_code = 0x200, .count = 1, .first = 0}}};
 constexpr std::array<co::PdoDefault, 2> tpdo_defaults{{
-    {.number = 1, .function_code = 0x180, .valid = true, .inhibit_100us = 500, .event_ms = 100, .count = 2, .map = {0x60000110, 0x60000220}},
-    {.number = 2, .function_code = 0x280, .valid = false, .count = 1, .map = {0x10010008}},
+    {.function_code = 0x180, .count = 2, .inhibit_100us = 500, .event_ms = 100, .first = 1},
+    {.count = 1, .first = 3},
 }};
-static_assert(co::valid_pdos(rpdo_defaults) && co::valid_pdos(tpdo_defaults));
+constexpr co::PdoTables pdo_tables{.rpdo = rpdo_defaults, .tpdo = tpdo_defaults, .map = pdo_map};
+static_assert(co::valid_pdos(pdo_tables));
 
 struct CanopenPdoSlave : CanopenSlave {
-    co::Slave<8, 256, 2, 2> pslave{od, bank, {.node_id = node, .heartbeat_ms = 0}, rpdo_defaults, tpdo_defaults};
+    co::Slave<8, 256, 1, 2, 1> pslave{od, bank, {.node_id = node, .heartbeat_ms = 0}, pdo_tables};  // one mapping slot
     void SetUp() override {
         pslave.boot(now);
         (void)psent();
@@ -682,6 +692,22 @@ TEST_F(CanopenPdoSlave, StoreKeepsTheParametersOverAResetRestoreDropsThem) {
     nmt(co::nmt::reset_communication), (void)psent();
     EXPECT_EQ(read(0x1017, 0), 0u);
     EXPECT_EQ(pslave.receive(sdo(0x23, 0x1010, 1, 0x6576'6173), now), co::Event::store_parameters);
+}
+
+TEST_F(CanopenPdoSlave, ARemappedPdoTakesASlotUntilTheNextReset) {
+    EXPECT_LT(sizeof(pslave), 1200u);  // the defaults stay in flash
+    EXPECT_EQ(write(0x1801, 1, 0x8000'02A0), 0u);
+    EXPECT_EQ(write(0x1A01, 1, 0x10010008), 0u);   // unchanged: no slot
+    EXPECT_EQ(write(0x1800, 1, 0x8000'01A0), 0u);
+    EXPECT_EQ(write(0x1A00, 2, 0x10010008), 0u);   // TPDO 1 takes the only slot
+    EXPECT_EQ(read(0x1A00, 1), 0x60000110u);       // copied from flash
+    EXPECT_EQ(read(0x1A00, 2), 0x10010008u);
+    EXPECT_EQ(write(0x1A01, 1, 0x60000110), co::pdo_abort::too_long);  // no slot left for TPDO 2
+    EXPECT_EQ(read(0x1A01, 1), 0x10010008u);
+    nmt(co::nmt::reset_communication), (void)psent();
+    EXPECT_EQ(read(0x1A00, 2), 0x60000220u);       // the default again, the slot free
+    EXPECT_EQ(write(0x1801, 1, 0x8000'02A0), 0u);
+    EXPECT_EQ(write(0x1A01, 1, 0x60000110), 0u);
 }
 
 }  // namespace

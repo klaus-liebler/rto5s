@@ -22,6 +22,8 @@
 //                    entry by entry when their bytes changed (as EtherCAT does), synchronous ones too at
 //                    once (as MatPerfekt's virtual node); a short RPDO is an EMCY 8210h. Leaving OPERATIONAL
 //                    puts every mapped output to 0.
+//                    RAM: the defaults stay in flash (PdoTables); a PDO is 12 bytes, a remapped one takes
+//                    one of MapSlots mapping slots (32 bytes) until the next reset.
 //   SYNC             1005h (consumer only), 1006h stored
 //   EMCY             emergency()/emergency_reset(): 080h + node (1014h), 1001h, history 1003h (newest first)
 //   heartbeat        consumer 1016h: a monitored node silent for its time (counted from its first heartbeat)
@@ -35,7 +37,7 @@
 // may_write with 2 and 8). The dictionary is the CANopen one: the application area 2000h-9FFFh as for
 // EtherCAT, the communication area from canopen::standard_objects() (no 1C00h-1C13h).
 //
-//   rtos::canopen::Slave<16, 256, 23, 58> slave{od, bank, {.node_id = 0x20, .heartbeat_ms = 1000}, rpdos, tpdos};
+//   rtos::canopen::Slave<16, 256, 23, 58> slave{od, bank, {.node_id = 0x20, .heartbeat_ms = 1000}, pdos};
 //   slave.boot(now_ms);
 //   on a frame:         slave.receive(frame, now_ms);   // an Event: NMT state changed, resets, store
 //   periodically:       slave.tick(now_ms);              // heartbeat, TPDOs, consumers, SDO timeout
@@ -135,15 +137,18 @@ namespace pdo_abort {
 inline constexpr std::uint32_t not_mappable = 0x0604'0041, too_long = 0x0604'0042, incompatible = 0x0604'0043;
 }
 
-/// The communication parameters that the resets restore (1005h-1029h, the PDOs).
-template <std::size_t Rpdos, std::size_t Tpdos, std::size_t Consumers>
+/// The communication parameters that the resets restore (1005h-1029h, the PDOs), compact: a PDO is 12
+/// bytes; its mapping stays in the flash table (PdoTables) until a master changes an entry, then it
+/// moves into one of `MapSlots` mapping slots.
+template <std::size_t Rpdos, std::size_t Tpdos, std::size_t Consumers, std::size_t MapSlots>
 struct CommParams {
+    static constexpr std::uint8_t in_flash = 0xFF;  ///< Pdo::slot: the mapping of the PDO's default
     struct Pdo {
         std::uint32_t cob = cob_invalid;
-        std::uint8_t transmission = transmission::event_manufacturer;
         std::uint16_t inhibit_100us = 0, event_ms = 0;
+        std::uint8_t transmission = transmission::event_manufacturer;
         std::uint8_t count = 0;
-        std::array<std::uint32_t, 8> map{};
+        std::uint8_t slot = in_flash;  ///< the mapping: a slot, or in_flash
     };
     std::uint16_t heartbeat_ms = 0;
     std::uint32_t sync_cob = 0x80, cycle_us = 0, emcy_cob = 0;
@@ -151,6 +156,7 @@ struct CommParams {
     std::uint8_t error_behavior = 0;
     std::array<Pdo, Rpdos> rpdo{};
     std::array<Pdo, Tpdos> tpdo{};
+    std::array<std::array<std::uint32_t, 8>, MapSlots> slots{};  ///< changed mappings
 };
 
 /// ec::valid_dictionary(), and nothing that belongs to EtherCAT (1C00h-1C13h) or to the slave itself.
@@ -172,33 +178,31 @@ template <std::size_t N>
     return crc;
 }
 
-template <std::size_t TxDepth = 8, std::size_t SegmentBytes = 256, std::size_t Rpdos = 4, std::size_t Tpdos = 4>
+/// `Rpdos`, `Tpdos`: the PDOs of the tables (exactly); `MapSlots`: how many PDOs a master may remap
+/// (one more: abort 06040042).
+template <std::size_t TxDepth = 8, std::size_t SegmentBytes = 256, std::size_t Rpdos = 4, std::size_t Tpdos = 4, std::size_t MapSlots = 8>
 class Slave {
 public:
     static constexpr std::size_t error_history = 8, heartbeat_consumers = 4;  ///< 1003h, 1016h entries
-    using Params = CommParams<Rpdos, Tpdos, heartbeat_consumers>;
+    using Params = CommParams<Rpdos, Tpdos, heartbeat_consumers, MapSlots>;
+    static_assert(MapSlots < Params::in_flash);
 
-    /// `rpdos`, `tpdos`: the PDO defaults (valid_pdos(), at most Rpdos/Tpdos).
-    Slave(std::span<const ec::OdObject> od, modbus::RegisterMap& map, SlaveConfig config, std::span<const PdoDefault> rpdos = {},
-          std::span<const PdoDefault> tpdos = {}) noexcept
-        : od_(od), map_(map), config_(config) {
+    /// `pdos`: the PDO defaults (valid_pdos(); in flash, they must outlive the slave).
+    Slave(std::span<const ec::OdObject> od, modbus::RegisterMap& map, SlaveConfig config, PdoTables pdos = {}) noexcept
+        : od_(od), map_(map), config_(config), pdos_(pdos) {
         contract_assert(config.node_id >= 1 && config.node_id <= 127);
-        contract_assert(rpdos.size() <= Rpdos && tpdos.size() <= Tpdos);
-        rpdo_count_ = rpdos.size(), tpdo_count_ = tpdos.size();
-        defaults_.heartbeat_ms = config.heartbeat_ms;
-        defaults_.emcy_cob = cob::emcy + config.node_id;
-        const auto take = [&](const PdoDefault& d, typename Params::Pdo& p) {
-            p = {.cob = d.cob_id(config.node_id), .transmission = d.transmission, .inhibit_100us = d.inhibit_100us,
-                 .event_ms = d.event_ms, .count = d.count, .map = d.map};
-        };
-        for (std::size_t i = 0; i < rpdos.size(); ++i) take(rpdos[i], defaults_.rpdo[i]);
-        for (std::size_t i = 0; i < tpdos.size(); ++i) take(tpdos[i], defaults_.tpdo[i]);
-        comm_ = defaults_;
+        contract_assert(pdos.rpdo.size() <= Rpdos && pdos.tpdo.size() <= Tpdos);
+        rpdo_count_ = pdos.rpdo.size(), tpdo_count_ = pdos.tpdo.size();
+        load_defaults();
     }
 
     /// Power-on: the boot-up message, then PRE-OPERATIONAL.
     void boot(std::uint32_t now_ms) noexcept {
-        comm_ = saved_ ? stored_ : defaults_;
+        if (saved_) {
+            comm_ = stored_;
+        } else {
+            load_defaults();
+        }
         sdo_ = Transfer::idle;
         consumers_ = {};
         state_ = NmtState::pre_operational;
@@ -431,6 +435,26 @@ private:
         return tx ? &comm_.tpdo[n] : &comm_.rpdo[n];
     }
 
+    /// Mapped entry `i` of RPDO/TPDO `n`: its slot, or the default in flash.
+    std::uint32_t map_entry(bool tx, std::size_t n, std::size_t i) const noexcept {
+        const auto& p = tx ? comm_.tpdo[n] : comm_.rpdo[n];
+        if (p.slot != Params::in_flash) return comm_.slots[p.slot][i];
+        return pdos_.entry(tx ? pdos_.tpdo[n] : pdos_.rpdo[n], i);
+    }
+
+    /// The defaults into comm_ (in place: no Params on the stack).
+    void load_defaults() noexcept {
+        comm_.heartbeat_ms = config_.heartbeat_ms;
+        comm_.sync_cob = 0x80, comm_.cycle_us = 0, comm_.emcy_cob = cob::emcy + config_.node_id;
+        comm_.consumers = {}, comm_.error_behavior = 0;
+        const auto take = [&](const PdoDefault& d, typename Params::Pdo& p) {
+            p = {.cob = d.cob_id(config_.node_id), .inhibit_100us = d.inhibit_100us, .event_ms = d.event_ms,
+                 .transmission = d.transmission, .count = d.count, .slot = Params::in_flash};
+        };
+        for (std::size_t i = 0; i < rpdo_count_; ++i) take(pdos_.rpdo[i], comm_.rpdo[i]);
+        for (std::size_t i = 0; i < tpdo_count_; ++i) take(pdos_.tpdo[i], comm_.tpdo[i]);
+    }
+
     Own own(std::uint16_t index, std::uint8_t sub) const noexcept {
         const auto var = [&](Own o) { return sub == 0 ? o : fail(sdo_abort::no_subindex); };
         switch (index) {
@@ -458,7 +482,7 @@ private:
         if (p == nullptr) return fail(sdo_abort::no_object);
         if (mapping) {
             if (sub == 0) return rw(p->count, 1);
-            return sub <= 8 ? rw(p->map[sub - 1], 4) : fail(sdo_abort::no_subindex);
+            return sub <= 8 ? rw(map_entry(tx, index & 0x1FF, sub - 1u), 4) : fail(sdo_abort::no_subindex);
         }
         switch (sub) {
             case 0: return ro(tx ? 5 : 2, 1);
@@ -469,6 +493,15 @@ private:
             case 5: return tx ? rw(p->event_ms, 2) : fail(sdo_abort::no_subindex);
             default: return fail(sdo_abort::no_subindex);
         }
+    }
+
+    /// A mapping slot no PDO uses (in_flash: none).
+    std::uint8_t free_slot() const noexcept {
+        for (std::size_t s = 0; s < MapSlots; ++s) {
+            const auto uses = [&](const auto& p) { return p.slot == s; };
+            if (std::ranges::none_of(comm_.rpdo, uses) && std::ranges::none_of(comm_.tpdo, uses)) return static_cast<std::uint8_t>(s);
+        }
+        return Params::in_flash;
     }
 
     /// May `c` be a PDO's COB-ID (11 bit, none of the restricted ones of CiA 301 table 61)?
@@ -538,14 +571,16 @@ private:
         }
         bool tx = false, mapping = false;
         auto* p = const_cast<typename Params::Pdo*>(pdo_of(index, tx, mapping));  // own() checked it exists
+        const std::size_t n = index & 0x1FF;
         const bool valid = (p->cob & cob_invalid) == 0;
         if (mapping) {
             if (sub == 0) {
                 if (v > 8) return pdo_abort::too_long;
                 std::uint32_t bits = 0;
                 for (std::size_t i = 0; i < v; ++i) {
-                    const std::uint32_t b = mappable_bits(p->map[i], tx);
-                    if (b == 0 || b != (p->map[i] & 0xFF)) return pdo_abort::not_mappable;
+                    const std::uint32_t m = map_entry(tx, n, i);
+                    const std::uint32_t b = mappable_bits(m, tx);
+                    if (b == 0 || b != (m & 0xFF)) return pdo_abort::not_mappable;
                     bits += b;
                 }
                 if (bits > 64) return pdo_abort::too_long;
@@ -555,7 +590,14 @@ private:
             if (valid) return sdo_abort::unsupported_access;  // the mapping changes only while the PDO is not valid
             const std::uint32_t b = mappable_bits(v, tx);
             if (v != 0 && (b == 0 || b != (v & 0xFF))) return pdo_abort::not_mappable;
-            p->map[sub - 1] = v;
+            if (map_entry(tx, n, sub - 1u) == v) return 0;
+            if (p->slot == Params::in_flash) {  // the first change: the mapping moves into a free slot
+                const std::uint8_t s = free_slot();
+                if (s == Params::in_flash) return pdo_abort::too_long;
+                for (std::size_t i = 0; i < 8; ++i) comm_.slots[s][i] = map_entry(tx, n, i);
+                p->slot = s;
+            }
+            comm_.slots[p->slot][sub - 1] = v;
             return 0;
         }
         switch (sub) {
@@ -841,10 +883,10 @@ private:
     };
 
     /// The mapped bytes of a TPDO; their number.
-    std::size_t pack(const typename Params::Pdo& p, std::array<std::uint8_t, 8>& out) noexcept {
+    std::size_t pack(std::size_t n, std::array<std::uint8_t, 8>& out) noexcept {
         std::size_t pos = 0;
-        for (std::size_t i = 0; i < p.count; ++i) {
-            const std::uint32_t m = p.map[i];
+        for (std::size_t i = 0; i < comm_.tpdo[n].count; ++i) {
+            const std::uint32_t m = map_entry(true, n, i);
             const std::size_t bytes = (m & 0xFF) / 8;
             if (pos + bytes > out.size()) break;
             std::array<std::byte, 8> v{};
@@ -875,7 +917,7 @@ private:
             if ((p.cob & cob_invalid) != 0 || p.transmission < transmission::event_manufacturer) continue;
             auto& rt = tpdo_rt_[n];
             std::array<std::uint8_t, 8> data{};
-            const std::size_t len = pack(p, data);
+            const std::size_t len = pack(n, data);
             const std::uint32_t since = now_ms - rt.last_ms;
             const bool changed = !rt.sent || data != rt.last;
             const bool inhibit_over = !rt.sent || since * 10 >= p.inhibit_100us;
@@ -893,7 +935,7 @@ private:
             if ((p.cob & cob_invalid) != 0 || p.transmission > 240) continue;
             auto& rt = tpdo_rt_[n];
             std::array<std::uint8_t, 8> data{};
-            const std::size_t len = pack(p, data);
+            const std::size_t len = pack(n, data);
             if (p.transmission == 0) {
                 if (!rt.sent || data != rt.last) send_tpdo(n, data, len, now_ms);
             } else if (++rt.syncs >= p.transmission) {
@@ -909,15 +951,16 @@ private:
             const auto& p = comm_.rpdo[n];
             if ((p.cob & cob_invalid) != 0 || (p.cob & 0x7FF) != f.id) continue;
             std::size_t need = 0;
-            for (std::size_t i = 0; i < p.count; ++i) need += (p.map[i] & 0xFF) / 8;
+            for (std::size_t i = 0; i < p.count; ++i) need += (map_entry(false, n, i) & 0xFF) / 8;
             if (f.length < need) return emergency(emcy::pdo_length);
             ++counters_.rpdos;
             auto& rt = rpdo_rt_[n];
             std::size_t pos = 0;
             for (std::size_t i = 0; i < p.count; ++i) {
-                const std::size_t bytes = (p.map[i] & 0xFF) / 8;
+                const std::uint32_t m = map_entry(false, n, i);
+                const std::size_t bytes = (m & 0xFF) / 8;
                 const bool same = !rt.fresh && std::equal(f.data.begin() + pos, f.data.begin() + pos + bytes, rt.last.begin() + pos);
-                if (!same) write_mapped(p.map[i], std::span(f.data).subspan(pos, bytes));
+                if (!same) write_mapped(m, std::span(f.data).subspan(pos, bytes));
                 pos += bytes;
             }
             rt.last = f.data, rt.fresh = false;
@@ -941,7 +984,8 @@ private:
             const auto& p = comm_.rpdo[n];
             if ((p.cob & cob_invalid) != 0) continue;
             for (std::size_t i = 0; i < p.count; ++i) {
-                write_mapped(p.map[i], std::span(zero).first(std::min<std::size_t>(8, (p.map[i] & 0xFF) / 8)));
+                const std::uint32_t m = map_entry(false, n, i);
+                write_mapped(m, std::span(zero).first(std::min<std::size_t>(8, (m & 0xFF) / 8)));
             }
             rpdo_rt_[n].fresh = true;
         }
@@ -997,7 +1041,8 @@ private:
     std::uint8_t error_register_ = 0;
     Event event_ = Event::none;  ///< what an SDO write did (store, restore)
 
-    Params defaults_{}, stored_{}, comm_{};
+    PdoTables pdos_{};
+    Params stored_{}, comm_{};
     bool saved_ = false;  ///< 1010h "save" (or load_comm_params()): the resets take stored_
     std::size_t rpdo_count_ = 0, tpdo_count_ = 0;
     std::array<RpdoRuntime, Rpdos> rpdo_rt_{};
