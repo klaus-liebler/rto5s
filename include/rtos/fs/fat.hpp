@@ -52,11 +52,6 @@ struct FatConfig {
     std::size_t max_open_files = 4;  ///< 1 .. 255
 };
 
-/// The element types a file reads into and writes from.
-template <class T>
-concept ByteLike = std::same_as<std::remove_const_t<T>, std::byte> || std::same_as<std::remove_const_t<T>, char> ||
-                   std::same_as<std::remove_const_t<T>, unsigned char>;
-
 template <storage::BlockDevice Device, FatConfig Config = FatConfig{}, Clock TimeSource = NoClock>
 class Fat {
     static_assert(Config.cache_sectors >= 2, "two sectors at least: FAT12 entries span sector boundaries");

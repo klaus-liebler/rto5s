@@ -182,7 +182,7 @@ elif request.IsRead:
 '''
 
 // FLASH interface: own model STM32H7_FLASH.cs (stm32h743.resc and fcu_rev3.resc compile it): ACR,
-// unlock keys and the sector erase per bank, never busy (the PLC's program slots, littlefs).
+// unlock keys and the sector erase per bank, never busy (the PLC's program slots, FlashFs).
 flashInterface: MTD.STM32H7_FLASH @ sysbus 0x52002000
     flashBase: 0x08000000
     flashSize: 0x200000

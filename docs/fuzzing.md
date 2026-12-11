@@ -6,7 +6,7 @@ the project's one compiler, GCC 16, and runs in a container:
 
 | Preset | Compiler | What it does |
 |---|---|---|
-| `linux-asan` | `g++` | all host tests under ASan + UBSan (reports, every library of the build: rto5s, wolfSSL, littlefs); the AFL++ harnesses replay their corpus and the regressions (`fuzz_replay_*`) |
+| `linux-asan` | `g++` | all host tests under ASan + UBSan (reports, every library of the build: rto5s, wolfSSL); the AFL++ harnesses replay their corpus and the regressions (`fuzz_replay_*`) |
 | `linux-afl` | `afl-g++-fast` (AFL++ GCC plugin) | the AFL++ harnesses of [tests/fuzz](../tests/fuzz) with ASan + UBSan, edge coverage, persistent mode |
 
 Both keep their own test CA in the build tree (`RTOS_CERT_DIR`): the rtoosCA is not available in

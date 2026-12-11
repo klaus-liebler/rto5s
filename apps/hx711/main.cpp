@@ -18,6 +18,9 @@
 //   4. by interrupts alone: DOUT's falling edge (EXTI2) starts the transfer (start_read: the
 //      8 bytes into the TxFIFO), the SPI's end-of-transfer interrupt decodes it (complete);
 //      the thread only sleeps. One second must bring 10 readings (10 Hz), all right.
+//   5. send only: 64 zero bytes (MOSI stays low: no PD_SCK pulse for the HX711) with the
+//      interrupt busy for 400 us a few hundred cycles into the transfer - longer than the 16
+//      frames of the RxFIFO last, so received frames are lost (OVR). Every write must succeed.
 //
 // Regression test for a combination of causes: (a) PD_SCK hangs on SPI2_MOSI, (b) the SPI
 // driver started the transfer (CSTART) before it had filled the TxFIFO, and wrote the frames
@@ -25,6 +28,13 @@
 // keeps the last bit, and every 0x55 clock byte ends with a 1 - so an interrupt of more than
 // about 60 us between two TXDR writes powered the HX711 down in the middle of a reading.
 // The fix fills the TxFIFO before CSTART: the 8 frames then run in hardware alone.
+//
+// Phase 5 is the regression test for a second combination: (a) a send-only write() still
+// counted the received frames to find its end, (b) the CPU that should drain the RxFIFO is away
+// (an interrupt; on the hardware already a polled loop at 12.5 MHz SCK: the ST7789 display), (c)
+// the master does not stop at a full RxFIFO but drops the frame (OVR). The count never reached
+// TSIZE and every long write timed out although all frames had gone out. The fix ends a
+// send-only transfer at EOT.
 //
 // Ends with one line:
 //     HX711 RESULT: PASS (<n> interrupts, <hits> during a transfer, <n> by interrupts)
@@ -82,7 +92,9 @@ constexpr std::int32_t expected = expected_a128 / 2;  // gain 64
 using Burst = h5::Timer<h5::TimerId::Tim2, {.kernel_hz = board::clocks.timer1_hz(),
                                             .tick_hz = board::clocks.timer1_hz(), .preload = false}>;
 static_assert(Burst::tick_hz == board::sysclk_hz);
-constexpr std::uint32_t burst_cycles = board::sysclk_hz / 10'000;  // 100 us: longer than 60 us
+constexpr std::uint32_t burst_cycles_reading = board::sysclk_hz / 10'000;  // 100 us: longer than 60 us
+constexpr std::uint32_t burst_cycles_overrun = board::sysclk_hz / 2'500;   // 400 us: 31 frames at 781 kHz
+volatile std::uint32_t burst_cycles = burst_cycles_reading;
 
 using Dout = h5::ExtiLine<dout_pin, h5::ExtiEdge::Falling>;  // conversion ready
 volatile std::uint32_t irq_readings = 0, irq_wrong = 0;
@@ -187,6 +199,19 @@ void main_thread(void*) {
         finish("readings by interrupts (EXTI on DOUT, SPI end of transfer)", Scale::average().value_or(0),
                irq_readings);
     }
+
+    // 5. send only, the RxFIFO overrun while the interrupt keeps the CPU away
+    burst_cycles = burst_cycles_overrun;
+    static constexpr std::array<std::byte, 64> zeros{};
+    for (std::uint32_t delay = 200; delay <= 3000; delay += 97) {
+        Burst::set_counter(0);
+        Burst::set_period(delay);
+        Burst::start();
+        if (!Spi2::write(zeros)) {
+            finish("send-only transfer failed with an interrupt during it (RxFIFO overrun)", 0, delay);
+        }
+    }
+    board::print("hx711: send-only transfers ok\n");
     finish(nullptr);
 }
 

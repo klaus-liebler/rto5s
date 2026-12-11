@@ -58,7 +58,7 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [Kernel](docs/kernel.md) | threads, synchronisation, execution contexts, rules |
 | [Logging](docs/logging.md) | non-blocking log journal with independent readers (console, network) |
 | [Motion](docs/motion.md) | stepper moves with a sigmoid speed ramp computed by the compiler |
-| [Storage](docs/storage.md) | SD cards (protocol, STM32H5 SDMMC driver), own FAT12/16/32 with long names (rtos::fs), littlefs and typed settings (NVS) in the internal flash |
+| [Storage](docs/storage.md) | SD cards (protocol, STM32H5 SDMMC driver), own FAT12/16/32 with long names and a power-fail-safe flash file system (rtos::fs), typed settings (NVS) in the internal flash |
 | [External chips](docs/devices.md) | INA226, VL53L0X, TOFSense-F/F2, TCS34725, HX711, TMC2209, Feetech servos, WS2812 |
 | [Networking](docs/networking.md) | IP stack, interfaces, services, HTTPS and WebSocket, SSH log terminal, fairness |
 | [Modbus](docs/modbus.md) | Modbus TCP and RTU, register bank |

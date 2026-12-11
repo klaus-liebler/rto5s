@@ -1,0 +1,161 @@
+{
+  "namespace": "test_fonts",
+  "fonts": [
+    {
+      "name": "r0",
+      "format": "Column8",
+      "rotation": 0,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "r90",
+      "format": "Column8",
+      "rotation": 90,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "r180",
+      "format": "Column8",
+      "rotation": 180,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "r270",
+      "format": "Column8",
+      "rotation": 270,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "row1",
+      "format": "Row1",
+      "rotation": 0,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "row4",
+      "format": "Row4",
+      "rotation": 0,
+      "lineHeight": 16,
+      "text": {
+        "file": "../../fonts/LiberationSans-Regular.ttf",
+        "pixelSize": 14,
+        "ranges": [
+          "0x20-0x7E",
+          "0xB0",
+          "0xC4"
+        ],
+        "kerning": true
+      },
+      "symbols": [
+        {
+          "svgDirectory": "../../fonts/pixelarticons",
+          "size": 12,
+          "names": [
+            "check",
+            "wifi"
+          ]
+        }
+      ]
+    }
+  ]
+}

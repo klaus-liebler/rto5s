@@ -9,7 +9,7 @@
 //   Device             (device.hpp) enumeration, standard requests, control
 //                      transfers; dispatches to the functions
 //   Function           a class driver owning interfaces and endpoints: CDC-ACM
-//                      (cdc_acm.hpp), CDC-NCM (cdc_ncm.hpp)
+//                      (cdc_acm.hpp), CDC-NCM (cdc_ncm.hpp), WebUSB (webusb.hpp)
 //
 // Execution model: everything runs in one thread - the network thread (Device is a
 // NetService) - which the USB interrupt wakes. No class has its own thread.
@@ -26,13 +26,20 @@ namespace rtos::usb {
 
 namespace descriptor {
 inline constexpr std::uint8_t device = 1, configuration = 2, string = 3, interface = 4, endpoint = 5,
-                              device_qualifier = 6, other_speed = 7, iad = 11, cs_interface = 0x24;
+                              device_qualifier = 6, other_speed = 7, iad = 11, bos = 15, device_capability = 16,
+                              cs_interface = 0x24;
 }
 
 namespace request {
 inline constexpr std::uint8_t get_status = 0, clear_feature = 1, set_feature = 3, set_address = 5, get_descriptor = 6,
                               set_descriptor = 7, get_configuration = 8, set_configuration = 9, get_interface = 10,
                               set_interface = 11, synch_frame = 12;
+}
+
+/// Vendor requests to the device that the BOS announces (descriptors.hpp, webusb_bos()).
+namespace vendor_request {
+inline constexpr std::uint8_t webusb = 1, ms_os_20 = 2;   ///< bRequest: the capabilities' bVendorCode
+inline constexpr std::uint16_t ms_os_20_descriptor = 7;  ///< wIndex of MS_OS_20_DESCRIPTOR_INDEX
 }
 
 namespace feature {

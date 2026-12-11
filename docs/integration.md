@@ -52,7 +52,7 @@ The targets you link:
 | `rtos_opcua` | the OPC UA server |
 | `rtos_wolfssl` | wolfSSL/wolfCrypt (fetched by CMake, configured by `third_party/wolfssl/user_settings.h`) |
 
-`rtos_add_firmware(<name> SOURCES … LIBRARIES … [FLASH_DATA_START <address>])` creates `<name>.elf` with the chip's startup code and linker script, plus `.bin` and `.map`. `FLASH_DATA_START` keeps the flash from that address to the end free for data such as a littlefs volume; the link fails if the image grows into it.
+`rtos_add_firmware(<name> SOURCES … LIBRARIES … [FLASH_DATA_START <address>])` creates `<name>.elf` with the chip's startup code and linker script, plus `.bin` and `.map`. `FLASH_DATA_START` keeps the flash from that address to the end free for data such as a FlashFs volume; the link fails if the image grows into it.
 
 ### Toolchain and presets
 
@@ -73,7 +73,7 @@ Use the rto5s toolchain files and copy the structure of [CMakePresets.json](../C
 }
 ```
 
-One build tree builds for one chip: the cache variable `RTOS_CHIP` (`stm32h563`, the default, `stm32g431` or `stm32h743`) selects the CPU flags (Cortex-M33, Cortex-M4 or Cortex-M7) for everything in the tree, wolfSSL and littlefs included. The toolchain sets those flags, `-fno-exceptions -fno-rtti` and `nano.specs`. rto5s stops the configure step for any compiler other than GCC 16 or newer. Always build through a preset (`cmake --build --preset board`): the preset puts the GCC DLLs on the PATH.
+One build tree builds for one chip: the cache variable `RTOS_CHIP` (`stm32h563`, the default, `stm32g431` or `stm32h743`) selects the CPU flags (Cortex-M33, Cortex-M4 or Cortex-M7) for everything in the tree, wolfSSL included. The toolchain sets those flags, `-fno-exceptions -fno-rtti` and `nano.specs`. rto5s stops the configure step for any compiler other than GCC 16 or newer. Always build through a preset (`cmake --build --preset board`): the preset puts the GCC DLLs on the PATH.
 
 Set `RTOS_CONTRACT_SEMANTIC` to `quick_enforce` on the target. A violated precondition then traps at once, and no library code for reporting is linked.
 

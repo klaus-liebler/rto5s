@@ -198,7 +198,11 @@ private:
         }
         CR1::write(cr1_ssi | cr1_spe | cr1_cstart);
         bool ok = true;
-        while (received < n) {
+        // A send-only transfer (rx == nullptr) ends with EOT, not with the count of received frames:
+        // whatever the CPU misses of the RxFIFO is lost to an overrun (OVR), which only hurts a
+        // reader. Counting them instead failed every long write at 12.5 MHz SCK (ST7789: OVR, 138 of
+        // 478 frames received, all 478 sent).
+        while (rx != nullptr ? received < n : sent < n) {
             const std::uint32_t sr = SR::read();
             if (sent < n && (sr & sr_txp) != 0) {
                 txdr8() = static_cast<std::uint8_t>(tx != nullptr ? tx[sent] : fill_);

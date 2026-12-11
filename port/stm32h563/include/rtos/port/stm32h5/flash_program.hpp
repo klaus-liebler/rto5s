@@ -183,7 +183,7 @@ private:
     }
 };
 
-/// A part of the main flash kept for data, as rtos::storage::FlashMemory (littlefs): blocks are
+/// A part of the main flash kept for data, as rtos::storage::FlashMemory (FlashFs, Nvs): blocks are
 /// the 8 KB sectors, the program unit is the quad-word. Its place is checked at compile time:
 /// whole sectors, inside one bank, inside the flash. Keep the image out of it with
 /// rtos_add_firmware(... FLASH_DATA_START <Base>).

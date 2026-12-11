@@ -11,6 +11,8 @@
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
+#include "rtos/devices/ssd1306.hpp"
+#include "rtos/devices/st7789.hpp"
 #include "rtos/devices/tcs34725.hpp"
 #include "rtos/devices/tofsense_f.hpp"
 #include "rtos/devices/vl53l0x.hpp"
@@ -163,6 +165,36 @@ void drivers_check() noexcept {
     I2c4Irq::on_event_irq();
     I2c4Irq::on_error_irq();
     (void)rtos::devices::Ina226<I2c4Irq, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>::read();
+    {
+        using Oled = rtos::devices::Ssd1306<I2c4, {.height = 64, .rotate180 = true}>;
+        static Oled::Framebuffer fb;
+        rtos::display::Canvas<Oled::Framebuffer, rtos::display::Rotation::R0> canvas{fb};
+        canvas.fill_rect(0, 0, 8, 8);
+        (void)Oled::probe();
+        (void)Oled::init();
+        (void)Oled::flush(fb);
+        (void)Oled::power(true);
+        (void)Oled::contrast(0x40);
+        (void)Oled::invert(false);
+        (void)Oled::scroll_to(8);
+    }
+    {
+        struct LcdPins {
+            static void dc(bool) noexcept {}
+            static void reset(bool) noexcept {}
+            static void delay_ms(std::uint32_t) noexcept {}
+        };
+        using LcdSpi = h5::SpiMaster<h5::SpiId::Spi1, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = 15'000'000,
+                                                       .cpu_hz = board::sysclk_hz, .mode = 3}>;
+        using Lcd = rtos::devices::St7789<LcdSpi, LcdPins, {.width = 240, .height = 240}>;
+        static Lcd::Framebuffer fb;
+        LcdSpi::init();
+        (void)Lcd::init();
+        (void)Lcd::flush(fb, {.foreground = rtos::devices::rgb565(255, 255, 255)});
+        (void)Lcd::display(true);
+        (void)Lcd::define_scroll(0, 80);
+        (void)Lcd::scroll_to(8);
+    }
     stepper_a.init();
     (void)stepper_a.start(100);
     stepper_a.on_dma_irq();

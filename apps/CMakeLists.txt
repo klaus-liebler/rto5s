@@ -11,9 +11,11 @@ rtos_add_firmware(fcu_sdcard SOURCES sdcard/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_hx711 SOURCES hx711/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
-# littlefs in the last 256 KB of bank 2: the image must stay below it
-rtos_add_firmware(fcu_flashfs SOURCES flashfs/main.cpp LIBRARIES rtos_board_fcu rtos_littlefs
-                  FLASH_DATA_START 0x081C0000)
+# SSD1306 on I2C1 (PB8/PB9) with the one-button UI on B1 (PC13): NUCLEO-H563ZI, preset nucleo-h563
+rtos_add_firmware(fcu_display_demo SOURCES display_demo/main.cpp LIBRARIES rtos_board_fcu)
+target_include_directories(fcu_display_demo PRIVATE display_demo/stm32h563 display_demo ${CMAKE_BINARY_DIR}/generated)
+# rtos::fs::FlashFs in the last 256 KB of bank 2: the image must stay below it
+rtos_add_firmware(fcu_flashfs SOURCES flashfs/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 # the PLC's A/B program slots in the same flash region (docs/plc.md "Program store")
 rtos_add_firmware(fcu_plcslots SOURCES plcslots/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 # compile check of all chip drivers (instantiated with the FCU's clocks, not linked)
@@ -44,7 +46,7 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/emulation/sdcard_test.py
                      $<TARGET_FILE:fcu_sdcard> --exe ${RTOS_RENODE})
     set_tests_properties(sdcard_renode PROPERTIES TIMEOUT 180)
-    # littlefs in the internal flash against the flash interface model (unlock, sector erase).
+    # FlashFs in the internal flash against the flash interface model (unlock, sector erase).
     add_test(NAME flashfs_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_flashfs> --exe ${RTOS_RENODE}
                      --result "FLASHFS RESULT")

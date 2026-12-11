@@ -13,7 +13,7 @@
 // the flash: a unit can be programmed once per erase (H5 ECC), but data appended into erased space
 // costs no erase. An erase rewrites the whole block: power lost in between loses that block's
 // content (FAT has no journal) - a disk for a test rig or for data that can be written again,
-// not a replacement for littlefs where power fails.
+// not a replacement for rtos::fs::FlashFs where power fails.
 //
 // The cache is one erase block: 8 KB on the STM32H5; the STM32H7's 128 KB sectors do not fit.
 #pragma once

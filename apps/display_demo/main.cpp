@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: MIT
+//
+// Display demo for a NUCLEO-H743ZI(2) (preset nucleo-h743, h743_display_demo) or a NUCLEO-H563ZI
+// (preset nucleo-h563, fcu_display_demo): an SSD1306 OLED (128 x 64, I2C) or, when none answers, an
+// ST7789 TFT (240 x 240, SPI) with the one-button UI of rtos/ui - dashboard pages, settings menu - on
+// the user button B1. The chip's part (I2C instance,
+// pins) is target.hpp in stm32h743/ or stm32h563/; both Nucleo-144 boards wire the same pins.
+//
+//   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.
+//          Address 0x3C or 0x3D, whichever answers. The internal pull-ups are on as a fallback;
+//          the usual modules bring their own.
+//   TFT    ST7789 240 x 240 without CS pin, in colour, the menu list scrolled in hardware (used when no SSD1306 answers): VCC 3V3, GND, SCL -> PA5
+//          (D13), SDA -> PB5 (D11), DC -> PD15 (D9), RES -> PD14 (D10), BLK open or 3V3. SPI1, mode 3,
+//          12.5 MHz (st7789.hpp: why mode 3 without CS).
+//   Button B1 USER on PC13 (UM2407; the board's default solder bridges). The level at start is taken
+//          as "released", so the demo works whichever way round the board wires it.
+//   Console USART3 on the ST-LINK VCP, 115200 Bd: start, the found display, every button event, the
+//          network address.
+//   Network the board's Ethernet: DHCP, after 10 s without a server the static fallback of the preset
+//          (RTOS_NET_STATIC_FALLBACK), mDNS name "fcu" (fcu.local). The first dashboard page shows the
+//          addresses.
+//
+// At start a 3D animation "Factory in a box" (intro.hpp, computed per frame; in colour on the TFT); a
+// press skips it.
+// Short press: next dashboard page, in the menu the next line or value. Long press (400 ms): menu,
+// in the menu open / edit / take. The menu leaves by its "Back" line or after 60 s without a press.
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
+#include <utility>
+
+#include "board/chip.hpp"
+#include "board/fcu.hpp"
+#include "fcu_net_config.hpp"
+#include "intro.hpp"
+#include "rtos/devices/ssd1306.hpp"
+#include "rtos/devices/st7789.hpp"
+#include "rtos/display/canvas.hpp"
+#include "rtos/display/color.hpp"
+#include "rtos/display/fonts/display_symbols.hpp"
+#include "rtos/display/fonts/font_sans_16.hpp"
+#include "rtos/display/fonts/font_sans_30.hpp"
+#include "rtos/display/fonts/font_title_48.hpp"
+#include "rtos/net/dhcp.hpp"
+#include "rtos/net/mdns.hpp"
+#include "rtos/net/service.hpp"
+#include "rtos/net/stack.hpp"
+#include "rtos/rtos.hpp"
+#include "rtos/ui/button.hpp"
+#include "rtos/ui/dashboard.hpp"
+#include "rtos/ui/menu.hpp"
+#include "rtos/ui/network_tile.hpp"
+#include "target.hpp"
+
+namespace {
+
+struct Config : rtos::DefaultConfig {
+    static constexpr std::size_t max_threads = 2;
+    static constexpr std::size_t notify_slots = 1;
+};
+using Kernel = rtos::Kernel<board::Port, Config>;
+
+}  // namespace
+
+Kernel kernel;
+RTOS_BOARD_BIND_KERNEL(kernel)
+
+namespace {
+
+namespace ui = rtos::ui;
+using rtos::display::Canvas;
+using target::Bus;
+using OledA = rtos::devices::Ssd1306<Bus, {.address = 0x3C}>;
+using OledB = rtos::devices::Ssd1306<Bus, {.address = 0x3D}>;
+static_assert(sizeof(OledA::Framebuffer) == sizeof(OledB::Framebuffer));
+
+
+// ---- network: Ethernet, DHCP (static fallback), mDNS ----------------------------------------
+namespace net = rtos::net;
+using Pool = net::PacketPool<16>;
+constexpr std::size_t eth_rx_descriptors = 6;
+using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
+struct NetConfig : net::DefaultStackConfig {
+    static constexpr std::size_t udp_sockets = 2;  // DHCP, mDNS
+    static constexpr std::size_t tcp_connections = 1;
+    static constexpr std::size_t tcp_listeners = 1;
+};
+using Stack = net::Stack<Pool, NetConfig>;
+static_assert(Pool::capacity() >= eth_rx_descriptors + NetConfig::rx_reserve + NetConfig::tcp_connections);
+constexpr net::InterfaceId eth_if = 0;
+constexpr std::uint32_t dhcp_fallback_ms = 10'000;
+constexpr std::size_t slot_wake = 0;
+
+RTOS_DMA_BUFFER Pool packet_pool;
+RTOS_DMA_BUFFER Ethernet ethernet{packet_pool, board::mac_address(), board::phy_address};
+Stack stack{packet_pool};
+net::MdnsResponder<Stack> mdns{stack, "fcu"};
+
+void print_ip(net::Ipv4Address a) noexcept {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        board::print_dec((a.value >> shift) & 0xFF);
+        if (shift != 0) {
+            board::print(".");
+        }
+    }
+}
+void on_bound(void*, const net::DhcpLease& lease, bool renewed) noexcept {
+    if (!renewed) {
+        board::print("dhcp: bound ");
+        print_ip(lease.config.address);
+        board::print("\n");
+    }
+}
+const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, nullptr, nullptr};
+net::DhcpClient<Stack> dhcp{stack, eth_if, "fcu", dhcp_handler};
+
+/// The PHY's link (MDIO, every 500 ms) and the static fallback when no DHCP server answers.
+struct LinkWatch {
+    std::uint32_t next_poll = 0, fallback_at = 0;
+    bool link = false;
+    void service() noexcept {
+        const std::uint32_t now = stack.now_ms();
+        if (rtos::reached(now, next_poll)) {
+            next_poll = now + 500;
+            if (ethernet.poll_link() != link) {
+                link = !link;
+                board::print(link ? "net: link up\n" : "net: link down\n");
+                if (link && fcu_net_config::static_fallback) {
+                    fallback_at = now + dhcp_fallback_ms;
+                }
+            }
+        }
+        if (fallback_at != 0 && rtos::reached(now, fallback_at)) {
+            fallback_at = 0;
+            using State = net::DhcpClient<Stack>::State;
+            if (dhcp.state() == State::Requesting || dhcp.state() == State::Checking) {
+                fallback_at = now + dhcp_fallback_ms;  // a server answered: let DHCP finish
+            } else if (!dhcp.bound()) {
+                dhcp.stop();
+                stack.claim_address(eth_if, fcu_net_config::fallback);
+                board::print("dhcp: no server, static ");
+                print_ip(fcu_net_config::fallback.address);
+                board::print("\n");
+            }
+        }
+    }
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        return fallback_at != 0 && rtos::earlier(fallback_at, next_poll) ? fallback_at : next_poll;
+    }
+};
+LinkWatch link_watch;
+net::NetRuntime<Stack> runtime{stack};
+
+// ---- what the demo shows and sets -------------------------------------------------------
+struct State {
+    std::uint32_t presses = 0;
+    std::uint32_t longs = 0;
+    std::uint32_t uptime_s = 0;
+    bool alarm = false;
+    bool inverted = false;
+    std::int32_t contrast = 0x7F;
+    std::int32_t setpoint = 2150;  // 21.50 degrees
+    std::uint8_t mode = 0;
+};
+State state;
+
+// set by the menu hooks, done by the UI thread (it owns the bus)
+bool apply_invert = false, apply_contrast = false;
+
+struct SystemTile final : ui::Tile {
+    SystemTile() : Tile("System", G_CPU) {}
+    std::size_t rows() const override { return 2; }
+    void row(std::size_t i, ui::Line& l, ui::Line& v) const override {
+        if (i == 0) {
+            l << "Uptime";
+            v << state.uptime_s / 60 << ':' << (state.uptime_s % 60 < 10 ? "0" : "") << state.uptime_s % 60;
+        } else {
+            l << "Core";
+            v << board::sysclk_hz / 1'000'000 << " MHz";
+        }
+    }
+};
+struct ButtonTile final : ui::Tile {
+    ButtonTile() : Tile("Button", G_POWER) {}
+    std::size_t rows() const override { return 2; }
+    void row(std::size_t i, ui::Line& l, ui::Line& v) const override {
+        l << (i == 0 ? "Short" : "Long");
+        v << (i == 0 ? state.presses : state.longs);
+    }
+};
+struct ClimateTile final : ui::Tile {
+    ClimateTile() : Tile("Climate", G_THERMOMETER) {}
+    std::size_t rows() const override { return 2; }
+    void row(std::size_t i, ui::Line& l, ui::Line& v) const override {
+        if (i == 0) {
+            l << "Setpoint";
+            v << ui::fixed(state.setpoint, 2) << " \xc2\xb0" "C";
+        } else {
+            l << "Alarm";
+            v << (state.alarm ? G_WARNING_DIAMOND " on" : "off");
+        }
+    }
+    bool alert() const override { return state.alarm; }
+};
+
+ui::NetworkTile<Stack> network_tile{stack, []() noexcept { return mdns.name(); }};
+SystemTile system_tile;
+ButtonTile button_tile;
+ClimateTile climate_tile;
+std::array<ui::Tile*, 4> tiles{&network_tile, &system_tile, &button_tile, &climate_tile};
+ui::Dashboard dashboard{tiles};
+
+constexpr std::array<std::string_view, 3> modes{"Auto", "Hand", "Off"};
+ui::BoolItem invert_item{"Invert", state.inverted, {[](void*, bool) { apply_invert = true; }, nullptr}};
+ui::NumberItem contrast_item{"Contrast", state.contrast, {.min = 15, .max = 255, .step = 16},
+                             {[](void*, std::int32_t) { apply_contrast = true; }, nullptr}};
+std::array<ui::Item*, 2> display_items{&invert_item, &contrast_item};
+ui::Folder display_folder{"Display", display_items};
+ui::NumberItem setpoint_item{"Setpoint", state.setpoint,
+                             {.min = 1500, .max = 3000, .step = 50, .decimals = 2, .unit = "\xc2\xb0" "C"}};
+ui::ChoiceItem mode_item{"Mode", state.mode, modes};
+ui::BoolItem alarm_item{"Alarm", state.alarm};
+ui::ConfirmItem clear_item{"Clear counts", {[](void*) { state.presses = state.longs = 0; }, nullptr}};
+ui::InfoItem chip_item{"Chip", {[](void*, ui::Line& l) { l << board::mcu_name; }, nullptr}};
+// a long list: 32 relays, so the list scrolls (in hardware on the ST7789)
+constexpr std::size_t relay_count = 32;
+constexpr auto relay_names = [] {
+    std::array<std::array<char, 9>, relay_count> n{};
+    for (std::size_t i = 0; i < relay_count; ++i) {
+        n[i] = {'R', 'e', 'l', 'a', 'y', ' ', static_cast<char>('0' + (i + 1) / 10), static_cast<char>('0' + (i + 1) % 10)};
+    }
+    return n;
+}();
+std::array<bool, relay_count> relays{};
+auto relay_items = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<ui::BoolItem, relay_count>{
+        ui::BoolItem{std::string_view{relay_names[I].data(), 8}, relays[I]}...};
+}(std::make_index_sequence<relay_count>{});
+auto relay_list = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<ui::Item*, relay_count>{&relay_items[I]...};
+}(std::make_index_sequence<relay_count>{});
+ui::Folder relay_folder{"Relays", relay_list};
+
+std::array<ui::Item*, 7> top_items{&display_folder, &relay_folder, &setpoint_item, &mode_item,
+                                   &alarm_item,     &clear_item,   &chip_item};
+ui::Folder root{"Settings", top_items};
+ui::Menu menu{root};
+ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
+ui::Ui lcd_screen{dashboard, menu, {1, 1}};  // one tile per page: the large font needs the room
+
+// ---- the displays: a canvas, flush, and what the menu's "Display" folder sets ------------------
+OledA::Framebuffer oled_framebuffer;
+
+template <class Oled>
+struct OledDisplay {
+    static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_16::font; }
+    static auto& canvas() noexcept {
+        static Canvas c{oled_framebuffer};
+        return c;
+    }
+    static bool init() noexcept { return Oled::init(); }
+    static bool flush() noexcept { return Oled::flush(oled_framebuffer); }
+    static void apply() noexcept {
+        (void)Oled::invert(state.inverted);
+        (void)Oled::contrast(static_cast<std::uint8_t>(state.contrast));
+    }
+};
+
+struct LcdPins {
+    static void dc(bool data) noexcept { target::lcd_dc(data); }
+    static void reset(bool active) noexcept { target::lcd_reset(active); }
+    static void delay_ms(std::uint32_t ms) noexcept { kernel.sleep(ms); }
+};
+using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .height = 240}>;
+
+/// The ST7789 in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
+/// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
+struct LcdDisplay {
+    static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_30::font; }
+    static const rtos::display::Font& title_font() noexcept { return rtos::display::fonts::title_48::font; }
+    /// 240 x 240 for the canvas in 320 memory rows (the frame memory: rows for hardware scrolling).
+    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height, 320> framebuffer;
+    /// The menu's title line stays (top fixed area), the rest of the frame memory is the ring.
+    static int fixed() noexcept { return font().line_height; }
+    static int ring() noexcept { return 320 - fixed(); }
+    static inline int shown_ = 0;  ///< the ring offset the panel shows
+    static auto& canvas() noexcept {
+        static Canvas c{framebuffer};
+        return c;
+    }
+    static bool init() noexcept {
+        framebuffer.paper = rtos::display::rgb565(0x0A1628);
+        framebuffer.scroll(fixed(), ring(), 0);
+        return Lcd::init(framebuffer.paper) && Lcd::define_scroll(fixed(), 0) && Lcd::scroll_to(fixed());
+    }
+    /// Before drawing: the menu list scrolled to its first line - in the ring of frame memory rows.
+    static void prepare(ui::Ui& screen) noexcept {
+        const int lh = font().line_height;
+        const int first = screen.screen() == ui::Ui::Screen::Menu
+                              ? static_cast<int>(menu.first_line(Lcd::height / lh)) * lh
+                              : 0;
+        shown_ = framebuffer.scroll_offset();
+        framebuffer.scroll(fixed(), ring(), first);
+    }
+    /// The changed pixels (a scrolled list: its new line), then the panel moves the picture: a step of
+    /// a line or two glides in 6 steps, a jump is a jump.
+    static bool flush() noexcept {
+        if (!Lcd::flush(framebuffer)) {
+            return false;
+        }
+        const int target = framebuffer.scroll_offset();
+        int d = target - shown_;
+        d = d > ring() / 2 ? d - ring() : d < -ring() / 2 ? d + ring() : d;  // the short way round
+        const int steps = d != 0 && std::abs(d) <= 2 * font().line_height ? 6 : 1;
+        bool ok = true;
+        for (int k = 1; k <= steps && d != 0; ++k) {
+            const int at = ((shown_ + d * k / steps) % ring() + ring()) % ring();
+            ok = Lcd::scroll_to(static_cast<std::uint16_t>(fixed() + at)) && ok;
+            if (k < steps) {
+                kernel.sleep(12);
+            }
+        }
+        shown_ = target;
+        return ok;
+    }
+    static void apply() noexcept {
+        framebuffer.paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
+        ui::Theme t{};
+        if (state.inverted) {  // light background: dark text
+            t.text = 0x14202E, t.label = 0x55657A, t.frame = 0xB4C0D0, t.value = 0x00806C, t.highlight = 0xE08A00;
+        }
+        dashboard.theme = menu.theme = t;
+    }
+};
+
+// ---- the UI thread ----------------------------------------------------------------------
+Kernel::Thread ui_tcb;
+alignas(8) std::array<std::byte, 12 * 1024> ui_stack;  // the intro's three scenes: about 4 KB
+
+[[nodiscard]] bool button_level() noexcept { return target::button_level(); }
+
+template <class Display>
+[[noreturn]] void run(ui::Ui& screen) {
+    if (!Display::init()) {
+        board::print("display: init failed\n");
+    }
+    auto& canvas = Display::canvas();
+    const rtos::display::Font& font = Display::font();
+    const bool idle = button_level();
+    ui::Button button;
+    // the start-up animation; a press skips it
+    const auto start = static_cast<std::uint32_t>(kernel.now());
+    std::uint32_t frames = 0;
+    for (float t = 0; t < intro::seconds;) {
+        canvas.clear();
+        if constexpr (requires { Display::title_font(); }) {
+            intro::draw(canvas, font, t, &Display::title_font());
+        } else {
+            intro::draw(canvas, font, t);
+        }
+        (void)Display::flush();
+        ++frames;
+        const auto now = static_cast<std::uint32_t>(kernel.now());
+        if (button.update(button_level() != idle, now) == ui::ButtonEvent::Pressed) {
+            break;
+        }
+        t = static_cast<float>(now - start) / 1000.f;
+        kernel.sleep(1);
+    }
+    board::print("intro: ");
+    board::print_dec(frames * 1000 / std::max<std::uint32_t>(1, static_cast<std::uint32_t>(kernel.now()) - start));
+    board::print(" frames/s\n");
+    while (button_level() != idle) {  // the skipping press is not a dashboard press
+        kernel.sleep(10);
+    }
+    button = {};
+    std::uint32_t last_refresh = 0;
+    bool redraw = true;
+    for (;;) {
+        const auto now = static_cast<std::uint32_t>(kernel.now());
+        const ui::ButtonEvent e = button.update(button_level() != idle, now);
+        switch (e) {
+            case ui::ButtonEvent::Short:
+                ++state.presses;
+                board::print("button: short\n");
+                break;
+            case ui::ButtonEvent::Long:
+                ++state.longs;
+                board::print("button: long\n");
+                break;
+            default: break;
+        }
+        redraw |= screen.update(e, now);
+        if (now - last_refresh >= 500) {  // live values on the dashboard
+            last_refresh = now;
+            state.uptime_s = now / 1000;
+            redraw |= screen.screen() == ui::Ui::Screen::Dashboard;
+            board::led_info_toggle();
+        }
+        if (apply_invert || apply_contrast) {
+            apply_invert = apply_contrast = false;
+            Display::apply();
+            redraw = true;
+        }
+        if (redraw) {
+            redraw = false;
+            if constexpr (requires { Display::prepare(screen); }) {
+                Display::prepare(screen);
+            }
+            screen.draw(canvas, font);
+            if (!Display::flush()) {
+                board::print("display: flush failed\n");
+            }
+        }
+        kernel.sleep(10);
+    }
+}
+
+void ui_main(void*) {
+    target::configure_pins();
+    Bus::init();
+    if (OledA::probe()) {
+        board::print("display: SSD1306 at 0x3C\n");
+        run<OledDisplay<OledA>>(oled_screen);
+    }
+    if (OledB::probe()) {
+        board::print("display: SSD1306 at 0x3D\n");
+        run<OledDisplay<OledB>>(oled_screen);
+    }
+    // An ST7789 without MISO cannot be asked whether it is there: with no SSD1306 it is assumed.
+    board::print("display: no SSD1306 at 0x3C or 0x3D, ST7789 on SPI1\n");
+    target::LcdSpi::init();
+    run<LcdDisplay>(lcd_screen);
+}
+
+Kernel::Thread net_tcb;
+alignas(8) std::array<std::byte, 4096> net_stack;
+
+void net_main(void*) {
+    board::init_ethernet();
+    if (!ethernet.init(board::hclk_hz)) {
+        board::print("net: ETH DMA reset timed out (no RMII reference clock?)\n");
+        return;
+    }
+    board::Rng::init();
+    (void)stack.attach(ethernet);
+    stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
+    board::nvic::ipr(Ethernet::irq_number) = 6u << (8 - board::irq_priority_bits);
+    board::nvic::enable(Ethernet::irq_number);
+    mdns.start();
+    dhcp.start();
+    runtime.add(link_watch, "link");
+    runtime.add(dhcp, "dhcp");
+    runtime.add(mdns, "mdns");
+    for (;;) {
+        const std::uint32_t wake = runtime.run_once(kernel.now());
+        (void)kernel.notify_wait(slot_wake, runtime.sleep_ms(wake, kernel.now()));
+    }
+}
+
+}  // namespace
+
+extern "C" void ETH_IRQHandler() noexcept {
+    if (ethernet.irq()) {
+        kernel.notify_from_isr(net_tcb, slot_wake, 1, rtos::NotifyAction::SetBits);
+    }
+}
+
+int main() {
+    board::init();
+    board::print("\nrto5s display demo - ");
+    board::print(board::mcu_name);
+    board::print("\n");
+    board::CycleCounter::enable();
+    board::Port::configure(board::sysclk_hz, 1000);
+    kernel.create_thread(net_tcb, {.name = "net", .entry = &net_main, .stack = net_stack, .priority = 8});
+    kernel.create_thread(ui_tcb, {.name = "ui", .entry = &ui_main, .stack = ui_stack, .priority = 10});
+    kernel.start();
+}

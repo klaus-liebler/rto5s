@@ -3,11 +3,13 @@
 // usb::Device: the device side of USB 2.0 chapter 9 on any DeviceController.
 //
 //   * states Default -> Address -> Configured (bus reset back to Default)
-//   * standard requests: GET_DESCRIPTOR (device, configuration, string; a full-speed
+//   * standard requests: GET_DESCRIPTOR (device, configuration, string, BOS; a full-speed
 //     device stalls DEVICE_QUALIFIER / OTHER_SPEED, 9.6.2), SET_ADDRESS (applied
 //     after its status stage), SET/GET_CONFIGURATION, GET_STATUS, CLEAR/SET_FEATURE
 //     (endpoint halt, remote wakeup), SET/GET_INTERFACE; class and vendor requests
-//     go to the function owning the interface (wIndex) or endpoint
+//     go to the function owning the interface (wIndex) or endpoint; the vendor request
+//     for the Microsoft OS 2.0 descriptor set is the device's own (in any state: Windows
+//     asks before SET_CONFIGURATION)
 //   * control transfers: IN data clamped to wLength with a zero-length packet when a
 //     shorter answer ends on a packet boundary; OUT data longer than the buffer is a
 //     request error; unsupported requests stall EP0 until the next SETUP
@@ -33,6 +35,8 @@ struct DeviceDescriptors {
     std::span<const std::uint8_t> configuration;  ///< the whole configuration 1
     std::span<const std::string_view> strings;    ///< string 1, 2, ... (ASCII)
     std::uint16_t language = 0x0409;              ///< string 0: English (US)
+    std::span<const std::uint8_t> bos{};          ///< BOS (webusb_bos()); empty: none
+    std::span<const std::uint8_t> ms_os_20{};     ///< Microsoft OS 2.0 descriptor set (ms_os_20_winusb())
 };
 
 enum class DeviceState : std::uint8_t { Default, Address, Configured };
@@ -123,6 +127,10 @@ private:
             case Setup::Type::Standard: standard(s); return;
             case Setup::Type::Class:
             case Setup::Type::Vendor: {
+                if (s.recipient() == Setup::Recipient::Device) {
+                    ms_os_20_descriptor(s);
+                    return;
+                }
                 Function* f = s.recipient() == Setup::Recipient::Interface ? owner_of_interface(s.index & 0xFF)
                               : s.recipient() == Setup::Recipient::Endpoint ? owner_of_endpoint(s.index & 0xFF)
                                                                              : nullptr;
@@ -141,6 +149,17 @@ private:
             }
             case Setup::Type::Reserved: stall(); return;
         }
+    }
+
+    /// MS_OS_20_DESCRIPTOR_INDEX, the only vendor request to the device (the BOS names its code).
+    void ms_os_20_descriptor(const Setup& s) noexcept {
+        data_owner_ = nullptr;
+        if (s.type() != Setup::Type::Vendor || !s.device_to_host() || s.request != vendor_request::ms_os_20 ||
+            s.index != vendor_request::ms_os_20_descriptor || descriptors_.ms_os_20.empty()) {
+            stall();
+            return;
+        }
+        send(descriptors_.ms_os_20);
     }
 
     /// Buffer for the data stage: never more than the request asks for.
@@ -296,6 +315,13 @@ private:
                 send(descriptors_.configuration);
                 return;
             case descriptor::string: send_string(index); return;
+            case descriptor::bos:
+                if (descriptors_.bos.empty()) {
+                    stall();  // USB 2.0 device: no BOS
+                    return;
+                }
+                send(descriptors_.bos);
+                return;
             default: stall(); return;  // DEVICE_QUALIFIER, OTHER_SPEED: full-speed only (9.6.2)
         }
     }

@@ -33,6 +33,7 @@ extern "C" void USB_DRD_FS_IRQHandler() noexcept { usb_fs.on_irq(); /* wake the 
 | Descriptors | [descriptors.hpp](../include/rtos/usb/descriptors.hpp) | built at compile time (`constexpr`); total length and interface count are computed |
 | CDC-ACM | [cdc_acm.hpp](../include/rtos/usb/cdc_acm.hpp) | virtual serial port: line coding, DTR/RTS, ring buffers with flow control, ZLP after a full last packet |
 | CDC-NCM | [cdc_ncm.hpp](../include/rtos/usb/cdc_ncm.hpp) | Ethernet to the PC, and a `NetDriver` for the IP stack: NTB16 with validated receive (including chained NDPs, no loops), bundled transmit with 4-byte alignment (divisor 4, which Windows' usbncm.sys requires since KB5124008), notifications |
+| WebUSB | [webusb.hpp](../include/rtos/usb/webusb.hpp) | vendor interface with a bulk pair for the browser (`navigator.usb`): packets of up to 64 bytes in both directions, boundaries kept, flow control; BOS with the WebUSB and Microsoft OS 2.0 capabilities, WinUSB without a driver |
 | Modbus RTU | [rtu_service.hpp](../include/rtos/modbus/rtu_service.hpp) | Modbus RTU over any byte channel, e.g. CDC-ACM; end of frame by silence |
 
 ## Composition
@@ -59,12 +60,53 @@ Once the NCM interface is attached, mDNS answers on it, and HTTPS, Modbus TCP an
 
 Application threads can read and write the CDC-ACM port directly (`acm.read()`, `acm.write()`, `write_space()`) if they don't use Modbus RTU on it.
 
+## WebUSB
+
+A browser (Chromium: Chrome, Edge) talks to the device directly, without a driver or a serial port in between, as MatPerfekt does on the ESP32-S3. The device has a vendor interface with one bulk OUT and one bulk IN endpoint; every USB packet (up to 64 bytes) is one message and arrives as sent. Windows reads a Microsoft OS 2.0 descriptor set and binds WinUSB, so neither Windows nor the browser needs an INF; Linux needs a udev rule that gives the user access to the VID/PID.
+
+```cpp
+namespace usb = rtos::usb;
+constexpr auto device = usb::device_descriptor({.vendor = 0x1209, .product = 0x0001, .usb_version = 0x0210});  // 2.10: has a BOS
+constexpr auto config = usb::configuration_descriptor({}, usb::webusb_function({.interface = 0, .string = 4}));
+constexpr auto winusb = usb::ms_os_20_winusb("{6B1E0561-3C7A-4E2B-9B31-5A7C02DE4F1A}");  // your own DeviceInterfaceGUID
+constexpr auto bos = usb::webusb_bos(winusb);
+
+usb::WebUsb<> web{{.interface = 0}};
+std::array<usb::Function*, 1> functions{&web};
+usb::Device<Controller> device{controller, {.device = device, .configuration = config, .strings = strings,
+                                            .bos = bos, .ms_os_20 = winusb}, functions};
+
+while (const auto p = web.receive()) {   // in the USB thread or one other thread
+    web.send(p->bytes());                // echo: one packet back
+}
+```
+
+- **Composite devices:** next to CDC-ACM or CDC-NCM the WebUSB interface needs no IAD; the descriptor set then names the function: `usb::ms_os_20_winusb(guid, interface)` (configuration and function subset headers). Windows binds WinUSB to that interface only.
+- **Device requests:** `usb::Device` answers GET_DESCRIPTOR(BOS) and the vendor request `MS_OS_20_DESCRIPTOR_INDEX` (`bRequest` 2, `wIndex` 7) in every state, because Windows asks before SET_CONFIGURATION. There is no landing page (`iLandingPage` 0), so WebUSB's GET_URL stalls.
+- **Flow:** `receive()` returns the oldest packet; while the receive queue is full the host's OUT is NAKed. `send()` queues one packet (false when full); each goes out as a transfer of its own, also a full 64-byte one without a ZLP. Packets queued before configuration go out once the host has configured the device.
+
+The browser side:
+
+```js
+const dev = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x1209, productId: 0x0001 }] });
+await dev.open();
+if (!dev.configuration) await dev.selectConfiguration(1);
+const itf = dev.configuration.interfaces.find(i => i.alternate.interfaceClass === 0xff);
+await dev.claimInterface(itf.interfaceNumber);
+const ep = dir => itf.alternate.endpoints.find(e => e.direction === dir).endpointNumber;
+await dev.transferOut(ep('out'), new Uint8Array([1, 2, 3]));   // one packet (<= 64 bytes)
+const r = await dev.transferIn(ep('in'), 64);                    // exactly one packet
+```
+
+Pages need a secure context (https or localhost); the user picks the device once, after that `navigator.usb.getDevices()` opens it without asking.
+
 ## Tests
 
 The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](../tests/usb_fixture.hpp)) drives the real stack through a mock controller.
 
 - **Core** ([usb_device_test.cpp](../tests/usb_device_test.cpp)): enumeration, standard requests, ZLP and overrun cases from TinyUSB's `test_usbd.c`.
 - **CDC-ACM** ([usb_cdc_test.cpp](../tests/usb_cdc_test.cpp)): line coding, DTR reset on bus reset, flow control, Modbus RTU over the port.
+- **WebUSB** ([usb_webusb_test.cpp](../tests/usb_webusb_test.cpp)): BOS and Microsoft OS 2.0 descriptor set byte by byte (also before configuration, and the composite form), stalls for other device requests, packet boundaries and zero-length packets, flow control in both directions.
 - **CDC-NCM** ([usb_ncm_test.cpp](../tests/usb_ncm_test.cpp)): a table of malformed NTBs, the host's NTB size, and the full path with the IP stack: ARP, ping, a DHCP lease over USB.
 - **Fuzzer** ([usb_fuzz_test.cpp](../tests/usb_fuzz_test.cpp)): SETUP packets against an NCM+ACM composite device, and mutated NTBs.
 - **Controller** ([usb_drd_fs_test.cpp](../tests/usb_drd_fs_test.cpp)): the driver against a simulated USB_DRD_FS with the hardware's register semantics (toggle and clear-on-0 bits, NAK and toggle after each transaction, packet memory with buffer descriptors), driven by a simulated host at token level. It covers bus reset, SETUP, IN with a zero-length packet, OUT ending with a short packet or a full buffer, data toggles, STALL and CLEAR_FEATURE, early EP0 OUT data, packet memory allocation, and a full enumeration with bulk echo through `usb::Device`.

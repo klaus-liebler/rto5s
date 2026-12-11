@@ -201,6 +201,30 @@
         "RTOS_NET_WS_PONG_TIMEOUT_MS": "3000"
       }
     }
+,
+    {
+      "name": "nucleo-h743",
+      "inherits": "arm-h743",
+      "displayName": "STM32H743 firmware for a NUCLEO-H743ZI(2) (HSI clock, LQFP144), e.g. h743_display_demo",
+      "binaryDir": "${sourceDir}/build/nucleo-h743",
+      "cacheVariables": {
+        "RTOS_FCU_REV3_ON_NUCLEO": "ON",
+        "RTOS_STM32H743_PACKAGE": "LQFP144",
+        "RTOS_NET_STATIC_FALLBACK": "192.168.250.2/24,192.168.250.1"
+      }
+    }
+,
+    {
+      "name": "nucleo-h563",
+      "inherits": "board",
+      "displayName": "STM32H563 firmware for a NUCLEO-H563ZI (FCU revision 0, LQFP144), e.g. fcu_display_demo",
+      "binaryDir": "${sourceDir}/build/nucleo-h563",
+      "cacheVariables": {
+        "RTOS_FCU_REVISION": "0",
+        "RTOS_STM32H563_PACKAGE": "LQFP144",
+        "RTOS_NET_STATIC_FALLBACK": "192.168.250.2/24,192.168.250.1"
+      }
+    }
   ],
   "buildPresets": [
     {
@@ -255,6 +279,16 @@
     {
       "name": "arm-h743",
       "configurePreset": "arm-h743"
+    }
+,
+    {
+      "name": "nucleo-h743",
+      "configurePreset": "nucleo-h743"
+    }
+,
+    {
+      "name": "nucleo-h563",
+      "configurePreset": "nucleo-h563"
     }
 ,
     {
