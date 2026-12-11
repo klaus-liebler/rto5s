@@ -63,12 +63,13 @@ inline constexpr gpio::Pin console_tx_pin{gpio::GpioPort::D, 8};
 inline constexpr gpio::Pin console_rx_pin{gpio::GpioPort::D, 9};
 /// SD card detect switch (J3 DET, no external pull-up); init_sdcard() pulls it up.
 inline constexpr gpio::Pin sdcard_detect_pin{gpio::GpioPort::C, 15};
-/// The operating button: SW2 (BOOT0). The H743 samples BOOT0 only at reset and no register shows the
-/// pin later, so revision 3 needs a wire from the BOOT0 node (SW2 pin 1 / R10, 10 k to GND) through
-/// about 1 k to TOF2_IRQ (PE15, IJ1 pin 3; free since the ToF sensors no longer use it). Pressed at
-/// reset: ST bootloader; pressed while running: high. Input without pull (R10 pulls down).
+/// The operating button: an external push button on the ToF jack IJ1 between pin 3 (TOF2_IRQ, PE15,
+/// free since the ToF sensors no longer use it) and pin 4 (GND). PE15 has no external pull: the
+/// input's pull-up holds it high, pressed = low. (BOOT0/SW2 cannot serve: the H743 samples BOOT0 only
+/// at reset, no register shows the pin later.)
 inline constexpr gpio::Pin ui_button_pin{gpio::GpioPort::E, 15};
-inline constexpr bool ui_button_active_high = true;
+inline constexpr bool ui_button_active_high = false;
+inline constexpr gpio::Pull ui_button_pull = gpio::Pull::Up;
 
 /// The board package's pins, public for the product's compile-time resource checks
 /// (gpio::pins_distinct, rtos/distinct.hpp): every pin it configures, by function.
