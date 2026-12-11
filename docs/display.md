@@ -42,14 +42,14 @@ start line (hardware scrolling).
 - `Ui`: dashboard and menu: short press turns the page, long press opens the menu; leaving the menu or
   a minute without a press returns to the dashboard (an unfinished edit is dropped).
 
-## Demo on the NUCLEO-H743ZI
+## Demo on the NUCLEO-H743ZI or NUCLEO-H563ZI
 
-`apps/stm32h743/display_demo.cpp` (target `h743_display_demo`, preset `nucleo-h743`: HSI clock,
-LQFP144) shows three dashboard pages (system, button counts, a climate tile with an alarm) and a
+`apps/display_demo/main.cpp` (target `h743_display_demo`, preset `nucleo-h743`: HSI clock, LQFP144;
+or target `fcu_display_demo`, preset `nucleo-h563`: FCU revision 0) shows three dashboard pages (system, button counts, a climate tile with an alarm) and a
 settings menu (display invert and contrast, a set point, a mode, the alarm, a confirmed reset of the
 counts, an info line).
 
-| OLED pin | NUCLEO-H743ZI(2) | |
+| OLED pin | NUCLEO-H743ZI(2) / NUCLEO-H563ZI | |
 |---|---|---|
 | VCC | 3V3 | |
 | GND | GND | |
@@ -63,3 +63,6 @@ reports the display found and every button event.
     cmake --preset nucleo-h743
     cmake --build --preset nucleo-h743 --target h743_display_demo
     STM32_Programmer_CLI -c port=SWD mode=UR -w build/nucleo-h743/apps/stm32h743/h743_display_demo.elf -v -rst
+
+For the NUCLEO-H563ZI: preset `nucleo-h563`, target `fcu_display_demo`, image
+`build/nucleo-h563/apps/fcu_display_demo.elf`.

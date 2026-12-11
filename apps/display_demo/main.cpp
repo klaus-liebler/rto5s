@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// Display demo for a NUCLEO-H743ZI(2) (preset nucleo-h743): an SSD1306 OLED (128 x 64, I2C) with the
-// one-button UI of rtos/ui - dashboard pages, settings menu - on the user button B1.
+// Display demo for a NUCLEO-H743ZI(2) (preset nucleo-h743, h743_display_demo) or a NUCLEO-H563ZI
+// (preset nucleo-h563, fcu_display_demo): an SSD1306 OLED (128 x 64, I2C) with the one-button UI of
+// rtos/ui - dashboard pages, settings menu - on the user button B1. The chip's part (I2C instance,
+// pins) is target.hpp in stm32h743/ or stm32h563/; both Nucleo-144 boards wire the same pins.
 //
 //   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.
 //          Address 0x3C or 0x3D, whichever answers. The internal pull-ups are on as a fallback;
@@ -23,12 +25,11 @@
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
-#include "rtos/port/stm32h7/gpio.hpp"
-#include "rtos/port/stm32h7/i2c.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/ui/button.hpp"
 #include "rtos/ui/dashboard.hpp"
 #include "rtos/ui/menu.hpp"
+#include "target.hpp"
 
 namespace {
 
@@ -45,20 +46,9 @@ RTOS_BOARD_BIND_KERNEL(kernel)
 
 namespace {
 
-namespace h7 = rtos::port::stm32h7;
-namespace gpio = h7::gpio;
 namespace ui = rtos::ui;
 using rtos::display::Canvas;
-
-constexpr gpio::Pin button_pin{gpio::GpioPort::C, 13};
-constexpr std::array pins{
-    gpio::alternate({gpio::GpioPort::B, 8}, gpio::Signal::I2C1_SCL, gpio::Speed::Low, gpio::Pull::Up, true),
-    gpio::alternate({gpio::GpioPort::B, 9}, gpio::Signal::I2C1_SDA, gpio::Speed::Low, gpio::Pull::Up, true),
-    gpio::input(button_pin, gpio::Pull::None),
-};
-
-using Bus = h7::I2cMaster<h7::I2cId::I2c1,
-                          {.kernel_hz = board::clocks.pclk1_hz(), .cpu_hz = board::sysclk_hz, .bus_hz = 400'000}>;
+using target::Bus;
 using OledA = rtos::devices::Ssd1306<Bus, {.address = 0x3C}>;
 using OledB = rtos::devices::Ssd1306<Bus, {.address = 0x3D}>;
 static_assert(sizeof(OledA::Framebuffer) == sizeof(OledB::Framebuffer));
@@ -145,7 +135,7 @@ Kernel::Thread ui_tcb;
 alignas(8) std::array<std::byte, 4096> ui_stack;
 OledA::Framebuffer framebuffer;
 
-[[nodiscard]] bool button_level() noexcept { return rtos::port::stm32::gpio::read<gpio::hw>(button_pin); }
+[[nodiscard]] bool button_level() noexcept { return target::button_level(); }
 
 template <class Oled>
 [[noreturn]] void run() {
@@ -198,7 +188,7 @@ template <class Oled>
 }
 
 void ui_main(void*) {
-    gpio::configure<pins>();
+    target::configure_pins();
     Bus::init();
     if (OledA::probe()) {
         board::print("display: SSD1306 at 0x3C\n");

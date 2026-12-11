@@ -212,6 +212,17 @@
         "RTOS_STM32H743_PACKAGE": "LQFP144"
       }
     }
+,
+    {
+      "name": "nucleo-h563",
+      "inherits": "board",
+      "displayName": "STM32H563 firmware for a NUCLEO-H563ZI (FCU revision 0, LQFP144), e.g. fcu_display_demo",
+      "binaryDir": "${sourceDir}/build/nucleo-h563",
+      "cacheVariables": {
+        "RTOS_FCU_REVISION": "0",
+        "RTOS_STM32H563_PACKAGE": "LQFP144"
+      }
+    }
   ],
   "buildPresets": [
     {
@@ -271,6 +282,11 @@
     {
       "name": "nucleo-h743",
       "configurePreset": "nucleo-h743"
+    }
+,
+    {
+      "name": "nucleo-h563",
+      "configurePreset": "nucleo-h563"
     }
 ,
     {
