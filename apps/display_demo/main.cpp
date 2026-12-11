@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 //
 // Display demo for a NUCLEO-H743ZI(2) (preset nucleo-h743, h743_display_demo) or a NUCLEO-H563ZI
-// (preset nucleo-h563, fcu_display_demo): an SSD1306 OLED (128 x 64, I2C) with the one-button UI of
-// rtos/ui - dashboard pages, settings menu - on the user button B1. The chip's part (I2C instance,
+// (preset nucleo-h563, fcu_display_demo): an SSD1306 OLED (128 x 64, I2C) or, when none answers, an
+// ST7789 TFT (240 x 240, SPI) with the one-button UI of rtos/ui - dashboard pages, settings menu - on
+// the user button B1. The chip's part (I2C instance,
 // pins) is target.hpp in stm32h743/ or stm32h563/; both Nucleo-144 boards wire the same pins.
 //
 //   OLED   VCC 3V3, GND, SCL -> PB8 (Arduino D15), SDA -> PB9 (Arduino D14): I2C1, 400 kHz.
 //          Address 0x3C or 0x3D, whichever answers. The internal pull-ups are on as a fallback;
 //          the usual modules bring their own.
+//   TFT    ST7789 240 x 240 without CS pin (used when no SSD1306 answers): VCC 3V3, GND, SCL -> PA5
+//          (D13), SDA -> PB5 (D11), DC -> PD15 (D9), RES -> PD14 (D10), BLK open or 3V3. SPI1, mode 3,
+//          12.5 MHz (st7789.hpp: why mode 3 without CS).
 //   Button B1 USER on PC13 (UM2407; the board's default solder bridges). The level at start is taken
 //          as "released", so the demo works whichever way round the board wires it.
 //   Console USART3 on the ST-LINK VCP, 115200 Bd: start, the found display, every button event, the
@@ -30,6 +34,7 @@
 #include "fcu_net_config.hpp"
 #include "intro.hpp"
 #include "rtos/devices/ssd1306.hpp"
+#include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
@@ -218,17 +223,42 @@ ui::InfoItem chip_item{"Chip", {[](void*, ui::Line& l) { l << board::mcu_name; }
 std::array<ui::Item*, 6> top_items{&display_folder, &setpoint_item, &mode_item, &alarm_item, &clear_item, &chip_item};
 ui::Folder root{"Settings", top_items};
 ui::Menu menu{root};
-ui::Ui screen{dashboard, menu, ui::grid_for(128, 64)};
+ui::Ui oled_screen{dashboard, menu, ui::grid_for(128, 64)};
+ui::Ui lcd_screen{dashboard, menu, ui::grid_for(240, 240)};
+
+// ---- the ST7789: two colours from the menu's "Invert" and "Contrast" (the foreground's brightness)
+struct LcdPins {
+    static void dc(bool data) noexcept { target::lcd_dc(data); }
+    static void reset(bool active) noexcept { target::lcd_reset(active); }
+    static void delay_ms(std::uint32_t ms) noexcept { kernel.sleep(ms); }
+};
+using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .height = 240}>;
+struct LcdDisplay {
+    using Framebuffer = Lcd::Framebuffer;
+    static rtos::devices::St7789Colors colors() noexcept {
+        const auto k = static_cast<std::uint32_t>(state.contrast);
+        const std::uint16_t fg = rtos::devices::rgb565(static_cast<std::uint8_t>(255 * k / 255),
+                                                       static_cast<std::uint8_t>(214 * k / 255),
+                                                       static_cast<std::uint8_t>(150 * k / 255));
+        const std::uint16_t bg = rtos::devices::rgb565(0, 16, 40);
+        return state.inverted ? rtos::devices::St7789Colors{bg, fg} : rtos::devices::St7789Colors{fg, bg};
+    }
+    static bool init() noexcept { return Lcd::init(colors().background); }
+    static bool flush(Framebuffer& fb) noexcept { return Lcd::flush(fb, colors()); }
+    static bool invert(bool) noexcept { return true; }       // colors() reads the state; run() repaints
+    static bool contrast(std::uint8_t) noexcept { return true; }
+};
 
 // ---- the UI thread ----------------------------------------------------------------------
 Kernel::Thread ui_tcb;
 alignas(8) std::array<std::byte, 12 * 1024> ui_stack;  // the intro's three scenes: about 4 KB
-OledA::Framebuffer framebuffer;
+OledA::Framebuffer oled_framebuffer;
+Lcd::Framebuffer lcd_framebuffer;
 
 [[nodiscard]] bool button_level() noexcept { return target::button_level(); }
 
 template <class Oled>
-[[noreturn]] void run() {
+[[noreturn]] void run(typename Oled::Framebuffer& framebuffer, ui::Ui& screen) {
     if (!Oled::init()) {
         board::print("display: init failed\n");
     }
@@ -283,10 +313,14 @@ template <class Oled>
         if (apply_invert) {
             apply_invert = false;
             (void)Oled::invert(state.inverted);
+            framebuffer.mark_all_dirty();  // the TFT changes its colours by sending everything again
+            redraw = true;
         }
         if (apply_contrast) {
             apply_contrast = false;
             (void)Oled::contrast(static_cast<std::uint8_t>(state.contrast));
+            framebuffer.mark_all_dirty();
+            redraw = true;
         }
         if (redraw) {
             redraw = false;
@@ -304,17 +338,17 @@ void ui_main(void*) {
     Bus::init();
     if (OledA::probe()) {
         board::print("display: SSD1306 at 0x3C\n");
-        run<OledA>();
+        run<OledA>(oled_framebuffer, oled_screen);
     }
     if (OledB::probe()) {
         board::print("display: SSD1306 at 0x3D\n");
-        run<OledB>();
+        run<OledB>(oled_framebuffer, oled_screen);
     }
-    board::print("display: no SSD1306 at 0x3C or 0x3D (SCL PB8, SDA PB9)\n");
-    for (;;) {
-        board::led_info_toggle();
-        kernel.sleep(100);
-    }
+    // An ST7789 without MISO cannot be asked whether it is there: with no SSD1306 it is assumed.
+    board::print("display: no SSD1306 at 0x3C or 0x3D, ST7789 on SPI1\n");
+    target::LcdSpi::init();
+    state.contrast = 255;
+    run<LcdDisplay>(lcd_framebuffer, lcd_screen);
 }
 
 Kernel::Thread net_tcb;

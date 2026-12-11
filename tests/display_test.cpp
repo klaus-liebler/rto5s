@@ -18,6 +18,7 @@
 #include "display/font_r90.hpp"
 #include "display/font_row1.hpp"
 #include "rtos/devices/ssd1306.hpp"
+#include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/render3d.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
@@ -300,6 +301,112 @@ TEST(Ssd1306, FlushSendsTheChangedColumnsOnly) {
     EXPECT_TRUE(Oled::flush(fb));
     EXPECT_EQ(Ssd1306Model::data_bytes, 1u);
     EXPECT_EQ(Ssd1306Model::gddram[7][127], 0x80);
+}
+
+// ---- ST7789: a model of the controller on the 4-line serial interface (datasheet V1.6 8.4.2: D/CX
+// per byte; 9.1.20-22 CASET/RASET/RAMWR fill the window row by row) ------------------------------
+
+struct St7789Model {
+    static inline bool dc = false;
+    static inline std::vector<std::uint8_t> commands;
+    static inline std::vector<std::pair<std::uint8_t, std::uint32_t>> waits;  // command, ms waited after it
+    static inline std::array<std::uint16_t, 320 * 320> gram{};  // [y * 320 + x]
+    static inline std::uint8_t cmd = 0;
+    static inline std::vector<std::uint8_t> params;
+    static inline int xs = 0, xe = 0, ys = 0, ye = 0, x = 0, y = 0;
+    static inline bool high_byte = true;
+    static inline std::uint8_t pixel_hi = 0;
+    static inline std::size_t pixels = 0;
+
+    static void reset() {
+        dc = false;
+        commands.clear();
+        waits.clear();
+        gram.fill(0xA5A5);
+        params.clear();
+        pixels = 0;
+    }
+    static bool write(std::span<const std::byte> tx) {
+        for (const auto b8 : tx) {
+            const auto b = std::to_integer<std::uint8_t>(b8);
+            if (!dc) {
+                cmd = b;
+                commands.push_back(b);
+                params.clear();
+                if (b == 0x2C) {
+                    x = xs, y = ys, high_byte = true;
+                }
+                continue;
+            }
+            if (cmd == 0x2C) {
+                if (high_byte) {
+                    pixel_hi = b;
+                } else {
+                    gram[static_cast<std::size_t>(y * 320 + x)] = static_cast<std::uint16_t>(pixel_hi << 8 | b);
+                    ++pixels;
+                    if (++x > xe) x = xs, ++y;
+                }
+                high_byte = !high_byte;
+                continue;
+            }
+            params.push_back(b);
+            if (params.size() == 4 && (cmd == 0x2A || cmd == 0x2B)) {
+                const int s0 = params[0] << 8 | params[1], e0 = params[2] << 8 | params[3];
+                (cmd == 0x2A ? xs : ys) = s0;
+                (cmd == 0x2A ? xe : ye) = e0;
+            }
+        }
+        return true;
+    }
+};
+struct St7789Pins {
+    static void dc(bool data) noexcept { St7789Model::dc = data; }
+    static void reset(bool) noexcept {}
+    static void delay_ms(std::uint32_t ms) noexcept {
+        if (!St7789Model::commands.empty()) St7789Model::waits.push_back({St7789Model::commands.back(), ms});
+    }
+};
+
+TEST(St7789, InitWaitsAsTheDatasheetSaysAndClearsThePanel) {
+    using Lcd = rtos::devices::St7789<St7789Model, St7789Pins, {.width = 240, .height = 240, .y_offset = 80}>;
+    St7789Model::reset();
+    ASSERT_TRUE(Lcd::init(0x001F));
+    const auto& c = St7789Model::commands;
+    const auto at = [&](std::uint8_t cmd) { return std::ranges::find(c, cmd) - c.begin(); };
+    EXPECT_EQ(c.front(), 0x01);                // SWRESET first
+    EXPECT_LT(at(0x01), at(0x11));             // then SLPOUT
+    EXPECT_LT(at(0x2C), at(0x29));             // the panel cleared before DISPON
+    EXPECT_EQ(c.back(), 0x29);
+    for (const auto& [cmd, ms] : St7789Model::waits) {
+        if (cmd == 0x01) {
+            EXPECT_GE(ms, 120u);  // SWRESET in sleep: 120 ms before SLPOUT (9.1.2)
+        }
+        if (cmd == 0x11) {
+            EXPECT_GE(ms, 5u);  // SLPOUT: 5 ms (9.1.12)
+        }
+    }
+    EXPECT_EQ(St7789Model::gram[80 * 320 + 0], 0x001F);         // first panel row: frame memory row 80
+    EXPECT_EQ(St7789Model::gram[319 * 320 + 239], 0x001F);
+    EXPECT_EQ(St7789Model::gram[79 * 320 + 0], 0xA5A5);         // outside the panel: untouched
+}
+
+TEST(St7789, FlushSendsTheChangedBandsInTwoColours) {
+    using Lcd = rtos::devices::St7789<St7789Model, St7789Pins, {.width = 240, .height = 240}>;
+    St7789Model::reset();
+    Lcd::Framebuffer fb;
+    Canvas c{fb};
+    c.fill_rect(10, 9, 3, 2);  // rows 9, 10: band 1, columns 10..12
+    ASSERT_TRUE(Lcd::flush(fb, {.foreground = 0xF800, .background = 0x0000}));
+    EXPECT_EQ(St7789Model::pixels, 3u * 8u);
+    EXPECT_EQ(St7789Model::gram[9 * 320 + 10], 0xF800);
+    EXPECT_EQ(St7789Model::gram[10 * 320 + 12], 0xF800);
+    EXPECT_EQ(St7789Model::gram[8 * 320 + 10], 0x0000);   // same band, dark
+    EXPECT_EQ(St7789Model::gram[11 * 320 + 13], 0xA5A5);  // outside the changed columns
+    St7789Model::pixels = 0;
+    ASSERT_TRUE(Lcd::flush(fb));
+    EXPECT_EQ(St7789Model::pixels, 0u);
+    ASSERT_TRUE(Lcd::define_scroll(0, 80));
+    EXPECT_EQ(St7789Model::params, (std::vector<std::uint8_t>{0, 0, 0x00, 240, 0, 80}));  // TFA+VSA+BFA = 320
 }
 
 // ---- 3D: polygon fill, dithering, face orientation ---------------------------------------------

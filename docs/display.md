@@ -1,6 +1,7 @@
 # Display, menu and dashboard
 
 Small displays with one button: `rtos/display` draws, `rtos/devices/ssd1306.hpp` drives an OLED,
+`rtos/devices/st7789.hpp` a colour TFT,
 `rtos/ui` puts a settings menu and a dashboard behind a single button.
 
 ## Fonts (`rtos/display/font.hpp`)
@@ -28,6 +29,21 @@ and clipped in a box, rectangles, inverted areas) for every mounting. The font's
 `Ssd1306<I2cBus, Config>`: initialisation after the application note, `flush()` sends only the changed
 columns of changed pages (a value that changes costs a few bytes, not 1 KB), `scroll_to()` sets the
 start line (hardware scrolling).
+
+## ST7789 (`rtos/devices/st7789.hpp`)
+
+`St7789<Spi, Pins, Config>` for the Sitronix ST7789V on the 4-line serial interface (datasheet V1.6):
+the picture stays a 1-bit `MonoFramebuffer`, so canvas, fonts, menu and dashboard are the same as on
+the OLED, and `flush(fb, colors)` sends the changed columns of every changed band of 8 rows in two
+RGB565 colours (COLMOD 55h). `init()` waits as the datasheet says (SWRESET: 120 ms in sleep before
+SLPOUT, SLPOUT: 5 ms) and fills the panel before DISPON, because the frame memory holds random data
+after power-up. `define_scroll()`/`scroll_to()` are VSCRDEF (33h, TFA + VSA + BFA = 320) and VSCSAD
+(37h). `Config` has the panel size, its offset in the 240 x 320 frame memory, MADCTL and INVON (IPS).
+
+SPI: the ST7789 samples SDA on the rising edge of SCL and resets its bit counter at every falling edge
+of CSX. Modules without a CS pin tie CSX low, so nothing ever resynchronises it; they work in SPI mode 3
+(SCL idles high), as the ESP-IDF driver (espidf-components-lcd) does. SCL write cycle at least 66 ns: 12.5 MHz from
+the 100 MHz kernel clock.
 
 ## 3D on a monochrome display (`rtos/display/render3d.hpp`)
 
@@ -65,6 +81,18 @@ counts, an info line).
 | GND | GND | |
 | SCL | PB8 (Arduino D15) | I2C1, 400 kHz |
 | SDA | PB9 (Arduino D14) | |
+
+Without an SSD1306 the demo drives an ST7789 240 x 240 (it has no MISO to be asked; the dashboard then
+shows two by two tiles):
+
+| TFT pin | NUCLEO-H743ZI(2) / NUCLEO-H563ZI | |
+|---|---|---|
+| VCC, GND | 3V3, GND | |
+| SCL | PA5 (Arduino D13) | SPI1 SCK, mode 3, 12.5 MHz |
+| SDA | PB5 (Arduino D11) | SPI1 MOSI |
+| DC | PD15 (Arduino D9) | |
+| RES | PD14 (Arduino D10) | |
+| BLK | open or 3V3 | backlight |
 
 The button is B1 USER (PC13). The level read at start counts as "released", so the demo works with
 either polarity. The display is looked for at 0x3C, then 0x3D. The console (ST-LINK VCP, 115200 Bd)
