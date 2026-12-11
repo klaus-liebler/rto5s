@@ -147,6 +147,9 @@ public:
     [[nodiscard]] static constexpr Rect bounds() noexcept { return {0, 0, logical_width, logical_height}; }
 
     /// Drawing outside this rectangle (logical) is dropped; default: the whole display.
+    /// The frame buffer drawn on (a colour one has a pen: color.hpp).
+    [[nodiscard]] constexpr Target& target() noexcept { return target_; }
+
     constexpr void clip(Rect r) noexcept { clip_ = r.intersect(bounds()); }
     constexpr void unclip() noexcept { clip_ = bounds(); }
     [[nodiscard]] constexpr Rect clip_rect() const noexcept { return clip_; }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// Small 3D scenes on a monochrome display: flat-shaded polygons, painter's algorithm, brightness as
-// ordered (4 x 4 Bayer) dithering. Enough for a start-up animation; no depth buffer, no textures.
+// Small 3D scenes: flat-shaded polygons, painter's algorithm. On a monochrome display brightness is
+// ordered (4 x 4 Bayer) dithering; on a colour one (color.hpp) every polygon has its colour (`paint`
+// when it was added), scaled by its brightness. Enough for a start-up animation; no depth buffer, no
+// textures.
 //
 //   Scene<64> scene;
 //   const View view{.yaw = 0.6f, .pitch = -0.4f, .distance = 5.f, .focal = 60.f, .cx = 64.f, .cy = 32.f};
@@ -17,8 +19,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "rtos/display/canvas.hpp"
+#include "rtos/display/color.hpp"
 
 namespace rtos::display {
 
@@ -183,8 +187,11 @@ public:
         quad_facing(v, {0, 0, 1}, corner(4), corner(5), corner(7), corner(6));
     }
 
-    /// Ink of the outlines (lit; dark separates bright faces better).
+    /// Ink of the outlines (lit; dark separates bright faces better). In colour: the face's colour
+    /// lighter (On) or darker (Off).
     Ink edges = Ink::On;
+    /// Colour (0xRRGGBB) of the polygons added from now on; only a colour display shows it.
+    std::uint32_t paint = 0xFFFFFF;
 
     /// Draws every polygon, the farthest first, each with an outline in `edges` if it asked for one.
     template <class Canvas>
@@ -195,16 +202,32 @@ public:
         }
         std::sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(count_),
                   [&](std::uint16_t a, std::uint16_t b) { return polys_[a].depth > polys_[b].depth; });
+        constexpr bool color = requires { requires ColorTarget<std::remove_cvref_t<decltype(c.target())>>; };
+        std::uint16_t saved_pen = 0;
+        if constexpr (color) {
+            saved_pen = c.target().pen;
+        }
         for (std::size_t k = 0; k < count_; ++k) {
             const Poly& p = polys_[order[k]];
-            fill_convex(c, p.x, p.y, p.n, p.level);
+            Ink edge_ink = edges;
+            if constexpr (color) {
+                c.target().pen = rgb565(p.rgb, p.bright);
+                fill_convex(c, p.x, p.y, p.n, 16);
+                c.target().pen = rgb565(p.rgb, edges == Ink::On ? std::min(1.f, p.bright + 0.35f) : 0.4f * p.bright);
+                edge_ink = Ink::On;
+            } else {
+                fill_convex(c, p.x, p.y, p.n, p.level);
+            }
             if (p.outline) {
                 for (std::size_t i = 0; i < p.n; ++i) {
                     const std::size_t j = (i + 1) % p.n;
                     line(c, static_cast<int>(std::floor(p.x[i])), static_cast<int>(std::floor(p.y[i])),
-                         static_cast<int>(std::floor(p.x[j])), static_cast<int>(std::floor(p.y[j])), edges);
+                         static_cast<int>(std::floor(p.x[j])), static_cast<int>(std::floor(p.y[j])), edge_ink);
                 }
             }
+        }
+        if constexpr (color) {
+            c.target().pen = saved_pen;
         }
     }
 
@@ -214,6 +237,8 @@ private:
         std::size_t n;
         float depth;
         int level;
+        float bright;
+        std::uint32_t rgb;
         bool outline;
     };
 
@@ -235,18 +260,19 @@ private:
         // out of its front
         const Vec3 normal = normalize(cross(p[2] - p[0], p[1] - p[0]));
         const bool front = dot(normal, p[0]) < 0;  // facing the viewer (view looks along +z)
-        int level;
+        float bright;
         if (front && back == Back::Only) {
             return;
         }
         if (front) {
             const float lit = std::max(0.f, dot(normal, v.light));
-            level = static_cast<int>(16.f * (v.ambient + (1.f - v.ambient) * lit) + 0.5f);
+            bright = v.ambient + (1.f - v.ambient) * lit;
         } else if (back != Back::Hide) {
-            level = back_level;
+            bright = static_cast<float>(back_level) / 16.f;
         } else {
             return;
         }
+        const int level = static_cast<int>(16.f * bright + 0.5f);
         Poly& q = polys_[count_++];
         for (std::size_t i = 0; i < n; ++i) {
             q.x[i] = v.screen_x(p[i]);
@@ -255,6 +281,8 @@ private:
         q.n = n;
         q.depth = depth / static_cast<float>(n);
         q.level = std::clamp(level, 0, 16);
+        q.bright = std::clamp(bright, 0.f, 1.f);
+        q.rgb = paint;
         q.outline = outline;
     }
 

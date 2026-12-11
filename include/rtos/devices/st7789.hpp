@@ -24,6 +24,7 @@
 // 66 ns (Table 6: tSCYCW), so at most 15 MHz.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -31,13 +32,12 @@
 #include <span>
 
 #include "rtos/display/canvas.hpp"
+#include "rtos/display/color.hpp"
 
 namespace rtos::devices {
 
 /// 16-bit colour as the ST7789 takes it with COLMOD 55h: R5 G6 B5, sent high byte first (8.8.42).
-[[nodiscard]] constexpr std::uint16_t rgb565(std::uint8_t r, std::uint8_t g, std::uint8_t b) noexcept {
-    return static_cast<std::uint16_t>(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
-}
+using display::rgb565;
 
 struct St7789Colors {
     std::uint16_t foreground = 0xFFFF;  ///< lit pixels of the frame buffer
@@ -172,6 +172,36 @@ public:
                     line_[2 * i + 1] = lit ? on[1] : off[1];
                 }
                 if (!bytes(std::span{line_}.first(2 * n))) {
+                    return false;
+                }
+            }
+        }
+        fb.mark_clean();
+        return true;
+    }
+
+    /// A colour frame buffer (color.hpp): sends the rectangle of changed pixels, then marks it clean.
+    static bool flush(display::Rgb565Framebuffer<C.width, C.height>& fb) noexcept {
+        const display::Rect r = fb.dirty();
+        if (r.empty()) {
+            return true;
+        }
+        if (!window(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1)) {
+            return false;
+        }
+        if (r.w == C.width) {  // whole rows lie one after the other: writes of up to 8 KB (5 ms at
+                               // 12.5 MHz, inside the SPI driver's default timeout of 10 ms)
+            constexpr int rows_per_write = std::max(1, 8192 / (2 * C.width));
+            for (int y = r.y; y < r.y + r.h; y += rows_per_write) {
+                const int n = std::min(rows_per_write, r.y + r.h - y);
+                const auto first = fb.row_bytes(y, 0, C.width - 1);
+                if (!Spi::write(std::span{first.data(), static_cast<std::size_t>(2 * C.width * n)})) {
+                    return false;
+                }
+            }
+        } else {
+            for (int y = r.y; y < r.y + r.h; ++y) {
+                if (!Spi::write(fb.row_bytes(y, r.x, r.x + r.w - 1))) {
                     return false;
                 }
             }

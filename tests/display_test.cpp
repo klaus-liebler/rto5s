@@ -20,6 +20,7 @@
 #include "rtos/devices/ssd1306.hpp"
 #include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
+#include "rtos/display/color.hpp"
 #include "rtos/display/render3d.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 
@@ -407,6 +408,57 @@ TEST(St7789, FlushSendsTheChangedBandsInTwoColours) {
     EXPECT_EQ(St7789Model::pixels, 0u);
     ASSERT_TRUE(Lcd::define_scroll(0, 80));
     EXPECT_EQ(St7789Model::params, (std::vector<std::uint8_t>{0, 0, 0x00, 240, 0, 80}));  // TFA+VSA+BFA = 320
+}
+
+TEST(Rgb565, OnlyChangedPixelsWidenTheDirtyRectangle) {
+    static rtos::display::Rgb565Framebuffer<240, 240> fb;
+    using rtos::display::rgb565;
+    EXPECT_EQ(fb.dirty(), (Rect{0, 0, 240, 240}));  // at first: everything (random panel)
+    fb.paper = rgb565(0x0A1628);
+    fb.pen = rgb565(0xFF8000);
+    Canvas c{fb};
+    c.clear();
+    fb.mark_clean();
+    c.clear();                                         // the same again: nothing to send
+    EXPECT_TRUE(fb.dirty().empty());
+    c.fill_rect(10, 20, 5, 3);
+    EXPECT_EQ(fb.dirty(), (Rect{10, 20, 5, 3}));
+    EXPECT_EQ(fb.color(12, 21), rgb565(0xFF8000));
+    const auto b = fb.row_bytes(20, 10, 10);           // big-endian on the wire (8.8.42)
+    EXPECT_EQ(std::to_integer<int>(b[0]), rgb565(0xFF8000) >> 8);
+    EXPECT_EQ(rgb565(0xFFFFFF, 0.5f), rgb565(0x80, 0x80, 0x80));
+}
+
+TEST(St7789, FlushSendsTheChangedRectangleOfAColourFramebuffer) {
+    using Lcd = rtos::devices::St7789<St7789Model, St7789Pins, {.width = 240, .height = 240}>;
+    static rtos::display::Rgb565Framebuffer<240, 240> fb;
+    St7789Model::reset();
+    fb.paper = 0x0010;
+    fb.pen = 0xF800;
+    Canvas c{fb};
+    c.clear();
+    ASSERT_TRUE(Lcd::flush(fb));
+    EXPECT_EQ(St7789Model::pixels, 240u * 240u);       // the first flush: everything
+    EXPECT_EQ(St7789Model::gram[239 * 320 + 239], 0x0010);
+    St7789Model::pixels = 0;
+    c.fill_rect(100, 50, 4, 2);
+    ASSERT_TRUE(Lcd::flush(fb));
+    EXPECT_EQ(St7789Model::pixels, 8u);
+    EXPECT_EQ(St7789Model::gram[51 * 320 + 103], 0xF800);
+}
+
+TEST(Render3d, ColourFacesTakeTheirPaintScaledByTheLight) {
+    static rtos::display::Rgb565Framebuffer<64, 64> fb;
+    fb.paper = 0;
+    Canvas c{fb};
+    c.clear();
+    Scene<4> scene;
+    const View v{.distance = 4.f, .focal = 40.f, .cx = 32.f, .cy = 32.f, .light = {0, 0, -1}, .ambient = 0.f};
+    scene.paint = 0xFF0000;
+    scene.quad(v, {-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, Scene<4>::Back::Hide, 2, false);
+    ASSERT_EQ(scene.size(), 1u);
+    scene.draw(c);
+    EXPECT_EQ(fb.color(32, 32), rtos::display::rgb565(0xFF0000));  // facing the light: full red
 }
 
 // ---- 3D: polygon fill, dithering, face orientation ---------------------------------------------

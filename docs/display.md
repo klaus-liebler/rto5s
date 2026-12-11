@@ -45,6 +45,15 @@ of CSX. Modules without a CS pin tie CSX low, so nothing ever resynchronises it;
 (SCL idles high), as the ESP-IDF driver (espidf-components-lcd) does. SCL write cycle at least 66 ns: 12.5 MHz from
 the 100 MHz kernel clock.
 
+## Colour (`rtos/display/color.hpp`)
+
+`Rgb565Framebuffer<W, H>` is a target of the same `Canvas`: `Ink::On` draws in its `pen`, `Ink::Off` in
+its `paper`, so text and rectangles need nothing new. The pixels are stored as they go over the wire
+(big-endian), and only a pixel that changes its value widens the dirty rectangle, which
+`St7789::flush(fb)` sends: an animation that clears and redraws every frame sends only what moved.
+240 x 240 take 115 KB of RAM (`.bss`: every member starts at zero). On such a canvas `render3d` fills
+each polygon in its `Scene::paint` colour scaled by its brightness instead of dithering.
+
 ## 3D on a monochrome display (`rtos/display/render3d.hpp`)
 
 Flat-shaded polygons (Lambert, a light in view space), drawn far to near (painter's algorithm), the

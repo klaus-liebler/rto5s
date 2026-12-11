@@ -20,7 +20,8 @@
 //          (RTOS_NET_STATIC_FALLBACK), mDNS name "fcu" (fcu.local). The first dashboard page shows the
 //          addresses.
 //
-// At start a 3D animation "Factory in a box" (intro.hpp, computed per frame); a press skips it.
+// At start a 3D animation "Factory in a box" (intro.hpp, computed per frame; in colour on the TFT); a
+// press skips it.
 // Short press: next dashboard page, in the menu the next line or value. Long press (400 ms): menu,
 // in the menu open / edit / take. The menu leaves by its "Back" line or after 60 s without a press.
 #include <algorithm>
@@ -36,6 +37,7 @@
 #include "rtos/devices/ssd1306.hpp"
 #include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
+#include "rtos/display/color.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 #include "rtos/net/dhcp.hpp"
@@ -243,7 +245,13 @@ struct LcdDisplay {
         const std::uint16_t bg = rtos::devices::rgb565(0, 16, 40);
         return state.inverted ? rtos::devices::St7789Colors{bg, fg} : rtos::devices::St7789Colors{fg, bg};
     }
-    static bool init() noexcept { return Lcd::init(colors().background); }
+    /// The intro in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
+    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height> color_framebuffer;
+    static bool flush_color() noexcept { return Lcd::flush(color_framebuffer); }
+    static bool init() noexcept {
+        color_framebuffer.paper = rtos::display::rgb565(0x0A1628);
+        return Lcd::init(color_framebuffer.paper);
+    }
     static bool flush(Framebuffer& fb) noexcept { return Lcd::flush(fb, colors()); }
     static bool invert(bool) noexcept { return true; }       // colors() reads the state; run() repaints
     static bool contrast(std::uint8_t) noexcept { return true; }
@@ -268,10 +276,22 @@ template <class Oled>
     // the start-up animation; a press skips it
     const auto start = static_cast<std::uint32_t>(kernel.now());
     std::uint32_t frames = 0;
+    auto intro_canvas = [&]() -> auto& {
+        if constexpr (requires { Oled::color_framebuffer; }) {
+            static Canvas color_canvas{Oled::color_framebuffer};  // in colour on the TFT
+            return color_canvas;
+        } else {
+            return canvas;
+        }
+    };
     for (float t = 0; t < intro::seconds;) {
-        canvas.clear();
-        intro::draw(canvas, font, t);
-        (void)Oled::flush(framebuffer);
+        intro_canvas().clear();
+        intro::draw(intro_canvas(), font, t);
+        if constexpr (requires { Oled::color_framebuffer; }) {
+            (void)Oled::flush_color();
+        } else {
+            (void)Oled::flush(framebuffer);
+        }
         ++frames;
         const auto now = static_cast<std::uint32_t>(kernel.now());
         if (button.update(button_level() != idle, now) == ui::ButtonEvent::Pressed) {
@@ -287,6 +307,7 @@ template <class Oled>
         kernel.sleep(10);
     }
     button = {};
+    framebuffer.mark_all_dirty();  // the TFT still shows the colour intro
     std::uint32_t last_refresh = 0;
     bool redraw = true;
     for (;;) {
