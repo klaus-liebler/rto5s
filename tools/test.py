@@ -47,7 +47,8 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
     "devices": (r"include/rtos/devices/", ["devices", "display"], {"arm": "hx711|i2c"}),
-    "display": (r"include/rtos/display/|tests/display/|fonts/", ["display"], {}),
+    "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
+    "ui": (r"include/rtos/ui/", ["ui"], {}),
     "serial": (r"include/rtos/(serial|terminal)/", ["serial_frame", "terminal"], {}),
     "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode"}),
 }

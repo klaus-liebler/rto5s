@@ -38,6 +38,7 @@ add_executable(rtos_tests
     ssh_test.cpp
     devices_test.cpp
     display_test.cpp
+    ui_test.cpp
     http_ws_test.cpp
     websocket_outbox_test.cpp
     fuzz_test.cpp

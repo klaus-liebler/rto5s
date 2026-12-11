@@ -1,0 +1,43 @@
+# Display, menu and dashboard
+
+Small displays with one button: `rtos/display` draws, `rtos/devices/ssd1306.hpp` drives an OLED,
+`rtos/ui` puts a settings menu and a dashboard behind a single button.
+
+## Fonts (`rtos/display/font.hpp`)
+
+Fonts are generated before the build by FirmwareBuilder.DisplayFonts (C#, in
+`dotnet_libs/firmware_builder_common`) from a `display_fonts.json` (see `fonts/README.md`):
+
+- text from a TTF/OTF font in the code point ranges asked for, with kerning (HarfBuzz),
+- symbols from icon libraries, only those named: SVG directories (pixelarticons) or icon fonts
+  (Font Awesome). They get code points in the Private Use Area and macros (`G_WIFI`) in
+  `display_symbols.hpp`, string literals that concatenate: `"%d " G_ZAP`,
+- the bitmaps in the display controller's memory layout (`Column8` = SSD1306 pages, `Row1`, `Row4`
+  anti-aliased) and already turned for the mounting (`rotation`), so that drawing copies rectangles.
+
+rto5s carries `fonts::sans_16` (Liberation Sans 14 px in 16 px lines, Latin-1, euro sign, 32 symbols).
+
+## Drawing (`rtos/display/canvas.hpp`)
+
+`MonoFramebuffer<W, H>` holds the picture in page layout and remembers the changed columns of every
+page; `Canvas<Framebuffer, Rotation>` draws in the reader's coordinates (text with kerning, aligned
+and clipped in a box, rectangles, inverted areas) for every mounting. The font's rotation must match.
+
+## SSD1306 (`rtos/devices/ssd1306.hpp`)
+
+`Ssd1306<I2cBus, Config>`: initialisation after the application note, `flush()` sends only the changed
+columns of changed pages (a value that changes costs a few bytes, not 1 KB), `scroll_to()` sets the
+start line (hardware scrolling).
+
+## One button (`rtos/ui`)
+
+- `Button`: debounced; `Short` on release before 400 ms, `Long` once the button was held 400 ms.
+- `Menu`: folders, and an editor per kind of setting: `BoolItem`, `NumberItem` (limits, step, decimal
+  places, unit), `ChoiceItem` (one of several), `ConfirmItem` ("Sure? Yes"), `ActionItem`, `InfoItem`
+  (live value). In a list a short press moves on, a long press opens/edits/runs; while editing a short
+  press changes the value, a long press takes it. Every list ends with "Back". New values reach the
+  application through hooks; `NvsSave` stores them with `rtos::storage::Nvs`.
+- `Dashboard`: tiles (symbol, title, "label value" lines, `alert()` outlines the title). A display of
+  200 x 200 pixels or more shows 2 x 2 tiles, a wide one 2, a small one one tile per page.
+- `Ui`: dashboard and menu: short press turns the page, long press opens the menu; leaving the menu or
+  a minute without a press returns to the dashboard (an unfinished edit is dropped).
