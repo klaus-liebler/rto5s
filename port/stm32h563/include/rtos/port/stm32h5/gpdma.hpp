@@ -28,7 +28,7 @@
 namespace rtos::port::stm32h5 {
 
 enum class DmaRequest : std::uint8_t {
-    Spi2Rx = 8, Spi2Tx = 9,
+    Spi1Rx = 6, Spi1Tx = 7, Spi2Rx = 8, Spi2Tx = 9,
     Usart3Rx = 25, Usart3Tx = 26, Uart5Rx = 29, Uart5Tx = 30,
     Tim2Ch1 = 72, Tim2Ch2 = 73, Tim2Ch3 = 74, Tim2Ch4 = 75, Tim2Up = 76,
     Tim3Ch1 = 77, Tim3Ch2 = 78, Tim3Ch3 = 79, Tim3Ch4 = 80, Tim3Up = 81,

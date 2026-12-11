@@ -40,6 +40,7 @@
 #include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/color.hpp"
+#include "rtos/display/draw_list.hpp"
 #include "rtos/display/fonts/display_symbols.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 #include "rtos/display/fonts/font_sans_30.hpp"
@@ -59,7 +60,7 @@ namespace {
 
 struct Config : rtos::DefaultConfig {
     static constexpr std::size_t max_threads = 2;
-    static constexpr std::size_t notify_slots = 1;
+    static constexpr std::size_t notify_slots = 2;  // net: wake; ui: a band sent
 };
 using Kernel = rtos::Kernel<board::Port, Config>;
 
@@ -93,6 +94,7 @@ static_assert(Pool::capacity() >= eth_rx_descriptors + NetConfig::rx_reserve + N
 constexpr net::InterfaceId eth_if = 0;
 constexpr std::uint32_t dhcp_fallback_ms = 10'000;
 constexpr std::size_t slot_wake = 0;
+constexpr std::size_t slot_lcd = 1;  ///< the UI thread: LCD DMA transfer ended
 
 RTOS_DMA_BUFFER Pool packet_pool;
 RTOS_DMA_BUFFER Ethernet ethernet{packet_pool, board::mac_address(), board::phy_address};
@@ -274,27 +276,64 @@ struct LcdPins {
     static void reset(bool active) noexcept { target::lcd_reset(active); }
     static void delay_ms(std::uint32_t ms) noexcept { kernel.sleep(ms); }
 };
-using Lcd = rtos::devices::St7789<target::LcdSpi, LcdPins, {.width = 240, .height = 240}>;
+extern Kernel::Thread ui_tcb;
 
-/// The ST7789 in colour (rtos/display/color.hpp): 115 KB, the panel's pixels as they are sent.
-/// "Invert" switches between a dark and a light theme; "Contrast" has no meaning without a backlight pin.
+/// The ST7789's bus: commands by polling, pixel rows by DMA; the UI thread sleeps until the SPI's
+/// EOT interrupt (SPI1_IRQHandler) says they are out.
+struct LcdBus {
+    static bool write(std::span<const std::byte> tx) noexcept { return target::LcdSpi::write(tx); }
+    static bool start_write(std::span<const std::byte> tx) noexcept {
+        return target::LcdSpi::start_dma_write<target::LcdDma>(tx);
+    }
+    static inline std::uint32_t waited_cycles = 0;  ///< the UI thread asleep for the DMA (statistics)
+    static bool wait_write() noexcept {
+        const std::uint32_t t0 = board::CycleCounter::now();
+        const bool ok = kernel.notify_wait(slot_lcd, 50).has_value();  // 4.8 KB take 3 ms at 12.5 MHz
+        waited_cycles += board::CycleCounter::now() - t0;
+        if (ok) {
+            return true;
+        }
+        target::LcdSpi::abort_dma_write<target::LcdDma>();
+        return false;
+    }
+};
+using Lcd = rtos::devices::St7789<LcdBus, LcdPins, {.width = 240, .height = 240}>;
+
+/// The ST7789 in colour without a frame buffer (rtos/display/draw_list.hpp): the screen is a list of
+/// elements, rendered in bands of 10 rows into two 4.8 KB strips; the DMA sends one while the CPU
+/// renders the next, and only bands whose elements changed are sent. "Invert" switches between a
+/// dark and a light theme; "Contrast" has no meaning without a backlight pin.
+using LcdList = rtos::display::DrawList<Lcd::width, Lcd::height, 512, 1024>;
+using LcdBands = rtos::display::BandRenderer<Lcd::width, Lcd::height, 10, 320>;
+RTOS_DMA_BUFFER LcdBands::Strip lcd_strip_a;
+RTOS_DMA_BUFFER LcdBands::Strip lcd_strip_b;
+
 struct LcdDisplay {
     static const rtos::display::Font& font() noexcept { return rtos::display::fonts::sans_30::font; }
     static const rtos::display::Font& title_font() noexcept { return rtos::display::fonts::title_48::font; }
-    /// 240 x 240 for the canvas in 320 memory rows (the frame memory: rows for hardware scrolling).
-    static inline rtos::display::Rgb565Framebuffer<Lcd::width, Lcd::height, 320> framebuffer;
+    static inline LcdList list;
+    static inline LcdBands bands{lcd_strip_a, lcd_strip_b};
     /// The menu's title line stays (top fixed area), the rest of the frame memory is the ring.
     static int fixed() noexcept { return font().line_height; }
     static int ring() noexcept { return 320 - fixed(); }
+    static inline rtos::display::Scroll scroll{};
     static inline int shown_ = 0;  ///< the ring offset the panel shows
-    static auto& canvas() noexcept {
-        static Canvas c{framebuffer};
-        return c;
+    static auto& canvas() noexcept { return list; }
+    /// Per cent of the time since `start_ms` the UI thread slept until a band was out.
+    static std::uint32_t sleep_share(std::uint32_t start_ms) noexcept {
+        const auto ms = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(kernel.now()) - start_ms);
+        return static_cast<std::uint32_t>(static_cast<std::uint64_t>(LcdBus::waited_cycles) * 100 /
+                                          (static_cast<std::uint64_t>(ms) * (board::sysclk_hz / 1000)));
     }
     static bool init() noexcept {
-        framebuffer.paper = rtos::display::rgb565(0x0A1628);
-        framebuffer.scroll(fixed(), ring(), 0);
-        return Lcd::init(framebuffer.paper) && Lcd::define_scroll(fixed(), 0) && Lcd::scroll_to(fixed());
+        target::LcdDma::init();
+        board::nvic::ipr(target::LcdSpi::irq) = 7u << (8 - board::irq_priority_bits);
+        board::nvic::enable(target::LcdSpi::irq);
+        list.target().paper = rtos::display::rgb565(0x0A1628);
+        scroll = {fixed(), ring(), 0};
+        bands.invalidate();
+        return Lcd::init(list.target().paper) && Lcd::define_scroll(static_cast<std::uint16_t>(fixed()), 0) &&
+               Lcd::scroll_to(static_cast<std::uint16_t>(fixed()));
     }
     /// Before drawing: the menu list scrolled to its first line - in the ring of frame memory rows.
     static void prepare(ui::Ui& screen) noexcept {
@@ -302,16 +341,19 @@ struct LcdDisplay {
         const int first = screen.screen() == ui::Ui::Screen::Menu
                               ? static_cast<int>(menu.first_line(Lcd::height / lh)) * lh
                               : 0;
-        shown_ = framebuffer.scroll_offset();
-        framebuffer.scroll(fixed(), ring(), first);
+        shown_ = scroll.offset;
+        scroll.offset = first % ring();
     }
-    /// The changed pixels (a scrolled list: its new line), then the panel moves the picture: a step of
-    /// a line or two glides in 6 steps, a jump is a jump.
+    /// The bands that changed (a scrolled list: its new line), then the panel moves the picture: a
+    /// step of a line or two glides in 6 steps, a jump is a jump.
     static bool flush() noexcept {
-        if (!Lcd::flush(framebuffer)) {
+        if (list.overflowed()) {
+            board::print("display: draw list full\n");
+        }
+        if (!bands.present<Lcd>(list, scroll)) {
             return false;
         }
-        const int target = framebuffer.scroll_offset();
+        const int target = scroll.offset;
         int d = target - shown_;
         d = d > ring() / 2 ? d - ring() : d < -ring() / 2 ? d + ring() : d;  // the short way round
         const int steps = d != 0 && std::abs(d) <= 2 * font().line_height ? 6 : 1;
@@ -327,7 +369,7 @@ struct LcdDisplay {
         return ok;
     }
     static void apply() noexcept {
-        framebuffer.paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
+        list.target().paper = rtos::display::rgb565(state.inverted ? 0xE8ECF2 : 0x0A1628);
         ui::Theme t{};
         if (state.inverted) {  // light background: dark text
             t.text = 0x14202E, t.label = 0x55657A, t.frame = 0xB4C0D0, t.value = 0x00806C, t.highlight = 0xE08A00;
@@ -372,7 +414,13 @@ template <class Display>
     }
     board::print("intro: ");
     board::print_dec(frames * 1000 / std::max<std::uint32_t>(1, static_cast<std::uint32_t>(kernel.now()) - start));
-    board::print(" frames/s\n");
+    board::print(" frames/s");
+    if constexpr (requires { Display::sleep_share(start); }) {
+        board::print(", the UI thread slept ");
+        board::print_dec(Display::sleep_share(start));
+        board::print(" % of it waiting for the DMA");
+    }
+    board::print("\n");
     while (button_level() != idle) {  // the skipping press is not a dashboard press
         kernel.sleep(10);
     }
@@ -462,6 +510,12 @@ void net_main(void*) {
 }
 
 }  // namespace
+
+extern "C" void SPI1_IRQHandler() noexcept {
+    if (target::LcdSpi::finish_dma_write()) {
+        kernel.notify_from_isr(ui_tcb, slot_lcd, 1, rtos::NotifyAction::SetBits);
+    }
+}
 
 extern "C" void ETH_IRQHandler() noexcept {
     if (ethernet.irq()) {

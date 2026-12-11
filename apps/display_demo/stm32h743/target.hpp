@@ -8,6 +8,7 @@
 #include <array>
 
 #include "board/fcu.hpp"
+#include "rtos/port/stm32h7/dma.hpp"
 #include "rtos/port/stm32h7/gpio.hpp"
 #include "rtos/port/stm32h7/i2c.hpp"
 #include "rtos/port/stm32h7/spi.hpp"
@@ -38,6 +39,9 @@ using LcdSpi = rtos::port::stm32h7::SpiMaster<rtos::port::stm32h7::SpiId::Spi1, 
                                                                          .max_bus_hz = 15'000'000,
                                                                          .cpu_hz = board::sysclk_hz,
                                                                          .mode = 3}>;
+/// Feeds LcdSpi's TX FIFO with the pixel rows (the SPI's EOT interrupt ends a transfer).
+using LcdDma = rtos::port::stm32h7::DmaChannel<{.controller = 1, .stream = 0, .request = rtos::port::stm32h7::DmaRequest::Spi1Tx,
+                                                       .direction = rtos::port::stm32h7::DmaDirection::MemoryToPeripheral}>;
 
 inline void configure_pins() noexcept { gpio::configure<pins>(); }
 [[nodiscard]] inline bool button_level() noexcept { return rtos::port::stm32::gpio::read<gpio::hw>(button_pin); }

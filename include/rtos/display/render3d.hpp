@@ -60,18 +60,24 @@ struct Vec3 {
 }
 
 /// A convex polygon in screen coordinates, filled with dithered brightness `level` (dark pixels are
-/// drawn dark: later polygons cover earlier ones). Pixel centres inside the polygon are filled.
+/// drawn dark: later polygons cover earlier ones). Pixel centres inside the polygon are filled, in
+/// rows `row_from` .. `row_to` only (a band of the display: draw_list.hpp). A canvas that keeps
+/// elements (`c.convex()`, a DrawList) records the polygon instead.
 template <class Canvas, std::size_t N>
 constexpr void fill_convex(Canvas& c, const std::array<float, N>& xs, const std::array<float, N>& ys, std::size_t n,
-                           int level) noexcept {
+                           int level, int row_from = 0, int row_to = 0x7FFF) noexcept {
     contract_assert(n >= 3 && n <= N);
+    if constexpr (requires { c.convex(xs, ys, n, level); }) {
+        c.convex(xs, ys, n, level);
+        return;
+    }
     float top = ys[0], bottom = ys[0];
     for (std::size_t i = 1; i < n; ++i) {
         top = std::min(top, ys[i]);
         bottom = std::max(bottom, ys[i]);
     }
-    const int y0 = std::max(0, static_cast<int>(std::ceil(top - 0.5f)));
-    const int y1 = std::min(c.height() - 1, static_cast<int>(std::floor(bottom - 0.5f)));
+    const int y0 = std::max({0, row_from, static_cast<int>(std::ceil(top - 0.5f))});
+    const int y1 = std::min({c.height() - 1, row_to, static_cast<int>(std::floor(bottom - 0.5f))});
     for (int y = y0; y <= y1; ++y) {
         const float sy = static_cast<float>(y) + 0.5f;
         float left = 1e9f, right = -1e9f;
@@ -93,9 +99,13 @@ constexpr void fill_convex(Canvas& c, const std::array<float, N>& xs, const std:
     }
 }
 
-/// A line (Bresenham) between two screen points.
+/// A line (Bresenham) between two screen points (recorded by a canvas that keeps elements).
 template <class Canvas>
 constexpr void line(Canvas& c, int x0, int y0, int x1, int y1, Ink ink = Ink::On) noexcept {
+    if constexpr (requires { c.line(x0, y0, x1, y1, ink); }) {
+        c.line(x0, y0, x1, y1, ink);
+        return;
+    }
     const int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
     const int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;

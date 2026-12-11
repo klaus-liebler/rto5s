@@ -194,6 +194,24 @@ void drivers_check() noexcept {
         (void)Lcd::display(true);
         (void)Lcd::define_scroll(0, 80);
         (void)Lcd::scroll_to(8);
+        // pixel rows by DMA, the end by the SPI's EOT interrupt
+        using LcdDma = h5::DmaChannel<{.channel = 0, .request = h5::DmaRequest::Spi1Tx,
+                                       .direction = h5::DmaDirection::MemoryToPeripheral}>;
+        struct LcdBus {
+            static bool write(std::span<const std::byte> tx) noexcept { return LcdSpi::write(tx); }
+            static bool start_write(std::span<const std::byte> tx) noexcept { return LcdSpi::start_dma_write<LcdDma>(tx); }
+            static bool wait_write() noexcept {
+                while (!LcdSpi::finish_dma_write()) {
+                }
+                return true;
+            }
+        };
+        using AsyncLcd = rtos::devices::St7789<LcdBus, LcdPins, {.width = 240, .height = 240}>;
+        static std::array<std::byte, 2 * 240 * 10> rows{};
+        LcdDma::init();
+        (void)AsyncLcd::write_rows(0, 10, rows);
+        (void)AsyncLcd::wait();
+        LcdSpi::abort_dma_write<LcdDma>();
     }
     stepper_a.init();
     (void)stepper_a.start(100);

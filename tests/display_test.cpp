@@ -21,6 +21,7 @@
 #include "rtos/devices/st7789.hpp"
 #include "rtos/display/canvas.hpp"
 #include "rtos/display/color.hpp"
+#include "rtos/display/draw_list.hpp"
 #include "rtos/display/render3d.hpp"
 #include "rtos/display/fonts/font_sans_16.hpp"
 #include "rtos/display/fonts/font_sans_30.hpp"
@@ -518,6 +519,148 @@ TEST(Render3d, ColourFacesTakeTheirPaintScaledByTheLight) {
     ASSERT_EQ(scene.size(), 1u);
     scene.draw(c);
     EXPECT_EQ(fb.color(32, 32), rtos::display::rgb565(0xFF0000));  // facing the light: full red
+}
+
+// ---- draw list, rendered in bands ---------------------------------------------------------------
+
+/// A panel of 240 x 320 frame memory rows that records which bands it was sent.
+struct BandPanel {
+    static inline std::vector<std::uint16_t> memory = std::vector<std::uint16_t>(240 * 320, 0xDEAD);
+    static inline int writes = 0;
+    static bool write_rows(int row, int rows, std::span<const std::byte> px) {
+        EXPECT_EQ(px.size(), static_cast<std::size_t>(2 * 240 * rows));
+        for (std::size_t i = 0; i < px.size() / 2; ++i) {
+            memory[static_cast<std::size_t>(row * 240) + i] = static_cast<std::uint16_t>(
+                std::to_integer<int>(px[2 * i]) << 8 | std::to_integer<int>(px[2 * i + 1]));
+        }
+        ++writes;
+        return true;
+    }
+    static bool wait() { return true; }
+};
+
+using List = DrawList<240, 240, 512, 512>;
+using Bands = BandRenderer<240, 240, 10, 320>;
+
+/// Text (4 bpp, blended), rectangles, a 3D box: the same on any canvas.
+template <class C>
+void sample_screen(C& c) {
+    c.target().paper = rgb565(0x0A1628);
+    c.clear();
+    c.target().pen = rgb565(0x2EB5C9);
+    c.fill_rect(0, 0, 240, 30);
+    c.target().pen = rgb565(0xFFFFFF);
+    c.text_in(fonts::sans_30::font, {0, 0, 240, 30}, "Network 1/5", C::Align::Center, Ink::Off);
+    c.text(fonts::sans_30::font, 4, 40, "IP 192.168.1.42");
+    c.frame_rect(10, 80, 100, 50, Ink::On, 2);
+    Scene<8> scene;
+    const View v{.distance = 4.f, .focal = 60.f, .cx = 170.f, .cy = 160.f, .light = {-0.4f, 0.5f, -0.8f}};
+    scene.paint = 0xC08040;
+    scene.box(v, {-1, -1, -1}, {1, 1, 1});
+    scene.draw(c);
+}
+
+TEST(DrawList, BandsShowWhatAFrameBufferShows) {
+    static Rgb565Framebuffer<240, 240> fb;
+    Canvas fc{fb};
+    sample_screen(fc);
+    static List list;
+    sample_screen(list);
+    EXPECT_FALSE(list.overflowed());
+    static Bands::Strip a, b;
+    Bands bands{a, b};
+    BandPanel::writes = 0;
+    ASSERT_TRUE(bands.present<BandPanel>(list));
+    EXPECT_EQ(BandPanel::writes, 24);
+    int differ = 0;
+    for (int y = 0; y < 240; ++y) {
+        for (int x = 0; x < 240; ++x) {
+            differ += BandPanel::memory[static_cast<std::size_t>(y * 240 + x)] != fb.color(x, y);
+        }
+    }
+    EXPECT_EQ(differ, 0);
+    // the same again: nothing to send; one changed value: only its bands
+    sample_screen(list);
+    ASSERT_TRUE(bands.present<BandPanel>(list));
+    EXPECT_EQ(bands.sent(), 0);
+    sample_screen(list);
+    list.text(fonts::sans_30::font, 4, 200, "!");
+    ASSERT_TRUE(bands.present<BandPanel>(list));
+    EXPECT_EQ(bands.sent(), 3);  // rows 200 .. 229
+}
+
+TEST(DrawList, AListScrolledInTheMemoryRingSendsOnlyItsNewLine) {
+    static List list;
+    static Bands::Strip a, b;
+    Bands bands{a, b};
+    constexpr int lh = 30, fixed = lh, ring = 320 - lh;
+    const auto draw = [&](int top) {
+        list.target().paper = 0;
+        list.clear();
+        list.target().pen = 0xFFFF;
+        list.text(fonts::sans_30::font, 0, 0, "Relays");
+        for (int i = 0; i < 7; ++i) {
+            list.target().pen = static_cast<std::uint16_t>(top + i + 1);
+            list.fill_rect(0, lh * (i + 1), 240, lh);
+            list.text(fonts::sans_30::font, 4, lh * (i + 1), "Relay");
+        }
+        return Scroll{fixed, ring, top * lh % ring};
+    };
+    ASSERT_TRUE(bands.present<BandPanel>(list, draw(0)));
+    EXPECT_EQ(bands.sent(), 24);
+    ASSERT_TRUE(bands.present<BandPanel>(list, draw(1)));
+    EXPECT_EQ(bands.sent(), 3);  // line 7 only: lines 1 .. 6 are in the frame memory already
+    EXPECT_EQ(BandPanel::memory[(fixed + 7 * lh) * 240 + 200], 8);
+    for (int top = 2; top <= 12; ++top) {  // the ring wraps
+        ASSERT_TRUE(bands.present<BandPanel>(list, draw(top)));
+        EXPECT_EQ(bands.sent(), 3) << top;
+    }
+    EXPECT_EQ(BandPanel::memory[static_cast<std::size_t>(fixed + (18 * lh) % ring) * 240 + 200], 19);
+}
+
+/// The model behind a bus that sends in the background: a transfer lands only at wait_write(), and
+/// nothing else may be written before.
+struct St7789AsyncBus {
+    static inline std::span<const std::byte> pending;
+    static inline bool busy = false;
+    static bool write(std::span<const std::byte> tx) {
+        EXPECT_FALSE(busy) << "D/CX changed while pixels were still going out";
+        return St7789Model::write(tx);
+    }
+    static bool start_write(std::span<const std::byte> tx) {
+        EXPECT_FALSE(busy);
+        pending = tx, busy = true;
+        return true;
+    }
+    static bool wait_write() {
+        EXPECT_TRUE(busy);
+        busy = false;
+        return St7789Model::write(pending);
+    }
+};
+
+TEST(St7789, BandsGoOutInTheBackgroundAndTheNextCommandWaits) {
+    using Lcd = rtos::devices::St7789<St7789AsyncBus, St7789Pins, {.width = 240, .height = 240}>;
+    static_assert(rtos::devices::AsyncSpiWriter<St7789AsyncBus>);
+    St7789Model::reset();
+    static List list;
+    sample_screen(list);
+    static Bands::Strip a, b;
+    Bands bands{a, b};
+    ASSERT_TRUE(bands.present<Lcd>(list, Scroll{30, 290, 60}));
+    EXPECT_FALSE(St7789AsyncBus::busy);
+    EXPECT_EQ(St7789Model::pixels, 240u * 240u);
+    // canvas row 100 lies in memory row 30 + (70 + 60) % 290 = 160
+    static Rgb565Framebuffer<240, 240> fb;
+    Canvas fc{fb};
+    sample_screen(fc);
+    for (int x = 0; x < 240; x += 7) {
+        EXPECT_EQ(St7789Model::gram[160 * 320 + static_cast<std::size_t>(x)], fb.color(x, 100)) << x;
+    }
+    ASSERT_TRUE(Lcd::write_rows(0, 10, a.bytes()));
+    EXPECT_TRUE(St7789AsyncBus::busy);
+    ASSERT_TRUE(Lcd::scroll_to(90));  // waits for the rows first
+    EXPECT_FALSE(St7789AsyncBus::busy);
 }
 
 // ---- 3D: polygon fill, dithering, face orientation ---------------------------------------------

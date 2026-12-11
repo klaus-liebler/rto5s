@@ -26,6 +26,10 @@
 // CSTART, return; the end-of-transfer interrupt (irq) calls finish(), which takes the received
 // frames from the RxFIFO. No polling, no CPU while the bits move.
 //
+// Send-only transfers by DMA (start_dma_write<Dma>()): up to 65535 bytes from memory into TXDR,
+// paced by the SPI's TX request (TXDMAEN); the end-of-transfer interrupt calls finish_dma_write().
+// The received frames are dropped (OVR is harmless: the transfer still ends at EOT).
+//
 // End of a transfer, silicon errata (ES0565 STM32H563 2.18.2, ES0392 STM32H743 2.22.6 and
 // 2.22.2): disabling the SPI right after EOT can cut the last SCK pulse (EOT comes when the last
 // bit is sampled, half an SCK period before the pulse ends - at 250 MHz PCLK and 781 kHz SCK the
@@ -91,6 +95,7 @@ namespace spi_detail {
 inline constexpr std::uint32_t cr1_spe = 1u << 0, cr1_cstart = 1u << 9, cr1_ssi = 1u << 12;
 inline constexpr std::uint32_t cfg2_master = 1u << 22, cfg2_lsbfrst = 1u << 23, cfg2_cpha = 1u << 24,
                                cfg2_cpol = 1u << 25, cfg2_ssm = 1u << 26, cfg2_afcntr = 1u << 31;
+inline constexpr std::uint32_t cfg1_txdmaen = 1u << 15;
 inline constexpr std::uint32_t sr_rxp = 1u << 0, sr_txp = 1u << 1, sr_eot = 1u << 3;
 inline constexpr std::uint32_t ier_eotie = 1u << 3;
 inline constexpr std::uint32_t ifcr_all = 0xBF8u;  // EOTC..MODFC (3..9), SUSPC (11)
@@ -172,6 +177,52 @@ public:
     }
 
     /// Receive only (sends `fill`).
+    /// Sends `tx` (at most 65535 bytes) through the DMA channel `Dma` (memory to peripheral, bytes,
+    /// request: this SPI's TX) and returns at once; the received bytes are dropped. The end (EOT: the
+    /// last bit out) raises the SPI interrupt: call finish_dma_write() there. `tx` must stay until
+    /// then, in memory the DMA reaches (RTOS_DMA_BUFFER).
+    template <class Dma>
+    static bool start_dma_write(std::span<const std::byte> tx) noexcept {
+        using namespace spi_detail;
+        static_assert(Dma::config.memory_bytes == 1 && Dma::config.peripheral_bytes == 1, "TXDR is written bytewise");
+        if (tx.empty() || tx.size() > 0xFFFF || IER::read() != 0) {
+            return false;
+        }
+        disable_after_eot();
+        CR2::write(static_cast<std::uint32_t>(tx.size()));  // TSIZE
+        CFG1::write(cfg1 | cfg1_txdmaen);                    // with SPE = 0 (RM0481: CFG1 is locked)
+        if (!Dma::start(Hw.base + 0x20, tx.data(), tx.size())) {
+            CFG1::write(cfg1);
+            return false;
+        }
+        CR1::write(cr1_ssi | cr1_spe);
+        IFCR::write(ifcr_all);
+        IER::write(ier_eotie);
+        CR1::write(cr1_ssi | cr1_spe | cr1_cstart);
+        return true;
+    }
+
+    /// In the SPI interrupt: true if a DMA send ended (all bits out); its interrupt is off then.
+    static bool finish_dma_write() noexcept {
+        if ((SR::read() & spi_detail::sr_eot) == 0) {
+            return false;
+        }
+        IER::write(0);
+        ended();
+        return true;
+    }
+
+    /// Stops a DMA send that did not end (a timeout).
+    template <class Dma>
+    static void abort_dma_write() noexcept {
+        IER::write(0);
+        Dma::stop();
+        IFCR::write(spi_detail::ifcr_all);
+        CR1::write(spi_detail::cr1_ssi);
+        CFG1::write(cfg1);
+        eot_pending_ = false;
+    }
+
     static bool read(std::span<std::byte> rx, std::byte fill = std::byte{0xFF},
                      std::uint32_t timeout_us = 10'000) noexcept {
         contract_assert(rx.size() <= 0xFFFF);
@@ -249,6 +300,7 @@ private:
         while (cortex_m::CycleCounter::now() - eot_cycle_ < eot_guard_cycles) {
         }
         CR1::write(spi_detail::cr1_ssi);
+        CFG1::write(cfg1);  // TXDMAEN off again (SPE = 0)
         eot_pending_ = false;
     }
 

@@ -62,6 +62,31 @@ do on the panel. The demo scrolls the menu list this way (`Menu::first_line()` b
 still shown stay where they are in memory, only the new line is sent, and VSCSAD glides the picture in
 six steps.
 
+## Without a frame buffer: draw list and bands (`rtos/display/draw_list.hpp`)
+
+A 240 x 240 RGB565 frame buffer takes 115 KB, 150 KB with the scrolling rows. `DrawList<W, H>` has the
+drawing interface of `Canvas` but keeps the elements instead of pixels: rectangles, text (a copy of the
+string), the polygons and lines of `render3d` (`fill_convex()` and `line()` record into a canvas that
+has `convex()`/`line()`). `clear()` starts a new list. The pens are `target().pen` / `target().paper`, as
+on the colour frame buffer, so the menu, the dashboard and the 3D intro draw on it unchanged.
+
+`BandRenderer<W, H, Band, MemoryRows>` renders the list band by band (10 rows: 4.8 KB) into two strips
+and hands them to the panel (`write_rows(memory_row, rows, bytes)`, `wait()`). Which bands changed is
+known without rendering: each band has a hash of the elements that touch it, in coordinates relative to
+the band and clipped to it; only a band whose hash differs from the one last sent to the same frame
+memory rows is rendered and sent. With `Scroll{fixed, ring, offset}` the bands below the fixed area lie
+in the ring of memory rows (fixed, ring and offset multiples of the band height), as with the frame
+buffer above: a list moved by a line sends three bands.
+
+The ST7789 driver sends the rows in the background when its bus is an `AsyncSpiWriter`
+(`start_write()`, `wait_write()`): the SPI master's `start_dma_write<Dma>()` feeds the TX FIFO from a
+GPDMA channel (H5) or a DMA stream (H7) and the SPI's end-of-transfer interrupt (`finish_dma_write()`)
+wakes the thread. Every command waits for the last rows first: D/CX must not change while pixels are
+still going out (regression test `St7789.BandsGoOutInTheBackgroundAndTheNextCommandWaits`). The strips
+must lie where the DMA reaches them (`RTOS_DMA_BUFFER`). In the demo the UI thread renders the next
+band while the previous one goes out and sleeps until it is: the intro runs at 32 frames/s on the
+NUCLEO-H563ZI (with the frame buffer and polled SPI: 19), the UI thread asleep for 44 % of it.
+
 The dashboard and the menu take their colours from a `ui::Theme` (`rtos/ui/theme.hpp`, members
 `Dashboard::theme`, `Menu::theme`): title bars in accent colours one after the other, an alert in red,
 labels dimmer than values, the selected menu line highlighted. On a monochrome canvas the theme has no
@@ -104,7 +129,8 @@ counts, an info line).
 | SCL | PB8 (Arduino D15) | I2C1, 400 kHz |
 | SDA | PB9 (Arduino D14) | |
 
-Without an SSD1306 the demo drives an ST7789 240 x 240 in colour (it has no MISO to be asked) with the
+Without an SSD1306 the demo drives an ST7789 240 x 240 in colour (it has no MISO to be asked) through
+a draw list (no frame buffer, the pixel rows by DMA: SPI1 TX on GPDMA1 channel 0 / DMA1 stream 0) with the
 large font `sans_30` and one tile per page (`Ui` takes the grid; a short press turns the page):
 
 | TFT pin | NUCLEO-H743ZI(2) / NUCLEO-H563ZI | |

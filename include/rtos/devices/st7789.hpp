@@ -69,6 +69,14 @@ concept SpiWriter = requires(std::span<const std::byte> tx) {
     { Spi::write(tx) } -> std::convertible_to<bool>;
 };
 
+/// A bus that can also send in the background (DMA): start_write() returns at once, wait_write()
+/// blocks until the bytes are out (false: the transfer failed or timed out).
+template <class Spi>
+concept AsyncSpiWriter = SpiWriter<Spi> && requires(std::span<const std::byte> tx) {
+    { Spi::start_write(tx) } -> std::convertible_to<bool>;
+    { Spi::wait_write() } -> std::convertible_to<bool>;
+};
+
 template <class P>
 concept St7789Pins = requires(bool b, std::uint32_t ms) {
     P::dc(b);
@@ -81,9 +89,23 @@ class St7789 {
     static_assert(C.x_offset + C.width <= 320 && C.y_offset + C.height <= 320);
     static_assert(C.width <= 256 && C.height <= 256, "MonoFramebuffer: at most 256 x 256");
 
-    static bool bytes(std::span<const std::uint8_t> b) noexcept { return Spi::write(std::as_bytes(b)); }
+    static bool bytes(std::span<const std::uint8_t> b) noexcept { return idle() && Spi::write(std::as_bytes(b)); }
+
+    /// A background transfer has ended (D/CX may change).
+    static bool idle() noexcept {
+        if constexpr (AsyncSpiWriter<Spi>) {
+            if (pending_) {
+                pending_ = false;
+                return Spi::wait_write();
+            }
+        }
+        return true;
+    }
 
     static bool command(std::uint8_t cmd, std::span<const std::uint8_t> params = {}) noexcept {
+        if (!idle()) {  // D/CX must not change while pixels are still going out
+            return false;
+        }
         Pins::dc(false);
         if (!bytes(std::span{&cmd, 1})) {
             return false;
@@ -193,6 +215,9 @@ public:
         if (!window(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1)) {
             return false;
         }
+        if (!idle()) {
+            return false;
+        }
         if (r.w == C.width) {  // whole rows lie one after the other: writes of up to 8 KB (5 ms at
                                // 12.5 MHz, inside the SPI driver's default timeout of 10 ms)
             constexpr int rows_per_write = std::max(1, 8192 / (2 * C.width));
@@ -214,6 +239,25 @@ public:
         return true;
     }
 
+    /// Whole rows of the frame memory from `memory_row` on (relative to y_offset): `pixels` holds
+    /// rows x width pixels, high byte first. On a bus with background transfers (AsyncSpiWriter) it
+    /// returns while they go out: the buffer must stay until wait() or the next command.
+    static bool write_rows(int memory_row, int rows, std::span<const std::byte> pixels) noexcept {
+        contract_assert(memory_row >= 0 && rows > 0 && C.y_offset + memory_row + rows <= st7789::frame_lines);
+        contract_assert(pixels.size() == static_cast<std::size_t>(2 * C.width * rows));
+        if (!window(0, memory_row, C.width - 1, memory_row + rows - 1)) {
+            return false;
+        }
+        if constexpr (AsyncSpiWriter<Spi>) {
+            pending_ = Spi::start_write(pixels);
+            return pending_;
+        } else {
+            return Spi::write(pixels);
+        }
+    }
+    /// Waits until the last write_rows() is out.
+    static bool wait() noexcept { return idle(); }
+
     static bool display(bool on) noexcept { return command(on ? st7789::dispon : st7789::dispoff); }
 
     /// Hardware scrolling (9.1.25, 9.1.29): rows `top` and `bottom` of the frame memory stay, the
@@ -233,6 +277,7 @@ public:
 
 private:
     static inline std::array<std::uint8_t, 2 * C.width> line_{};
+    static inline bool pending_ = false;  ///< a background transfer may still run
 };
 
 }  // namespace rtos::devices
