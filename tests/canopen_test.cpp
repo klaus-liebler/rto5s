@@ -460,4 +460,228 @@ TEST(CanopenPdo, DefaultsAndTheirInvariants) {
     static_assert(!co::valid_pdos(gap));
 }
 
+// ---- PDO, SYNC, EMCY, heartbeat consumer, store/restore -------------------------------------------
+constexpr std::array<co::PdoDefault, 1> rpdo_defaults{{{.number = 1, .function_code = 0x200, .valid = true, .count = 1, .map = {0x70000110}}}};
+constexpr std::array<co::PdoDefault, 2> tpdo_defaults{{
+    {.number = 1, .function_code = 0x180, .valid = true, .inhibit_100us = 500, .event_ms = 100, .count = 2, .map = {0x60000110, 0x60000220}},
+    {.number = 2, .function_code = 0x280, .valid = false, .count = 1, .map = {0x10010008}},
+}};
+static_assert(co::valid_pdos(rpdo_defaults) && co::valid_pdos(tpdo_defaults));
+
+struct CanopenPdoSlave : CanopenSlave {
+    co::Slave<8, 256, 2, 2> pslave{od, bank, {.node_id = node, .heartbeat_ms = 0}, rpdo_defaults, tpdo_defaults};
+    void SetUp() override {
+        pslave.boot(now);
+        (void)psent();
+    }
+    std::vector<co::Frame> psent() {
+        std::vector<co::Frame> v;
+        co::Frame f;
+        while (pslave.pop(f)) v.push_back(f);
+        return v;
+    }
+    co::Frame pcall(const co::Frame& f) {
+        pslave.receive(f, now);
+        auto v = psent();
+        EXPECT_EQ(v.size(), 1u);
+        return v.empty() ? co::Frame{} : v[0];
+    }
+    void nmt(int cmd) { pslave.receive(frame(0, {cmd, node}), now); }
+    std::uint32_t write(std::uint16_t index, std::uint8_t sub, std::uint32_t v, int bytes = 4) {
+        return abort_of(pcall(sdo(0x23 | ((4 - bytes) << 2), index, sub, v)));
+    }
+    std::uint32_t read(std::uint16_t index, std::uint8_t sub) {
+        const co::Frame r = pcall(sdo(0x40, index, sub));
+        return r.data[0] == 0x80 ? 0xDEAD'BEEF : u32(r, 4);
+    }
+};
+
+TEST_F(CanopenPdoSlave, CommunicationObjectsFromTheDefaults) {
+    EXPECT_EQ(read(0x1400, 0), 2u);
+    EXPECT_EQ(read(0x1400, 1), 0x220u);
+    EXPECT_EQ(read(0x1400, 2), 254u);
+    EXPECT_EQ(read(0x1600, 0), 1u);
+    EXPECT_EQ(read(0x1600, 1), 0x70000110u);
+    EXPECT_EQ(read(0x1800, 0), 5u);
+    EXPECT_EQ(read(0x1800, 1), 0x1A0u);
+    EXPECT_EQ(read(0x1800, 3), 500u);
+    EXPECT_EQ(read(0x1800, 5), 100u);
+    EXPECT_EQ(read(0x1801, 1), co::cob_invalid);  // as in MatPerfekt's EDS
+    EXPECT_EQ(read(0x1A01, 1), 0x10010008u);
+    EXPECT_EQ(read(0x1014, 0), 0xA0u);
+    EXPECT_EQ(read(0x1005, 0), 0x80u);
+    EXPECT_EQ(read(0x1016, 0), 4u);
+    EXPECT_EQ(read(0x1029, 1), 0u);
+    EXPECT_EQ(abort_of(pcall(sdo(0x40, 0x1402, 1))), abort_code::no_object);  // only one RPDO
+    EXPECT_EQ(abort_of(pcall(sdo(0x40, 0x1802, 1))), abort_code::no_object);
+    EXPECT_EQ(abort_of(pcall(sdo(0x40, 0x1400, 3))), abort_code::no_subindex);
+}
+
+TEST_F(CanopenPdoSlave, TpdoOnEnteringOperationalOnChangeAfterTheInhibitTimeAndByTheEventTimer) {
+    bank.set_input(0, 0x1234);
+    nmt(co::nmt::start);
+    auto v = psent();
+    ASSERT_EQ(v.size(), 1u);  // the heartbeat is off: only TPDO 1 (TPDO 2 is not valid)
+    EXPECT_EQ(v[0].id, 0x1A0);
+    EXPECT_EQ(v[0].length, 6);
+    EXPECT_EQ(v[0].data[0], 0x34);
+    EXPECT_EQ(v[0].data[1], 0x12);
+    bank.set_input(0, 0x1235);
+    now = 49, pslave.tick(now);
+    EXPECT_TRUE(psent().empty());  // inhibit time 50 ms
+    now = 50, pslave.tick(now);
+    v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].data[0], 0x35);
+    now = 149, pslave.tick(now);
+    EXPECT_TRUE(psent().empty());
+    now = 150, pslave.tick(now);  // event timer 100 ms, unchanged
+    EXPECT_EQ(psent().size(), 1u);
+    EXPECT_EQ(pslave.counters().tpdos, 3u);
+}
+
+TEST_F(CanopenPdoSlave, NoPdoOutsideOperational) {
+    bank.set_input(0, 1);
+    now = 500, pslave.tick(now);
+    EXPECT_TRUE(psent().empty());
+    pslave.receive(frame(0x220, {7, 0}), now);
+    EXPECT_EQ(bank.holding(0), 0);
+}
+
+TEST_F(CanopenPdoSlave, RpdoWritesTheOutputsOnlyInOperationalAndLeavingItZeroesThem) {
+    nmt(co::nmt::start), (void)psent();
+    pslave.receive(frame(0x220, {0x34, 0x12}), now);
+    EXPECT_EQ(bank.holding(0), 0x1234);
+    nmt(co::nmt::enter_pre_operational);
+    EXPECT_EQ(bank.holding(0), 0);
+    pslave.receive(frame(0x220, {0x34, 0x12}), now);
+    EXPECT_EQ(bank.holding(0), 0);
+    nmt(co::nmt::start), (void)psent();
+    pslave.receive(frame(0x220, {0x34, 0x12}), now);
+    EXPECT_EQ(bank.holding(0), 0x1234);  // fresh after OPERATIONAL again: written although the bytes are the same
+    nmt(co::nmt::stop);
+    EXPECT_EQ(bank.holding(0), 0);
+}
+
+TEST_F(CanopenPdoSlave, AShortRpdoIsEmergency8210h) {
+    nmt(co::nmt::start), (void)psent();
+    pslave.receive(frame(0x220, {0x34}), now);
+    auto v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].id, 0xA0);
+    EXPECT_EQ(v[0].length, 8);
+    EXPECT_EQ(v[0].data[0], 0x10);
+    EXPECT_EQ(v[0].data[1], 0x82);
+    EXPECT_EQ(v[0].data[2], 0x01);  // 1001h: generic error
+    EXPECT_EQ(bank.holding(0), 0);
+    EXPECT_EQ(read(0x1003, 0), 1u);
+    EXPECT_EQ(read(0x1003, 1), 0x8210u);
+    EXPECT_EQ(read(0x1001, 0), 1u);
+    EXPECT_EQ(write(0x1003, 0, 0, 1), 0u);
+    EXPECT_EQ(read(0x1003, 0), 0u);
+    EXPECT_EQ(write(0x1003, 0, 1, 1), abort_code::value_range);
+}
+
+TEST_F(CanopenPdoSlave, TheMappingChangesOnlyWhileThePdoIsNotValid) {
+    EXPECT_EQ(write(0x1A00, 1, 0x60000110), abort_code::unsupported_access);
+    EXPECT_EQ(write(0x1800, 1, 0x1B0), abort_code::value_range);  // another ID while valid
+    EXPECT_EQ(write(0x1800, 1, 0x8000'01A0), 0u);
+    EXPECT_EQ(write(0x1A00, 0, 0, 1), 0u);
+    EXPECT_EQ(write(0x1A00, 1, 0x70000210), co::pdo_abort::not_mappable);  // no txpdo access
+    EXPECT_EQ(write(0x1A00, 1, 0x60000120), co::pdo_abort::not_mappable);  // wrong length
+    EXPECT_EQ(write(0x1A00, 1, 0x60000220), 0u);
+    EXPECT_EQ(write(0x1A00, 2, 0x10010008), 0u);
+    EXPECT_EQ(write(0x1A00, 0, 2, 1), 0u);
+    EXPECT_EQ(write(0x1800, 3, 0, 2), 0u);
+    EXPECT_EQ(write(0x1800, 1, 0x701), abort_code::value_range);  // restricted (NMT error control)
+    EXPECT_EQ(write(0x1800, 1, 0x1B0), 0u);
+    EXPECT_EQ(write(0x1800, 3, 10, 2), abort_code::unsupported_access);  // inhibit time only while not valid
+    EXPECT_EQ(write(0x1800, 2, 250, 1), abort_code::value_range);
+    bank.set_input(1, 0), bank.set_input(2, 9);
+    nmt(co::nmt::start);
+    auto v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].id, 0x1B0);
+    EXPECT_EQ(v[0].length, 5);
+    EXPECT_EQ(v[0].data[0], 9);
+    EXPECT_EQ(v[0].data[4], 0);  // 1001h
+}
+
+TEST_F(CanopenPdoSlave, SynchronousTpdos) {
+    EXPECT_EQ(write(0x1800, 2, 2, 1), 0u);  // every 2nd SYNC
+    EXPECT_EQ(write(0x1A01, 0, 1, 1), 0u);
+    EXPECT_EQ(write(0x1801, 2, 0, 1), 0u);  // on SYNC when changed
+    EXPECT_EQ(write(0x1801, 1, 0x2A0), 0u);
+    nmt(co::nmt::start);
+    EXPECT_TRUE(psent().empty());  // synchronous: not on entering OPERATIONAL
+    const co::Frame sync = frame(0x80, {});
+    pslave.receive(sync, now);
+    auto v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].id, 0x2A0);
+    pslave.receive(sync, now);
+    v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].id, 0x1A0);
+    pslave.receive(sync, now);
+    EXPECT_TRUE(psent().empty());
+    EXPECT_EQ(pslave.counters().syncs, 3u);
+}
+
+TEST_F(CanopenPdoSlave, HeartbeatConsumerTimeoutIsEmergency8130hZeroOutputsAndPreOperational) {
+    EXPECT_EQ(write(0x1800, 1, 0x8000'01A0), 0u);  // no TPDO in between
+    EXPECT_EQ(write(0x1017, 0, 1000, 2), 0u);
+    EXPECT_EQ(write(0x1016, 1, 0x0001'0064), 0u);  // node 1, 100 ms
+    EXPECT_EQ(write(0x1016, 2, 0x0001'00C8), co::pdo_abort::incompatible);
+    nmt(co::nmt::start), (void)psent();
+    pslave.receive(frame(0x220, {5, 0}), now);
+    now = 1000, pslave.tick(now);
+    EXPECT_EQ(pslave.state(), co::NmtState::operational);  // monitoring starts at the first heartbeat
+    (void)psent();
+    pslave.receive(frame(0x701, {0x05}), now);
+    now = 1099, pslave.tick(now);
+    EXPECT_TRUE(psent().empty());
+    now = 1100, pslave.tick(now);
+    auto v = psent();
+    ASSERT_GE(v.size(), 2u);
+    EXPECT_EQ(v[0].id, 0xA0);
+    EXPECT_EQ(v[0].data[0], 0x30);
+    EXPECT_EQ(v[0].data[1], 0x81);
+    EXPECT_EQ(v[0].data[2], 0x11);
+    EXPECT_EQ(v[0].data[3], 0x01);
+    EXPECT_EQ(v[1].id, 0x720);
+    EXPECT_EQ(v[1].data[0], 0x7F);
+    EXPECT_EQ(pslave.state(), co::NmtState::pre_operational);
+    EXPECT_EQ(bank.holding(0), 0);
+    pslave.receive(frame(0x701, {0x05}), now);  // back: error reset
+    v = psent();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0].data[0], 0x00);
+    EXPECT_EQ(v[0].data[1], 0x00);
+    EXPECT_EQ(v[0].data[2], 0x00);
+}
+
+TEST_F(CanopenPdoSlave, ErrorBehaviorStoppedOrStay) {
+    EXPECT_EQ(write(0x1029, 1, 3, 1), abort_code::value_range);
+    EXPECT_EQ(write(0x1029, 1, 2, 1), 0u);
+    EXPECT_EQ(write(0x1016, 1, 0x0001'0064), 0u);
+    pslave.receive(frame(0x701, {0x05}), now);
+    now = 100, pslave.tick(now);
+    EXPECT_EQ(pslave.state(), co::NmtState::stopped);
+}
+
+TEST_F(CanopenPdoSlave, StoreKeepsTheParametersOverAResetRestoreDropsThem) {
+    EXPECT_EQ(write(0x1017, 0, 500, 2), 0u);
+    EXPECT_EQ(write(0x1010, 1, 0x1234), abort_code::not_stored);
+    pslave.receive(sdo(0x23, 0x1010, 1, 0x6576'6173), now);
+    EXPECT_EQ(abort_of(psent().at(0)), 0u);
+    nmt(co::nmt::reset_communication), (void)psent();
+    EXPECT_EQ(read(0x1017, 0), 500u);
+    EXPECT_EQ(pslave.receive(sdo(0x23, 0x1011, 1, 0x6461'6F6C), now), co::Event::restore_defaults);
+    (void)psent();
+    nmt(co::nmt::reset_communication), (void)psent();
+    EXPECT_EQ(read(0x1017, 0), 0u);
+    EXPECT_EQ(pslave.receive(sdo(0x23, 0x1010, 1, 0x6576'6173), now), co::Event::store_parameters);
+}
+
 }  // namespace

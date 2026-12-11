@@ -14,18 +14,31 @@
 //                    repeated, the protocol switch threshold of a block upload), the toggle bit checked, a
 //                    stalled transfer aborted after `sdo_timeout_ms`. Values up to `SegmentBytes` bytes.
 //                    Not served in STOPPED.
-//   own objects      1001h error register (set_error_register()), 1017h producer heartbeat time (writable),
-//                    1200h SDO server parameter; everything else comes from the dictionary
+//   PDO              RPDOs and TPDOs from generated defaults (pdo.hpp), configurable over SDO: COB-ID
+//                    (1400h/1800h:01; the mapping changes only while the PDO is not valid), transmission
+//                    type 0 (on SYNC when changed), 1..240 (every n-th SYNC), 254/255 (on change with the
+//                    inhibit time 1800h:03, and when the event timer 1800h:05 runs out); a TPDO goes out at
+//                    once on entering OPERATIONAL. RPDOs are taken in OPERATIONAL only, written into the map
+//                    entry by entry when their bytes changed (as EtherCAT does), synchronous ones too at
+//                    once (as MatPerfekt's virtual node); a short RPDO is an EMCY 8210h. Leaving OPERATIONAL
+//                    puts every mapped output to 0.
+//   SYNC             1005h (consumer only), 1006h stored
+//   EMCY             emergency()/emergency_reset(): 080h + node (1014h), 1001h, history 1003h (newest first)
+//   heartbeat        consumer 1016h: a monitored node silent for its time (counted from its first heartbeat)
+//   consumer         is EMCY 8130h, the outputs to 0, then 1029h:01 (0 PRE-OPERATIONAL, 1 stay, 2 STOPPED)
+//   store/restore    1010h:01 "save" keeps the communication parameters for the resets (Event::store_parameters:
+//                    the application may persist comm_params()), 1011h:01 "load" drops them
+//   own objects      1001h, 1003h, 1005h, 1006h, 1010h, 1011h, 1014h, 1016h, 1017h, 1029h, 1200h,
+//                    1400h-1BFFh; everything else comes from the dictionary
 //
 // Access: an entry's PRE-OP bits apply in PRE-OPERATIONAL, its OP bits in OPERATIONAL (ec::may_read/
 // may_write with 2 and 8). The dictionary is the CANopen one: the application area 2000h-9FFFh as for
-// EtherCAT, the communication area from canopen::standard_objects() (no 1C00h-1C13h). PDO, SYNC and EMCY
-// follow (docs: firmware_factory_control_unit/docs/canopen-konzept.md).
+// EtherCAT, the communication area from canopen::standard_objects() (no 1C00h-1C13h).
 //
-//   rtos::canopen::Slave<> slave{od, bank, {.node_id = 0x20, .heartbeat_ms = 1000}};
+//   rtos::canopen::Slave<16, 256, 23, 58> slave{od, bank, {.node_id = 0x20, .heartbeat_ms = 1000}, rpdos, tpdos};
 //   slave.boot(now_ms);
-//   on a frame:         slave.receive(frame, now_ms);   // an Event: NMT state changed, reset node
-//   periodically:       slave.tick(now_ms);              // heartbeat, SDO timeout
+//   on a frame:         slave.receive(frame, now_ms);   // an Event: NMT state changed, resets, store
+//   periodically:       slave.tick(now_ms);              // heartbeat, TPDOs, consumers, SDO timeout
 //   to the driver:      Frame f; while (slave.pop(f)) can.send(...);   // block upload: pop() makes the
 //                                                                       // next segment when the queue is empty
 #pragma once
@@ -36,6 +49,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/canopen/pdo.hpp"
 #include "rtos/ethercat/object_dictionary.hpp"
 #include "rtos/ethercat/od_access.hpp"
 #include "rtos/modbus/modbus.hpp"
@@ -78,11 +92,20 @@ enum class Event : std::uint8_t {
     state_changed,        ///< start, stop, enter pre-operational (state())
     reset_node,           ///< the application's values to their defaults; the slave has booted again
     reset_communication,  ///< the slave's communication parameters reset, booted again
+    store_parameters,     ///< 1010h:01 "save": comm_params() to persist
+    restore_defaults,     ///< 1011h:01 "load": the persisted parameters to drop
 };
+
+/// Emergency error codes (CiA 301 table 21) the slave sends itself.
+namespace emcy {
+inline constexpr std::uint16_t reset = 0x0000, heartbeat = 0x8130, pdo_length = 0x8210;
+}
 
 struct Counters {
     std::uint32_t nmt_commands = 0, uploads = 0, downloads = 0, aborts = 0, client_aborts = 0, ignored = 0;
     std::uint32_t tx_overflows = 0;  ///< frames dropped: the transmit queue was full
+    std::uint32_t tpdos = 0, rpdos = 0, syncs = 0, emergencies = 0;
+    std::uint32_t output_writes = 0, output_refused = 0;  ///< RPDO entries written into the map / refused by it
     std::uint32_t last_abort = 0;
     std::uint16_t last_abort_index = 0;
     std::uint8_t last_abort_subindex = 0;
@@ -99,7 +122,36 @@ struct Counters {
 }
 
 /// Objects the slave serves itself (a dictionary must not contain them).
-[[nodiscard]] constexpr bool slave_object(std::uint16_t index) noexcept { return index == 0x1001 || index == 0x1017 || index == 0x1200; }
+[[nodiscard]] constexpr bool slave_object(std::uint16_t index) noexcept {
+    switch (index) {
+        case 0x1001: case 0x1003: case 0x1005: case 0x1006: case 0x1010: case 0x1011:
+        case 0x1014: case 0x1016: case 0x1017: case 0x1029: case 0x1200: return true;
+        default: return index >= 0x1400 && index < 0x1C00;  // PDO communication and mapping parameters
+    }
+}
+
+/// SDO abort codes of the PDO mapping (CiA 301 7.2.4.3.17).
+namespace pdo_abort {
+inline constexpr std::uint32_t not_mappable = 0x0604'0041, too_long = 0x0604'0042, incompatible = 0x0604'0043;
+}
+
+/// The communication parameters that the resets restore (1005h-1029h, the PDOs).
+template <std::size_t Rpdos, std::size_t Tpdos, std::size_t Consumers>
+struct CommParams {
+    struct Pdo {
+        std::uint32_t cob = cob_invalid;
+        std::uint8_t transmission = transmission::event_manufacturer;
+        std::uint16_t inhibit_100us = 0, event_ms = 0;
+        std::uint8_t count = 0;
+        std::array<std::uint32_t, 8> map{};
+    };
+    std::uint16_t heartbeat_ms = 0;
+    std::uint32_t sync_cob = 0x80, cycle_us = 0, emcy_cob = 0;
+    std::array<std::uint32_t, Consumers> consumers{};  ///< node << 16 | time in ms
+    std::uint8_t error_behavior = 0;
+    std::array<Pdo, Rpdos> rpdo{};
+    std::array<Pdo, Tpdos> tpdo{};
+};
 
 /// ec::valid_dictionary(), and nothing that belongs to EtherCAT (1C00h-1C13h) or to the slave itself.
 template <std::size_t N>
@@ -120,19 +172,35 @@ template <std::size_t N>
     return crc;
 }
 
-template <std::size_t TxDepth = 8, std::size_t SegmentBytes = 256>
+template <std::size_t TxDepth = 8, std::size_t SegmentBytes = 256, std::size_t Rpdos = 4, std::size_t Tpdos = 4>
 class Slave {
 public:
-    Slave(std::span<const ec::OdObject> od, modbus::RegisterMap& map, SlaveConfig config) noexcept
+    static constexpr std::size_t error_history = 8, heartbeat_consumers = 4;  ///< 1003h, 1016h entries
+    using Params = CommParams<Rpdos, Tpdos, heartbeat_consumers>;
+
+    /// `rpdos`, `tpdos`: the PDO defaults (valid_pdos(), at most Rpdos/Tpdos).
+    Slave(std::span<const ec::OdObject> od, modbus::RegisterMap& map, SlaveConfig config, std::span<const PdoDefault> rpdos = {},
+          std::span<const PdoDefault> tpdos = {}) noexcept
         : od_(od), map_(map), config_(config) {
         contract_assert(config.node_id >= 1 && config.node_id <= 127);
-        heartbeat_ms_ = config_.heartbeat_ms;
+        contract_assert(rpdos.size() <= Rpdos && tpdos.size() <= Tpdos);
+        rpdo_count_ = rpdos.size(), tpdo_count_ = tpdos.size();
+        defaults_.heartbeat_ms = config.heartbeat_ms;
+        defaults_.emcy_cob = cob::emcy + config.node_id;
+        const auto take = [&](const PdoDefault& d, typename Params::Pdo& p) {
+            p = {.cob = d.cob_id(config.node_id), .transmission = d.transmission, .inhibit_100us = d.inhibit_100us,
+                 .event_ms = d.event_ms, .count = d.count, .map = d.map};
+        };
+        for (std::size_t i = 0; i < rpdos.size(); ++i) take(rpdos[i], defaults_.rpdo[i]);
+        for (std::size_t i = 0; i < tpdos.size(); ++i) take(tpdos[i], defaults_.tpdo[i]);
+        comm_ = defaults_;
     }
 
     /// Power-on: the boot-up message, then PRE-OPERATIONAL.
     void boot(std::uint32_t now_ms) noexcept {
-        heartbeat_ms_ = config_.heartbeat_ms;
+        comm_ = saved_ ? stored_ : defaults_;
         sdo_ = Transfer::idle;
+        consumers_ = {};
         state_ = NmtState::pre_operational;
         send(Frame{.id = static_cast<std::uint16_t>(cob::heartbeat + config_.node_id), .length = 1, .data = {0x00}});
         last_heartbeat_ms_ = now_ms;
@@ -140,24 +208,60 @@ public:
 
     /// One received frame (anything not addressed to this node is ignored).
     Event receive(const Frame& f, std::uint32_t now_ms) noexcept {
+        now_ms_ = now_ms;
         if (f.id == cob::nmt) return nmt_command(f, now_ms);
-        if (f.id == cob::sdo_rx + config_.node_id) {
-            if (state_ == NmtState::pre_operational || state_ == NmtState::operational) {
-                sdo_request(f, now_ms);
-            } else {
-                ++counters_.ignored;  // STOPPED: no SDO
-            }
+        if (f.id > cob::heartbeat && f.id <= cob::heartbeat + 127) {
+            consumer_heartbeat(static_cast<std::uint8_t>(f.id - cob::heartbeat), now_ms);
             return Event::none;
         }
+        if (state_ != NmtState::pre_operational && state_ != NmtState::operational) {
+            ++counters_.ignored;  // STOPPED: no SDO, PDO, SYNC
+            return Event::none;
+        }
+        if (f.id == cob::sdo_rx + config_.node_id) {
+            event_ = Event::none;
+            sdo_request(f, now_ms);
+            return event_;
+        }
+        if (f.id == (comm_.sync_cob & 0x7FF)) {
+            sync(now_ms);
+            return Event::none;
+        }
+        if (state_ == NmtState::operational) rpdo(f);
         return Event::none;
     }
 
-    /// The heartbeat when due, the SDO timeout.
+    /// The heartbeat when due, event-driven TPDOs, the heartbeat consumers, the SDO timeout.
     void tick(std::uint32_t now_ms) noexcept {
+        now_ms_ = now_ms;
         if (state_ == NmtState::initializing) return;
-        if (heartbeat_ms_ != 0 && now_ms - last_heartbeat_ms_ >= heartbeat_ms_) heartbeat(now_ms);
+        if (comm_.heartbeat_ms != 0 && now_ms - last_heartbeat_ms_ >= comm_.heartbeat_ms) heartbeat(now_ms);
+        if (state_ == NmtState::operational) event_tpdos(now_ms);
+        check_consumers(now_ms);
         if (sdo_ != Transfer::idle && now_ms - sdo_last_ms_ >= config_.sdo_timeout_ms) abort(index_, sub_, sdo_abort::timeout);
     }
+
+    /// An emergency: `bits` into 1001h (and bit 0), the code into 1003h, EMCY 080h + node (not in STOPPED;
+    /// 1014h bit 31: off). `info`: the manufacturer-specific bytes.
+    void emergency(std::uint16_t code, std::uint8_t bits = 0, std::array<std::uint8_t, 5> info = {}) noexcept {
+        error_register_ |= static_cast<std::uint8_t>(bits | 0x01);
+        std::copy_backward(history_.begin(), history_.end() - 1, history_.end());
+        history_[0] = code;
+        history_count_ = static_cast<std::uint8_t>(std::min<std::size_t>(history_count_ + 1u, error_history));
+        send_emcy(code, info);
+    }
+    /// `bits` out of 1001h; when no error is left (only bit 0), EMCY 0000h "error reset".
+    void emergency_reset(std::uint8_t bits) noexcept {
+        error_register_ &= static_cast<std::uint8_t>(~bits);
+        if ((error_register_ & 0xFE) == 0 && error_register_ != 0) {
+            error_register_ = 0;
+            send_emcy(emcy::reset, {});
+        }
+    }
+
+    /// The communication parameters (to persist after Event::store_parameters), and back after power-on.
+    [[nodiscard]] const Params& comm_params() const noexcept { return comm_; }
+    void load_comm_params(const Params& p) noexcept { stored_ = p, saved_ = true, comm_ = p; }
 
     /// The next frame to send; false: none.
     bool pop(Frame& f) noexcept {
@@ -172,7 +276,9 @@ public:
     [[nodiscard]] NmtState state() const noexcept { return state_; }
     [[nodiscard]] bool sdo_busy() const noexcept { return sdo_ != Transfer::idle; }
     [[nodiscard]] std::uint8_t node_id() const noexcept { return config_.node_id; }
-    [[nodiscard]] std::uint16_t heartbeat_ms() const noexcept { return heartbeat_ms_; }
+    [[nodiscard]] std::uint16_t heartbeat_ms() const noexcept { return comm_.heartbeat_ms; }
+    [[nodiscard]] std::size_t rpdo_count() const noexcept { return rpdo_count_; }
+    [[nodiscard]] std::size_t tpdo_count() const noexcept { return tpdo_count_; }
     [[nodiscard]] const Counters& counters() const noexcept { return counters_; }
     [[nodiscard]] std::span<const ec::OdObject> dictionary() const noexcept { return od_; }
     /// 1001h: bit 0 generic error, 1 current, 2 voltage, 3 temperature, 4 communication, 7 manufacturer.
@@ -210,6 +316,7 @@ private:
         ++tx_count_;
     }
     void heartbeat(std::uint32_t now_ms) noexcept {
+        if (comm_.heartbeat_ms == 0) return;  // the producer is off (1017h = 0)
         send(Frame{.id = static_cast<std::uint16_t>(cob::heartbeat + config_.node_id), .length = 1,
                    .data = {static_cast<std::uint8_t>(state_)}});
         last_heartbeat_ms_ = now_ms;
@@ -231,23 +338,41 @@ private:
     }
 
     // ---- NMT ------------------------------------------------------------------------------------------
+    /// A state change: leaving OPERATIONAL puts the outputs to 0, entering it sends every TPDO once.
+    bool enter(NmtState s) noexcept {
+        if (s == state_) return false;
+        if (state_ == NmtState::operational) zero_outputs();
+        state_ = s;
+        if (s == NmtState::stopped) sdo_ = Transfer::idle;
+        if (s == NmtState::operational) {
+            for (auto& r : rpdo_rt_) r.fresh = true;
+            for (auto& t : tpdo_rt_) t = {};
+        }
+        return true;
+    }
+
     Event nmt_command(const Frame& f, std::uint32_t now_ms) noexcept {
         if (f.length < 2 || (f.data[1] != 0 && f.data[1] != config_.node_id)) return Event::none;
         ++counters_.nmt_commands;
-        const NmtState before = state_;
+        bool changed = false;
         switch (f.data[0]) {
-            case nmt::start: state_ = NmtState::operational; break;
-            case nmt::stop: state_ = NmtState::stopped, sdo_ = Transfer::idle; break;
-            case nmt::enter_pre_operational: state_ = NmtState::pre_operational; break;
+            case nmt::start: changed = enter(NmtState::operational); break;
+            case nmt::stop: changed = enter(NmtState::stopped); break;
+            case nmt::enter_pre_operational: changed = enter(NmtState::pre_operational); break;
             case nmt::reset_node:
-                error_register_ = 0;
+                enter(NmtState::initializing);
+                error_register_ = 0, history_count_ = 0, history_ = {};
                 boot(now_ms);
                 return Event::reset_node;
-            case nmt::reset_communication: boot(now_ms); return Event::reset_communication;
+            case nmt::reset_communication:
+                enter(NmtState::initializing);
+                boot(now_ms);
+                return Event::reset_communication;
             default: return Event::none;
         }
-        if (state_ == before) return Event::none;
+        if (!changed) return Event::none;
         heartbeat(now_ms);  // the master learns the new state at once
+        if (state_ == NmtState::operational) event_tpdos(now_ms);
         return Event::state_changed;
     }
 
@@ -286,25 +411,185 @@ private:
         }
     }
 
-    /// 1001h, 1017h, 1200h; `found` false: an object of the dictionary.
-    std::uint32_t read_own(std::uint16_t index, std::uint8_t sub, std::span<std::byte> v, std::size_t& n, bool& found) const noexcept {
-        using ec::od_detail::put8, ec::od_detail::put16, ec::od_detail::put32;
-        found = slave_object(index);
-        if (!found) return 0;
-        if (index == 0x1200) {
-            if (sub > 2) return sdo_abort::no_subindex;
-            if (sub == 0) return put8(v, 0, 2), n = 1, 0;
-            return put32(v, 0, (sub == 1 ? cob::sdo_rx : cob::sdo_tx) + config_.node_id), n = 4, 0;
+    // ---- own objects ----------------------------------------------------------------------------------
+    /// One entry of an own object: its value (up to 4 bytes), its length, writable; or the abort code.
+    struct Own {
+        std::uint32_t abort = 0, value = 0;
+        std::uint8_t bytes = 0;
+        bool writable = false;
+    };
+    static constexpr Own ro(std::uint32_t v, std::uint8_t n) noexcept { return {.value = v, .bytes = n}; }
+    static constexpr Own rw(std::uint32_t v, std::uint8_t n) noexcept { return {.value = v, .bytes = n, .writable = true}; }
+    static constexpr Own fail(std::uint32_t code) noexcept { return {.abort = code}; }
+
+    /// The PDO parameters of 1400h-1BFFh (nullptr: no such PDO); `tx` a TPDO, `mapping` its mapping object.
+    const typename Params::Pdo* pdo_of(std::uint16_t index, bool& tx, bool& mapping) const noexcept {
+        const std::uint16_t base = index & 0xFE00;  // 1400h, 1600h, 1800h, 1A00h
+        const std::size_t n = index & 0x01FF;
+        tx = base >= 0x1800, mapping = base == 0x1600 || base == 0x1A00;
+        if (n >= (tx ? tpdo_count_ : rpdo_count_)) return nullptr;
+        return tx ? &comm_.tpdo[n] : &comm_.rpdo[n];
+    }
+
+    Own own(std::uint16_t index, std::uint8_t sub) const noexcept {
+        const auto var = [&](Own o) { return sub == 0 ? o : fail(sdo_abort::no_subindex); };
+        switch (index) {
+            case 0x1001: return var(ro(error_register_, 1));
+            case 0x1003:
+                if (sub == 0) return rw(history_count_, 1);
+                return sub <= error_history ? ro(sub <= history_count_ ? history_[sub - 1] : 0, 4) : fail(sdo_abort::no_subindex);
+            case 0x1005: return var(rw(comm_.sync_cob, 4));
+            case 0x1006: return var(rw(comm_.cycle_us, 4));
+            case 0x1010:
+            case 0x1011: return sub == 0 ? ro(1, 1) : sub == 1 ? rw(1, 4) : fail(sdo_abort::no_subindex);
+            case 0x1014: return var(rw(comm_.emcy_cob, 4));
+            case 0x1016:
+                if (sub == 0) return ro(heartbeat_consumers, 1);
+                return sub <= heartbeat_consumers ? rw(comm_.consumers[sub - 1], 4) : fail(sdo_abort::no_subindex);
+            case 0x1017: return var(rw(comm_.heartbeat_ms, 2));
+            case 0x1029: return sub == 0 ? ro(1, 1) : sub == 1 ? rw(comm_.error_behavior, 1) : fail(sdo_abort::no_subindex);
+            case 0x1200:
+                if (sub == 0) return ro(2, 1);
+                return sub <= 2 ? ro((sub == 1 ? cob::sdo_rx : cob::sdo_tx) + config_.node_id, 4) : fail(sdo_abort::no_subindex);
+            default: break;
         }
-        if (sub != 0) return sdo_abort::no_subindex;
-        if (index == 0x1001) return put8(v, 0, error_register_), n = 1, 0;
-        return put16(v, 0, heartbeat_ms_), n = 2, 0;  // 1017h
+        bool tx = false, mapping = false;
+        const auto* p = pdo_of(index, tx, mapping);
+        if (p == nullptr) return fail(sdo_abort::no_object);
+        if (mapping) {
+            if (sub == 0) return rw(p->count, 1);
+            return sub <= 8 ? rw(p->map[sub - 1], 4) : fail(sdo_abort::no_subindex);
+        }
+        switch (sub) {
+            case 0: return ro(tx ? 5 : 2, 1);
+            case 1: return rw(p->cob, 4);
+            case 2: return rw(p->transmission, 1);
+            case 3: return tx ? rw(p->inhibit_100us, 2) : fail(sdo_abort::no_subindex);
+            case 4: return tx ? rw(0, 1) : fail(sdo_abort::no_subindex);  // reserved
+            case 5: return tx ? rw(p->event_ms, 2) : fail(sdo_abort::no_subindex);
+            default: return fail(sdo_abort::no_subindex);
+        }
+    }
+
+    /// May `c` be a PDO's COB-ID (11 bit, none of the restricted ones of CiA 301 table 61)?
+    static constexpr bool usable_cob(std::uint32_t c) noexcept {
+        const std::uint32_t id = c & 0x7FF;
+        if ((c & 0x2000'0000) != 0) return false;  // 29 bit: not supported
+        return !(id <= 0x7F || (id >= 0x101 && id <= 0x180) || (id >= 0x581 && id <= 0x5FF) || (id >= 0x601 && id <= 0x67F) ||
+                 (id >= 0x6E0 && id <= 0x6FF) || id >= 0x701);
+    }
+
+    /// The bits of a mappable entry (0: not mappable in this direction).
+    std::uint32_t mappable_bits(std::uint32_t m, bool tx) const noexcept {
+        const auto index = static_cast<std::uint16_t>(m >> 16);
+        const auto sub = static_cast<std::uint8_t>(m >> 8);
+        if (index == 0x1001 && sub == 0) return tx ? 8 : 0;
+        const ec::OdObject* o = find(index);
+        const ec::OdEntry* e = o != nullptr ? o->entry(sub) : nullptr;
+        if (e == nullptr || (e->access & (tx ? ec::access::txpdo : ec::access::rxpdo)) == 0) return 0;
+        return 8 * static_cast<std::uint32_t>(ec::entry_bytes(*e));
+    }
+
+    std::uint32_t write_own(std::uint16_t index, std::uint8_t sub, std::uint32_t v) noexcept {
+        switch (index) {
+            case 0x1003:
+                if (v != 0) return sdo_abort::value_range;
+                history_count_ = 0, history_ = {};
+                return 0;
+            case 0x1005:
+                if ((v & 0x6000'0000) != 0) return sdo_abort::value_range;  // producer, 29 bit: not supported
+                comm_.sync_cob = v;
+                return 0;
+            case 0x1006: comm_.cycle_us = v; return 0;
+            case 0x1010:
+                if (v != 0x6576'6173) return sdo_abort::not_stored;  // "save"
+                stored_ = comm_, saved_ = true, event_ = Event::store_parameters;
+                return 0;
+            case 0x1011:
+                if (v != 0x6461'6F6C) return sdo_abort::not_stored;  // "load": the defaults after the next reset
+                saved_ = false, event_ = Event::restore_defaults;
+                return 0;
+            case 0x1014:
+                if ((v & 0x2000'0000) != 0) return sdo_abort::value_range;
+                comm_.emcy_cob = v;
+                return 0;
+            case 0x1016: {
+                const std::uint32_t node = (v >> 16) & 0xFF;
+                if (node > 127) return sdo_abort::value_range;
+                for (std::size_t i = 0; i < heartbeat_consumers; ++i) {
+                    const std::uint32_t c = comm_.consumers[i];
+                    if (i + 1 != sub && node != 0 && (v & 0xFFFF) != 0 && ((c >> 16) & 0xFF) == node && (c & 0xFFFF) != 0) {
+                        return pdo_abort::incompatible;  // one node, two times
+                    }
+                }
+                comm_.consumers[sub - 1] = v;
+                consumers_[sub - 1] = {};
+                return 0;
+            }
+            case 0x1017:
+                if (comm_.heartbeat_ms == 0 && v != 0) last_heartbeat_ms_ = now_ms_;  // counts from this write
+                comm_.heartbeat_ms = static_cast<std::uint16_t>(v);
+                return 0;
+            case 0x1029:
+                if (v > 2) return sdo_abort::value_range;
+                comm_.error_behavior = static_cast<std::uint8_t>(v);
+                return 0;
+            default: break;
+        }
+        bool tx = false, mapping = false;
+        auto* p = const_cast<typename Params::Pdo*>(pdo_of(index, tx, mapping));  // own() checked it exists
+        const bool valid = (p->cob & cob_invalid) == 0;
+        if (mapping) {
+            if (sub == 0) {
+                if (v > 8) return pdo_abort::too_long;
+                std::uint32_t bits = 0;
+                for (std::size_t i = 0; i < v; ++i) {
+                    const std::uint32_t b = mappable_bits(p->map[i], tx);
+                    if (b == 0 || b != (p->map[i] & 0xFF)) return pdo_abort::not_mappable;
+                    bits += b;
+                }
+                if (bits > 64) return pdo_abort::too_long;
+                p->count = static_cast<std::uint8_t>(v);
+                return 0;
+            }
+            if (valid) return sdo_abort::unsupported_access;  // the mapping changes only while the PDO is not valid
+            const std::uint32_t b = mappable_bits(v, tx);
+            if (v != 0 && (b == 0 || b != (v & 0xFF))) return pdo_abort::not_mappable;
+            p->map[sub - 1] = v;
+            return 0;
+        }
+        switch (sub) {
+            case 1: {
+                const bool now_valid = (v & cob_invalid) == 0;
+                if (now_valid && valid && (v & 0x7FF) != (p->cob & 0x7FF)) return sdo_abort::value_range;  // the ID changes while not valid
+                if (now_valid && !usable_cob(v)) return sdo_abort::value_range;
+                p->cob = v;
+                if (tx) tpdo_rt_[index & 0x1FF] = {};
+                else rpdo_rt_[index & 0x1FF].fresh = true;
+                return 0;
+            }
+            case 2:
+                if (v > 240 && v < 254) return sdo_abort::value_range;  // RTR-only types: not supported
+                p->transmission = static_cast<std::uint8_t>(v);
+                return 0;
+            case 3:
+                if (valid) return sdo_abort::unsupported_access;
+                p->inhibit_100us = static_cast<std::uint16_t>(v);
+                return 0;
+            case 4: return 0;
+            default: p->event_ms = static_cast<std::uint16_t>(v); return 0;
+        }
     }
 
     /// The value of index:sub into `v`, its length into `n`; 0 or the abort code.
     std::uint32_t read_object(std::uint16_t index, std::uint8_t sub, std::span<std::byte> v, std::size_t& n) noexcept {
-        bool own = false;
-        if (const std::uint32_t code = read_own(index, sub, v, n, own); own) return code;
+        if (slave_object(index)) {
+            const Own o = own(index, sub);
+            if (o.abort != 0) return o.abort;
+            ec::od_detail::put32(v, 0, o.value);
+            n = o.bytes;
+            return 0;
+        }
         const ec::OdObject* o = find(index);
         if (o == nullptr) return sdo_abort::no_object;
         const ec::OdEntry* e = o->entry(sub);
@@ -320,10 +605,10 @@ private:
     /// Can index:sub take `size` bytes (`size_known` false: any)? 0 or the abort code. `need`: its length.
     std::uint32_t check_write(std::uint16_t index, std::uint8_t sub, std::size_t size, bool size_known, std::size_t& need) const noexcept {
         if (slave_object(index)) {
-            if (index == 0x1200 && sub > 2) return sdo_abort::no_subindex;
-            if (index != 0x1200 && sub != 0) return sdo_abort::no_subindex;
-            if (index != 0x1017) return sdo_abort::read_only;
-            need = 2;
+            const Own o = own(index, sub);
+            if (o.abort != 0) return o.abort;
+            if (!o.writable) return sdo_abort::read_only;
+            need = o.bytes;
         } else {
             const ec::OdObject* o = find(index);
             if (o == nullptr) return sdo_abort::no_object;
@@ -341,11 +626,11 @@ private:
     }
 
     std::uint32_t write_object(std::uint16_t index, std::uint8_t sub, std::span<const std::byte> d) noexcept {
-        if (index == 0x1017) {
-            const std::uint16_t ms = ec::od_detail::u16(d, 0);
-            if (heartbeat_ms_ == 0 && ms != 0) last_heartbeat_ms_ = sdo_last_ms_;  // counts from this write
-            heartbeat_ms_ = ms;
-            return 0;
+        if (slave_object(index)) {
+            const std::size_t n = own(index, sub).bytes;
+            std::uint32_t v = 0;
+            for (std::size_t i = 0; i < n && i < d.size(); ++i) v |= std::to_integer<std::uint32_t>(d[i]) << (8 * i);
+            return write_own(index, sub, v);
         }
         return ec::write_entry(*find(index)->entry(sub), d, map_);
     }
@@ -543,13 +828,183 @@ private:
         send(f);
     }
 
+    // ---- PDO ------------------------------------------------------------------------------------------
+    struct RpdoRuntime {
+        std::array<std::uint8_t, 8> last{};
+        bool fresh = true;  ///< the next RPDO writes every entry
+    };
+    struct TpdoRuntime {
+        std::array<std::uint8_t, 8> last{};
+        bool sent = false;  ///< `last` holds what went out
+        std::uint32_t last_ms = 0;
+        std::uint8_t syncs = 0;
+    };
+
+    /// The mapped bytes of a TPDO; their number.
+    std::size_t pack(const typename Params::Pdo& p, std::array<std::uint8_t, 8>& out) noexcept {
+        std::size_t pos = 0;
+        for (std::size_t i = 0; i < p.count; ++i) {
+            const std::uint32_t m = p.map[i];
+            const std::size_t bytes = (m & 0xFF) / 8;
+            if (pos + bytes > out.size()) break;
+            std::array<std::byte, 8> v{};
+            const auto index = static_cast<std::uint16_t>(m >> 16);
+            const auto sub = static_cast<std::uint8_t>(m >> 8);
+            if (index == 0x1001 && sub == 0) {
+                v[0] = std::byte{error_register_};
+            } else if (const ec::OdObject* o = find(index); o != nullptr) {
+                if (const ec::OdEntry* e = o->entry(sub); e != nullptr) (void)ec::read_entry(*e, v, map_);
+            }
+            for (std::size_t k = 0; k < bytes; ++k) out[pos + k] = std::to_integer<std::uint8_t>(v[k]);
+            pos += bytes;
+        }
+        return pos;
+    }
+
+    void send_tpdo(std::size_t n, const std::array<std::uint8_t, 8>& data, std::size_t len, std::uint32_t now_ms) noexcept {
+        auto& rt = tpdo_rt_[n];
+        rt.last = data, rt.sent = true, rt.last_ms = now_ms;
+        ++counters_.tpdos;
+        send(Frame{.id = static_cast<std::uint16_t>(comm_.tpdo[n].cob & 0x7FF), .length = static_cast<std::uint8_t>(len), .data = data});
+    }
+
+    /// Event-driven TPDOs (254/255): on a change once the inhibit time is over, or when the event timer runs out.
+    void event_tpdos(std::uint32_t now_ms) noexcept {
+        for (std::size_t n = 0; n < tpdo_count_; ++n) {
+            const auto& p = comm_.tpdo[n];
+            if ((p.cob & cob_invalid) != 0 || p.transmission < transmission::event_manufacturer) continue;
+            auto& rt = tpdo_rt_[n];
+            std::array<std::uint8_t, 8> data{};
+            const std::size_t len = pack(p, data);
+            const std::uint32_t since = now_ms - rt.last_ms;
+            const bool changed = !rt.sent || data != rt.last;
+            const bool inhibit_over = !rt.sent || since * 10 >= p.inhibit_100us;
+            const bool timer = rt.sent && p.event_ms != 0 && since >= p.event_ms;
+            if ((changed && inhibit_over) || timer) send_tpdo(n, data, len, now_ms);
+        }
+    }
+
+    /// SYNC: synchronous TPDOs (0: when changed, 1..240: every n-th SYNC).
+    void sync(std::uint32_t now_ms) noexcept {
+        ++counters_.syncs;
+        if (state_ != NmtState::operational) return;
+        for (std::size_t n = 0; n < tpdo_count_; ++n) {
+            const auto& p = comm_.tpdo[n];
+            if ((p.cob & cob_invalid) != 0 || p.transmission > 240) continue;
+            auto& rt = tpdo_rt_[n];
+            std::array<std::uint8_t, 8> data{};
+            const std::size_t len = pack(p, data);
+            if (p.transmission == 0) {
+                if (!rt.sent || data != rt.last) send_tpdo(n, data, len, now_ms);
+            } else if (++rt.syncs >= p.transmission) {
+                rt.syncs = 0;
+                send_tpdo(n, data, len, now_ms);
+            }
+        }
+    }
+
+    /// An RPDO (OPERATIONAL): each entry whose bytes changed into the map; too short: EMCY 8210h.
+    void rpdo(const Frame& f) noexcept {
+        for (std::size_t n = 0; n < rpdo_count_; ++n) {
+            const auto& p = comm_.rpdo[n];
+            if ((p.cob & cob_invalid) != 0 || (p.cob & 0x7FF) != f.id) continue;
+            std::size_t need = 0;
+            for (std::size_t i = 0; i < p.count; ++i) need += (p.map[i] & 0xFF) / 8;
+            if (f.length < need) return emergency(emcy::pdo_length);
+            ++counters_.rpdos;
+            auto& rt = rpdo_rt_[n];
+            std::size_t pos = 0;
+            for (std::size_t i = 0; i < p.count; ++i) {
+                const std::size_t bytes = (p.map[i] & 0xFF) / 8;
+                const bool same = !rt.fresh && std::equal(f.data.begin() + pos, f.data.begin() + pos + bytes, rt.last.begin() + pos);
+                if (!same) write_mapped(p.map[i], std::span(f.data).subspan(pos, bytes));
+                pos += bytes;
+            }
+            rt.last = f.data, rt.fresh = false;
+            return;
+        }
+    }
+
+    void write_mapped(std::uint32_t m, std::span<const std::uint8_t> bytes) noexcept {
+        const ec::OdObject* o = find(static_cast<std::uint16_t>(m >> 16));
+        const ec::OdEntry* e = o != nullptr ? o->entry(static_cast<std::uint8_t>(m >> 8)) : nullptr;
+        if (e == nullptr) return;
+        std::array<std::byte, 8> d{};
+        for (std::size_t i = 0; i < bytes.size() && i < d.size(); ++i) d[i] = std::byte{bytes[i]};
+        ++(ec::write_entry(*e, std::span(d).first(bytes.size()), map_) == 0 ? counters_.output_writes : counters_.output_refused);
+    }
+
+    /// The safe state: every entry of the valid RPDOs to 0.
+    void zero_outputs() noexcept {
+        static constexpr std::array<std::uint8_t, 8> zero{};
+        for (std::size_t n = 0; n < rpdo_count_; ++n) {
+            const auto& p = comm_.rpdo[n];
+            if ((p.cob & cob_invalid) != 0) continue;
+            for (std::size_t i = 0; i < p.count; ++i) {
+                write_mapped(p.map[i], std::span(zero).first(std::min<std::size_t>(8, (p.map[i] & 0xFF) / 8)));
+            }
+            rpdo_rt_[n].fresh = true;
+        }
+    }
+
+    // ---- EMCY and heartbeat consumer ------------------------------------------------------------------
+    void send_emcy(std::uint16_t code, const std::array<std::uint8_t, 5>& info) noexcept {
+        if (state_ == NmtState::stopped || state_ == NmtState::initializing || (comm_.emcy_cob & cob_invalid) != 0) return;
+        ++counters_.emergencies;
+        send(Frame{.id = static_cast<std::uint16_t>(comm_.emcy_cob & 0x7FF), .length = 8,
+                   .data = {static_cast<std::uint8_t>(code), static_cast<std::uint8_t>(code >> 8), error_register_, info[0], info[1],
+                            info[2], info[3], info[4]}});
+    }
+
+    struct ConsumerRuntime {
+        bool active = false, failed = false;
+        std::uint32_t last_ms = 0;
+    };
+
+    void consumer_heartbeat(std::uint8_t node, std::uint32_t now_ms) noexcept {
+        bool recovered = false;
+        for (std::size_t i = 0; i < heartbeat_consumers; ++i) {
+            const std::uint32_t c = comm_.consumers[i];
+            if (((c >> 16) & 0xFF) != node || (c & 0xFFFF) == 0) continue;
+            recovered = recovered || consumers_[i].failed;
+            consumers_[i] = {.active = true, .failed = false, .last_ms = now_ms};
+        }
+        if (recovered && std::ranges::none_of(consumers_, &ConsumerRuntime::failed)) emergency_reset(0x10);
+    }
+
+    /// A monitored node silent too long: EMCY 8130h (its node in byte 3), the outputs to 0, then 1029h:01.
+    void check_consumers(std::uint32_t now_ms) noexcept {
+        for (std::size_t i = 0; i < heartbeat_consumers; ++i) {
+            const std::uint32_t c = comm_.consumers[i];
+            auto& rt = consumers_[i];
+            if (!rt.active || rt.failed || (c & 0xFFFF) == 0 || now_ms - rt.last_ms < (c & 0xFFFF)) continue;
+            rt.failed = true;
+            emergency(emcy::heartbeat, 0x10, {static_cast<std::uint8_t>(c >> 16)});
+            if (state_ == NmtState::operational) zero_outputs();
+            if (comm_.error_behavior == 0 && state_ == NmtState::operational) {
+                enter(NmtState::pre_operational), heartbeat(now_ms);
+            } else if (comm_.error_behavior == 2 && state_ != NmtState::stopped) {
+                enter(NmtState::stopped), heartbeat(now_ms);
+            }
+        }
+    }
+
     std::span<const ec::OdObject> od_;
     modbus::RegisterMap& map_;
     SlaveConfig config_;
     NmtState state_ = NmtState::initializing;
-    std::uint16_t heartbeat_ms_ = 0;
-    std::uint32_t last_heartbeat_ms_ = 0;
+    std::uint32_t last_heartbeat_ms_ = 0, now_ms_ = 0;
     std::uint8_t error_register_ = 0;
+    Event event_ = Event::none;  ///< what an SDO write did (store, restore)
+
+    Params defaults_{}, stored_{}, comm_{};
+    bool saved_ = false;  ///< 1010h "save" (or load_comm_params()): the resets take stored_
+    std::size_t rpdo_count_ = 0, tpdo_count_ = 0;
+    std::array<RpdoRuntime, Rpdos> rpdo_rt_{};
+    std::array<TpdoRuntime, Tpdos> tpdo_rt_{};
+    std::array<ConsumerRuntime, heartbeat_consumers> consumers_{};
+    std::array<std::uint32_t, error_history> history_{};
+    std::uint8_t history_count_ = 0;
     Counters counters_{};
 
     Transfer sdo_ = Transfer::idle;
