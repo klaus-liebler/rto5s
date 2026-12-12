@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "net_fixture.hpp"
+#include "trace_fixture.hpp"
 #include "rtos/bacnet/device.hpp"
 #include "rtos/modbus/register_bank.hpp"
 #include "rtos/net/bacnet_ip.hpp"
@@ -260,6 +261,35 @@ TEST_F(BacnetIpTest, MalformedDatagramsAreCounted) {
     EXPECT_EQ(server.activity()[0].errors, 2u);
     EXPECT_EQ(server.activity()[0].peer, peer_ip);
     EXPECT_TRUE(bacnet_frames().empty());
+}
+
+TEST_F(BacnetIpTest, TracesRequestsWithObjectPropertyAndValue) {
+    rtos::net::BacnetIpServer<TestStack> server{stack, device};
+    ASSERT_TRUE(server.start());
+    test::TraceLog log;
+    server.set_trace(log.sink());
+    const auto request = [&](std::initializer_list<int> apdu) {
+        auto npdu = bytes({0x01, 0x04});
+        const auto a = bytes(apdu);
+        npdu.insert(npdu.end(), a.begin(), a.end());
+        deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalUnicastNpdu, npdu)));
+    };
+    request({0x00, 0x05, 0x01, 0x0C, 0x0C, 0x02, 0x3F, 0xFF, 0xFF, 0x19, 0x62});  // ReadProperty device,4194303 protocol-version
+    request({0x00, 0x05, 0x02, 0x0C, 0x0C, 0x00, 0x3F, 0xFF, 0x00, 0x19, 0x55});  // an unknown analog input
+    request({0x10, 0x08});                                                       // Who-Is
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].op.code, 12);
+    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.interface, 0);
+    EXPECT_EQ(e[0].op.item, 98u);
+    EXPECT_FALSE(e[0].text.empty()) << "the object's name";
+    EXPECT_EQ(e[0].op.kind, rtos::trace::ValueKind::Unsigned);
+    EXPECT_EQ(e[0].op.value, 1u);
+    EXPECT_FALSE(e[0].op.error);
+    EXPECT_EQ(e[1].op.object, 0x003F'FF00u);
+    EXPECT_EQ(e[1].op.status, 1u << 16 | 31u) << "object, unknown-object";
+    EXPECT_EQ(e[2].op.code, rtos::trace::bacnet_unconfirmed | 8);
 }
 
 }  // namespace

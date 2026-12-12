@@ -43,6 +43,8 @@ public:
     [[nodiscard]] std::uint8_t address() const noexcept { return address_; }
     void set_address(std::uint8_t address) noexcept { address_ = address; }
     [[nodiscard]] const RtuStats& stats() const noexcept { return stats_; }
+    /// Every request to this device, broadcasts and broken frames included (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
     /// Bytes of an unfinished frame.
     [[nodiscard]] std::size_t buffered() const noexcept { return size_; }
 
@@ -114,6 +116,7 @@ private:
                                                          (std::to_integer<std::uint16_t>(frame[n - 1]) << 8));
         if (crc16(frame.first(n - 2)) != received) {
             ++stats_.crc_errors;
+            trace_({.error = true});
             return 0;
         }
         const auto address = std::to_integer<std::uint8_t>(frame[0]);
@@ -121,7 +124,8 @@ private:
         if (address == broadcast) {
             if (is_write(std::to_integer<std::uint8_t>(pdu[0]))) {
                 std::array<std::byte, max_pdu> ignored{};
-                process_pdu(map_, pdu, ignored);
+                const std::size_t length = process_pdu(map_, pdu, ignored);
+                trace_(describe(pdu, std::span(ignored).first(length)));
                 ++stats_.broadcasts;
                 ++stats_.frames;
             }
@@ -132,6 +136,7 @@ private:
             return 0;
         }
         const std::size_t length = process_pdu(map_, pdu, std::span(tx_).subspan(1, max_pdu));
+        trace_(describe(pdu, std::span(tx_).subspan(1, length)));
         tx_[0] = frame[0];
         const std::uint16_t crc = crc16({tx_.data(), 1 + length});
         tx_[1 + length] = static_cast<std::byte>(crc & 0xFF);
@@ -147,6 +152,7 @@ private:
     bool overrun_ = false;
     std::array<std::byte, max_adu> tx_{};
     RtuStats stats_{};
+    trace::Sink trace_{};
 };
 
 }  // namespace rtos::modbus

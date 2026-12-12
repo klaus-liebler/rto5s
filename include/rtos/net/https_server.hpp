@@ -55,6 +55,7 @@
 #include "rtos/net/tcp_server.hpp"
 #include "rtos/net/tls.hpp"
 #include "rtos/net/websocket.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::net {
 
@@ -222,6 +223,8 @@ public:
     /// f(const Connection&, std::uint32_t last_event_ms) for every client.
     template <class F>
     void each_client(F&& f) const noexcept { tcp_.each_client(f); }
+    /// Every answered HTTP request: method, path without the query, status; no WebSocket messages (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
     [[nodiscard]] std::uint32_t requests() const noexcept { return requests_; }
     [[nodiscard]] std::uint32_t handshake_failures() const noexcept { return handshake_failures_; }
     [[nodiscard]] std::uint32_t evictions() const noexcept { return tcp_.stats().evictions; }
@@ -656,6 +659,7 @@ private:
                 return;
             }
             header_size_ = header_sent_ = 0;
+            record("101");
             append("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n");
             add_header("Sec-WebSocket-Accept", std::string_view(accept.data(), 28));
             append("\r\n");
@@ -902,7 +906,27 @@ private:
             std::copy_n(text.begin(), n, header_.begin() + static_cast<std::ptrdiff_t>(header_size_));
             header_size_ += n;
         }
+        /// The request just answered with `status` ("404 Not Found").
+        void record(std::string_view status) noexcept {
+            if (!owner_->trace_ || status.size() < 3) {
+                return;
+            }
+            std::uint32_t code = 0;
+            for (const char c : status.substr(0, 3)) {
+                code = code * 10 + static_cast<std::uint32_t>(c - '0');
+            }
+            const bool parsed = request().state() == HttpRequestParser<1536>::State::Complete;
+            const std::string_view target = parsed ? request().target() : std::string_view{};
+            owner_->trace_({.error = code >= 400,
+                            .interface = conn_->arrival_interface(),
+                            .peer = conn_->remote_address().value,
+                            .status = code,
+                            .text = target.substr(0, target.find('?')),
+                            .detail = parsed ? request().method() : std::string_view{}});
+        }
+
         void begin_header(std::string_view status) noexcept {
+            record(status);
             header_size_ = header_sent_ = 0;
             body_ = {};
             body_sent_ = 0;
@@ -1008,6 +1032,7 @@ private:
     HttpsServerConfig config_;
     ApiHandler api_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
+    trace::Sink trace_{};
     std::uint32_t requests_ = 0;
     std::uint32_t handshake_failures_ = 0;
     std::uint32_t timeouts_ = 0;

@@ -69,6 +69,8 @@ public:
     [[nodiscard]] std::span<const std::uint16_t> rx_assigned() const noexcept { return {rx_.data(), rx_count_}; }
     [[nodiscard]] std::span<const std::uint16_t> tx_assigned() const noexcept { return {tx_.data(), tx_count_}; }
     [[nodiscard]] const CoeCounters& counters() const noexcept { return counters_; }
+    /// Every SDO upload, download and abort (trace.hpp); no SDO information.
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
     [[nodiscard]] std::span<const OdObject> dictionary() const noexcept { return od_; }
 
     [[nodiscard]] const OdObject* find(std::uint16_t index) const noexcept {
@@ -191,6 +193,7 @@ private:
     std::size_t abort(std::span<std::byte> out, std::uint16_t index, std::uint8_t sub, std::uint32_t code) noexcept {
         ++counters_.aborts;
         counters_.last_abort = code, counters_.last_abort_index = index, counters_.last_abort_subindex = sub;
+        trace_(sdo_abort_operation(index, sub, code, entry_name(find(index), sub)));
         coe_header(out, coe_service::sdo_request);  // abort transfer: SDO request service (ETG.1000.6 5.6.2.7)
         put8(out, 2, 0x80);
         put16(out, 3, index);
@@ -233,12 +236,14 @@ private:
         put16(out, 3, index);
         put8(out, 5, sub);
         if (n <= 4) {
+            trace_(sdo_operation(trace::upload, index, sub, std::span(value).first(n), entry_name(find(index), sub)));
             put8(out, 2, 0x43 | ((4 - n) << 2));  // expedited, size indicated
             put32(out, 6, 0);
             std::copy_n(value.begin(), n, out.begin() + 6);
             return 10;
         }
         if (10 + n > out.size()) return abort(out, index, sub, sdo_abort::general);  // segmented: not offered
+        trace_(sdo_operation(trace::upload, index, sub, std::span(value).first(n), entry_name(find(index), sub)));
         put8(out, 2, 0x41);  // normal, size indicated
         put32(out, 6, static_cast<std::uint32_t>(n));
         std::copy_n(value.begin(), n, out.begin() + 10);
@@ -286,6 +291,7 @@ private:
             }
         }
         ++counters_.downloads;
+        trace_(sdo_operation(trace::download, index, sub, data.first(std::min(size, data.size())), entry_name(find(index), sub)));
         coe_header(out, coe_service::sdo_response);
         put8(out, 2, 0x60);
         put16(out, 3, index);
@@ -432,6 +438,7 @@ private:
     std::array<std::uint16_t, MaxPdos> rx_{}, tx_{};
     std::size_t rx_count_ = 0, tx_count_ = 0;
     CoeCounters counters_{};
+    trace::Sink trace_{};
     std::array<std::byte, InfoBytes> info_buf_{};
     std::size_t info_size_ = 0, info_sent_ = 0, info_left_ = 0;
     std::uint8_t info_opcode_ = 0;

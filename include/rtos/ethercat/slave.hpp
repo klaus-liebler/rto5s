@@ -162,6 +162,12 @@ public:
         if (state_ >= 4) serve_process_data(events);
     }
 
+    /// SDO transfers (CoE) and changes of the AL state, refused ones and the watchdog's included (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept {
+        trace_ = sink;
+        coe_.set_trace(sink);
+    }
+
     /// The AL state the slave last wrote (1 INIT, 2 PRE-OP, 4 SAFE-OP, 8 OP).
     [[nodiscard]] std::uint8_t state() const noexcept { return state_; }
     [[nodiscard]] const SlaveCounters& counters() const noexcept { return counters_; }
@@ -255,6 +261,7 @@ private:
             write16(esc_, reg::al_status, static_cast<std::uint16_t>(from | al_error_flag));
             ++counters_.al_refused;
             counters_.last_refused_code = code, counters_.last_refused_from = from, counters_.last_refused_to = to;
+            trace_al(from, to, code);
             app_.al_refused(from, to, code);
             return;
         }
@@ -266,6 +273,7 @@ private:
         if (from < 4 && to >= 4) start_process_data();
         if (to == 8 && from != 8) first_outputs_ = true;
         if (to == 1) reset_mailbox();  // the mailbox SyncManagers are gone; the assignment back to the default
+        trace_al(from, to, al_code::none);
         app_.al_changed(from, to);
     }
 
@@ -324,7 +332,12 @@ private:
         write16(esc_, reg::al_status_code, al_code::sm_watchdog);
         write16(esc_, reg::al_status, static_cast<std::uint16_t>(4 | al_error_flag));
         state_ = 4;
+        trace_al(8, 4, al_code::sm_watchdog);
         app_.al_error(8, 4, al_code::sm_watchdog);
+    }
+
+    void trace_al(std::uint8_t from, std::uint8_t to, std::uint16_t code) const noexcept {
+        trace_({.code = trace::al_state, .error = code != al_code::none, .object = from, .item = to, .status = code});
     }
 
     void safe_outputs() noexcept {
@@ -424,6 +437,7 @@ private:
     SlaveLayout layout_;
     App& app_;
     SlaveCounters counters_{};
+    trace::Sink trace_{};
     std::uint8_t state_ = 1;
     CoeServer<> coe_;
     std::array<std::byte, max_mailbox> in_{}, pending_{}, last_{};

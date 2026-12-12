@@ -18,6 +18,7 @@
 #include "rtos/modbus/register_bank.hpp"
 
 #include "ethercat_fixture.hpp"
+#include "trace_fixture.hpp"
 
 namespace {
 
@@ -697,6 +698,45 @@ TEST_F(EthercatProcessData, AnotherAssignmentChangesTheImage) {
     const std::size_t writes = esc.sm3_writes;
     slave.poll(true);
     EXPECT_EQ(esc.sm3_writes, writes);  // no inputs at all
+}
+
+TEST_F(EthercatCoe, TracesSdoTransfers) {
+    test::TraceLog log;
+    coe.set_trace(log.sink());
+    (void)call(sdo(0x2B, 0x7000, 1, 0x0102));
+    bank.set_input(0, 0x1234);
+    (void)call(sdo(0x40, 0x6000, 1));
+    (void)call(sdo(0x40, 0x1008, 0));
+    (void)call(sdo(0x40, 0x5555, 0));
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 4u);
+    EXPECT_EQ(e[0].op.code, rtos::trace::download);
+    EXPECT_EQ(e[0].op.value, 0x0102u);
+    EXPECT_EQ(e[0].op.count, 2);
+    EXPECT_EQ(e[1].op.code, rtos::trace::upload);
+    EXPECT_EQ(e[1].op.value, 0x1234u);
+    EXPECT_EQ(e[2].op.count, 10);
+    EXPECT_EQ(e[2].op.kind, rtos::trace::ValueKind::None);
+    EXPECT_EQ(e[3].op.code, rtos::trace::abort);
+    EXPECT_EQ(e[3].op.status, ec::sdo_abort::no_object);
+}
+
+TEST_F(EthercatSlave, TracesTheAlState) {
+    test::TraceLog log;
+    slave.set_trace(log.sink());
+    esc.request(2);  // refused: no mailbox SyncManagers
+    slave.poll(true);
+    mailbox_sms();
+    esc.request(2, true);
+    slave.poll(true);
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_TRUE(e[0].op.error);
+    EXPECT_EQ(e[0].op.status, ec::al_code::invalid_mailbox_config);
+    EXPECT_FALSE(e[1].op.error);
+    EXPECT_EQ(e[1].op.code, rtos::trace::al_state);
+    EXPECT_EQ(e[1].op.object, 1u);
+    EXPECT_EQ(e[1].op.item, 2u);
 }
 
 }  // namespace

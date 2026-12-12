@@ -41,6 +41,7 @@
 #include "rtos/net/dns_resolver.hpp"
 #include "rtos/net/tcp.hpp"
 #include "rtos/time.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::net {
 
@@ -124,9 +125,15 @@ public:
     /// The connection to the broker, also while it is being set up (nullptr: none).
     [[nodiscard]] const typename Stack::TcpConnection* connection() const noexcept { return connection_; }
 
+    /// The topics sent and received with their payload, and the connection's begin and end (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
+
     bool publish(const mqtt::Message& m) noexcept {
         const bool ok = online() && send([&](auto out) { return mqtt::encode_publish(out, m); });
         stats_.published += ok;
+        if (ok) {
+            record(static_cast<std::uint16_t>(mqtt::PacketType::Publish) | trace::mqtt_out, m);
+        }
         return ok;
     }
 
@@ -193,6 +200,7 @@ private:
         const bool stable = online() && rtos::reached(stack_.now_ms(), online_ms_ + max_retry_ms);
         error_ = error;
         ++stats_.failures;
+        record(0, {.topic = config_.host, .payload = {}}, error);
         segment_.reset();
         wait((stable ? min_retry_ms : backoff_ms_) + stack_.random32() % 1000);
         if (stable || error == MqttError::NoNetwork) {
@@ -349,10 +357,23 @@ private:
         online_ms_ = stack_.now_ms();
         deadline_ms_ = online_ms_ + ping_period_ms();
         ping_pending_ = false;
+        record(static_cast<std::uint16_t>(mqtt::PacketType::Connack), {.topic = config_.host, .payload = {}});
         if (handler_.online != nullptr) {
             handler_.online(handler_.context);
         }
         return online();
+    }
+
+    void record(std::uint16_t code, const mqtt::Message& m, MqttError error = MqttError::None) const noexcept {
+        if (trace_) {
+            trace_({.code = code,
+                    .error = error != MqttError::None,
+                    .interface = connection_ != nullptr ? connection_->arrival_interface() : any_interface,
+                    .peer = connection_ != nullptr ? connection_->remote_address().value : 0,
+                    .status = static_cast<std::uint32_t>(error),
+                    .text = m.topic,
+                    .detail = m.payload});
+        }
     }
 
     bool message(std::uint8_t flags, std::span<const std::byte> body, bool truncated) noexcept {
@@ -375,6 +396,7 @@ private:
             return true;
         }
         ++stats_.received;
+        record(static_cast<std::uint16_t>(mqtt::PacketType::Publish), p->message);
         if (handler_.received != nullptr) {
             handler_.received(handler_.context, p->message);
         }
@@ -398,6 +420,7 @@ private:
     MqttError error_ = MqttError::None;
     bool ping_pending_ = false;
     MqttClientStats stats_{};
+    trace::Sink trace_{};
     std::array<std::byte, RxBytes> rx_{};
 };
 

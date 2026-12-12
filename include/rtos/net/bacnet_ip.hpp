@@ -43,6 +43,7 @@
 #include "rtos/net/interface.hpp"
 #include "rtos/net/stack.hpp"
 #include "rtos/time.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::net {
 
@@ -138,6 +139,8 @@ public:
     [[nodiscard]] const BacnetIpStats& stats() const noexcept { return stats_; }
     /// Datagrams, errors and the last station per interface (activity.hpp).
     [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// Every request the device answered, and unconfirmed ones (trace.hpp).
+    void set_trace(const rtos::trace::Sink& sink) noexcept { trace_ = sink; }
     [[nodiscard]] const bacnet::BbmdTables<MaxBdt, MaxFdt>& tables() const noexcept { return tables_; }
     [[nodiscard]] bool fd_registered() const noexcept { return fd_registered_; }
 
@@ -162,6 +165,14 @@ public:
             }
         }
         return any;
+    }
+    void trace(const bacnet::Address& from, const rtos::trace::Operation& operation) noexcept override {
+        if (trace_) {
+            rtos::trace::Operation op = operation;
+            op.interface = from.link;
+            op.peer = from.mac_len == 6 ? from.ip_address() : 0;
+            trace_(op);
+        }
     }
     [[nodiscard]] std::size_t port_count() const noexcept override { return ports_.size(); }
     [[nodiscard]] bacnet::PortInfo port(std::size_t index) const noexcept override {
@@ -463,6 +474,7 @@ private:
     bool fd_registered_ = false, fd_failed_ = false;
     BacnetIpStats stats_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
+    rtos::trace::Sink trace_{};
     std::array<std::byte, bacnet::device_max_apdu + 32> npdu_{};
 };
 

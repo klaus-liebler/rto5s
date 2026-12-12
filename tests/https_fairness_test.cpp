@@ -31,6 +31,7 @@
 #include "rtos/net/modbus_tcp_server.hpp"
 #include "rtos/net/service.hpp"
 #include "rtos/net/tcp_server.hpp"
+#include "trace_fixture.hpp"
 
 namespace {
 
@@ -756,6 +757,25 @@ TEST_F(HttpsApi, PostWithBodyRunsAsBackgroundStepsAndSetsTheCookie) {
     EXPECT_EQ(server.activity()[eth].sent, 1u);
     EXPECT_EQ(server.activity()[eth].errors, 0u);
     EXPECT_EQ(server.activity()[eth].peer, peer_ip);
+}
+
+TEST_F(HttpsApi, TracesRequestsWithoutQueryAndBody) {
+    test::TraceLog log;
+    server.set_trace(log.sink());
+    (void)run("GET /nothing?token=secret HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n\r\n");
+    const std::string body = R"({"user":"admin","password":"secret"})";
+    (void)run("POST /api/login HTTP/1.1\r\nHost: fcu.local\r\nContent-Length: " + std::to_string(body.size()) +
+              "\r\nConnection: close\r\n\r\n" + body);
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op.interface, eth);
+    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].detail, "GET");
+    EXPECT_EQ(e[0].text, "/nothing");
+    EXPECT_EQ(e[1].detail, "POST");
+    EXPECT_EQ(e[1].text, "/api/login");
+    EXPECT_EQ(e[1].op.status, 200u);
+    EXPECT_FALSE(e[1].op.error);
 }
 
 TEST_F(HttpsApi, CrossOriginPostIsRefusedBeforeTheHandler) {

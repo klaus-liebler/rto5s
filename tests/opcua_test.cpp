@@ -31,6 +31,7 @@
 
 #include "fuzz_support.hpp"
 #include "net_fixture.hpp"
+#include "trace_fixture.hpp"
 #include "rtos/modbus/register_bank.hpp"
 #include "rtos/net/opcua_server.hpp"
 #include "rtos/net/tls.hpp"
@@ -1533,6 +1534,35 @@ TEST_F(OpcUaTest, Client_renewSecureChannel) {
 }
 
 // ---- rto5s: session checks ---------------------------------------------------------------------
+
+// rto5s: the trace (rtos/trace.hpp) shows services with their first node and result, never Publish
+TEST_F(OpcUaTest, TracesServicesWithTheirFirstNode) {
+    test::TraceLog log;
+    server.set_trace(log.sink());
+    bank.set_holding(0, 7);
+    ASSERT_TRUE(hello());
+    ASSERT_TRUE(open_none());
+    EXPECT_EQ(read(kLed).first, ua::StatusCode::BadSessionIdInvalid);
+    ASSERT_TRUE(session());
+    log.take();
+    EXPECT_TRUE(ua::IsGood(read(kLed).first));
+    EXPECT_FALSE(ua::IsGood(read(ua::NodeId(1, 999'999)).first));
+    EXPECT_EQ(write(kLed, 1), ua::StatusCode::BadSecurityModeInsufficient);
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].op.code, ua::ns0::ReadRequest);
+    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.object, kLed.numeric);
+    EXPECT_EQ(e[0].op.item, std::uint32_t{kLed.namespaceIndex} << 16 | 13);
+    EXPECT_EQ(e[0].op.count, 1);
+    EXPECT_EQ(e[0].op.value, 7u);
+    EXPECT_FALSE(e[0].text.empty()) << "the browse name";
+    EXPECT_FALSE(e[0].op.error);
+    EXPECT_EQ(e[1].op.status, static_cast<std::uint32_t>(ua::StatusCode::BadNodeIdUnknown)) << "the node's, the service is Good";
+    EXPECT_TRUE(e[1].op.error);
+    EXPECT_EQ(e[2].op.code, ua::ns0::WriteRequest);
+    EXPECT_EQ(e[2].op.status, static_cast<std::uint32_t>(ua::StatusCode::BadSecurityModeInsufficient)) << "a ServiceFault";
+}
 
 TEST_F(OpcUaTest, ServicesNeedAnActivatedSession) {
     ASSERT_TRUE(hello());

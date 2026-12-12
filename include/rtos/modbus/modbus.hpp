@@ -20,6 +20,7 @@
 #include <span>
 
 #include "rtos/net/bytes.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::modbus {
 
@@ -147,6 +148,33 @@ inline std::size_t process_pdu(RegisterMap& map, std::span<const std::byte> requ
 /// Requests that only write (no data to report): executed for broadcasts (RTU address 0).
 [[nodiscard]] constexpr bool is_write(std::uint8_t fc) noexcept {
     return fc == function::write_single || fc == function::write_multiple;
+}
+
+/// What a request did, for the trace (trace.hpp): `response` is process_pdu()'s answer to it.
+[[nodiscard]] inline trace::Operation describe(std::span<const std::byte> request, std::span<const std::byte> response) noexcept {
+    trace::Operation op;
+    if (request.empty()) {
+        return op;
+    }
+    op.code = std::to_integer<std::uint8_t>(request[0]);
+    if (request.size() >= 5) {
+        const bool single = op.code == function::write_single;
+        op.object = load_be16(&request[1]);
+        op.count = single ? 1 : load_be16(&request[3]);
+        const std::size_t at = single ? 3 : 6;  // the first written value
+        if (is_write(static_cast<std::uint8_t>(op.code)) && request.size() >= at + 2) {
+            op.kind = trace::ValueKind::Unsigned;
+            op.value = load_be16(&request[at]);
+        }
+    }
+    if (response.size() >= 2 && (std::to_integer<std::uint8_t>(response[0]) & 0x80) != 0) {
+        op.error = true;
+        op.status = std::to_integer<std::uint8_t>(response[1]);
+    } else if (response.size() >= 4 && !is_write(static_cast<std::uint8_t>(op.code))) {
+        op.kind = trace::ValueKind::Unsigned;
+        op.value = load_be16(&response[2]);
+    }
+    return op;
 }
 
 /// CRC-16/MODBUS (poly 0xA001 reflected, init 0xFFFF); sent low byte first.

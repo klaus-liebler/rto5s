@@ -7,6 +7,7 @@
 #include "rtos/bacnet/device.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "rtos/time.hpp"
@@ -181,6 +182,47 @@ bool Device::initiate(const Address& to, std::span<const std::byte> apdu) noexce
     return link_->send(to, false, apdu);
 }
 
+namespace {
+
+/// Object, property and a single value for the trace: of a request, or of a ReadProperty answer.
+void describe(ConfirmedService service, std::span<const std::byte> body, trace::Operation& op) noexcept {
+    using enum ConfirmedService;
+    const bool multiple = service == ReadPropertyMultiple || service == WritePropertyMultiple;
+    const bool one = service == ReadProperty || service == WriteProperty;
+    Reader r(body);
+    ObjectId oid;
+    std::uint32_t pid = 0, property = 0, index = 0;
+    if (service == SubscribeCov || service == SubscribeCovProperty) {
+        if (r.context_unsigned(0, pid) && r.context_object_id(1, oid)) {
+            op.object = oid.encoded();
+            op.item = static_cast<std::uint32_t>(PropertyId::PresentValue);
+        }
+        return;
+    }
+    if ((!multiple && !one) || !r.context_object_id(0, oid)) {
+        return;
+    }
+    op.object = oid.encoded();
+    if ((multiple && !r.opening(1)) || !r.context_enumerated(multiple ? 0 : 1, property)) {
+        return;
+    }
+    op.item = property;
+    Value v;
+    if (multiple || (r.next_is_context(2) && !r.context_unsigned(2, index)) || !r.opening(3) || !r.application(v)) {
+        return;
+    }
+    switch (v.tag) {
+        case AppTag::Boolean: op.kind = trace::ValueKind::Boolean, op.value = v.boolean; break;
+        case AppTag::Unsigned:
+        case AppTag::Enumerated: op.kind = trace::ValueKind::Unsigned, op.value = v.unsigned_value; break;
+        case AppTag::Signed: op.kind = trace::ValueKind::Signed, op.value = static_cast<std::uint32_t>(v.signed_value); break;
+        case AppTag::Real: op.kind = trace::ValueKind::Real, op.value = std::bit_cast<std::uint32_t>(v.real); break;
+        default: break;
+    }
+}
+
+}  // namespace
+
 void Device::confirmed(const Address& source, const ConfirmedHeader& h, std::uint32_t now_ms) noexcept {
     Writer w(tx_);
     w.limit(h.max_apdu);
@@ -227,6 +269,18 @@ void Device::confirmed(const Address& source, const ConfirmedHeader& h, std::uin
         case ConfirmedService::AcknowledgeAlarm: st = service_acknowledge_alarm(r, now_ms); break;
         default: st = Status::rejected(RejectReason::UnrecognizedService); break;
     }
+    trace::Operation op{.code = h.service};
+    describe(service, h.body, op);
+    if (st.ok && !st.reject && service == ConfirmedService::ReadProperty && w.size() > 3) {
+        describe(service, w.data().subspan(3), op);  // behind the ComplexACK header: the value read
+    }
+    if (const Object o = find(ObjectId::decode(op.object)); op.item != 0 && o.kind != Kind::None) {
+        op.text = object_name(o);
+    }
+    op.error = st.reject || !st.ok || wpm_error;
+    op.status = st.reject ? trace::bacnet_reject | static_cast<std::uint32_t>(st.reason)
+                : !st.ok  ? static_cast<std::uint32_t>(st.cls) << 16 | static_cast<std::uint32_t>(st.code)
+                          : 0;
     if (st.reject) {
         w.rewind(0);
         encode_reject(w, h.invoke_id, st.reason);
@@ -246,12 +300,16 @@ void Device::confirmed(const Address& source, const ConfirmedHeader& h, std::uin
         w.rewind(0);
         encode_abort(w, h.invoke_id, AbortReason::SegmentationNotSupported);
         ++stats_.aborts;
+        op.error = true;
+        op.status = trace::bacnet_abort | static_cast<std::uint32_t>(AbortReason::SegmentationNotSupported);
     }
     respond(source, w.data());
+    link_->trace(source, op);
 }
 
 void Device::unconfirmed(const Address& source, std::uint8_t service, std::span<const std::byte> body,
                          std::uint32_t now_ms) noexcept {
+    link_->trace(source, {.code = static_cast<std::uint16_t>(trace::bacnet_unconfirmed | service)});
     switch (static_cast<UnconfirmedService>(service)) {
         case UnconfirmedService::WhoIs: who_is(source, body); break;
         case UnconfirmedService::WhoHas: who_has(source, body); break;

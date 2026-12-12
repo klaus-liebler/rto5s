@@ -14,6 +14,7 @@
 #include "rtos/canopen/slave.hpp"
 #include "rtos/ethercat/object_dictionary.hpp"
 #include "rtos/modbus/register_bank.hpp"
+#include "trace_fixture.hpp"
 
 namespace {
 
@@ -708,6 +709,43 @@ TEST_F(CanopenPdoSlave, ARemappedPdoTakesASlotUntilTheNextReset) {
     EXPECT_EQ(read(0x1A00, 2), 0x60000220u);       // the default again, the slot free
     EXPECT_EQ(write(0x1801, 1, 0x8000'02A0), 0u);
     EXPECT_EQ(write(0x1A01, 1, 0x60000110), 0u);
+}
+
+TEST_F(CanopenSlave, TracesSdoNmtAndEmergenciesButNoCyclicTraffic) {
+    test::TraceLog log;
+    slave.set_trace(log.sink());
+    (void)call(sdo(0x40, 0x1017, 0));
+    (void)call(sdo(0x2B, 0x1017, 0, 500));
+    (void)call(sdo(0x40, 0x5555, 3));
+    (void)call(sdo(0x40, 0x1008, 0));  // segmented: one entry, at its end
+    (void)call(segment(0x60, "", 0));
+    (void)call(segment(0x70, "", 0));
+    slave.receive(sdo(0x80, 0x1008, 0, abort_code::timeout), now);
+    start();
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 6u);
+    namespace tr = rtos::trace;
+    EXPECT_EQ(e[0].op.code, tr::upload);
+    EXPECT_EQ(e[0].op.object, 0x1017u);
+    EXPECT_EQ(e[0].op.value, 1000u);
+    EXPECT_EQ(e[0].op.count, 2);
+    EXPECT_EQ(e[1].op.code, tr::download);
+    EXPECT_EQ(e[1].op.value, 500u);
+    EXPECT_EQ(e[1].op.count, 2);
+    EXPECT_EQ(e[2].op.code, tr::abort);
+    EXPECT_TRUE(e[2].op.error);
+    EXPECT_EQ(e[2].op.item, 3u);
+    EXPECT_EQ(e[2].op.status, abort_code::no_object);
+    EXPECT_EQ(e[3].op.code, tr::upload);
+    EXPECT_EQ(e[3].op.count, 10);
+    EXPECT_EQ(e[3].op.kind, tr::ValueKind::None);
+    EXPECT_EQ(e[4].detail, "client");
+    EXPECT_EQ(e[4].op.status, abort_code::timeout);
+    EXPECT_EQ(e[5].op.code, tr::nmt);
+    EXPECT_EQ(e[5].op.status, static_cast<std::uint32_t>(co::NmtState::operational));
+    for (int i = 0; i < 2000; ++i) slave.tick(++now);  // heartbeats, TPDOs
+    slave.receive(frame(0x80, {}), now);               // SYNC
+    EXPECT_TRUE(log.take().empty());
 }
 
 }  // namespace

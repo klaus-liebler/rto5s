@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "net_fixture.hpp"
+#include "trace_fixture.hpp"
 #include "rtos/modbus/modbus.hpp"
 #include "rtos/modbus/register_bank.hpp"
 #include "rtos/modbus/rtu.hpp"
@@ -529,6 +530,56 @@ TEST_F(ModbusTcpTest, ServesSeveralClients) {
     EXPECT_EQ(exchange(a, adu(1, 1, bytes({0x06, 0x00, 0x00, 0x00, 0x0A}))).size(), 12u);
     EXPECT_EQ(exchange(b, adu(1, 1, bytes({0x03, 0x00, 0x00, 0x00, 0x01}))),
               str(adu(1, 1, bytes({0x03, 0x02, 0x00, 0x0A}))));
+}
+
+TEST_F(ModbusTcpTest, TracesEveryRequestWithItsFirstValue) {
+    test::TraceLog log;
+    server->set_trace(log.sink());
+    Client c = connect(40000);
+    (void)exchange(c, adu(1, 1, bytes({0x10, 0x00, 0x05, 0x00, 0x02, 0x04, 0x12, 0x34, 0x56, 0x78})));
+    (void)exchange(c, adu(2, 1, bytes({0x03, 0x00, 0x05, 0x00, 0x02})));
+    (void)exchange(c, adu(3, 1, bytes({0x06, 0x00, 0x07, 0x00, 0x2A})));
+    (void)exchange(c, adu(4, 1, bytes({0x03, 0xFF, 0xF0, 0x00, 0x01})));
+    (void)exchange(c, adu(5, 1, bytes({0x2B})));  // no register address at all
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 5u);
+    const auto is = [&](std::size_t i, unsigned code, unsigned object, unsigned count, unsigned value, unsigned status) {
+        EXPECT_EQ(e[i].op.code, code) << i;
+        EXPECT_EQ(e[i].op.object, object) << i;
+        EXPECT_EQ(e[i].op.count, count) << i;
+        EXPECT_EQ(e[i].op.value, value) << i;
+        EXPECT_EQ(e[i].op.status, status) << i;
+        EXPECT_EQ(e[i].op.error, status != 0) << i;
+        EXPECT_EQ(e[i].op.peer, peer_ip.value) << i;
+        EXPECT_EQ(e[i].op.interface, 0) << i;
+    };
+    is(0, 0x10, 5, 2, 0x1234, 0);
+    is(1, 0x03, 5, 2, 0x1234, 0);
+    is(2, 0x06, 7, 1, 0x2A, 0);
+    is(3, 0x03, 0xFFF0, 1, 0, 2);
+    is(4, 0x2B, 0, 0, 0, 1);
+    EXPECT_EQ(e[3].op.kind, rtos::trace::ValueKind::None);
+}
+
+TEST(ModbusRtu, TracesRequestsBroadcastsAndBrokenFrames) {
+    Bank bank;
+    RtuServer rtu{bank, 1};
+    test::TraceLog log;
+    rtu.set_trace(log.sink());
+    (void)rtu.receive(rtu_frame({1, 0x06, 0x00, 0x01, 0x00, 0x09}));
+    (void)rtu.receive(rtu_frame({0, 0x06, 0x00, 0x02, 0x00, 0x08}));
+    (void)rtu.receive(rtu_frame({9, 0x06, 0x00, 0x03, 0x00, 0x07}));  // another device: not ours to show
+    Bytes bad = rtu_frame({1, 0x06, 0x00, 0x01, 0x00, 0x09});
+    bad.back() ^= std::byte{1};
+    (void)rtu.receive(bad);
+    const auto e = log.take();
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].op.object, 1u);
+    EXPECT_EQ(e[0].op.value, 9u);
+    EXPECT_EQ(e[1].op.object, 2u);
+    EXPECT_FALSE(e[1].op.error);
+    EXPECT_EQ(e[2].op.code, 0);
+    EXPECT_TRUE(e[2].op.error);
 }
 
 }  // namespace

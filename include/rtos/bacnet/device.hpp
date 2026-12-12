@@ -38,6 +38,7 @@
 #include "rtos/bacnet/npdu.hpp"
 #include "rtos/bacnet/objects.hpp"
 #include "rtos/modbus/modbus.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::bacnet {
 
@@ -70,6 +71,8 @@ public:
     /// Network Port BBMD_Broadcast_Distribution_Table / BBMD_Foreign_Device_Table (BBMD mode).
     virtual void encode_bdt(std::size_t index, Writer& w) const noexcept = 0;
     virtual void encode_fdt(std::size_t index, Writer& w) const noexcept = 0;
+    /// A request of `from` was answered (trace.hpp). Default: not traced.
+    virtual void trace(const Address& /*from*/, const rtos::trace::Operation& /*op*/) noexcept {}
 
 protected:
     ~Link() = default;

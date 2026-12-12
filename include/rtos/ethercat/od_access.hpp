@@ -18,9 +18,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 #include "rtos/ethercat/object_dictionary.hpp"
 #include "rtos/modbus/modbus.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::ethercat {
 
@@ -116,6 +118,26 @@ inline std::uint32_t write_entry(const OdEntry& e, std::span<const std::byte> d,
         case modbus::Exception::IllegalDataValue: return sdo_abort::value_range;
         default: return sdo_abort::not_stored;
     }
+}
+
+/// The name of an entry for the trace ("": none; `object` may be nullptr).
+[[nodiscard]] inline std::string_view entry_name(const OdObject* object, std::uint8_t sub) noexcept {
+    const OdEntry* e = object != nullptr ? object->entry(sub) : nullptr;
+    return e == nullptr ? std::string_view{} : e->name.empty() || sub == 0 ? object->name : e->name;
+}
+/// A finished SDO transfer (CoE, CANopen) for the trace: its length, and its value up to 4 bytes.
+[[nodiscard]] inline trace::Operation sdo_operation(std::uint16_t code, std::uint16_t index, std::uint8_t sub,
+                                                    std::span<const std::byte> data, std::string_view name) noexcept {
+    trace::Operation op{.code = code, .count = static_cast<std::uint16_t>(data.size()), .object = index, .item = sub, .text = name};
+    if (data.size() <= 4) {
+        op.kind = trace::ValueKind::Unsigned;
+        for (std::size_t i = 0; i < data.size(); ++i) op.value |= std::to_integer<std::uint32_t>(data[i]) << (8 * i);
+    }
+    return op;
+}
+[[nodiscard]] inline trace::Operation sdo_abort_operation(std::uint16_t index, std::uint8_t sub, std::uint32_t code,
+                                                          std::string_view name) noexcept {
+    return {.code = trace::abort, .error = true, .object = index, .item = sub, .status = code, .text = name};
 }
 
 }  // namespace rtos::ethercat

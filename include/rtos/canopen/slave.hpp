@@ -196,6 +196,9 @@ public:
         load_defaults();
     }
 
+    /// SDO transfers, NMT commands and emergencies; PDOs, SYNC and heartbeats never (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
+
     /// Power-on: the boot-up message, then PRE-OPERATIONAL.
     void boot(std::uint32_t now_ms) noexcept {
         if (saved_) {
@@ -334,6 +337,7 @@ private:
     }
     void abort(std::uint16_t index, std::uint8_t sub, std::uint32_t code) noexcept {
         ++counters_.aborts;
+        trace_(ec::sdo_abort_operation(index, sub, code, ec::entry_name(find(index), sub)));
         counters_.last_abort = code, counters_.last_abort_index = index, counters_.last_abort_subindex = sub;
         std::array<std::byte, 4> c{};
         ec::od_detail::put32(c, 0, code);
@@ -355,6 +359,10 @@ private:
         return true;
     }
 
+    void trace_nmt(std::uint8_t command) const noexcept {
+        trace_({.code = trace::nmt, .object = command, .status = static_cast<std::uint32_t>(state_)});
+    }
+
     Event nmt_command(const Frame& f, std::uint32_t now_ms) noexcept {
         if (f.length < 2 || (f.data[1] != 0 && f.data[1] != config_.node_id)) return Event::none;
         ++counters_.nmt_commands;
@@ -364,16 +372,19 @@ private:
             case nmt::stop: changed = enter(NmtState::stopped); break;
             case nmt::enter_pre_operational: changed = enter(NmtState::pre_operational); break;
             case nmt::reset_node:
+                trace_nmt(f.data[0]);
                 enter(NmtState::initializing);
                 error_register_ = 0, history_count_ = 0, history_ = {};
                 boot(now_ms);
                 return Event::reset_node;
             case nmt::reset_communication:
+                trace_nmt(f.data[0]);
                 enter(NmtState::initializing);
                 boot(now_ms);
                 return Event::reset_communication;
             default: return Event::none;
         }
+        trace_nmt(f.data[0]);
         if (!changed) return Event::none;
         heartbeat(now_ms);  // the master learns the new state at once
         if (state_ == NmtState::operational) event_tpdos(now_ms);
@@ -396,6 +407,9 @@ private:
         sdo_last_ms_ = now_ms;
         if (cmd == 0x80) {  // the client aborts (also during a sub-block): no answer
             ++counters_.client_aborts;
+            trace::Operation op = ec::sdo_abort_operation(index, sub, ec::od_detail::u32(d, 4), ec::entry_name(find(index), sub));
+            op.detail = "client";
+            trace_(op);
             sdo_ = Transfer::idle;
             return;
         }
@@ -692,6 +706,7 @@ private:
             if (need > 4) return abort(index, sub, sdo_abort::too_short);
             if (const std::uint32_t code = write_object(index, sub, data.first(4)); code != 0) return abort(index, sub, code);
             ++counters_.downloads;
+            trace_(ec::sdo_operation(trace::download, index, sub, data.first(need), ec::entry_name(find(index), sub)));
             return sdo_response(0x60, index, sub);
         }
         if (need > SegmentBytes) return abort(index, sub, sdo_abort::out_of_memory);
@@ -717,6 +732,7 @@ private:
         if (pos_ != size_) return abort(index_, sub_, pos_ > size_ ? sdo_abort::too_long : sdo_abort::too_short);
         if (const std::uint32_t code = write_object(index_, sub_, std::span(buf_).first(pos_)); code != 0) return abort(index_, sub_, code);
         ++counters_.downloads;
+        trace_(ec::sdo_operation(trace::download, index_, sub_, std::span(buf_).first(size_), ec::entry_name(find(index_), sub_)));
         sdo_ = Transfer::idle;
         send(Frame{.id = static_cast<std::uint16_t>(cob::sdo_tx + config_.node_id), .length = 8,
                    .data = {static_cast<std::uint8_t>(0x20 | (t << 4))}});
@@ -728,6 +744,7 @@ private:
         if (const std::uint32_t code = read_object(index, sub, buf_, n); code != 0) return abort(index, sub, code);
         if (n <= 4) {
             ++counters_.uploads;
+            trace_(ec::sdo_operation(trace::upload, index, sub, std::span(buf_).first(n), ec::entry_name(find(index), sub)));
             return sdo_response(static_cast<std::uint8_t>(0x43 | ((4 - n) << 2)), index, sub, std::span(buf_).first(n));
         }
         std::array<std::byte, 4> size{};
@@ -750,6 +767,7 @@ private:
         toggle_ ^= 1;
         if (last) {
             ++counters_.uploads;
+            trace_(ec::sdo_operation(trace::upload, index_, sub_, std::span(buf_).first(size_), ec::entry_name(find(index_), sub_)));
             sdo_ = Transfer::idle;
         }
         send(f);
@@ -779,6 +797,7 @@ private:
         if (crc_ && crc16(std::span(buf_).first(pos_)) != ec::od_detail::u16(d, 0)) return abort(index_, sub_, sdo_abort::crc);
         if (const std::uint32_t code = write_object(index_, sub_, std::span(buf_).first(pos_)); code != 0) return abort(index_, sub_, code);
         ++counters_.downloads;
+        trace_(ec::sdo_operation(trace::download, index_, sub_, std::span(buf_).first(size_), ec::entry_name(find(index_), sub_)));
         sdo_ = Transfer::idle;
         send(Frame{.id = static_cast<std::uint16_t>(cob::sdo_tx + config_.node_id), .length = 8, .data = {0xA1}});
     }
@@ -852,6 +871,7 @@ private:
             default:  // end response
                 if (sdo_ != Transfer::block_upload_end) return abort(index_, sub_, sdo_abort::command);
                 ++counters_.uploads;
+                trace_(ec::sdo_operation(trace::upload, index_, sub_, std::span(buf_).first(size_), ec::entry_name(find(index_), sub_)));
                 sdo_ = Transfer::idle;
                 return;
         }
@@ -995,6 +1015,7 @@ private:
     void send_emcy(std::uint16_t code, const std::array<std::uint8_t, 5>& info) noexcept {
         if (state_ == NmtState::stopped || state_ == NmtState::initializing || (comm_.emcy_cob & cob_invalid) != 0) return;
         ++counters_.emergencies;
+        trace_({.code = trace::emergency, .error = code != emcy::reset, .status = code});
         send(Frame{.id = static_cast<std::uint16_t>(comm_.emcy_cob & 0x7FF), .length = 8,
                    .data = {static_cast<std::uint8_t>(code), static_cast<std::uint8_t>(code >> 8), error_register_, info[0], info[1],
                             info[2], info[3], info[4]}});
@@ -1051,6 +1072,7 @@ private:
     std::array<std::uint32_t, error_history> history_{};
     std::uint8_t history_count_ = 0;
     Counters counters_{};
+    trace::Sink trace_{};
 
     Transfer sdo_ = Transfer::idle;
     std::uint16_t index_ = 0;

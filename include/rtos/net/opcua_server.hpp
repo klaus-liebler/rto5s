@@ -123,6 +123,8 @@ public:
     [[nodiscard]] std::size_t clients() const noexcept { return tcp_.active_count(); }
     /// Messages, errors and the last peer per interface (activity.hpp).
     [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// Every answered service except Publish, and errors that end a connection (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
     /// f(const Connection&, std::uint32_t last_event_ms) for every client.
     template <class F>
     void each_client(F&& f) const noexcept { tcp_.each_client(f); }
@@ -155,6 +157,15 @@ private:
         }
         void RequestClose() override { close_requested = true; }
         bool CanSend() const override { return conn != nullptr && pending.empty() && !close_requested; }
+
+        void Trace(const trace::Operation& operation) override {
+            if (owner->trace_ && conn != nullptr) {
+                trace::Operation op = operation;
+                op.interface = conn->arrival_interface();
+                op.peer = conn->remote_address().value;
+                owner->trace_(op);
+            }
+        }
 
         // ---- TcpSession ---------------------------------------------------------------
         bool open(Connection& c, std::uint32_t now) noexcept {
@@ -283,6 +294,7 @@ private:
     opcua::ServerIdentity identity_{};
     OpcUaServerStats stats_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
+    trace::Sink trace_{};
 };
 
 }  // namespace rtos::net

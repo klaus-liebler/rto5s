@@ -5,6 +5,7 @@
 #include <span>
 
 #include "rtos/opcua/types.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::opcua {
 
@@ -27,6 +28,10 @@ public:
     // True when Send() may be called now: the previous message has been handed to TCP
     // completely (Connection::Tick sends Publish responses only then).
     virtual bool CanSend() const = 0;
+
+    // A service was answered, or the connection ended with an error (trace.hpp): the peer is
+    // the transport's to add. Default: not traced.
+    virtual void Trace(const trace::Operation &) {}
 
 protected:
     // Never deleted through this interface: no virtual (deleting) destructor, which would

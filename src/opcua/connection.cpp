@@ -57,6 +57,7 @@ DateTime Connection::NextDeadline() const {
 void Connection::SendErrorAndClose(StatusCode error, std::string_view reason) {
     log_debug("OPC UA: slot %u closing: %.*s (0x%08X)", connectionSlot_, RTOS_SV(reason),
              static_cast<unsigned>(error));
+    transport_->Trace({.error = true, .status = static_cast<UInt32>(error), .text = reason});
     ByteWriter w(sendBuffer_);
     if(EncodeErrorMessage(w, error, reason) && w.Ok())
         transport_->Send(w.Written());
@@ -143,6 +144,8 @@ void Connection::HandleOpenSecureChannel(std::span<const Byte> msg) {
         SendErrorAndClose(StatusCode::BadSecurityChecksFailed, "OpenSecureChannel handling failed");
         return;
     }
+    transport_->Trace({.code = static_cast<UInt16>(ns0::OpenSecureChannelRequest),
+                       .text = secureChannel_.IsUnsecured() ? "None" : "Basic256Sha256"});
     if(!transport_->Send(w.Written()))
         transport_->RequestClose();
 }
@@ -206,7 +209,9 @@ void Connection::HandleServiceMessage(std::span<Byte> msg) {
     }
 
     const auto is = [&](UInt32 id) { return typeId == NodeId(0, id); };
-    const ServiceContext ctx{*addressSpace_, secureChannel_.IsUnsecured()};
+    trace::Operation op{.code = static_cast<UInt16>(typeId.numeric)};
+    const ServiceContext ctx{*addressSpace_, secureChannel_.IsUnsecured(), &op};
+    const size_t responsePos = w.Position();
     bool handled;
     if(is(ns0::PublishRequest)) {
         handled = EncodeServiceFault(w, header, publishFault);
@@ -267,6 +272,17 @@ void Connection::HandleServiceMessage(std::span<Byte> msg) {
         // a service this server does not implement (Part 4 7.33: ServiceFault)
         handled = EncodeServiceFault(w, header, StatusCode::BadServiceUnsupported);
     }
+
+    // the trace takes the service's result from the response header, before that is encrypted
+    ByteReader response(w.Written().subspan(responsePos));
+    NodeId responseType;
+    DateTime timestamp = 0;
+    UInt32 handle = 0, serviceResult = 0;
+    if(handled && w.Ok() && DecodeNodeId(response, responseType) && response.ReadDateTime(timestamp) &&
+       response.ReadUInt32(handle) && response.ReadUInt32(serviceResult) && serviceResult != 0)
+        op.status = serviceResult;
+    op.error = !handled || !IsGood(static_cast<StatusCode>(op.status));
+    transport_->Trace(op);
 
     if(!handled || !w.Ok() || !secureChannel_.SignAndFinishSymmetric(w, startPos)) {
         log_debug("OPC UA: slot %u handler failed for typeId=(ns=%u,i=%u) handled=%d w.Ok=%d",

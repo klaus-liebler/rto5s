@@ -31,6 +31,7 @@
 #include "rtos/net/activity.hpp"
 #include "rtos/net/interface.hpp"
 #include "rtos/net/tcp_server.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::net {
 
@@ -78,6 +79,8 @@ public:
     [[nodiscard]] const TcpServerStats& connection_stats() const noexcept { return tcp_.stats(); }
     /// Messages, errors and the last peer per interface (activity.hpp).
     [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// Every answered request (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { trace_ = sink; }
     /// f(const Connection&, std::uint32_t last_event_ms) for every client.
     template <class F>
     void each_client(F&& f) const noexcept { tcp_.each_client(f); }
@@ -171,6 +174,12 @@ private:
                 ++owner->stats_.exceptions;
                 ++activity.errors;
             }
+            if (owner->trace_) {
+                trace::Operation op = modbus::describe(request.subspan(mbap_size), std::span(tx).subspan(mbap_size, length));
+                op.interface = c.arrival_interface();
+                op.peer = c.remote_address().value;
+                owner->trace_(op);
+            }
             std::copy_n(request.begin(), 4, tx.begin());  // transaction id, protocol id
             store_be16(&tx[4], static_cast<std::uint16_t>(length + 1));
             tx[6] = request[6];
@@ -190,6 +199,7 @@ private:
     ModbusTcpConfig config_;
     ModbusTcpStats stats_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
+    trace::Sink trace_{};
 };
 
 }  // namespace rtos::net

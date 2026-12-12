@@ -114,6 +114,8 @@ public:
     [[nodiscard]] const Selection& selection() const noexcept { return selected_; }
 
     [[nodiscard]] const Client& client() const noexcept { return client_; }
+    /// Of the client (trace.hpp).
+    void set_trace(const trace::Sink& sink) noexcept { client_.set_trace(sink); }
 
     // ---- NetService ------------------------------------------------------------------------------
 

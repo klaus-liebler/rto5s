@@ -7,6 +7,7 @@
 #include "rtos/opcua/byte_stream.hpp"
 #include "rtos/opcua/service_header.hpp"
 #include "rtos/opcua/service_structs.hpp"
+#include "rtos/trace.hpp"
 
 namespace rtos::opcua {
 
@@ -26,6 +27,7 @@ constexpr Double MIN_SAMPLING_INTERVAL_MS = 50;
 struct ServiceContext {
     const AddressSpace &addressSpace;
     bool readOnly = false;
+    trace::Operation *trace = nullptr;  ///< Read, Write: gets the first node and its value
 };
 
 // TimestampsToReturn (Part 4 7.40)

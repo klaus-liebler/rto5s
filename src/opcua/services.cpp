@@ -1,6 +1,7 @@
 #include "rtos/opcua/services.hpp"
 
 #include <array>
+#include <bit>
 #include <cstring>
 
 #include "rtos/opcua/clock.hpp"
@@ -370,6 +371,41 @@ bool HandleGetEndpoints(const RequestHeader &header, ByteReader &requestBody, st
     return EncodeEndpoints(w, endpointUrl);
 }
 
+namespace {
+
+/// The first node of a Read or Write for the trace.
+void TraceNode(const ServiceContext &ctx, Int32 index, Int32 count, const NodeId &node, UInt32 attributeId,
+               const Variant &value) {
+    if(ctx.trace == nullptr || index != 0) return;
+    trace::Operation &op = *ctx.trace;
+    op.count = static_cast<UInt16>(count);
+    op.object = node.numeric;
+    op.item = static_cast<UInt32>(node.namespaceIndex) << 16 | (attributeId & 0xFFFF);
+    if(const NodeRef ref = ctx.addressSpace.FindNode(node)) op.text = ref.browseName().name;
+    else if(node.type == NodeIdType::String) op.text = node.string;
+    const auto set = [&op](trace::ValueKind kind, UInt32 bits) {
+        op.kind = kind;
+        op.value = bits;
+    };
+    using Kind = trace::ValueKind;
+    if(const auto *b = value.GetIf<Boolean>()) set(Kind::Boolean, *b);
+    else if(const auto *u8 = value.GetIf<Byte>()) set(Kind::Unsigned, *u8);
+    else if(const auto *i8 = value.GetIf<SByte>()) set(Kind::Signed, static_cast<UInt32>(Int32{*i8}));
+    else if(const auto *u16 = value.GetIf<UInt16>()) set(Kind::Unsigned, *u16);
+    else if(const auto *i16 = value.GetIf<Int16>()) set(Kind::Signed, static_cast<UInt32>(Int32{*i16}));
+    else if(const auto *u32 = value.GetIf<UInt32>()) set(Kind::Unsigned, *u32);
+    else if(const auto *i32 = value.GetIf<Int32>()) set(Kind::Signed, static_cast<UInt32>(*i32));
+    else if(const auto *f = value.GetIf<Float>()) set(Kind::Real, std::bit_cast<UInt32>(*f));
+    else if(const auto *d = value.GetIf<Double>()) set(Kind::Real, std::bit_cast<UInt32>(static_cast<Float>(*d)));
+}
+
+/// The first failed node decides the status: a Read or Write as a whole is Good.
+void TraceResult(const ServiceContext &ctx, StatusCode status) {
+    if(ctx.trace != nullptr && ctx.trace->status == 0 && !IsGood(status)) ctx.trace->status = static_cast<UInt32>(status);
+}
+
+}  // namespace
+
 bool HandleRead(const ServiceContext &ctx, const RequestHeader &header, ByteReader &requestBody, ByteWriter &w) {
     Double maxAge = 0;
     Int32 timestampsToReturn = 0;
@@ -418,6 +454,8 @@ bool HandleRead(const ServiceContext &ctx, const RequestHeader &header, ByteRead
         log_debug("OPC UA: Read (ns=%u,i=%u) attr=%u -> status=0x%08X", static_cast<unsigned>(nodeId.namespaceIndex),
                  static_cast<unsigned>(nodeId.numeric), static_cast<unsigned>(attributeId),
                  static_cast<unsigned>(result.status));
+        TraceNode(ctx, i, count, nodeId, attributeId, result.value);
+        TraceResult(ctx, result.status);
         if(!EncodeDataValue(w, result, timestamps, valueAttribute, Now())) return false;
     }
     return w.WriteInt32(-1); // DiagnosticInfos: null array
@@ -445,6 +483,8 @@ bool HandleWrite(const ServiceContext &ctx, const RequestHeader &header, ByteRea
         if(!requestBody.Ok()) return false;
         const StatusCode result = WriteNodeAttribute(ctx, nodeId, attributeId, indexRange, value.value, value.mask,
                                                      value.status, value.sourceTimestamp);
+        TraceNode(ctx, i, count, nodeId, attributeId, value.value);
+        TraceResult(ctx, result);
         if(!w.WriteStatusCode(result)) return false;
     }
     return w.WriteInt32(-1); // DiagnosticInfos: null array
