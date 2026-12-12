@@ -1285,6 +1285,9 @@ TEST_F(OpcUaTest, MessageLargerThanTheBufferClosesTheConnection) {
     EXPECT_FALSE(receive().has_value());
     EXPECT_TRUE(closed);
     EXPECT_EQ(server.stats().oversized, 1u);
+    EXPECT_EQ(server.activity()[0].received, 1u) << "the Hello";
+    EXPECT_EQ(server.activity()[0].sent, 1u) << "the Acknowledge";
+    EXPECT_EQ(server.activity()[0].errors, 1u);
 }
 
 TEST_F(OpcUaTest, OpenSecureChannelIsBackgroundWork) {

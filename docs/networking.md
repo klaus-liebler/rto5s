@@ -120,6 +120,8 @@ All servers share the network thread. A web app download must not delay the answ
 | **Bulk admission** (`set_bulk()`, `tcp_bulk_connections`) | At most N downloads send at the same time, each with a full window (a partial window would hit the client's 200 ms delayed ACK). The packet pool therefore always keeps buffers for interactive replies, however many downloads run. |
 | **Handshake limit** (`max_handshakes`) | At most two TLS handshakes at the same time. Each one holds several KB of the wolfSSL pool between its flights. |
 
+For a monitoring page, the HTTPS, Modbus TCP, OPC UA and BACnet/IP servers count the same four things per interface ([activity.hpp](../include/rtos/net/activity.hpp): messages received and sent, errors, the last message and its sender, `activity()[interface]`); the TCP servers also list their clients (`each_client()`).
+
 The runtime measures the longest `service()` call and the longest background step per service (`set_cycle_counter`, `stats()`). Single crypto operations cannot be split: a TLS handshake flight (ECDHE and an ECDSA signature) and the OPC UA OpenSecureChannel (two RSA-2048 decryptions, one signature). Both run as background steps and are measured.
 
 The host test [https_fairness_test.cpp](../tests/https_fairness_test.cpp) lets real wolfSSL clients download over simulated TCP peers and checks the **order on the wire**: a request that arrives in the same receive batch as download ACKs or ClientHellos is answered before the next download record or handshake flight goes out. Every fairness rule is backed by such a test. The Renode test measures the WebSocket, Modbus and OPC UA response times during five parallel downloads.

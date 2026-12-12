@@ -499,6 +499,29 @@ TEST_F(ModbusTcpTest, IdleClientIsClosed) {
     EXPECT_TRUE(closed_by_server());
 }
 
+TEST_F(ModbusTcpTest, ActivityAndClientsForTheMonitor) {
+    EXPECT_EQ(server->activity()[0].received, 0u);
+    Client c = connect(40000);
+    (void)exchange(c, adu(1, 1, bytes({0x03, 0x00, 0x00, 0x00, 0x01})));
+    poll(250);
+    (void)exchange(c, adu(2, 1, bytes({0x03, 0x00, 0x00, 0x00, 0x00})));  // an exception response
+    const rtos::net::Activity& a = server->activity()[0];
+    EXPECT_EQ(a.received, 2u);
+    EXPECT_EQ(a.sent, 2u);
+    EXPECT_EQ(a.errors, 1u);
+    EXPECT_EQ(a.peer, peer_ip);
+    EXPECT_EQ(a.last_ms, stack.now_ms());
+    EXPECT_EQ(server->activity()[1].received, 0u) << "the other interface";
+    std::size_t clients = 0;
+    server->each_client([&](const auto& connection, std::uint32_t last_ms) {
+        ++clients;
+        EXPECT_EQ(connection.remote_address(), peer_ip);
+        EXPECT_EQ(connection.remote_port(), 40000);
+        EXPECT_EQ(last_ms, stack.now_ms());
+    });
+    EXPECT_EQ(clients, 1u);
+}
+
 TEST_F(ModbusTcpTest, ServesSeveralClients) {
     Client a = connect(40000);
     Client b = connect(40001);

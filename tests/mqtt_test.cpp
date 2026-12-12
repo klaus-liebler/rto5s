@@ -310,6 +310,9 @@ TEST_F(MqttClientTest, PingsAndNoticesASilentBroker) {
     EXPECT_EQ(client.state(), MqttState::Waiting);
     EXPECT_EQ(client.last_error(), MqttError::Timeout);
     EXPECT_EQ(resets, 1);
+    EXPECT_EQ(client.stats().failures, 1u);
+    EXPECT_EQ(client.stats().last_rx_ms, now - 30'000) << "the ping response";
+    EXPECT_EQ(client.connection(), nullptr);
 }
 
 TEST_F(MqttClientTest, ReconnectsWithGrowingPauses) {

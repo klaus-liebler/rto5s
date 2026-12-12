@@ -28,6 +28,7 @@
 
 #include "rtos/time.hpp"
 #include "rtos/modbus/modbus.hpp"
+#include "rtos/net/activity.hpp"
 #include "rtos/net/interface.hpp"
 #include "rtos/net/tcp_server.hpp"
 
@@ -75,6 +76,11 @@ public:
     [[nodiscard]] const ModbusTcpStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t clients() const noexcept { return tcp_.active_count(); }
     [[nodiscard]] const TcpServerStats& connection_stats() const noexcept { return tcp_.stats(); }
+    /// Messages, errors and the last peer per interface (activity.hpp).
+    [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// f(const Connection&, std::uint32_t last_event_ms) for every client.
+    template <class F>
+    void each_client(F&& f) const noexcept { tcp_.each_client(f); }
 
 private:
     struct Session {
@@ -110,6 +116,7 @@ private:
                 const std::uint16_t length = load_be16(&rx[4]);
                 if (protocol != 0 || length < 2 || length > 1 + modbus::max_pdu) {
                     ++owner->stats_.protocol_errors;
+                    ++owner->activity_.at(c.arrival_interface()).errors;
                     close(c);
                     return;
                 }
@@ -117,7 +124,7 @@ private:
                 if (rx_size < total) {
                     break;  // the rest of the request is still on its way
                 }
-                answer(std::span<const std::byte>(rx).first(total));
+                answer(c, now, std::span<const std::byte>(rx).first(total));
                 std::copy(rx.begin() + static_cast<std::ptrdiff_t>(total),
                           rx.begin() + static_cast<std::ptrdiff_t>(rx_size), rx.begin());
                 rx_size -= total;
@@ -148,8 +155,10 @@ private:
             return true;
         }
 
-        void answer(std::span<const std::byte> request) noexcept {
+        void answer(const Connection& c, std::uint32_t now, std::span<const std::byte> request) noexcept {
             ++owner->stats_.requests;
+            Activity& activity = owner->activity_.at(c.arrival_interface());
+            activity.message(c.remote_address(), now);
             const auto unit = std::to_integer<std::uint8_t>(request[6]);
             const std::uint8_t mine = owner->config_.unit_id;
             if (mine != 0 && unit != mine && unit != 0xFF) {
@@ -160,11 +169,13 @@ private:
                 modbus::process_pdu(owner->map_, request.subspan(mbap_size), std::span(tx).subspan(mbap_size));
             if ((std::to_integer<std::uint8_t>(tx[mbap_size]) & 0x80) != 0) {
                 ++owner->stats_.exceptions;
+                ++activity.errors;
             }
             std::copy_n(request.begin(), 4, tx.begin());  // transaction id, protocol id
             store_be16(&tx[4], static_cast<std::uint16_t>(length + 1));
             tx[6] = request[6];
             tx_size = mbap_size + length;
+            ++activity.sent;
             tx_sent = 0;
         }
 
@@ -178,6 +189,7 @@ private:
     modbus::RegisterMap& map_;
     ModbusTcpConfig config_;
     ModbusTcpStats stats_{};
+    InterfaceActivity<Stack::max_interfaces> activity_;
 };
 
 }  // namespace rtos::net

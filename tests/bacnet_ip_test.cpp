@@ -256,6 +256,9 @@ TEST_F(BacnetIpTest, MalformedDatagramsAreCounted) {
     deliver(udp(bip, bip, bytes({0x81, 0x0A, 0x00, 0x09, 0x01})));           // length mismatch
     deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalUnicastNpdu, bytes({0x02, 0x00}))));  // NPDU version
     EXPECT_EQ(server.stats().malformed, 2u);
+    EXPECT_EQ(server.activity()[0].received, 2u);
+    EXPECT_EQ(server.activity()[0].errors, 2u);
+    EXPECT_EQ(server.activity()[0].peer, peer_ip);
     EXPECT_TRUE(bacnet_frames().empty());
 }
 

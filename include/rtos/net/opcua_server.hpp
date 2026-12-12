@@ -31,6 +31,7 @@
 #include <string_view>
 
 #include "rtos/time.hpp"
+#include "rtos/net/activity.hpp"
 #include "rtos/net/interface.hpp"
 #include "rtos/net/tcp_server.hpp"
 #include "rtos/opcua/clock.hpp"
@@ -120,6 +121,11 @@ public:
 
     [[nodiscard]] const OpcUaServerStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t clients() const noexcept { return tcp_.active_count(); }
+    /// Messages, errors and the last peer per interface (activity.hpp).
+    [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// f(const Connection&, std::uint32_t last_event_ms) for every client.
+    template <class F>
+    void each_client(F&& f) const noexcept { tcp_.each_client(f); }
 
 private:
     static std::span<const opcua::Byte> bytes(std::span<const std::byte> s) noexcept {
@@ -142,6 +148,7 @@ private:
 
         // ---- opcua::ITransport -------------------------------------------------------
         bool Send(std::span<const opcua::Byte> data) override {
+            ++activity().sent;
             pending = data;  // Connection's send buffer: valid until its next HandleMessage()
             flush();
             return true;
@@ -175,6 +182,7 @@ private:
                 }
                 if (header.messageSize < opcua::TCP_HEADER_SIZE || header.messageSize > rx.size()) {
                     ++owner->stats_.oversized;
+                    ++activity().errors;
                     close_requested = true;  // cannot be framed: the stream is lost
                     break;
                 }
@@ -234,15 +242,24 @@ private:
                 handle(header.messageSize);
                 if (protocol.LastCertificateCheck() != opcua::security::CertificateCheck::Ok) {
                     ++owner->stats_.untrusted_clients;
+                    ++activity().errors;
                 }
             }
             return false;  // continue inline (TcpServer pumps once the step is over)
         }
 
     private:
+        /// Of the interface the client came in on.
+        Activity& activity() noexcept {
+            return owner->activity_.at(conn != nullptr ? conn->arrival_interface() : any_interface);
+        }
+
         /// Process the complete message at the front of rx, then drop it.
         void handle(std::size_t size) noexcept {
             ++owner->stats_.messages;
+            if (conn != nullptr) {
+                activity().message(conn->remote_address(), owner->stack_.now_ms());
+            }
             protocol.HandleMessage(std::span(rx).first(size));  // consumed: MSG/CLO decrypted in place
             std::copy(rx.begin() + static_cast<std::ptrdiff_t>(size), rx.begin() + static_cast<std::ptrdiff_t>(rx_size),
                       rx.begin());
@@ -265,6 +282,7 @@ private:
     OpcUaServerConfig config_;
     opcua::ServerIdentity identity_{};
     OpcUaServerStats stats_{};
+    InterfaceActivity<Stack::max_interfaces> activity_;
 };
 
 }  // namespace rtos::net

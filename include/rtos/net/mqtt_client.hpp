@@ -78,6 +78,8 @@ struct MqttClientStats {
     std::uint32_t received = 0;
     std::uint32_t oversized = 0;
     std::uint32_t refused_subscriptions = 0;
+    std::uint32_t failures = 0;  ///< connections lost and attempts that failed
+    std::uint32_t last_rx_ms = 0;  ///< the broker's last packet, also a ping response (valid if connections != 0)
 };
 
 template <class Stack, std::size_t RxBytes = 512, class Dns = DnsResolver<Stack>>
@@ -119,6 +121,8 @@ public:
     [[nodiscard]] bool online() const noexcept { return state_ == MqttState::Online; }
     [[nodiscard]] MqttError last_error() const noexcept { return error_; }
     [[nodiscard]] const MqttClientStats& stats() const noexcept { return stats_; }
+    /// The connection to the broker, also while it is being set up (nullptr: none).
+    [[nodiscard]] const typename Stack::TcpConnection* connection() const noexcept { return connection_; }
 
     bool publish(const mqtt::Message& m) noexcept {
         const bool ok = online() && send([&](auto out) { return mqtt::encode_publish(out, m); });
@@ -188,6 +192,7 @@ private:
     void lost(MqttError error) noexcept {
         const bool stable = online() && rtos::reached(stack_.now_ms(), online_ms_ + max_retry_ms);
         error_ = error;
+        ++stats_.failures;
         segment_.reset();
         wait((stable ? min_retry_ms : backoff_ms_) + stack_.random32() % 1000);
         if (stable || error == MqttError::NoNetwork) {
@@ -315,6 +320,7 @@ private:
     /// One packet. `truncated`: only its start is here. False: leave it there (or lost()).
     bool packet(const mqtt::FixedHeader& h, std::span<const std::byte> body, bool truncated) noexcept {
         using enum mqtt::PacketType;
+        stats_.last_rx_ms = stack_.now_ms();
         if (state_ == MqttState::Handshake && h.type == Connack && body.size() == 2) {
             return accepted(std::to_integer<unsigned>(body[1]));
         }

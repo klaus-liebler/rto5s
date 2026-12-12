@@ -71,6 +71,9 @@ public:
     }
 
     [[nodiscard]] RtuServer& server() noexcept { return rtu_; }
+    [[nodiscard]] const RtuServer& server() const noexcept { return rtu_; }
+    /// When the last bytes came (0: none yet).
+    [[nodiscard]] std::uint32_t last_rx_ms() const noexcept { return last_rx_ms_; }
 
 private:
     void reply(std::span<const std::byte> response) noexcept {

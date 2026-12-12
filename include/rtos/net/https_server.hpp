@@ -49,6 +49,7 @@
 #include <variant>
 
 #include "rtos/time.hpp"
+#include "rtos/net/activity.hpp"
 #include "rtos/net/http.hpp"
 #include "rtos/net/tcp.hpp"
 #include "rtos/net/tcp_server.hpp"
@@ -216,6 +217,11 @@ public:
     }
 
     // ---- statistics --------------------------------------------------------------
+    /// HTTP requests and WebSocket messages, errors and the last peer per interface (activity.hpp).
+    [[nodiscard]] const auto& activity() const noexcept { return activity_; }
+    /// f(const Connection&, std::uint32_t last_event_ms) for every client.
+    template <class F>
+    void each_client(F&& f) const noexcept { tcp_.each_client(f); }
     [[nodiscard]] std::uint32_t requests() const noexcept { return requests_; }
     [[nodiscard]] std::uint32_t handshake_failures() const noexcept { return handshake_failures_; }
     [[nodiscard]] std::uint32_t evictions() const noexcept { return tcp_.stats().evictions; }
@@ -288,6 +294,7 @@ private:
             tx_head_ = tx_count_ = tx_sent_ = 0;
             if (!tls_.open(owner_->tls_, c)) {
                 ++owner_->handshake_failures_;
+                ++activity().errors;
                 return false;
             }
             return true;
@@ -447,11 +454,17 @@ private:
                 return false;
             }
             queue_frame(binary ? ws_opcode::binary : ws_opcode::text, message);
+            ++activity().sent;
             flush_queue();  // output only: never re-enters the message handler
             return true;
         }
 
     private:
+        /// Of the interface the browser came in on.
+        Activity& activity() noexcept {
+            return owner_->activity_.at(conn_ != nullptr ? conn_->arrival_interface() : any_interface);
+        }
+
         struct Frame {
             std::array<std::byte, 4 + MaxMessage> bytes{};
             std::size_t size = 0;
@@ -465,6 +478,7 @@ private:
                 return false;  // (a failed handshake closes in handshake())
             }
             ++owner_->tls_failures_;
+            ++activity().errors;
             owner_->last_tls_error_ = tls_.last_error();
             close_failed();
             return true;
@@ -516,6 +530,7 @@ private:
                 case TlsStatus::Failed:
                 case TlsStatus::Closed:
                     ++owner_->handshake_failures_;
+                    ++activity().errors;
                     owner_->last_handshake_error_ = tls_.last_error();
                     end_handshake_turn();
                     close_failed();
@@ -539,10 +554,13 @@ private:
                 state = request().commit(n);
             }
             if (state != State::Complete) {
+                ++activity().errors;
                 respond_error("400 Bad Request");
                 return;
             }
             ++owner_->requests_;
+            activity().message(conn_->remote_address(), owner_->stack_.now_ms());
+            ++activity().sent;  // every request is answered
             route();
         }
 
@@ -817,6 +835,7 @@ private:
                     using E = typename WebSocketDecoder<MaxMessage>::Event;
                     switch (event) {
                         case E::Message:
+                            activity().message(conn_->remote_address(), now);
                             if (owner_->ws_.message != nullptr) {
                                 owner_->ws_.message(owner_->ws_.context, id_, decoder.message(),
                                                     decoder.message_opcode() == ws_opcode::binary);
@@ -988,6 +1007,7 @@ private:
     WebSocketHandler ws_;
     HttpsServerConfig config_;
     ApiHandler api_{};
+    InterfaceActivity<Stack::max_interfaces> activity_;
     std::uint32_t requests_ = 0;
     std::uint32_t handshake_failures_ = 0;
     std::uint32_t timeouts_ = 0;

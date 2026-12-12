@@ -39,6 +39,7 @@
 #include "rtos/bacnet/bvll.hpp"
 #include "rtos/bacnet/device.hpp"
 #include "rtos/bacnet/npdu.hpp"
+#include "rtos/net/activity.hpp"
 #include "rtos/net/interface.hpp"
 #include "rtos/net/stack.hpp"
 #include "rtos/time.hpp"
@@ -135,6 +136,8 @@ public:
     }
 
     [[nodiscard]] const BacnetIpStats& stats() const noexcept { return stats_; }
+    /// Datagrams, errors and the last station per interface (activity.hpp).
+    [[nodiscard]] const auto& activity() const noexcept { return activity_; }
     [[nodiscard]] const bacnet::BbmdTables<MaxBdt, MaxFdt>& tables() const noexcept { return tables_; }
     [[nodiscard]] bool fd_registered() const noexcept { return fd_registered_; }
 
@@ -237,6 +240,8 @@ private:
         const bool ok = on == any_interface ? stack_.udp_send(std::move(p), dst, to.port, config_.port)
                                             : stack_.udp_send_on(on, std::move(p), dst, to.port, config_.port);
         ok ? ++stats_.sent : ++stats_.send_failed;
+        Activity& activity = activity_.at(on == any_interface ? stack_.route(dst) : on);
+        ok ? ++activity.sent : ++activity.errors;
         return ok;
     }
     bool send_result(bacnet::BipAddress to, bacnet::BvlcResult code) noexcept {
@@ -316,9 +321,11 @@ private:
         if (std::ranges::find(ports_, i) == ports_.end() || d.source == stack_.local_address(i)) {
             return;  // not a BACnet port, or our own broadcast
         }
+        activity_.at(i).message(d.source, stack_.now_ms());
         bacnet::Bvlc b;
         if (!bacnet::decode_bvlc(d.payload, b)) {
             ++stats_.malformed;
+            ++activity_.at(i).errors;
             return;
         }
         const bacnet::BipAddress src{d.source.value, d.source_port};
@@ -415,6 +422,7 @@ private:
         bacnet::Npdu n;
         if (!bacnet::decode_npdu(payload, n)) {
             ++stats_.malformed;
+            ++activity_.at(i).errors;
             return;
         }
         if (n.network_message) {
@@ -454,6 +462,7 @@ private:
     std::uint32_t next_fd_ms_ = 0;
     bool fd_registered_ = false, fd_failed_ = false;
     BacnetIpStats stats_{};
+    InterfaceActivity<Stack::max_interfaces> activity_;
     std::array<std::byte, bacnet::device_max_apdu + 32> npdu_{};
 };
 

@@ -44,6 +44,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 
 #include "rtos/time.hpp"
 #include "rtos/net/service.hpp"
@@ -173,6 +174,16 @@ public:
         return n;
     }
     [[nodiscard]] const TcpServerStats& stats() const noexcept { return stats_; }
+
+    /// f(const Connection&, std::uint32_t last_event_ms) for every client (monitoring).
+    template <class F>
+    void each_client(F&& f) const noexcept {
+        for (const auto& slot : slots_) {
+            if (slot.connection != nullptr) {
+                f(std::as_const(*slot.connection), slot.last_event_ms);
+            }
+        }
+    }
 
     /// Pump session `id` outside a TCP event (e.g. after queueing output for it).
     void pump(SessionId id) noexcept {

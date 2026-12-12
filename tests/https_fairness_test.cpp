@@ -752,6 +752,10 @@ TEST_F(HttpsApi, PostWithBodyRunsAsBackgroundStepsAndSetsTheCookie) {
     EXPECT_EQ(api.interface, eth);  // the TCP connection knows where it came in
     EXPECT_EQ(api.peer, peer_ip);
     EXPECT_GT(runtime.stats(0).steps, 0u);
+    EXPECT_EQ(server.activity()[eth].received, 1u);
+    EXPECT_EQ(server.activity()[eth].sent, 1u);
+    EXPECT_EQ(server.activity()[eth].errors, 0u);
+    EXPECT_EQ(server.activity()[eth].peer, peer_ip);
 }
 
 TEST_F(HttpsApi, CrossOriginPostIsRefusedBeforeTheHandler) {
