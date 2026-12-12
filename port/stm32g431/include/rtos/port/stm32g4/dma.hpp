@@ -28,7 +28,7 @@
 namespace rtos::port::stm32g4 {
 
 enum class DmaRequest : std::uint8_t {
-    Adc1 = 5,
+    Adc1 = 5, Dac1Ch1 = 6, Dac1Ch2 = 7, Tim6Up = 8, Tim7Up = 9,
     Spi1Rx = 10, Spi1Tx = 11, Spi2Rx = 12, Spi2Tx = 13, Spi3Rx = 14, Spi3Tx = 15,
     I2c1Rx = 16, I2c1Tx = 17, I2c2Rx = 18, I2c2Tx = 19, I2c3Rx = 20, I2c3Tx = 21,
     Usart1Rx = 24, Usart1Tx = 25, Usart2Rx = 26, Usart2Tx = 27, Usart3Rx = 28, Usart3Tx = 29,
@@ -54,12 +54,14 @@ struct DmaConfig {
     std::uint8_t peripheral_bytes = 1; ///< 1, 2 or 4
     bool memory_increment = true;
     std::uint8_t priority = 0;         ///< 0 (low) .. 3 (very high)
+    bool circular = false;             ///< CCR.CIRC: after the last item CNDTR and the addresses reload, the
+                                       ///< channel goes on (a ring buffer; remaining() gives the position)
 };
 
 namespace dma_detail {
 [[nodiscard]] constexpr std::uint32_t log2(std::uint8_t bytes) noexcept { return bytes == 4 ? 2 : (bytes == 2 ? 1 : 0); }
 inline constexpr std::uint32_t ccr_en = 1u << 0, ccr_tcie = 1u << 1, ccr_teie = 1u << 3, ccr_dir = 1u << 4,
-                               ccr_minc = 1u << 7;
+                               ccr_circ = 1u << 5, ccr_minc = 1u << 7;
 inline constexpr std::uint32_t ccr_psize_pos = 8, ccr_msize_pos = 10, ccr_pl_pos = 12;
 // ISR / IFCR: 4 bits per channel (GIF, TCIF, HTIF, TEIF) at 4 (channel - 1)
 inline constexpr std::uint32_t isr_tcif = 1u << 1, isr_teif = 1u << 3, flags_all = 0xFu;
@@ -72,6 +74,7 @@ inline constexpr std::uint32_t flags_events = 0xEu;
 [[nodiscard]] constexpr std::uint32_t dma_ccr(const DmaConfig& c) noexcept {
     using namespace dma_detail;
     return (c.direction == DmaDirection::MemoryToPeripheral ? ccr_dir : 0u) | (c.memory_increment ? ccr_minc : 0u) |
+           (c.circular ? ccr_circ : 0u) |
            (log2(c.peripheral_bytes) << ccr_psize_pos) | (log2(c.memory_bytes) << ccr_msize_pos) |
            (static_cast<std::uint32_t>(c.priority) << ccr_pl_pos);
 }
@@ -128,7 +131,7 @@ public:
     [[nodiscard]] static bool done() noexcept { return ((ISR::read() >> flag_shift) & dma_detail::isr_tcif) != 0; }
     /// A bus error stopped the channel (TEIF; the hardware cleared EN).
     [[nodiscard]] static bool failed() noexcept { return ((ISR::read() >> flag_shift) & dma_detail::isr_teif) != 0; }
-    /// Enabled and data left to move.
+    /// Enabled and data left to move (circular: always while enabled).
     [[nodiscard]] static bool busy() noexcept {
         return (CCR::read() & dma_detail::ccr_en) != 0 && (CNDTR::read() & 0xFFFFu) != 0;
     }

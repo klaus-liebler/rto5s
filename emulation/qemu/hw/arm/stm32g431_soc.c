@@ -15,6 +15,11 @@
  *   - DWT cycle counter (CYCCNT at SYSCLK; QEMU's core leaves DWT RAZ/WI)
  *   - RCC, PWR and FLASH_ACR (register models: new settings are ready at once)
  *   - GPIOA..G and USART1..3 (STM32L4x5 models, register-compatible)
+ *   - TIM6 (update interrupt, trigger output), ADC1/ADC2 with dual mode, DMAMUX1, DMA1/DMA2
+ *     (stm32g4_daq.c: the chain that samples two inputs into a ring; must match Renode's
+ *     stm32g431.repl). TIM6 TRGO is ADC12 trigger input 13 (EXTSEL TIM6_TRGO), the ADC DMA
+ *     requests are DMAMUX inputs 5 (ADC1) and 36 (ADC2), DMAMUX channel c feeds DMA1 channel
+ *     c + 1 (c = 0..5) and DMA2 channel c - 5 (c = 6..11)
  * Everything else in the peripheral space is an unimplemented device: reads return 0,
  * accesses are logged with "-d unimp".
  *
@@ -51,6 +56,16 @@
 #define RCC_BASE_ADDRESS     0x40021000
 #define PWR_BASE_ADDRESS     0x40007000
 #define FLASH_IF_ADDRESS     0x40022000
+#define TIM6_ADDRESS         0x40001000
+#define ADC12_ADDRESS        0x50000000
+#define DMA1_ADDRESS         0x40020000
+#define DMA2_ADDRESS         0x40020400
+#define DMAMUX_ADDRESS       0x40020800
+#define TIM6_IRQ             54
+#define ADC12_IRQ            18
+#define ADC_TRIG_TIM6_TRGO   13   /* stm32g4xx_ll_adc.h: LL_ADC_REG_TRIG_EXT_TIM6_TRGO, EXTSEL 13 */
+#define DMAMUX_REQ_ADC1      5    /* stm32g4xx_ll_dmamux.h */
+#define DMAMUX_REQ_ADC2      36
 
 #define NUM_IRQ            102   /* stm32g431xx.h: FMAC_IRQn = 101 is the last */
 #define NUM_PRIO_BITS      4
@@ -97,6 +112,12 @@ static void stm32g431_soc_initfn(Object *obj)
     for (unsigned i = 0; i < STM32G431_NUM_USARTS; i++) {
         object_initialize_child(obj, "usart[*]", &s->usart[i], TYPE_STM32L4X5_USART);
     }
+
+    object_initialize_child(obj, "tim6", &s->tim6, TYPE_STM32G4_BASIC_TIMER);
+    object_initialize_child(obj, "adc12", &s->adc12, TYPE_STM32G4_ADC12);
+    object_initialize_child(obj, "dmamux1", &s->dmamux, TYPE_STM32G4_DMAMUX);
+    object_initialize_child(obj, "dma1", &s->dma[0], TYPE_STM32G4_DMA);
+    object_initialize_child(obj, "dma2", &s->dma[1], TYPE_STM32G4_DMA);
 
     s->sysclk = qdev_init_clock_in(DEVICE(s), "sysclk", NULL, NULL, 0);
     s->refclk = qdev_init_clock_in(DEVICE(s), "refclk", NULL, NULL, 0);
@@ -204,6 +225,42 @@ static void stm32g431_soc_realize(DeviceState *dev_soc, Error **errp)
         }
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(armv7m, stm32g431_usart_cfg[i].irq));
     }
+
+    /* Sampling chain: DMA1/DMA2 (IRQs stm32g431xx.h), DMAMUX1, ADC12, TIM6 */
+    static const int dma_irq[2][6] = { { 11, 12, 13, 14, 15, 16 }, { 56, 57, 58, 59, 60, 97 } };
+    static const hwaddr dma_addr[2] = { DMA1_ADDRESS, DMA2_ADDRESS };
+    for (unsigned d = 0; d < 2; d++) {
+        busdev = SYS_BUS_DEVICE(&s->dma[d]);
+        if (!stm32g431_map(busdev, dma_addr[d], errp)) {
+            return;
+        }
+        for (unsigned n = 0; n < 6; n++) {
+            sysbus_connect_irq(busdev, n, qdev_get_gpio_in(armv7m, dma_irq[d][n]));
+        }
+    }
+    dev = DEVICE(&s->dmamux);
+    if (!stm32g431_map(SYS_BUS_DEVICE(dev), DMAMUX_ADDRESS, errp)) {
+        return;
+    }
+    for (unsigned c = 0; c < STM32G4_DMAMUX_CHANNELS; c++) {
+        qdev_connect_gpio_out_named(dev, "out", c, qdev_get_gpio_in(DEVICE(&s->dma[c / 6]), c % 6 + 1));
+    }
+    busdev = SYS_BUS_DEVICE(&s->adc12);
+    if (!stm32g431_map(busdev, ADC12_ADDRESS, errp)) {
+        return;
+    }
+    sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(armv7m, ADC12_IRQ));
+    sysbus_connect_irq(busdev, 1, qdev_get_gpio_in(dev, DMAMUX_REQ_ADC1));
+    sysbus_connect_irq(busdev, 2, qdev_get_gpio_in(dev, DMAMUX_REQ_ADC2));
+    dev = DEVICE(&s->tim6);
+    qdev_prop_set_uint64(dev, "freq", SYSCLK_FRQ);
+    busdev = SYS_BUS_DEVICE(dev);
+    if (!stm32g431_map(busdev, TIM6_ADDRESS, errp)) {
+        return;
+    }
+    sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(armv7m, TIM6_IRQ));
+    qdev_connect_gpio_out_named(dev, "trgo", 0,
+                                qdev_get_gpio_in_named(DEVICE(&s->adc12), "trigger", ADC_TRIG_TIM6_TRGO));
 
     /* Not modelled: named for readable "-d unimp" logs */
     create_unimplemented_device("SYSCFG", 0x40010000, 0x30);

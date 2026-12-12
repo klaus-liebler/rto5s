@@ -14,6 +14,7 @@
 #include "hw/arm/armv7m.h"
 #include "hw/misc/armv8m_dwt.h"
 #include "hw/misc/stm32g4_sysctl.h"
+#include "hw/misc/stm32g4_daq.h"
 #include "hw/gpio/stm32l4x5_gpio.h"
 #include "hw/char/stm32l4x5_usart.h"
 #include "qom/object.h"
@@ -37,6 +38,11 @@ struct Stm32g431SocState {
     /* The STM32L4x5 GPIO and USART register layouts match the STM32G4's. */
     Stm32l4x5GpioState gpio[STM32G431_NUM_GPIOS];
     Stm32l4x5UsartBaseState usart[STM32G431_NUM_USARTS];
+    /* Sampling chain: TIM6 TRGO -> ADC1/ADC2 -> DMAMUX1 -> DMA1/DMA2 */
+    Stm32g4BasicTimerState tim6;
+    Stm32g4Adc12State adc12;
+    Stm32g4DmamuxState dmamux;
+    Stm32g4DmaState dma[2];
 
     MemoryRegion flash;
     MemoryRegion flash_alias;

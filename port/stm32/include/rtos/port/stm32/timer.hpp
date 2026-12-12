@@ -58,6 +58,7 @@ struct TimerHw {
 
 namespace timer_detail {
 inline constexpr std::uint32_t cr1_cen = 1u << 0, cr1_opm = 1u << 3, cr1_arpe = 1u << 7;
+inline constexpr std::uint32_t cr2_mms_pos = 4, mms_update = 0b010;
 inline constexpr std::uint32_t dier_uie = 1u << 0, dier_ude = 1u << 8;
 inline constexpr std::uint32_t sr_uif = 1u << 0;
 inline constexpr std::uint32_t egr_ug = 1u << 0;
@@ -182,6 +183,11 @@ public:
         }
         SR::write(~timer_detail::sr_uif);  // rc_w0: only UIF cleared
         return true;
+    }
+    /// Trigger output TRGO on every update event (CR2.MMS = 010, RM0481/RM0440/RM0433/RM0008):
+    /// the hardware trigger of an ADC or DAC conversion, one per period.
+    static void enable_trigger_on_update() noexcept {
+        CR2::write((CR2::read() & ~(7u << timer_detail::cr2_mms_pos)) | (timer_detail::mms_update << timer_detail::cr2_mms_pos));
     }
     static void enable_update_dma() noexcept { DIER::write(DIER::read() | timer_detail::dier_ude); }
     static void disable_update_dma() noexcept { DIER::write(DIER::read() & ~timer_detail::dier_ude); }
@@ -325,6 +331,7 @@ public:
 
 private:
     using CR1 = cortex_m::Reg<Hw.base + 0x00>;
+    using CR2 = cortex_m::Reg<Hw.base + 0x04>;
     using SMCR = cortex_m::Reg<Hw.base + 0x08>;
     using DIER = cortex_m::Reg<Hw.base + 0x0C>;
     using SR = cortex_m::Reg<Hw.base + 0x10>;
