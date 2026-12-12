@@ -9,6 +9,7 @@
 
 #include "rtos/devices/ina226.hpp"
 #include "rtos/port/stm32g4/adc.hpp"
+#include "rtos/port/stm32g4/adc_dual.hpp"
 #include "rtos/port/stm32g4/clocks.hpp"
 #include "rtos/port/stm32g4/dma.hpp"
 #include "rtos/port/stm32g4/fdcan.hpp"
@@ -61,6 +62,14 @@ using Dma2 = g4::DmaChannel<{.controller = 2, .channel = 6, .request = g4::DmaRe
                              .direction = g4::DmaDirection::PeripheralToMemory}>;
 static_assert(LedDma::irq == 13 && Dma2::irq == 97);
 std::array<std::uint16_t, 24> led_bits{};
+// Two inputs sampled together on every TIM6 update, the pairs by DMA into a ring
+using Sampler = g4::Timer<g4::TimerId::Tim6, {.kernel_hz = clocks.timer1_hz(), .update_hz = 100'000}>;
+using Pair = g4::AdcDual<{.kernel_hz = clocks.sysclk_hz(), .cpu_hz = cpu_hz, .master_channel = 2, .slave_channel = 12}>;
+static_assert(Pair::max_rate_hz >= 100'000);
+using PairRing = g4::DmaChannel<{.channel = 4, .request = g4::DmaRequest::Adc1,
+                                 .direction = g4::DmaDirection::PeripheralToMemory, .memory_bytes = 4,
+                                 .peripheral_bytes = 4, .circular = true}>;
+std::array<std::uint32_t, 64> pairs{};
 g4::UsbFs<> usb;
 using PdClock = g4::MicrosecondTimer<g4::TimerId::Tim2, clocks.timer1_hz()>;
 PdClock pd_clock;
@@ -109,6 +118,17 @@ void drivers_check() noexcept {
     (void)Supply::init();
     Supply::start_continuous();
     (void)Supply::read();
+
+    (void)Pair::init();
+    PairRing::init();
+    (void)PairRing::start(Pair::data_address, pairs.data(), pairs.size());
+    Pair::start();
+    Sampler::init();
+    Sampler::enable_trigger_on_update();
+    Sampler::start();
+    (void)PairRing::remaining();
+    (void)Pair::take_overrun();
+    Pair::release();
 
     (void)Can::init();
     (void)Can::send({.id = 0x123, .length = 1, .data = {1}});

@@ -110,7 +110,7 @@ diff -ruN a/hw/misc/meson.build b/hw/misc/meson.build
  system_ss.add(when: 'CONFIG_STM32L4X5_RCC', if_true: files('stm32l4x5_rcc.c'))
 +system_ss.add(when: 'CONFIG_STM32H5_RCC', if_true: files('stm32h5_rcc.c'))
 +system_ss.add(when: 'CONFIG_STM32H5_SYSCTL', if_true: files('stm32h5_sysctl.c'))
-+system_ss.add(when: 'CONFIG_STM32G4_SYSCTL', if_true: files('stm32g4_sysctl.c'))
++system_ss.add(when: 'CONFIG_STM32G4_SYSCTL', if_true: files('stm32g4_sysctl.c', 'stm32g4_daq.c'))
 +system_ss.add(when: 'CONFIG_STM32H7_SYSCTL', if_true: files('stm32h7_sysctl.c'))
 +system_ss.add(when: 'CONFIG_ARMV8M_DWT', if_true: files('armv8m_dwt.c'))
  system_ss.add(when: 'CONFIG_MPS2_FPGAIO', if_true: files('mps2-fpgaio.c'))

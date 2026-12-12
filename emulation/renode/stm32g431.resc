@@ -5,6 +5,10 @@ $name?="stm32g431"
 $bin?=@build/arm-g431/apps/stm32g431/g431_selftest.elf
 
 using sysbus
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32F1_DMA.cs
+include $ORIGIN/STM32H7_DMAMUX.cs
+include $ORIGIN/STM32G4_ADC12.cs
 mach create $name
 machine LoadPlatformDescription $ORIGIN/stm32g431.repl
 

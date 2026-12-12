@@ -4,12 +4,13 @@
 // write are computed here exactly as on the target (they are constexpr), so their limits can be
 // checked against RM0440 and ST's tables on the host. Expected encodings: ST's
 // stm32g4xx_ll_rcc.h (PLL dividers), stm32g4xx_ll_utils.c (wait states), CubeMX pin database
-// (alternate functions, packages), stm32g4xx_ll_dmamux.h / stm32g431xx.h (DMA).
+// (alternate functions, packages), stm32g4xx_ll_dmamux.h / stm32g431xx.h (DMA), stm32g4xx_ll_adc.h (dual ADC).
 #include <gtest/gtest.h>
 
 #include <algorithm>
 
 #include "rtos/port/stm32g4/adc.hpp"
+#include "rtos/port/stm32g4/adc_dual.hpp"
 #include "rtos/port/stm32g4/clocks.hpp"
 #include "rtos/port/stm32g4/dma.hpp"
 #include "rtos/port/stm32g4/fdcan.hpp"
@@ -163,6 +164,44 @@ TEST(G4Dma, ChannelRegistersAndRequests) {
     EXPECT_EQ(Ch1::irq, 11u);
     EXPECT_EQ(Dma2Ch5::irq, 60u);
     EXPECT_EQ(Dma2Ch6::irq, 97u);
+}
+
+TEST(G4Dma, CircularRingForTheDualAdc) {
+    constexpr g4::DmaConfig ring{.channel = 1, .request = g4::DmaRequest::Adc1,
+                                 .direction = g4::DmaDirection::PeripheralToMemory, .memory_bytes = 4,
+                                 .peripheral_bytes = 4, .circular = true};
+    // CIRC, MINC, PSIZE 10, MSIZE 10; DIR = 0 (from the peripheral)
+    EXPECT_EQ(g4::dma_ccr(ring), (1u << 5) | (1u << 7) | (2u << 8) | (2u << 10));
+    EXPECT_EQ(static_cast<unsigned>(g4::DmaRequest::Adc1), 5u) << "LL_DMAMUX_REQ_ADC1";
+    EXPECT_EQ(static_cast<unsigned>(g4::DmaRequest::Dac1Ch1), 6u) << "LL_DMAMUX_REQ_DAC1_CH1";
+    EXPECT_EQ(static_cast<unsigned>(g4::DmaRequest::Tim6Up), 8u) << "LL_DMAMUX_REQ_TIM6_UP";
+}
+
+TEST(G4AdcDual, SimultaneousModeTriggerAndDmaFormat) {
+    // LL_ADC_MULTI_DUAL_REG_SIMULT = DUAL 00110, LL_ADC_MULTI_REG_DMA_UNLMT_RES12_10B = MDMA 10 + DMACFG
+    EXPECT_EQ(g4::adc_dual_ccr(0), 0b00110u | (1u << 13) | (2u << 14));
+    // PRESC (21:18) and CKMODE stay, DUAL/DELAY/DMACFG/MDMA are replaced
+    EXPECT_EQ(g4::adc_dual_ccr((3u << 18) | 0x1Fu | (0xFu << 8) | (1u << 14)), (3u << 18) | 0b00110u | (1u << 13) | (2u << 14));
+    // LL_ADC_REG_TRIG_EXT_TIM6_TRGO: EXTSEL 13 (EXTSEL_3 | EXTSEL_2 | EXTSEL_0), EXTEN 01
+    EXPECT_EQ(g4::adc_dual_master_cfgr(0, g4::AdcTrigger::Tim6Trgo), (13u << 5) | (1u << 10));
+    // OVRMOD, JQDIS stay; a previous trigger is replaced
+    EXPECT_EQ(g4::adc_dual_master_cfgr((1u << 12) | (1u << 31) | (3u << 10) | (0x1Fu << 5), g4::AdcTrigger::Tim6Trgo),
+              (1u << 12) | (1u << 31) | (13u << 5) | (1u << 10));
+}
+
+TEST(G4AdcDual, HighestTriggerRate) {
+    constexpr g4::rcc::ClockTree clocks{.pll = {.m = 4, .n = 85, .r = 2}};
+    constexpr g4::AdcDualConfig c{.kernel_hz = clocks.sysclk_hz(), .cpu_hz = clocks.sysclk_hz(),
+                                  .master_channel = 2, .slave_channel = 12};
+    // 28.33 MHz ADC clock, 47.5 + 12.5 = 60 cycles: 472 kHz
+    EXPECT_EQ(g4::adc_dual_half_cycles(c), 120u);
+    EXPECT_EQ(g4::adc_dual_max_rate_hz(c), 472'222u);
+    constexpr g4::AdcDualConfig fast{.kernel_hz = clocks.sysclk_hz(), .cpu_hz = clocks.sysclk_hz(),
+                                     .master_channel = 2, .slave_channel = 12, .sample = g4::AdcSample::Cycles2_5};
+    EXPECT_EQ(g4::adc_dual_max_rate_hz(fast), 1'888'888u) << "2.5 + 12.5 cycles";
+    using Pair = g4::AdcDual<c>;
+    EXPECT_EQ(Pair::data_address, 0x5000'030Cu) << "ADC12_COMMON CDR";
+    EXPECT_EQ(Pair::Master::adc_hz, 170'000'000u / 6);
 }
 
 TEST(G4Spi, PrescalerAndControlRegisters) {

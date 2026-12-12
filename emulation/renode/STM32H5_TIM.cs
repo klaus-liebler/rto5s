@@ -9,6 +9,7 @@
 //       IRQ -> nvic@46
 //       DmaUpdate -> gpdma1@81    // request lines (GPDMA1_REQUEST_*)
 //       Ch1 -> step_probe@0       // compare output 1 (the pin in its AF mode)
+//       Trgo -> adc12@0           // trigger output TRGO (CR2.MMS = 010: a pulse per update event)
 //       dcrOffset: 0x48           // TIMx_DCR (DMAR at +4): 0x3DC on the H5/G4 (default), 0x48 on the H7
 //       eventBatch: 64            // see below (default 1: every event at its time)
 //
@@ -27,6 +28,9 @@
 //     makes CNT 0, or a tick does; writing CNT never matches
 //   * outputs ChX = reference XOR CCxP while CCxE (and BDTR.MOE on TIM15-17); disabled: low
 //   * IRQ = (SR & DIER) for UIF, CC1IF-CC4IF, TIF
+//   * trigger output TRGO with CR2.MMS = 010 (update): a pulse on Trgo with every update event
+//     (from the counter and from EGR.UG, as RM0481/RM0440 describe it; URS does not suppress it).
+//     The other master modes are logged
 //   * 16-bit accesses reach the register (zero-extended), as the STM32H7 DMA makes them
 //   * DMA burst: DCR.DBA (first register, in words from CR1) and DBL (registers - 1); each access
 //     to DMAR reaches register DBA + n, n counting 0..DBL and starting over (writing DCR restarts
@@ -78,6 +82,7 @@ namespace Antmicro.Renode.Peripherals.Timers
             DmaCc2 = new GPIO();
             DmaCc3 = new GPIO();
             DmaCc4 = new GPIO();
+            Trgo = new GPIO();
             outputs = new[] { Ch1, Ch2, Ch3, Ch4 };
             ccDma = new[] { DmaCc1, DmaCc2, DmaCc3, DmaCc4 };
             clock = new LimitTimer(machine.ClockSource, (ulong)frequency, this, "counter", limit: 1,
@@ -102,6 +107,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public GPIO DmaCc2 { get; }
         public GPIO DmaCc3 { get; }
         public GPIO DmaCc4 { get; }
+        public GPIO Trgo { get; }
 
         /// Update events since reset (for tests and the monitor).
         public ulong Updates { get; private set; }
@@ -109,7 +115,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public void Reset()
         {
             clock.Enabled = false;
-            cr1 = dier = sr = ccmr1 = ccmr2 = ccer = bdtr = dcr = burstIndex = 0;
+            cr1 = cr2 = dier = sr = ccmr1 = ccmr2 = ccer = bdtr = dcr = burstIndex = 0;
             psc = pscActive = 0;
             arr = arrActive = max;
             cntBase = 0;
@@ -139,6 +145,7 @@ namespace Antmicro.Renode.Peripherals.Timers
             switch(offset)
             {
                 case 0x00: return cr1;
+                case 0x04: return cr2;
                 case 0x0C: return dier;
                 case 0x10: return sr;
                 case 0x14: return 0;
@@ -178,7 +185,11 @@ namespace Antmicro.Renode.Peripherals.Timers
             {
                 case 0x00: WriteCr1(value); break;
                 case 0x04:
-                    if(value != 0) this.Log(LogLevel.Warning, "CR2 0x{0:X}: master/slave modes not modelled", value);
+                    cr2 = value;
+                    if((value & ~MmsMask) != 0 || ((value & MmsMask) != 0 && (value & MmsMask) != MmsUpdate))
+                    {
+                        this.Log(LogLevel.Warning, "CR2 0x{0:X}: only MMS = update (TRGO) is modelled", value);
+                    }
                     break;
                 case 0x08:
                     if(value != 0) this.Log(LogLevel.Warning, "SMCR 0x{0:X}: slave modes not modelled", value);
@@ -363,6 +374,11 @@ namespace Antmicro.Renode.Peripherals.Timers
         private void UpdateEvent(bool fromCounter)
         {
             ++Updates;
+            if((cr2 & MmsMask) == MmsUpdate)
+            {
+                Trgo.Set(true);
+                Trgo.Set(false);
+            }
             pscActive = psc;
             arrActive = arr;
             for(var ch = 0; ch < 4; ch++)
@@ -522,7 +538,8 @@ namespace Antmicro.Renode.Peripherals.Timers
         private int repeats = 1;  ///< timer events the scheduled emulator event handles
         private ulong writesInEvent;  ///< register writes during emulator events (DMA served the timer)
         private uint dcr, burstIndex;
-        private uint cr1, dier, sr, ccmr1, ccmr2, ccer, bdtr, psc, pscActive;
+        private const uint MmsMask = 7u << 4, MmsUpdate = 2u << 4;
+        private uint cr1, cr2, dier, sr, ccmr1, ccmr2, ccer, bdtr, psc, pscActive;
         private ulong arr, arrActive, cntBase;
         private ulong[] ccr, ccrActive;
         private bool[] reference, level;
