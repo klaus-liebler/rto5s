@@ -180,6 +180,111 @@ TEST_F(UsbWebUsbTest, UsbTwoDeviceHasNoBos) {
     EXPECT_TRUE(host2.control(0xC0, vendor_request::ms_os_20, 0, 7, 162).stalled);
 }
 
+// ---- stream endpoints: blocks of several packets on a second bulk pair ----------------------------
+
+constexpr WebUsbInfo stream_info{.interface = 0, .out_ep = 0x01, .in_ep = 0x81, .string = 4, .stream_out_ep = 0x02,
+                                 .stream_in_ep = 0x82};
+constexpr auto stream_config = configuration_descriptor({}, webusb_stream_function(stream_info));
+static_assert(stream_config.size() == 9 + 37 && stream_config[9 + 4] == 4);  // one interface, four endpoints
+static_assert(stream_config[9 + 9 + 3 * 7 + 2] == 0x82 && stream_config[9 + 9 + 3 * 7 + 3] == 2);  // bulk IN 0x82
+static_assert(stream_config[9 + 9 + 3 * 7 + 4] == 64);
+
+class UsbWebUsbStreamTest : public ::testing::Test {
+protected:
+    MockController hw;
+    Web web{stream_info};
+    std::array<Function*, 1> functions{&web};
+    Dev dev{hw, {.device = device_desc, .configuration = stream_config, .strings = strings, .bos = bos, .ms_os_20 = winusb},
+            functions};
+    Host<Dev> host{hw, dev};
+
+    void SetUp() override { host.enumerate(); }
+};
+
+TEST_F(UsbWebUsbStreamTest, BlocksGoOutWholeAndAreCounted) {
+    Bytes big(512);
+    for (std::size_t i = 0; i < big.size(); ++i) {
+        big[i] = static_cast<std::byte>(i);
+    }
+    const Bytes tail(100, std::byte{7});
+    ASSERT_TRUE(web.stream_send(big));
+    ASSERT_TRUE(web.stream_send(tail));
+    EXPECT_EQ(web.stream_in_done(), 0u);
+    host.run();
+    EXPECT_EQ(*host.in(0x82), big);  // one transfer of eight packets
+    EXPECT_FALSE(host.in_zlp(0x82));  // a multiple of 64: the host asked for exactly this much
+    EXPECT_EQ(web.stream_in_done(), 1u);
+    EXPECT_EQ(*host.in(0x82), tail);
+    EXPECT_EQ(web.stream_in_done(), 2u);
+    EXPECT_FALSE(host.in(0x82).has_value());
+    EXPECT_FALSE(host.in(0x81).has_value());  // the message endpoint stays quiet
+}
+
+TEST_F(UsbWebUsbStreamTest, MessagesAndStreamRunSideBySide) {
+    const Bytes block(256, std::byte{1});
+    ASSERT_TRUE(web.stream_send(block));
+    ASSERT_TRUE(web.send(bytes({0xA5})));
+    host.run();
+    EXPECT_EQ(*host.in(0x81), bytes({0xA5}));
+    EXPECT_EQ(*host.in(0x82), block);
+    ASSERT_TRUE(host.out(0x01, bytes({1, 2})));
+    EXPECT_EQ(web.receive()->length, 2u);
+}
+
+TEST_F(UsbWebUsbStreamTest, SendQueueIsBounded) {
+    const Bytes block(64, std::byte{3});
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_TRUE(web.stream_send(block));
+    }
+    EXPECT_FALSE(web.stream_send(block));
+    EXPECT_EQ(web.stream_send_space(), 0u);
+    host.run();  // one in flight: room for one more
+    EXPECT_EQ(web.stream_send_space(), 1u);
+}
+
+TEST_F(UsbWebUsbStreamTest, OutTransfersFillTheQueuedBuffersInOrder) {
+    std::array<std::byte, 512> a{}, b{};
+    ASSERT_TRUE(web.stream_receive_into(a));
+    ASSERT_TRUE(web.stream_receive_into(b));
+    EXPECT_FALSE(host.out(0x02, Bytes(10)));  // armed only in the next pass of the stack
+    host.run();
+    ASSERT_TRUE(host.out(0x02, Bytes(300, std::byte{9})));
+    ASSERT_TRUE(host.out(0x02, Bytes(512, std::byte{8})));
+    EXPECT_FALSE(host.out(0x02, Bytes(1)));  // no buffer left: NAK
+    const auto first = web.stream_received();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(first->data(), a.data());
+    EXPECT_EQ(first->size(), 300u);
+    EXPECT_EQ(a[299], std::byte{9});
+    const auto second = web.stream_received();
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(second->data(), b.data());
+    EXPECT_EQ(second->size(), 512u);
+    EXPECT_FALSE(web.stream_received().has_value());
+}
+
+TEST_F(UsbWebUsbStreamTest, BusResetHandsEverythingBack) {
+    const Bytes block(128, std::byte{5});
+    std::array<std::byte, 64> buf{};
+    ASSERT_TRUE(web.stream_send(block));
+    ASSERT_TRUE(web.stream_send(block));
+    ASSERT_TRUE(web.stream_receive_into(buf));
+    host.run();  // one IN block and the OUT buffer in flight
+    host.reset();
+    EXPECT_EQ(web.stream_in_done(), 2u);  // in flight and queued: both free again
+    const auto back = web.stream_received();
+    ASSERT_TRUE(back.has_value());
+    EXPECT_TRUE(back->empty());
+    host.enumerate();
+    EXPECT_FALSE(host.in(0x82).has_value());  // nothing stale after the new configuration
+}
+
+TEST_F(UsbWebUsbTest, NoStreamWithoutStreamEndpoints) {
+    std::array<std::byte, 64> buf{};
+    EXPECT_FALSE(web.stream_send(buf));
+    EXPECT_FALSE(web.stream_receive_into(buf));
+}
+
 // A composite device: CDC-ACM on interfaces 0/1, WebUSB on 2. The set names the function.
 TEST(UsbWebUsbComposite, SetHasConfigurationAndFunctionSubsets) {
     constexpr auto set = ms_os_20_winusb(guid, 2);
