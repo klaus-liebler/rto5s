@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 //
 // ESP32-S3 I2C target on the board: I2C1 behaves like a 256-byte I2C EEPROM at 0x50
-// (rtos::devices::EepromTarget) and I2C0 is the controller that writes and reads it, on the bus of
-// the weather station's BME280. Wiring: GPIO6 to GPIO4 (SCL) and GPIO7 to GPIO5 (SDA): one pad
+// (rtos::devices::EepromTarget) and I2C0 is the controller that writes and reads it. The bus has
+// no external pull-ups: the four pads' internal ones (about 45 kOhm each) hold it at 100 kHz. Wiring: GPIO6 to GPIO4 (SCL) and GPIO7 to GPIO5 (SDA): one pad
 // has one output signal, so the two controllers need two pads per line (QEMU has no I2C target).
 // RAM-only image: tools/esp32s3_ramrun.py COM11 esp32s3_i2c_target.img
 //
-//   1. the target answers at 0x50 and the BME280 still at 0x76/0x77
+//   1. the target answers at 0x50, nobody at 0x51
 //   2. page write of 8 bytes: post_write(0x10, 8), the bytes in the memory
 //   3. random read (write the address, repeated START, read 4): pre_read(0x12), bytes 3..6
 //   4. current-address read of 2: bytes 7, 8 (the bytes read ahead were given back)
 //   5. pre_read refreshes the memory: two reads of address 0 see the counter count
+//   6. random reads of 1..20 bytes at 0x40, each followed by a current-address read of 1: it must
+//      return the byte after the last one read (regression: the controller takes a byte out of the
+//      TX FIFO after the last one went out, so with bytes read ahead TXFIFO_CNT at STOP was one
+//      short and the current address ran one ahead - see I2cTarget)
 //
 // Ends with  I2C TARGET RESULT: PASS  or  I2C TARGET RESULT: FAIL <step>
 #include <array>
@@ -88,6 +92,7 @@ alignas(16) std::array<std::byte, 4096> main_stack;
 
 /// The result, repeated every second: a RAM image's first lines go out before the console is
 /// watched (tools/esp32s3_ramrun.py).
+unsigned dbg = 0;
 [[noreturn]] void finish(const char* failed_step) {
     for (;;) {
         con::write(failed_step == nullptr ? "I2C TARGET RESULT: PASS\n" : "I2C TARGET RESULT: FAIL ");
@@ -95,7 +100,9 @@ alignas(16) std::array<std::byte, 4096> main_stack;
             con::write(failed_step);
             con::write(" (last I2C error ");
             con::write_hex(Master::last_error());
-            con::write(")\n");
+            con::write(") dbg ");
+            con::write_hex(dbg);
+            con::write("\n");
         }
         con::flush();
         kernel.sleep(1000);
@@ -113,7 +120,7 @@ void main_entry(void*) {
     using R = Master::Result;
     const Hooks& h = eeprom.hooks();
 
-    if (!Master::probe(0x50) || !(Master::probe(0x76) || Master::probe(0x77))) {
+    if (!Master::probe(0x50) || Master::probe(0x51)) {
         finish("1 probe");
     }
     const std::array<std::byte, 9> page{std::byte{0x10}, std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
@@ -130,6 +137,7 @@ void main_entry(void*) {
     }
     std::array<std::byte, 2> rx2{};
     if (Master::read(0x50, rx2) != R::Ok || rx2 != std::array{std::byte{7}, std::byte{8}}) {
+        dbg = std::to_integer<unsigned>(rx2[0]) << 24 | std::to_integer<unsigned>(rx2[1]) << 16 | h.last_pre_read;
         finish("4 current-address read");
     }
     const std::array<std::byte, 1> zero{std::byte{0}};
@@ -137,6 +145,18 @@ void main_entry(void*) {
     if (Master::write_read(0x50, zero, a) != R::Ok || Master::write_read(0x50, zero, b) != R::Ok ||
         std::to_integer<int>(b[0]) != std::to_integer<int>(a[0]) + 1) {
         finish("5 pre_read refresh");
+    }
+    for (std::size_t i = 0; i < 64; ++i) {
+        eeprom.memory()[0x40 + i] = std::byte(0x40 + i);
+    }
+    const std::array<std::byte, 1> at40{std::byte{0x40}};
+    for (unsigned n = 1; n <= 20; ++n) {
+        std::array<std::byte, 20> buf{};
+        std::array<std::byte, 1> next{};
+        if (Master::write_read(0x50, at40, std::span(buf).first(n)) != R::Ok || Master::read(0x50, next) != R::Ok ||
+            std::to_integer<unsigned>(buf[n - 1]) != 0x40 + n - 1 || std::to_integer<unsigned>(next[0]) != 0x40 + n) {
+            finish("6 current address after a read");
+        }
     }
     finish(nullptr);
 }

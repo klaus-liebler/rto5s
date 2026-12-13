@@ -75,9 +75,8 @@ inline constexpr std::uint32_t time_out_en = 1u << 5;
 // master keeps (it changes the register only read-modify-write)
 inline constexpr std::uint32_t fifo_conf_reset = 1u << 14 | 4u << 5 | 11u;
 inline constexpr std::uint32_t rx_fifo_rst = 1u << 12, tx_fifo_rst = 1u << 13, fifo_prt_en = 1u << 14;
-inline constexpr unsigned txfifo_wm_thrhd_shift = 5;
 // INT_RAW / INT_CLR
-inline constexpr std::uint32_t int_rxfifo_wm = 1u << 0, int_txfifo_wm = 1u << 1, int_slave_stretch = 1u << 16;
+inline constexpr std::uint32_t int_rxfifo_wm = 1u << 0, int_slave_stretch = 1u << 16;
 inline constexpr std::uint32_t int_end_detect = 1u << 3, int_arbitration_lost = 1u << 5,
                                int_trans_complete = 1u << 7, int_time_out = 1u << 8, int_nack = 1u << 10,
                                int_scl_st_to = 1u << 13, int_scl_main_st_to = 1u << 14;
@@ -317,7 +316,6 @@ private:
 struct I2cTargetConfig {
     std::uint8_t address;            ///< 7-bit target address
     std::uint8_t glitch_filter = 7;  ///< as I2cConfig
-    std::uint8_t read_ahead = 4;     ///< bytes in the TX FIFO ahead of the controller's reads (1..16)
 };
 
 /// I2C target (slave) on controller Hw: the bus events go to a handler
@@ -329,10 +327,15 @@ struct I2cTargetConfig {
 /// handed over when the RX FIFO reaches its threshold, at a read's address match (the write part of
 /// a write-then-read) and at the end of the transfer. Sequence: i2c_slave.c (i2c_new_slave_device,
 /// i2c_slave_isr_handler), i2c_hal_slave_init.
+/// The TX FIFO holds at most one byte, given when the controller stretches for it (address match,
+/// TX FIFO empty): the controller takes the next byte out of the FIFO as soon as one byte has gone
+/// out, ACKed or not (measured on the board: with 2 bytes in the FIFO a 1-byte read moves
+/// TXFIFO_RADDR by 2, TXFIFO_CNT says 1 unsent where 2 were). With more read ahead TXFIFO_CNT at
+/// STOP misses that byte whenever the FIFO was not empty after the last one, so the handler's
+/// current address would run one ahead; with one byte the FIFO is empty then and nothing is lost.
 template <I2cHw Hw, I2cTargetConfig Config, devices::I2cTargetHandler Handler>
 class I2cTarget {
     static_assert(Config.address < 0x80, "7-bit address");
-    static_assert(Config.read_ahead >= 1 && Config.read_ahead <= 16, "read_ahead: 1..16 of the 32-byte FIFO");
     static_assert(Config.glitch_filter <= 15, "FILTER_THRES: 4 bits");
 
 public:
@@ -350,9 +353,8 @@ public:
         // i2c_hal_slave_init: slave, open drain, no arbitration, MSB first; the TX side starts
         // by itself when addressed for a read (i2c_ll_slave_enable_auto_start)
         at(ctr) = sda_force_out | scl_force_out | slv_tx_auto_start_en;
-        at(fifo_conf) = fifo_prt_en | std::uint32_t{Config.read_ahead / 2} << txfifo_wm_thrhd_shift |
-                        rx_threshold | rx_fifo_rst | tx_fifo_rst;
-        at(fifo_conf) = fifo_prt_en | std::uint32_t{Config.read_ahead / 2} << txfifo_wm_thrhd_shift | rx_threshold;
+        at(fifo_conf) = fifo_prt_en | rx_threshold | rx_fifo_rst | tx_fifo_rst;
+        at(fifo_conf) = fifo_prt_en | rx_threshold;
         at(filter_cfg) = Config.glitch_filter == 0
                              ? 0
                              : Config.glitch_filter | std::uint32_t{Config.glitch_filter} << sda_filter_thres_shift |
@@ -389,7 +391,6 @@ public:
             if (reading_) {
                 at(fifo_conf) = at(fifo_conf) | tx_fifo_rst;
                 at(fifo_conf) = at(fifo_conf) & ~tx_fifo_rst;
-                at(int_ena) = at(int_ena) & ~int_txfifo_wm;
             }
             active_ = reading_ = false;
         }
@@ -400,15 +401,11 @@ public:
                 begin(read);
                 if (read) {
                     fill_tx();
-                    at(int_ena) = at(int_ena) | int_txfifo_wm;
                 }
             } else if (cause == stretch_tx_empty) {
                 fill_tx();
             }
             at(scl_stretch_conf) = stretch_protect_max | slave_scl_stretch_en | slave_scl_stretch_clr;
-        }
-        if ((status & int_txfifo_wm) != 0 && reading_) {
-            fill_tx();
         }
     }
 
@@ -433,10 +430,10 @@ private:
         }
     }
 
-    /// the TX FIFO up to read_ahead bytes
+    /// one byte into the empty TX FIFO (see the class comment)
     static void fill_tx() noexcept {
         using namespace i2c_detail;
-        for (std::uint32_t n = (at(sr) >> txfifo_cnt_shift) & txfifo_cnt_mask; n < Config.read_ahead; ++n) {
+        if (((at(sr) >> txfifo_cnt_shift) & txfifo_cnt_mask) == 0) {
             at(data) = std::to_integer<std::uint32_t>(handler_->read());
         }
     }
