@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Host tests for the kernel objects foreign code needs (the ESP32-S3 Wi-Fi blobs' OS adapter):
-// recursive mutex, event group, queue of run-time-sized items. Fixture: kernel_fixture.hpp.
+// recursive mutex, event group (its one queue is a MessageQueue). Fixture: kernel_fixture.hpp.
 #include <gtest/gtest.h>
 
 #include <array>
@@ -9,7 +9,6 @@
 #include <cstdint>
 
 #include "kernel_fixture.hpp"
-#include "rtos/sync/byte_queue.hpp"
 #include "rtos/sync/event_group.hpp"
 #include "rtos/sync/recursive_mutex.hpp"
 
@@ -153,96 +152,6 @@ TEST_F(EventGroupTest, SetFromIsrWakesTheWaiter) {
     run_pendsv();
     ASSERT_EQ(k.current(), &a.tcb);
     EXPECT_EQ(r.result, 0b1000u);
-}
-
-// ---------------------------------------------------------------------------
-// ByteQueue
-// ---------------------------------------------------------------------------
-
-struct Item {
-    std::uint32_t a;
-    std::uint8_t b;
-};
-
-class ByteQueueTest : public KernelTest {
-protected:
-    std::array<std::byte, 3 * sizeof(Item)> storage{};
-    rtos::ByteQueue<Kernel> queue{k, storage, 3, sizeof(Item)};
-};
-
-TEST_F(ByteQueueTest, FifoAndSendToFront) {
-    create(a, 5);
-    start();
-    const Item i1{1, 10}, i2{2, 20}, i3{3, 30};
-    EXPECT_TRUE(queue.send(&i1, rtos::no_wait));
-    EXPECT_TRUE(queue.send(&i2, rtos::no_wait));
-    EXPECT_TRUE(queue.send(&i3, rtos::no_wait, /*front=*/true));
-    EXPECT_FALSE(queue.send(&i1, rtos::no_wait));  // full
-    EXPECT_EQ(queue.size(), 3u);
-    Item out{};
-    ASSERT_TRUE(queue.receive(&out, rtos::no_wait));
-    EXPECT_EQ(out.a, 3u);
-    ASSERT_TRUE(queue.receive(&out, rtos::no_wait));
-    EXPECT_EQ(out.a, 1u);
-    ASSERT_TRUE(queue.receive(&out, rtos::no_wait));
-    EXPECT_EQ(out.b, 20u);
-    EXPECT_FALSE(queue.receive(&out, rtos::no_wait));
-}
-
-TEST_F(ByteQueueTest, SenderHandsItemToBlockedReceiver) {
-    create(a, 5);
-    create(b, 10);
-    start();
-    Item out{};
-    EXPECT_FALSE(queue.receive_begin(&out, rtos::wait_forever).has_value());
-    run_pendsv();
-    ASSERT_EQ(k.current(), &b.tcb);
-    const Item i{7, 70};
-    EXPECT_TRUE(queue.send(&i, rtos::no_wait));
-    run_pendsv();
-    ASSERT_EQ(k.current(), &a.tcb);
-    EXPECT_EQ(k.wait_end().result, WaitResult::Ok);
-    EXPECT_EQ(out.a, 7u);
-    EXPECT_EQ(queue.size(), 0u);
-}
-
-TEST_F(ByteQueueTest, ReceiverMovesBlockedSendersItemIntoTheRing) {
-    create(a, 5);
-    create(b, 10);
-    start();
-    const Item i1{1, 0}, i2{2, 0}, i3{3, 0}, i4{4, 0};
-    ASSERT_TRUE(queue.send(&i1, rtos::no_wait));
-    ASSERT_TRUE(queue.send(&i2, rtos::no_wait));
-    ASSERT_TRUE(queue.send(&i3, rtos::no_wait));
-    rtos::ByteQueue<Kernel>::Pending p{&i4, false};
-    EXPECT_FALSE(queue.send_begin(p, rtos::wait_forever).has_value());  // full: a blocks
-    run_pendsv();
-    ASSERT_EQ(k.current(), &b.tcb);
-    Item out{};
-    ASSERT_TRUE(queue.receive(&out, rtos::no_wait));
-    EXPECT_EQ(out.a, 1u);
-    EXPECT_EQ(queue.size(), 3u);  // i4 moved in
-    for (std::uint32_t expect : {2u, 3u, 4u}) {
-        ASSERT_TRUE(queue.receive(&out, rtos::no_wait));
-        EXPECT_EQ(out.a, expect);
-    }
-    run_pendsv();
-    ASSERT_EQ(k.current(), &a.tcb);
-    EXPECT_EQ(k.wait_end().result, WaitResult::Ok);
-}
-
-TEST_F(ByteQueueTest, IsrSendAndReceive) {
-    create(a, 5);
-    start();
-    const Item i{9, 90};
-    Item out{};
-    {
-        IsrScope isr;
-        EXPECT_TRUE(queue.try_send_from_isr(&i));
-        EXPECT_TRUE(queue.try_receive_from_isr(&out));
-        EXPECT_FALSE(queue.try_receive_from_isr(&out));
-    }
-    EXPECT_EQ(out.b, 90u);
 }
 
 }  // namespace

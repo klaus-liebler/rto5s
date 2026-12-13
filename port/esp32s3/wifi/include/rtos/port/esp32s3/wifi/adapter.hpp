@@ -5,7 +5,7 @@
 // esp_wifi/esp32s3/esp_adapter.c and esp_coex's common wrappers, whose semantics it follows.
 //
 //   semaphores        rtos::Semaphore            mutexes        rtos::RecursiveMutex (no inheritance)
-//   queues            rtos::ByteQueue            event groups   rtos::EventGroup
+//   queues            rtos::MessageQueue (one)   event groups   rtos::EventGroup
 //   tasks             kernel threads, stack and control block from the Wi-Fi heap
 //   timers (ETSTimer) one timer thread; callbacks run there, like ESP-IDF's esp_timer task
 //   malloc/free       rtos::foreign::Heap: one static block for the libraries only (measured)
@@ -41,7 +41,7 @@
 #include "rtos/port/esp32s3/wifi/osi_funcs.hpp"
 #include "rtos/port/esp32s3/wifi/phy_init_data.hpp"
 #include "rtos/port/xtensa/port.hpp"
-#include "rtos/sync/byte_queue.hpp"
+#include "rtos/sync/message_queue.hpp"
 #include "rtos/sync/event_group.hpp"
 #include "rtos/sync/recursive_mutex.hpp"
 #include "rtos/sync/semaphore.hpp"
@@ -109,7 +109,6 @@ char* get_phy_version_str();
 inline constexpr int phy_rf_cal_full = 2;  // PHY_RF_CAL_FULL: no stored calibration data (no NVS)
 
 inline constexpr std::uint32_t osi_blocking = 0xFFFF'FFFF;  // OSI_FUNCS_TIME_BLOCKING
-inline constexpr int queue_send_front = 0;                  // OSI_QUEUE_SEND_FRONT
 inline constexpr int esp_ok = 0;
 inline constexpr int esp_fail = -1;
 inline constexpr int esp_err_nvs_not_found = 0x1102;        // ESP_ERR_NVS_NOT_FOUND
@@ -171,12 +170,13 @@ public:
             ._mutex_delete = &destroy<RecursiveMutex<K>>,
             ._mutex_lock = [](void* m) -> std::int32_t { return static_cast<RecursiveMutex<K>*>(m)->lock() ? 1 : 0; },
             ._mutex_unlock = [](void* m) -> std::int32_t { return static_cast<RecursiveMutex<K>*>(m)->unlock() ? 1 : 0; },
-            ._queue_create = &queue_create,
-            ._queue_delete = &queue_delete,
-            ._queue_send = [](void* q, void* item, std::uint32_t t) { return queue_send(q, item, t, false); },
+            // the libraries have one queue (see PpQueue); entries they never call trap
+            ._queue_create = [](std::uint32_t, std::uint32_t) -> void* { unused_entry(); },
+            ._queue_delete = [](void*) { unused_entry(); },
+            ._queue_send = &queue_send,
             ._queue_send_from_isr = &queue_send_from_isr,
-            ._queue_send_to_back = [](void* q, void* item, std::uint32_t t) { return queue_send(q, item, t, false); },
-            ._queue_send_to_front = [](void* q, void* item, std::uint32_t t) { return queue_send(q, item, t, true); },
+            ._queue_send_to_back = &queue_send,
+            ._queue_send_to_front = [](void*, void*, std::uint32_t) -> std::int32_t { unused_entry(); },
             ._queue_recv = &queue_recv,
             ._queue_msg_waiting = [](void* q) { return static_cast<std::uint32_t>(queue(q).size()); },
             ._event_group_create = [] { return create<EventGroup<K>>(*kernel_); },
@@ -408,48 +408,64 @@ private:
     }
 
     // ---- queues -------------------------------------------------------------------------------
-    static ByteQueue<K>& queue(void* q) noexcept { return *static_cast<ByteQueue<K>*>(q); }
-    /// The queue object and its ring in one allocation.
-    static constexpr std::size_t queue_header = (sizeof(ByteQueue<K>) + 7) & ~std::size_t{7};
-    static void* queue_create(std::uint32_t len, std::uint32_t size) {
-        auto* block = static_cast<std::byte*>(allocate(queue_header + ByteQueue<K>::storage_bytes(len, size)));
-        if (block == nullptr) {
-            return nullptr;
-        }
-        return new (block) ByteQueue<K>(*kernel_, std::span(block + queue_header, std::size_t{len} * size),
-                                        std::size_t{len}, std::size_t{size});
+    // The libraries create exactly one queue, with constant arguments: pp_create_task (libpp)
+    // calls _wifi_create_queue(200, 8), the event queue of the Wi-Fi task. pp_post (ROM) sends to
+    // it (_queue_send, _queue_send_from_isr), ppTask receives (_queue_recv, _queue_msg_waiting).
+    // No other code of the linked libraries or of the ROM functions they use reaches
+    // _queue_create, _queue_delete or _queue_send_to_front (data flow from g_osi_funcs_p through
+    // every function, ESP-IDF v6.0 libraries and ROM esp32s3_rev0). So the queue is a
+    // MessageQueue of 8-byte items with static storage; the creation checks the arguments.
+    static constexpr std::size_t pp_queue_length = 200;
+    struct PpEvent {
+        std::array<std::byte, 8> bytes;
+    };
+    using PpQueue = MessageQueue<K, PpEvent, pp_queue_length>;
+
+    [[noreturn]] static void unused_entry() noexcept {
+        contract_assert(false);  // an OS table entry the libraries were analysed not to call
+        __builtin_trap();
     }
-    static void queue_delete(void* q) { destroy<ByteQueue<K>>(q); }
-    static std::int32_t queue_send(void* q, void* item, std::uint32_t t, bool front) {
-        return queue(q).send(item, ticks(t), front) ? 1 : 0;
+    static PpQueue& queue(void* q) noexcept {
+        contract_assert(q == pp_queue_);
+        return *static_cast<PpQueue*>(q);
+    }
+    static PpEvent event_from(const void* item) noexcept {
+        PpEvent e;
+        std::memcpy(e.bytes.data(), item, e.bytes.size());
+        return e;
+    }
+    static std::int32_t queue_send(void* q, void* item, std::uint32_t t) {
+        return queue(q).send(event_from(item), ticks(t)) ? 1 : 0;
     }
     static std::int32_t queue_send_from_isr(void* q, void* item, void* woken) {
         if (woken != nullptr) {
             *static_cast<std::int32_t*>(woken) = 0;  // the kernel already pended the switch
         }
-        return queue(q).try_send_from_isr(item) ? 1 : 0;
+        return queue(q).try_send_from_isr(event_from(item)) ? 1 : 0;
     }
     static std::int32_t queue_recv(void* q, void* item, std::uint32_t t) {
-        return (K::in_isr() ? queue(q).try_receive_from_isr(item) : queue(q).receive(item, ticks(t))) ? 1 : 0;
+        const auto e = K::in_isr() ? queue(q).try_receive_from_isr() : queue(q).receive(ticks(t));
+        if (!e) {
+            return 0;
+        }
+        std::memcpy(item, e->bytes.data(), e->bytes.size());
+        return 1;
     }
     /// wifi_static_queue_t { void* handle; void* storage; }: the libraries read `handle`.
     static void* wifi_queue_create(int len, int size) {
-        auto* wrapper = static_cast<void**>(allocate(2 * sizeof(void*)));
-        if (wrapper == nullptr) {
-            return nullptr;
-        }
-        wrapper[0] = queue_create(static_cast<std::uint32_t>(len), static_cast<std::uint32_t>(size));
-        wrapper[1] = nullptr;
-        if (wrapper[0] == nullptr) {
-            deallocate(wrapper);
-            return nullptr;
-        }
-        return wrapper;
+        contract_assert(len == static_cast<int>(pp_queue_length) && size == static_cast<int>(sizeof(PpEvent)));
+        typename K::Lock lock;
+        contract_assert(pp_queue_ == nullptr);  // one at a time
+        pp_queue_ = new (&pp_queue_storage_) PpQueue(*kernel_);
+        pp_queue_handle_ = {pp_queue_, nullptr};
+        return pp_queue_handle_.data();
     }
     static void wifi_queue_delete(void* w) {
         if (w != nullptr) {
-            queue_delete(static_cast<void**>(w)[0]);
-            deallocate(w);
+            contract_assert(w == pp_queue_handle_.data());
+            typename K::Lock lock;
+            pp_queue_->~PpQueue();
+            pp_queue_ = nullptr;
         }
     }
 
@@ -721,6 +737,9 @@ private:
     static inline Semaphore<K>* timer_wake_ = nullptr;
     static inline std::array<ThreadSem, 16> thread_sems_{};
     static inline EventHandler event_handler_ = nullptr;
+    alignas(PpQueue) static inline std::byte pp_queue_storage_[sizeof(PpQueue)];
+    static inline PpQueue* pp_queue_ = nullptr;
+    static inline std::array<void*, 2> pp_queue_handle_{};
     alignas(RecursiveMutex<K>) static inline std::byte phy_lock_storage_[sizeof(RecursiveMutex<K>)];
     static inline RecursiveMutex<K>* phy_lock_ = nullptr;
     static inline bool phy_calibrated_ = false;

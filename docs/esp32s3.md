@@ -190,9 +190,14 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   118 entries (version 8). `src/regulatory.cpp` (the country table) is generated from
   `esp_wifi_regulatory.c` (`tools/gen_esp32s3_wifi_regulatory.py`).
 - `adapter.hpp` implements the table, bound with `RTOS_ESP32S3_WIFI_BIND(kernel, Config)`:
-  semaphores, `RecursiveMutex`, `ByteQueue`, `EventGroup` (`include/rtos/sync`, for foreign code:
-  FreeRTOS semantics, no priority inheritance), placement-new'ed into one static heap
-  (`rtos::foreign::Heap`, size from the application, failures counted); tasks are kernel threads
+  semaphores, `RecursiveMutex`, `EventGroup` (`include/rtos/sync`, for foreign code: FreeRTOS
+  semantics, no priority inheritance), placement-new'ed into one static heap (`rtos::foreign::Heap`,
+  size from the application, failures counted). Queues: the libraries create exactly one, always
+  200 items of 8 bytes (`pp_create_task`), sent to by `pp_post` in the ROM and read by `ppTask`; no
+  linked code and no ROM function they use reaches `_queue_create`, `_queue_delete` or
+  `_queue_send_to_front` (data flow from `g_osi_funcs_p` through the disassembly of the linked
+  libraries and of the ROM ELF, confirmed by a trace in QEMU). So it is a `MessageQueue` of 8-byte
+  items with static storage, its creation checks the arguments, and the unused entries trap. Tasks are kernel threads
   with FreeRTOS priority 24 at `Config::base_priority` and one rto5s level per step below; ETSTimer
   callbacks run in one timer thread; the Wi-Fi interrupt is CPU interrupt 0 (level 1, kernel-aware)
   through the interrupt matrix; NVS answers "not found" (`nvs_enable = 0`); MAC from eFuse BLOCK1.
