@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Symbols the ESP32-S3 Wi-Fi libraries reference outside their OS table and outside the ROM
 // (found by linking libnet80211, libpp, libcore, libphy and libcoexist against the ROM's linker

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The operating system of the ESP32-S3 Wi-Fi libraries on rto5s: the table wifi_osi_funcs_t
 // (osi_funcs.hpp) implemented with rto5s kernel objects - the counterpart of ESP-IDF's

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Generates the Wi-Fi regulatory tables (regdomain_table, regulatory_data) for the ESP32-S3.
 
   python tools/gen_esp32s3_wifi_regulatory.py <esp-idf> > port/esp32s3/wifi/src/regulatory.cpp

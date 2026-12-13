@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Event group: 24 flag bits that threads wait for, any or all of a set (FreeRTOS semantics; for
 // foreign code such as the ESP32-S3 Wi-Fi blobs - rto5s code uses task notifications).

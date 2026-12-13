@@ -134,7 +134,8 @@ the GPLv2 and GPLv3, among others (its Appendix). For other licensing terms, con
 
 Exceptions, each marked in its files: the USB Power Delivery sink (`include/rtos/usb_pd`) is ported
 from Manuel Bleichenbacher's library and stays MIT; the QEMU machine models (`emulation/qemu`,
-`emulation/qemu-esp32`) are GPL-2.0-or-later, as QEMU requires; the fonts and symbols in `fonts/`,
+`emulation/qemu-esp32`) are GPL-2.0-or-later, as QEMU requires; the ESP32-S3 Wi-Fi tables taken
+from ESP-IDF and Espressif's Wi-Fi libraries (linked, not in the repository) are Apache-2.0; the fonts and symbols in `fonts/`,
 the imported JSON test suites and the BACnet VTS scripts (`third_party/vts`, public domain) keep
 their own licences, stated next to them. wolfSSL and wolfSSH (TLS, crypto, SSH) are licensed under
 GPLv3 or under a commercial license from wolfSSL Inc.; a closed product needs the commercial

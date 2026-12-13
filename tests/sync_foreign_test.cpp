@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host tests for the kernel objects foreign code needs (the ESP32-S3 Wi-Fi blobs' OS adapter):
 // recursive mutex, event group (its one queue is a MessageQueue). Fixture: kernel_fixture.hpp.

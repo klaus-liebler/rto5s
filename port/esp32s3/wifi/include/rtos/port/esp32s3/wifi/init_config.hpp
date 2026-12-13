@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The configuration record esp_wifi_init_internal() takes (ESP-IDF v6.0 esp_wifi.h
 // wifi_init_config_t, esp_wifi_crypto_types.h wpa_crypto_funcs_t): same members, same C types, so
