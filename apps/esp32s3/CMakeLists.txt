@@ -6,6 +6,10 @@ rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp3
 # RAM-only (esptool --no-stub load-ram)
 # I2C target (EEPROM emulation) on the board, I2C0 -> I2C1 on jumpered pads: RAM-only
 rtos_add_firmware(esp32s3_i2c_target RAM SOURCES i2c_target.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
+# USB OTG (CDC-ACM echo) on the native USB port, checked from the PC with tools/usb_echo_check.py: RAM-only
+rtos_add_firmware(esp32s3_usb_echo RAM SOURCES usb_echo.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
+# ... the same as a flash image for QEMU, whose DWC2 model brings its own scripted USB host
+rtos_add_firmware(esp32s3_usb_echo_qemu SOURCES usb_echo.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
 rtos_add_firmware(esp32s3_crypto_bench RAM SOURCES crypto_bench.cpp LIBRARIES rtos_esp32s3 rtos_tls)
 # wolfSSL's settings.h warns (#warning) on Xtensa that it falls back to its small, constant-time
 # Curve25519/Ed25519 code; that is what the benchmark measures
@@ -24,6 +28,11 @@ if(EXISTS "${RTOS_QEMU_ESP32}")
     add_test(NAME esp32s3_selftest_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_selftest>/esp32s3_selftest.flash.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+    # the USB OTG device (dwc2/usb_device.hpp) against the scripted host of the QEMU model:
+    # enumeration, SET_CONFIGURATION, a CDC-ACM echo of two packets
+    add_test(NAME esp32s3_usb_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_usb_echo_qemu>/esp32s3_usb_echo_qemu.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --result "USB RESULT" --timeout 60)
 endif()
 
 # ---- Wi-Fi bring-up (stage 4): needs the ESP-IDF libraries (RTOS_ESP_IDF) -------------------

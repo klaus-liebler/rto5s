@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
 //
-// STM32 USB OTG core (Synopsys DWC2) in device mode, full speed with the embedded PHY, slave mode
-// (the CPU moves the FIFO data, no DMA): the rtos::usb::DeviceController for the USB stack. The
-// STM32H743's USB2_OTG_FS (stm32h7/usb_device.hpp); registers, bits, reset values: ST's
-// stm32h743xx.h (USB_OTG_*), the sequences after ST's stm32h7xx_ll_usb.c / stm32h7xx_hal_pcd.c:
+// Synopsys DWC2 USB OTG core in device mode, full speed with the embedded/internal FS PHY, slave
+// mode (the CPU moves the FIFO data, no DMA): the rtos::usb::DeviceController for the USB stack.
+// The core is the same IP in the STM32 (USB_OTG_FS / USB2_OTG_FS: stm32h7/usb_device.hpp) and the
+// ESP32-S3 (USB OTG: esp32s3/usb_otg.hpp); what differs is in `Regs`. Registers, bits, reset values:
+// ST's stm32h743xx.h (USB_OTG_*), the same offsets as ESP-IDF's soc/esp32s3 usb_dwc_struct.h; the
+// sequences after ST's stm32h7xx_ll_usb.c / stm32h7xx_hal_pcd.c and TinyUSB's dwc2 driver:
 //
-//   core init   GUSBCFG.PHYSEL, core reset (GRSTCTL.CSRST after AHBIDL), GCCFG.PWRDWN (PHY on),
-//               GUSBCFG.FDMOD (device mode, CMOD = 0 within ~25 ms), no VBUS sensing (the board
-//               watches VBUS itself: GCCFG.VBDEN off, GOTGCTL.BVALOEN + BVALOVAL), DCFG.DSPD = 3
-//               (full speed, embedded PHY), FIFO sizes, flush, masks, GINTMSK, GAHBCFG.GINT
+//   core init   GUSBCFG.PHYSEL, core reset (GRSTCTL.CSRST after AHBIDL), on the STM32 GCCFG.PWRDWN
+//               (PHY on; GCCFG is ST's register, Regs::st_gccfg), GUSBCFG.FDMOD (device mode,
+//               CMOD = 0 within ~25 ms) and TRDT (Regs::trdt), no VBUS sensing (the board watches
+//               VBUS itself: STM32 GCCFG.VBDEN off; GOTGCTL.BVALOEN + BVALOVAL), DCFG.DSPD = 3
+//               (full speed, FS PHY), FIFO sizes, flush, masks, GINTMSK, GAHBCFG.GINT
 //   bus reset   flush TX FIFOs, endpoint interrupts cleared, STALL off, DAINTMSK EP0, DOEPMSK /
 //               DIEPMSK, DCFG.DAD = 0, EP0 OUT prepared for SETUP (DOEPTSIZ0: STUPCNT 3,
 //               PKTCNT 1, 24 bytes - in slave mode without EPENA: the core always takes SETUPs)
@@ -22,7 +25,7 @@
 //               SNAK, 20 AHB cycles, EPENA, 15 AHB cycles, CNAK; the waits are reads of DIEPCTLn
 //               (each crosses the AHB: at least one AHB cycle, whatever the CPU clock)
 //
-// One packet at a time per endpoint, as the USB_DRD_FS driver (usb_device.hpp): each IN packet
+// One packet at a time per endpoint, as the STM32 USB_DRD_FS driver (stm32/usb_device.hpp): each IN packet
 // goes out from the transfer buffer, each OUT packet is read straight into it; the interrupt
 // handler queues an event (SPSC ring) for every SETUP, completed transfer, bus reset, suspend and
 // resume, and the stack's thread takes them with poll().
@@ -31,9 +34,13 @@
 // device programming model) - the interrupt handler sets it as soon as it sees the request; the
 // stack's later set_address() writes the same value again.
 //
-// `Regs` (stm32h7::UsbOtgHardware, a simulated core in the host tests): irq, trdt (GUSBCFG.TRDT
-// for the AHB clock), tx_fifo_words, Masked, read/write of a register offset, rx_pop() (a word of
-// the RX FIFO), tx_push(n, word) (into TX FIFO n), delay_ms().
+// `Regs` (stm32h7::UsbOtgHardware, esp32s3::UsbOtgHardware, a simulated core in the host tests):
+// irq, trdt (GUSBCFG.TRDT for the AHB clock), endpoints (endpoint numbers 0..endpoints-1, each with
+// its TX FIFO), tx_fifo_words, fifo_words (the core's FIFO RAM), st_gccfg, Masked, read/write of a register offset, rx_pop() (a word
+// of the RX FIFO), tx_push(n, word) (into TX FIFO n), delay_ms().
+//
+// The zero-length-packet sequence is ST's erratum workaround; on a core without the erratum it
+// only costs the 35 register reads.
 #pragma once
 
 #include <array>
@@ -42,11 +49,10 @@
 #include <optional>
 #include <span>
 
-#include "rtos/port/stm32/usb_device.hpp"  // UsbDeviceStats
 #include "rtos/sync/spsc_ring.hpp"
 #include "rtos/usb/usb.hpp"
 
-namespace rtos::port::stm32 {
+namespace rtos::port::dwc2 {
 
 namespace otg {
 // global registers (USB_OTG_GlobalTypeDef)
@@ -89,19 +95,28 @@ inline constexpr std::uint32_t epint_xfrc = 1u << 0, epint_epdisd = 1u << 1, epi
 // GRXSTSP
 inline constexpr std::uint32_t pktsts_out_data = 2, pktsts_setup_data = 6;
 
-inline constexpr std::size_t endpoints = 8;           ///< endpoint numbers 0..7 (the FS core has 9)
+inline constexpr std::size_t max_endpoints = 8;       ///< the most endpoint numbers a Regs may give
 inline constexpr std::uint32_t rx_fifo_words = 128;  ///< 512 bytes: SETUPs + several OUT packets
 }  // namespace otg
 
+struct UsbDeviceStats {
+    std::uint32_t events_dropped = 0;  ///< event ring full: the stack's thread is too slow
+};
+
 /// The device controller (see above).
 template <class Regs>
-class UsbOtgDevice {
-public:
-    static constexpr std::uint8_t irq = Regs::irq;
+class UsbDevice {
+    static constexpr unsigned endpoints = Regs::endpoints;
+    static_assert(endpoints >= 2 && endpoints <= otg::max_endpoints, "DWC2: 2..8 endpoint numbers");
+    static_assert(otg::rx_fifo_words + endpoints * Regs::tx_fifo_words <= Regs::fifo_words,
+                  "DWC2: RX FIFO and the TX FIFOs exceed the core's FIFO RAM");
 
-    explicit UsbOtgDevice(Regs regs = {}) noexcept : regs_(regs) {}
-    UsbOtgDevice(const UsbOtgDevice&) = delete;
-    UsbOtgDevice& operator=(const UsbOtgDevice&) = delete;
+public:
+    static constexpr auto irq = Regs::irq;
+
+    explicit UsbDevice(Regs regs = {}) noexcept : regs_(regs) {}
+    UsbDevice(const UsbDevice&) = delete;
+    UsbDevice& operator=(const UsbDevice&) = delete;
 
     /// Core reset, device mode, FIFOs, interrupts (soft-disconnected: connect()). After the
     /// clocks (Regs::enable_clocks()); takes up to ~100 ms (the core's mode switch).
@@ -110,7 +125,9 @@ public:
         write(gahbcfg, read(gahbcfg) & ~gahbcfg_gint);
         write(gusbcfg, read(gusbcfg) | gusbcfg_physel);
         core_reset();
-        write(gccfg, read(gccfg) | gccfg_pwrdwn);  // the embedded PHY on
+        if constexpr (Regs::st_gccfg) {
+            write(gccfg, read(gccfg) | gccfg_pwrdwn);  // the embedded PHY on
+        }
         write(gusbcfg, (read(gusbcfg) & ~(gusbcfg_fhmod | gusbcfg_fdmod | gusbcfg_trdt_msk)) | gusbcfg_fdmod |
                            (Regs::trdt << gusbcfg_trdt_pos));
         for (int ms = 0; ms < 200 && (read(gintsts) & gint_cmod) != 0; ms += 10) {
@@ -120,7 +137,9 @@ public:
             write(dieptxf(n), 0);
         }
         write(dctl, read(dctl) | dctl_sdis);
-        write(gccfg, read(gccfg) & ~gccfg_vbden);
+        if constexpr (Regs::st_gccfg) {
+            write(gccfg, read(gccfg) & ~gccfg_vbden);
+        }
         write(gotgctl, read(gotgctl) | gotgctl_bvaloen | gotgctl_bvaloval);
         write(pcgcctl, 0);
         write(dcfg, (read(dcfg) & ~3u) | dcfg_dspd_full);
@@ -195,7 +214,7 @@ public:
 
     bool transfer(std::uint8_t ep, std::span<std::byte> buffer, bool zlp) noexcept {
         const unsigned n = usb::endpoint_number(ep);
-        if (n >= otg::endpoints) {
+        if (n >= endpoints) {
             return false;
         }
         Direction& d = usb::is_in(ep) ? in_[n] : out_[n];
@@ -355,7 +374,7 @@ private:
     }
 
     void reset_state() noexcept {
-        for (unsigned n = 1; n < otg::endpoints; ++n) {
+        for (unsigned n = 1; n < endpoints; ++n) {
             in_[n] = {};
             out_[n] = {};
         }
@@ -463,8 +482,8 @@ private:
         if (pktsts != otg::pktsts_out_data) {
             return;  // transfer / SETUP stage done, global OUT NAK: no data
         }
-        Direction& d = out_[n < otg::endpoints ? n : 0];
-        const bool keep = n < otg::endpoints && d.busy;
+        Direction& d = out_[n < endpoints ? n : 0];
+        const bool keep = n < endpoints && d.busy;
         d.last = bytes;
         for (std::size_t i = 0; i < words; ++i) {
             const std::uint32_t w = regs_.rx_pop();
@@ -518,10 +537,10 @@ private:
     }
 
     Regs regs_;
-    std::array<Direction, otg::endpoints> in_{}, out_{};
+    std::array<Direction, otg::max_endpoints> in_{}, out_{};
     std::array<std::byte, 8> setup_{};
     SpscRing<usb::Event, 32> events_;
     UsbDeviceStats stats_{};
 };
 
-}  // namespace rtos::port::stm32
+}  // namespace rtos::port::dwc2

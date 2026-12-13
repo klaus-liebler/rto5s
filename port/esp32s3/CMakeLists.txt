@@ -5,7 +5,7 @@ set(RTOS_ESP32S3_RAM_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/esp32s3_ram.ld" 
     "linker script of a RAM-only ESP32-S3 image (esptool load-ram)")
 add_library(rtos_esp32s3 INTERFACE)
 target_include_directories(rtos_esp32s3 INTERFACE include)
-target_link_libraries(rtos_esp32s3 INTERFACE rtos_port_xtensa_lx7)
+target_link_libraries(rtos_esp32s3 INTERFACE rtos_port_xtensa_lx7 rtos_port_dwc2)
 
 # rtos_esp32s3_entry, rtos_xtensa_fatal, _sbrk, abort: added to every firmware image as objects.
 add_library(rtos_esp32s3_startup OBJECT src/startup.cpp)

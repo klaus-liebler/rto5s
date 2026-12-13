@@ -154,15 +154,17 @@ Done:
 - **I2C target** (`i2c.hpp`, `I2cTarget<i2c1_hw, {.address}, Handler>`, interface in
   [devices.md](devices.md#i2c-target-the-chip-as-an-i2c-eeprom)): slave mode with SCL stretching
   (`SCL_STRETCH_CONF`: after a read's address, TX FIFO empty, RX FIFO full), the TX side started by
-  the hardware (`SLV_TX_AUTO_START_EN`), bytes read ahead into the TX FIFO (`read_ahead`, default
-  4) and given back at the STOP. Sequence from ESP-IDF's `i2c_slave.c`. Board test
-  `esp32s3_i2c_target` (RAM image): I2C0 writes and reads I2C1 as an EEPROM; it needs two jumpers,
-  GPIO6 to GPIO4 and GPIO7 to GPIO5 (one pad has one output signal). Not yet run on the board.
+  the hardware (`SLV_TX_AUTO_START_EN`), one byte at a time in the TX FIFO: the controller takes the
+  next byte out of the FIFO as soon as one has gone out, so bytes read ahead could not be counted
+  back at the STOP (measured: TXFIFO_CNT one short, the current address one ahead). Sequence from
+  ESP-IDF's `i2c_slave.c`. Board test `esp32s3_i2c_target` (RAM image): I2C0 writes and reads I2C1
+  as an EEPROM; two jumpers, GPIO6 to GPIO4 and GPIO7 to GPIO5 (one pad has one output signal), the
+  pads' internal pull-ups suffice at 100 kHz. Passes on the board, including the regression step
+  6 (reads of 1..20 bytes, then a current-address read); QEMU has no I2C target model.
 
 Next, in this order, each with a compile-time config, host tests of the `constexpr` calculations and
 a QEMU test where QEMU models it: SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C in QEMU, SPI master (GDMA), LEDC, RMT,
-USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, so `port/stm32`'s USB device
-driver is the starting point), RNG, SHA/AES (wolfCrypt hardware hooks), the second core.
+USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, the driver in `port/dwc2`), RNG, SHA/AES (wolfCrypt hardware hooks), the second core.
 
 ## Stage 4: Wi-Fi (and later BLE) with the binary libraries behind an rto5s shim
 
@@ -366,6 +368,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   1..256 checked at compile time; one RAM block per channel (no wrap/refill, carrier or DMA yet).
   Self-test: 24 WS2812-style bits at 10 MHz ticks out on GPIO6 and recorded back by channel 4
   (+-1 tick), board and QEMU (patch 0013: the RMT model replaces the unimplemented device).
+- USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
+  moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
+  `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT
+  5, interrupt source 38. `UsbOtgHardware::enable()` hands the internal PHY to the OTG core
+  (RTC_CNTL_USB_CONF), so USB-Serial-JTAG leaves the bus until the next reset; ID/VBUS lines are
+  matrix constants (device, no VBUS sensing). Board: `esp32s3_usb_echo` (RAM image, CDC-ACM echo
+  1209:0001) passes `tools/usb_echo_check.py` (79, 64 and 4000 bytes, about 400 KB/s echoed).
+  QEMU: patch 0014, a DWC2 model with the scripted host of the H743's Renode model
+  (`esp32s3_usb_qemu`: enumeration, SET_CONFIGURATION, 79-byte echo).
 - GDMA (`gdma.hpp`): the channel a template argument, `Chain<N>` descriptors (dma_types.h layout,
   4092 bytes each) in .bss, `start_tx`/`start_rx` as gdma_ll.h does it; SPI2 uses it, AES/SHA
   still run their own block interfaces.

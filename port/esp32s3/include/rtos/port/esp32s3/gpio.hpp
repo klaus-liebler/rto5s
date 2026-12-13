@@ -197,6 +197,19 @@ inline void toggle(Pin p) noexcept {
     write(p, !high);
 }
 
+/// An input signal held at a constant level through the matrix (gpio_pins.h
+/// GPIO_MATRIX_CONST_ONE_INPUT 0x38, GPIO_MATRIX_CONST_ZERO_INPUT 0x3C): the USB OTG's ID/VBUS lines.
+inline void constant_input(InSignal sig, bool high) noexcept {
+    detail::r(reg::func_in_sel(static_cast<unsigned>(sig))) = field::sig_in_sel | (high ? 0x38u : 0x3Cu);
+}
+
+/// A pad's drive strength (IO_MUX FUN_DRV) without touching its function: pads a peripheral uses
+/// directly, such as USB D-/D+ (GPIO19/20).
+inline void set_drive(Pin p, Drive d) noexcept {
+    auto& r = detail::r(reg::io_mux_pad(p.number));
+    r = (r & ~(3u << field::fun_drv_shift)) | static_cast<std::uint32_t>(d) << field::fun_drv_shift;
+}
+
 /// Pad interrupts pending for this CPU (GPIO_PCPU_INT/INT1), as a 64-bit pad mask.
 [[nodiscard]] inline std::uint64_t pending() noexcept {
     return static_cast<std::uint64_t>(detail::r(reg::pcpu_int1)) << 32 | detail::r(reg::pcpu_int);

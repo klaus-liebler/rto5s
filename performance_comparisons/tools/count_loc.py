@@ -73,7 +73,7 @@ def main() -> None:
           "include/netif/ethernet.h"],
          r"altcp|ip6|nd6|mld6|dhcp6|sockets|netdb|/api\.h|netbuf|tcpip|sio\.h|slipif|ppp|raw\.c|raw\.h|ip4_frag|autoip|netifapi|if_api|errno"),
         ("USB device (core, CDC-ACM, CDC-NCM, STM32 OTG_FS driver)", "rto5s", ROOT,
-         ["include/rtos/usb/*.hpp", "port/stm32/include/rtos/port/stm32/usb_otg_device.hpp"], None),
+         ["include/rtos/usb/*.hpp", "port/dwc2/include/rtos/port/dwc2/usb_device.hpp"], None),
         ("USB device (core, CDC-ACM, CDC-NCM, STM32 OTG_FS driver)", "TinyUSB", s / "tinyusb/src",
          ["tusb.c", "tusb.h", "tusb_option.h", "common/*.c", "common/*.h", "device/*.c", "device/*.h",
           "class/cdc/cdc.h", "class/cdc/cdc_device.*", "class/net/ncm.h", "class/net/ncm_device.c",

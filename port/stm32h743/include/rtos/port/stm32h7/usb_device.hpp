@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // STM32H743 USB2_OTG_FS in device mode (full speed, embedded PHY on PA11 = DM, PA12 = DP, AF10):
-// the shared OTG driver (stm32/usb_otg_device.hpp) on the H743's registers. Addresses, IRQ, bits:
+// the shared DWC2 driver (dwc2/usb_device.hpp) on the H743's registers. Addresses, IRQ, bits:
 // ST's stm32h743xx.h (USB2_OTG_FS_PERIPH_BASE 0x40080000, OTG_FS_IRQn 101, RCC/PWR/CRS bits);
 // clock and supply after ST's HAL (stm32h7xx_hal_rcc_ex.h, stm32h7xx_hal_pwr_ex.c).
 //
@@ -23,14 +23,14 @@
 #include <cstdint>
 
 #include "rtos/port/cortex_m/cycle_counter.hpp"
-#include "rtos/port/stm32/usb_otg_device.hpp"
+#include "rtos/port/dwc2/usb_device.hpp"
 #include "rtos/port/stm32h7/chip.hpp"
 #include "rtos/port/stm32h7/pwr.hpp"
 #include "rtos/port/stm32h7/rcc.hpp"
 
 namespace rtos::port::stm32h7 {
 
-using stm32::UsbDeviceStats;
+using dwc2::UsbDeviceStats;
 
 /// The real registers of USB2_OTG_FS. `HclkHz`: the AHB clock - GUSBCFG.TRDT (ST's
 /// USB_SetTurnaroundTime: 6 from 32 MHz on); `CpuHz`: the core clock (delays, DWT).
@@ -40,6 +40,9 @@ struct UsbOtgHardware {
     static constexpr std::uint8_t irq = 101;  // OTG_FS_IRQn
     static constexpr std::uint32_t trdt = 6;
     static constexpr std::uint32_t tx_fifo_words = 16;  ///< one 64-byte packet per IN endpoint
+    static constexpr unsigned endpoints = 8;            ///< endpoint numbers 0..7 (the FS core has 9)
+    static constexpr std::uint32_t fifo_words = 1024;   ///< FIFO RAM in words (TinyUSB dwc2_stm32.h DFIFO_DEPTH_FS)
+    static constexpr bool st_gccfg = true;
     static constexpr std::uintptr_t base = 0x4008'0000;
 
     /// VDD33USB detector, HSI48 + CRS (USB2 SOF), USBSEL = HSI48, the controller's clock.
@@ -86,6 +89,6 @@ struct UsbOtgHardware {
 };
 
 template <std::uint32_t HclkHz, std::uint32_t CpuHz, class Regs = UsbOtgHardware<HclkHz, CpuHz>>
-using UsbOtgFs = stm32::UsbOtgDevice<Regs>;
+using UsbOtgFs = dwc2::UsbDevice<Regs>;
 
 }  // namespace rtos::port::stm32h7

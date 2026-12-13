@@ -57,7 +57,8 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
     "ui": (r"include/rtos/ui/", ["ui"], {}),
     "serial": (r"include/rtos/(serial|terminal)/", ["serial_frame", "terminal"], {}),
-    "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode"}),
+    "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),
+    "dwc2": (r"port/dwc2/", ["usb_otg_fs"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),  # the shared DWC2 USB core
 }
 NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git|web/"
 

@@ -52,6 +52,7 @@ A workaround is allowed only when it
 
 ## Port structure
 - Peripheral IP that several chips share (same registers in both SVDs) has one driver in `port/stm32` (`rtos::port::stm32`), parameterized by a hardware description (address, clock gate, IRQ, kernel clock); the chip namespaces (`stm32h5`, `stm32g4`, `stm32h7`, `stm32f1`) bind their instances and keep their public names. Only IP that differs gets a chip driver (H5 SPI vs. G4 SPI, GPDMA vs. DMA/DMAMUX; the F1's first-generation GPIO/AFIO), with the shared driver's interface where the IP allows it (the F1 timers use the shared driver). The first-generation USART and I2C that the F1 and F4 share live in `port/stm32` too, in namespace `stm32::v1` (`usart_v1.hpp`, `i2c_v1.hpp`: the names clash with the newer drivers'), bxCAN and IWDG as `stm32/bxcan.hpp`, `stm32/iwdg.hpp`; what differs per chip is in the hardware description (FREQ limit, LSI bounds, spurious BERR on the F4) or a policy (the I2C bus recovery's GPIO).
+- IP that chips of different vendors share has its driver outside the vendor directories: the Synopsys DWC2 USB OTG core of the STM32 (OTG_FS) and the ESP32-S3 in `port/dwc2` (`rtos::port::dwc2::UsbDevice<Regs>`); the chip binds its `Regs` (address, IRQ, FIFO RAM, endpoints, PHY set-up).
 - What ARMv7-M and ARMv8-M share lives in `port/cortex_m`; the CPU ports (`cortex_m33`, `cortex_m4`) contain only the context switch and what their architecture adds.
 
 ## Network architecture
