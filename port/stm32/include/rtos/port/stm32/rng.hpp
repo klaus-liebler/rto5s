@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 true random number generator, the RNG of the STM32H5, STM32G4 and STM32H7 (RM0481/RM0440/RM0433 chapter
 // RNG; CR.RNGEN, SR.DRDY/SECS/SEIS and DR are the same in the SVDs - H5/G4 v1.8, H7 v2.4; the H5 adds

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // WebSocket (RFC 6455), server side.
 //

@@ -105,3 +105,9 @@ A handler runs inside the owning thread's cycle: keep it short. A command that w
 ## Build
 
 With rto5s as a subproject the header is on the include path of `rtos_kernel`; there is no library to link. Host tests: `tests/terminal_test.cpp`.
+
+## Tests
+
+[terminal_test.cpp](../tests/terminal_test.cpp): a handler runs with its arguments, empty lines,
+unknown commands, wrong arguments show the usage, too many words are an error (never cut off),
+output cut at its capacity, numbers, a request that cuts the line.

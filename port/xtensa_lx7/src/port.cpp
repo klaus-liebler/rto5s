@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // C++ side of the Xtensa LX7 interrupt entries (interrupts.S): the dispatch of the CPU interrupts
 // of levels 1..3 to their handlers and the context switch at the end of level 1.

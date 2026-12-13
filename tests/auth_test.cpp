@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host tests of the authentication building blocks (include/rtos/auth): PBKDF2 against reference
 // values, the session table (tokens, timeouts, fixation, handles), the login throttle, the role

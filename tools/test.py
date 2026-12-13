@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Builds and runs the tests a change needs (the rule is in CLAUDE.md, "Which tests run").
 
   python tools/test.py               changes in the working tree

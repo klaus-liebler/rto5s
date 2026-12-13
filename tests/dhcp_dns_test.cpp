@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host unit tests for the DHCP client and the DNS resolver (fixture: net_fixture.hpp).
 #include <gtest/gtest.h>

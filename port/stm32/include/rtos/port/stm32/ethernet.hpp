@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 Ethernet MAC (Synopsys DWC Ethernet QoS) with an RMII PHY (LAN8742A), the Ethernet of
 // the STM32H5 and STM32H7. Satisfies rtos::net::NetDriver.

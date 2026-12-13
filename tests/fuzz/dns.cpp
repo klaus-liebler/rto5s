@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: DNS name handling (rtos/net/dns.hpp: compression pointers, label lengths) as the
 // resolver and the mDNS responder use it. Input: byte 0 = the name's offset (modulo the message
 // size + 2), the rest = the DNS message.

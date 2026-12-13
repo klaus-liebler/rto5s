@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Cortex-M7 L1 caches: enable, and the maintenance a DMA buffer in cacheable memory needs.
 // Registers, bits and sequences: ARM CMSIS 5.9.0 core_cm7.h and cachel1_armv7.h

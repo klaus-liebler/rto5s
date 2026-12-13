@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Board start-up, console and USB clock for the TinyUSB image (usb_footprint_tinyusb.c is C).
 #include <cstdint>

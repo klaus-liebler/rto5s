@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Modbus RTU server on a byte channel (USB CDC-ACM, a UART driver): a NetService
 // that feeds received bytes to RtuServer (rtu.hpp), sends its responses and ends a

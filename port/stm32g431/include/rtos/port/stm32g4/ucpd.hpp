@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 UCPD1 as USB Power Delivery sink PHY: the shared STM32 driver (stm32/ucpd.hpp) with
 // the G431's UCPD1 at 0x4000A000, IRQ 63 (RM0440 chapter UCPD, SVD v1.8, ST's stm32g431xx.h), its

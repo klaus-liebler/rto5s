@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // TI INA226 current, voltage and power monitor (datasheet SBOS547A). The calibration comes
 // from the shunt and the largest expected current at compile time (datasheet 7.5, equations

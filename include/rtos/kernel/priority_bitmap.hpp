@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // 32-level priority bitmap. Bit n set <=> priority level n is non-empty.
 // `highest()` is a single count-trailing-zeros: on Cortex-M33 `RBIT` + `CLZ`,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The EtherCAT slave stack (include/rtos/ethercat) against a simulated ESC (ethercat_sim.hpp), and
 // the LAN9253 driver's SPI framing against a recording bus.

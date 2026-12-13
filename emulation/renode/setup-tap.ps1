@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 #
 # One-time host setup for Renode networking on Windows (run elevated):
 #   1. installs the TAP-Windows6 driver and tapctl.exe from the OpenVPN MSI

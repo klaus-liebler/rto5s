@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: the JSON parser (rtos/json/json.hpp). Input: the text. An accepted text is walked
 // completely, every value is read in every way, and each part must be accepted on its own.
 #include <array>

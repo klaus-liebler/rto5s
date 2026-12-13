@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Microchip LAN9253 EtherCAT slave controller with two internal PHYs (data sheet DS00003421B), on
 // SPI in "EtherCAT Direct Mapped" mode (PDI 0x82, EE_EMUL straps 100, 9.3): the EtherCAT core

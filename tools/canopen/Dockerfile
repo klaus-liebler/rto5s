@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 #
 # Linux environment for the CANopen interoperability test with lely-core (Lely Industries,
 # Apache-2.0) as an independent master: GCC 16 (to build the IUT, tests/canopen_interop),

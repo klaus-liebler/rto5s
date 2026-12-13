@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // End-to-end checks of fcu_net, the FCU's network firmware: the same checks as the Renode test
 // emulation/net_test.py, here against the real board (or Renode, to develop the runner): DHCP,

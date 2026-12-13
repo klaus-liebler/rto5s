@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Typed object pool with O(1) allocate/free, built on the lock-free BlockPool.
 //

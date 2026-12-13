@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // SSH server sessions (rtos::net::SshSession, the log terminal's transport) against a real
 // wolfSSH client over an in-memory pipe: authorized_keys parsing, key exchange and public key

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test target: bare STM32F103xB (Cortex-M3), no board package - the self-test sets up what it
 // needs itself: SYSCLK 64 MHz from the HSI (no HSE needed: the emulators and any board run it),

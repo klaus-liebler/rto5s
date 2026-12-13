@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Thread control block (TCB). Statically allocated by the application, never by the
 // kernel. Contains the FreeRTOS-style notification array: per slot one 32-bit value

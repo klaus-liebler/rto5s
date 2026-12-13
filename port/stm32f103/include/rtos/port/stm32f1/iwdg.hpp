@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F103 independent watchdog: the shared driver (stm32/iwdg.hpp, RM0008 rev 21 chapter 19)
 // with the F103's LSI bounds (DS5319: 30..60 kHz):

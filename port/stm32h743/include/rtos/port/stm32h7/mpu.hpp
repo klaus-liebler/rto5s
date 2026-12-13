@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The STM32H743's default MPU configuration and the DMA buffer section (cm7/mpu.hpp; memory map:
 // stm32h743xx.h, stm32h743xi.ld).

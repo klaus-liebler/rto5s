@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Stepper moves with a speed profile chosen at run time (SigmoidStepper: fixed by the compiler).
 // The step rate depends on the step index within the ramp, so every period is computed when it

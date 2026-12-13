@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Flash and RAM of an ELF image grouped by C++ namespace / C symbol prefix.
 
     symbol_sizes.py <nm> <elf> [--group NAME=REGEX ...]

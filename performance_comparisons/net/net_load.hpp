@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // CPU load of the network loop, the same for both on-the-wire images (net_bench_rto5s.cpp,
 // net_bench_lwip.cpp): every pass of the polling loop is timed with DWT_CYCCNT; the cheapest pass

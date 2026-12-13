@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Count the heap of open62541 with the full namespace 0 (UA_NAMESPACE_ZERO=FULL) in Renode.
 
     python performance_comparisons/run_o6_full_heap.py [--build build/perfcmp-h743]

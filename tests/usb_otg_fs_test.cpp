@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The STM32H743 USB2_OTG_FS device driver (stm32/usb_otg_device.hpp) against a simulated DWC2 core
 // in device mode with the register semantics the driver relies on (ST's stm32h743xx.h, the

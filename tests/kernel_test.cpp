@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host unit tests for the scheduler (fixture: kernel_fixture.hpp).
 #include <gtest/gtest.h>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test, the STM32H743's part: kernel binding, clock, caches and console, interrupt vectors,
 // fault handlers, and the D2 SRAM clocks of the start-up. The Cortex-M7 has no stack limit

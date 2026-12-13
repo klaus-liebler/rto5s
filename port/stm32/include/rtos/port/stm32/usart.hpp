@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 USART/UART with FIFO, the IP of the STM32H5 and STM32G4 (RM0481/RM0440 chapter USART;
 // the register layout and bits are the same, SVD v1.8 of both chips).

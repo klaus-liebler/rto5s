@@ -1,4 +1,4 @@
-# External chips
+# Device drivers
 
 [include/rtos/devices](../include/rtos/devices) has drivers for the chips around the FCU, ported from its firmware. They are templates over a bus: an I2C bus with a static `write_read()` (`stm32h5::I2cMaster<Id, Config>`, polled, or `I2cMaster<Id, Config, Wait>` interrupt-driven: the calling thread sleeps while the bytes move), an SPI master, or a byte channel (`BufferedUart`) with a clock. Configuration values (shunt, current range, integration time, gain) are template arguments and become register values at compile time. Every driver is tested on the host against a simulated bus ([devices_test.cpp](../tests/devices_test.cpp)) and instantiated with the real buses in [drivers_check.cpp](../apps/drivers_check.cpp).
 
@@ -29,3 +29,14 @@ The Renode test `hx711_renode` ([apps/hx711](../apps/hx711/main.cpp)) checks all
 ## INA226: conversion ready on ALERT
 
 `enable_conversion_ready_alert()` sets MASK/ENABLE.CNVR: ALERT (open drain, active low) goes low when a measurement is done and stays low until `acknowledge()` reads MASK/ENABLE. An EXTI interrupt on the ALERT pin tells the thread when `read()` has new values instead of reading on a fixed period. The default configuration (0x4327: 4 averages, 1.1 ms per conversion) gives a new measurement every 8.8 ms.
+
+## Tests
+
+- **Host** ([devices_test.cpp](../tests/devices_test.cpp), 15 cases): every driver against a
+  simulated bus: INA226 calibration at compile time and scaling, CH224Q, VL53L0X, TOFSense, TCS34725,
+  the HX711 bit decoding, TMC2209 datagrams with CRC and sensorless homing (StallGuard and DIAG),
+  Feetech packets, WS2812 bit slots. [drivers_check.cpp](../apps/drivers_check.cpp) instantiates every
+  driver with the real buses.
+- **Renode**: `hx711_renode` (the HX711 model behind the SPI with bus time, interrupts at every point
+  of a transfer), `i2c_renode` and `exti_renode` (the INA226 model, its ALERT pin)
+  ([Testing](testing.md)).

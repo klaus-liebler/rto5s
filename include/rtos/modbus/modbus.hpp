@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Modbus application protocol (Modbus Application Protocol Specification V1.1b3):
 // the PDU - function code + data - shared by Modbus TCP (modbus_tcp_server.hpp) and

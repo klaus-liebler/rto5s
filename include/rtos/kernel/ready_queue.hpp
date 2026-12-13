@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Ready queue: one FIFO per priority level plus a bitmap of non-empty levels.
 // insert / remove / highest / front / rotate are all O(1).

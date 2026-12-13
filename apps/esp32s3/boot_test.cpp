@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ESP32-S3 boot self-test (docs/esp32s3.md, stage 1): what the start-up must have done before
 // main() - the ROM loaded the image without a second-stage bootloader, .data holds its start

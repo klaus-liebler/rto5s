@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // SD card check for the Factory Control Unit: initialises the card in the SDMMC1 slot, writes,
 // reads back and compares test patterns - one block and a multi-block run - at the card's last

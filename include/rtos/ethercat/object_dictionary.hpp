@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The CoE object dictionary (ETG.1000.6 5.6, CiA 301 layout) as constexpr tables: objects with their
 // entries, each entry a constant, a string, words of the application's register map

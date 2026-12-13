@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The PC's side of the network the FCU lives in during the test, on the test adapter only:
 // a DHCP server (one lease, 20 s, so the renewal shows), a DNS server (pool.ntp.org and mqtt.test

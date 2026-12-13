@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Log terminal: an SSH server whose sessions show the log journal (rtos/log/log.hpp), first
 // the records the journal still holds (the boot log), then every new one as it is written.

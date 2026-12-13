@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 # Replays the crashes (and with --hangs the hangs) of a campaign under the ASan replay build
 # (preset linux-asan) and prints each distinct report once: the error line and the first frames in
 # rto5s code. In the container: tools/fuzz/triage.sh <harness> [--hangs]

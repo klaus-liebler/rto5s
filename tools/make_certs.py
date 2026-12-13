@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Server certificate for the FCU web server, signed by a CA (tools/make_ca.py).
 
   make_certs.py <openssl executable> <output directory> --ca-cert <crt> --ca-key <key>

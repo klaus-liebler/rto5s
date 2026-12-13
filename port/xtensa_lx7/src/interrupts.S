@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Interrupt entries and the context switch of the Xtensa LX7 port (windowed ABI).
 //

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // usb::Device: the device side of USB 2.0 chapter 9 on any DeviceController.
 //

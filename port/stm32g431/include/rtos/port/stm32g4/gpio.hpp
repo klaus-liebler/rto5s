@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 GPIO: the shared STM32 GPIO engine (stm32/gpio.hpp) with the G431's ports A..G at
 // 0x48000000 (RM0440, SVD v1.8; clocks: RCC_AHB2ENR.GPIOxEN = bit x) and the pin database of

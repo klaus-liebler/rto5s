@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Board support: Factory Control Unit (factory_in_a_box/pcb_factory_control_unit).
 //

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ESP32-S3 Wi-Fi bring-up (docs/esp32s3.md, stage 4): Espressif's Wi-Fi libraries initialised on
 // the rto5s adapter (port/esp32s3/wifi). Prints the station MAC, the result of

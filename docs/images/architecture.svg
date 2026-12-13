@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 740" width="1200" height="740" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1200" height="740" fill="#ffffff"/>
+<text x="600.0" y="38.0" font-size="22" font-weight="bold" fill="#1d2433" text-anchor="middle">rto5s</text>
+<rect x="20.0" y="60" width="1160.0" height="104" rx="8" fill="#e8eefc" stroke="#8a93a6" stroke-width="1"/>
+<text x="600.0" y="78.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Application</text>
+<rect x="32.0" y="86" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="169.5" y="107.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">your main()</text>
+<text x="169.5" y="125.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">threads</text>
+<text x="169.5" y="140.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">services</text>
+<rect x="319.0" y="86" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="456.5" y="107.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">IEC 61131-3 programs</text>
+<text x="456.5" y="125.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">bytecode VM</text>
+<text x="456.5" y="140.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">verifier, debugger</text>
+<rect x="606.0" y="86" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="743.5" y="107.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">web app</text>
+<text x="743.5" y="125.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">embedded in the image</text>
+<text x="743.5" y="140.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">brotli</text>
+<rect x="893.0" y="86" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1030.5" y="107.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">display and menu</text>
+<text x="1030.5" y="125.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">dashboard</text>
+<text x="1030.5" y="140.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">one button</text>
+<rect x="20.0" y="182" width="1160.0" height="32" rx="8" fill="#fff4d6" stroke="#8a93a6" stroke-width="1"/>
+<text x="600.0" y="200.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Register model: defined once, generated for every protocol (UniversalRegisterAccess)</text>
+<rect x="20.0" y="232" width="725.1" height="104" rx="8" fill="#e3f4ea" stroke="#8a93a6" stroke-width="1"/>
+<text x="382.5" y="250.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Industrial protocols</text>
+<rect x="32.0" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="85.4" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">OPC UA</text>
+<text x="85.4" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">Basic256Sha256</text>
+<text x="85.4" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">subscriptions</text>
+<rect x="150.8" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="204.3" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">Modbus</text>
+<text x="204.3" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">TCP and RTU</text>
+<text x="204.3" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">register bank</text>
+<rect x="269.7" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="323.1" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">MQTT</text>
+<text x="323.1" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">registers as topics</text>
+<text x="323.1" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">JSON</text>
+<rect x="388.5" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="441.9" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">BACnet/IP</text>
+<text x="441.9" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">COV, alarms</text>
+<text x="441.9" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">trend logs, BBMD</text>
+<rect x="507.4" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="560.8" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">EtherCAT</text>
+<text x="560.8" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">slave, CoE</text>
+<text x="560.8" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">LAN9253</text>
+<rect x="626.2" y="258" width="106.8" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="679.6" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">CANopen</text>
+<text x="679.6" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">slave, CiA 301</text>
+<text x="679.6" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">SDO, PDO, NMT</text>
+<rect x="757.1" y="232" width="422.9" height="104" rx="8" fill="#f3e6f7" stroke="#8a93a6" stroke-width="1"/>
+<text x="968.5" y="250.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Web and remote access</text>
+<rect x="769.1" y="258" width="125.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="831.5" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">HTTPS</text>
+<text x="831.5" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">WebSocket, API</text>
+<text x="831.5" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">logins, roles</text>
+<rect x="906.0" y="258" width="125.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="968.5" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">SSH</text>
+<text x="968.5" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">log terminal</text>
+<text x="968.5" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">public keys</text>
+<rect x="1043.0" y="258" width="125.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1105.5" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">command terminal</text>
+<text x="1105.5" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">generated</text>
+<text x="1105.5" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">catalog</text>
+<rect x="20.0" y="354" width="432.3" height="104" rx="8" fill="#e0f0f8" stroke="#8a93a6" stroke-width="1"/>
+<text x="236.2" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Network core: one thread, fair scheduling</text>
+<rect x="32.0" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="96.1" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">NetRuntime</text>
+<text x="96.1" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">services</text>
+<text x="96.1" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">background steps</text>
+<rect x="172.1" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="236.2" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">TLS 1.3</text>
+<text x="236.2" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">wolfSSL</text>
+<text x="236.2" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">static pool</text>
+<rect x="312.2" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="376.3" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">IP stack</text>
+<text x="376.3" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">IPv4, UDP, TCP</text>
+<text x="376.3" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">DHCP, DNS, mDNS</text>
+<rect x="464.3" y="354" width="172.9" height="104" rx="8" fill="#fde8e0" stroke="#8a93a6" stroke-width="1"/>
+<text x="550.8" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">USB device</text>
+<rect x="476.3" y="380" width="148.9" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="550.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">device stack</text>
+<text x="550.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">CDC-ACM, CDC-NCM</text>
+<text x="550.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">WebUSB</text>
+<rect x="649.2" y="354" width="172.9" height="104" rx="8" fill="#fbeccb" stroke="#8a93a6" stroke-width="1"/>
+<text x="735.7" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">USB Power Delivery</text>
+<rect x="661.2" y="380" width="148.9" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="735.7" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">sink</text>
+<text x="735.7" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">fixed and PPS</text>
+<text x="735.7" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">UCPD</text>
+<rect x="834.2" y="354" width="345.8" height="104" rx="8" fill="#efeadf" stroke="#8a93a6" stroke-width="1"/>
+<text x="1007.1" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Storage</text>
+<rect x="846.2" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="895.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FAT12/16/32</text>
+<text x="895.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">long names</text>
+<text x="895.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">SD card with DMA</text>
+<rect x="957.4" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1007.1" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FlashFs</text>
+<text x="1007.1" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">in the MCU&#x27;s flash</text>
+<text x="1007.1" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">power-fail safe</text>
+<rect x="1068.7" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1118.4" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">settings</text>
+<text x="1118.4" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">typed</text>
+<text x="1118.4" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">NVS in flash</text>
+<rect x="20.0" y="476" width="1160.0" height="104" rx="8" fill="#e6e6f0" stroke="#8a93a6" stroke-width="1"/>
+<text x="600.0" y="494.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Kernel: portable, header-only, no heap</text>
+<rect x="32.0" y="502" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="169.5" y="523.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">scheduler</text>
+<text x="169.5" y="541.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">preemptive, round robin</text>
+<text x="169.5" y="556.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">preemption threshold</text>
+<rect x="319.0" y="502" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="456.5" y="523.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">synchronisation</text>
+<text x="456.5" y="541.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">notifications, semaphores</text>
+<text x="456.5" y="556.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">queues, pools</text>
+<rect x="606.0" y="502" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="743.5" y="523.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">time</text>
+<text x="743.5" y="541.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">timer wheel</text>
+<text x="743.5" y="556.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">zero-latency interrupts</text>
+<rect x="893.0" y="502" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1030.5" y="523.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">diagnostics</text>
+<text x="1030.5" y="541.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">log journal, trace</text>
+<text x="1030.5" y="556.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">run statistics</text>
+<rect x="20.0" y="598" width="1160.0" height="104" rx="8" fill="#e9e9e9" stroke="#8a93a6" stroke-width="1"/>
+<text x="600.0" y="616.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Ports: hardware only through concepts, configuration checked by the compiler</text>
+<rect x="32.0" y="624" width="217.6" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="140.8" y="645.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">CPU ports</text>
+<text x="140.8" y="663.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">Cortex-M3, M4, M7, M33</text>
+<text x="140.8" y="678.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">Xtensa LX7</text>
+<rect x="261.6" y="624" width="217.6" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="370.4" y="645.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">shared STM32 drivers</text>
+<text x="370.4" y="663.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">GPIO, UART, I2C, SPI</text>
+<text x="370.4" y="678.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">timers, CAN, USB, ETH</text>
+<rect x="491.2" y="624" width="217.6" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="600.0" y="645.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">chips</text>
+<text x="600.0" y="663.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">STM32H743, H563, G431</text>
+<text x="600.0" y="678.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">F407, F103; ESP32-S3</text>
+<rect x="720.8" y="624" width="217.6" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="829.6" y="645.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">device drivers</text>
+<text x="829.6" y="663.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">INA226, HX711, TMC2209</text>
+<text x="829.6" y="678.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">LAN9253, ST7789 ...</text>
+<rect x="950.4" y="624" width="217.6" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1059.2" y="645.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">board packages</text>
+<text x="1059.2" y="663.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">pins, clocks</text>
+<text x="1059.2" y="678.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">PHY, console</text>
+<text x="600.0" y="724.0" font-size="12" font-weight="normal" fill="#4a5468" text-anchor="middle">Everything above the ports is the same code on every target processor. Even for the host tests on the PC only the port is exchanged.</text>
+</svg>

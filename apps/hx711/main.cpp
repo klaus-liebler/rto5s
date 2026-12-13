@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // HX711 load cell on the Factory Control Unit: the driver (rtos/devices/hx711.hpp) on SPI2,
 // PD_SCK on SPI2_MOSI (PC3), DOUT on SPI2_MISO (PC2). emulation/renode/fcu.repl puts the HX711

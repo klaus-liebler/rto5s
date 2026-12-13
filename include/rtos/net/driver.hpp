@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Network interface driver concept. Implementations:
 //   * rtos::port::stm32h5::Ethernet  (STM32H5 ETH, Synopsys DWC EQoS, RMII PHY)

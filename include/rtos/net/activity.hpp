@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // What a server did on each interface, for a monitoring page: messages of its protocol
 // received and sent, errors, the last message and who sent it. Every server has the same

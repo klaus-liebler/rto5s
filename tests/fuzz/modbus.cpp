@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: Modbus - the PDU server (rtos/modbus/modbus.hpp: Modbus TCP, RTU, the FCU's USB
 // CDC) and the RTU framing (rtos/modbus/rtu.hpp). Input: byte 0 bit 7 = RTU (else one PDU), bits
 // 0-3 = the RTU segment sizes; the rest = the PDU or the RTU byte stream. In the RTU stream a byte

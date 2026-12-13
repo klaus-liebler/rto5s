@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // BACnet/IP virtual link layer (ANSI/ASHRAE 135-2020 Annex J): BVLC messages, the Broadcast
 // Distribution Table (BDT) of a BBMD and its Foreign Device Table (FDT).

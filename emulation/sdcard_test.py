@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """SD card in Renode: the SDMMC1 driver and the SD protocol against an emulated card.
 
   sdcard_test.py build/arm/apps/fcu_sdcard.elf [--exe C:/opt/renode/renode.exe]

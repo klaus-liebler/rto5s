@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Minimal DNS message helpers (RFC 1035) for mDNS: name parsing with compression
 // pointers (bounded), name comparison and encoding.

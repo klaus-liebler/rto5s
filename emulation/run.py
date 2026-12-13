@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Run rto5s firmware in QEMU or Renode: the Factory Control Unit (STM32H563), a bare STM32G431, STM32H743 or STM32F103,
 or an ESP32-S3 (Espressif's QEMU fork only: it boots the chip's ROM from a flash image).
 

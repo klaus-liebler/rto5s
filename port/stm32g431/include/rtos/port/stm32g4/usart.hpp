@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 USART/UART: the shared STM32 driver (stm32/usart.hpp) with the G431's instances
 // (RM0440 chapter USART; addresses, clock gates: SVD v1.8; which instances exist and their IRQ

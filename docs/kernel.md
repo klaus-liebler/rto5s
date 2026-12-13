@@ -58,15 +58,22 @@ The `KernelConfig` concept rejects invalid values at compile time ([config.hpp](
 - **Contracts:** the host uses `enforce` (report through the default handler). The target uses `quick_enforce` (`std::terminate` → `abort()` → breakpoint).
 - **Workaround:** in `noexcept` functions, preconditions are written as `contract_assert` at the start of the body instead of `pre()`, because of a GCC 16 bug (see [CLAUDE.md](../CLAUDE.md)).
 
-## CPU port (Cortex-M33)
+## CPU ports
 
-[port/cortex_m33](../port/cortex_m33) implements `CpuPort`: PendSV/SVC context switches, the BASEPRI lock, PSPLIM, lazy FPU, SysTick and the DWT cycle counter (`CycleCounter`). `RTOS_CM33_BIND_KERNEL(kernel)` connects the exception handlers to the application's kernel object.
+A CPU port implements the `CpuPort` concept: PendSV/SVC context switches, the kernel lock (BASEPRI on
+ARMv7-M and ARMv8-M), the stack limit (PSPLIM on the Cortex-M33), lazy FPU stacking, SysTick and the
+DWT cycle counter (`CycleCounter`). One macro connects the exception handlers to the application's
+kernel object: `RTOS_CM33_BIND_KERNEL(kernel)` ([port/cortex_m33](../port/cortex_m33)),
+`RTOS_CM4_BIND_KERNEL` ([port/cortex_m4](../port/cortex_m4), the ARMv7-M switch), `RTOS_CM7_BIND_KERNEL`
+([port/cortex_m7](../port/cortex_m7): the M4 port plus the L1 caches), `RTOS_CM3_BIND_KERNEL`
+([port/cortex_m3](../port/cortex_m3)), `RTOS_XTENSA_BIND_KERNEL` ([port/xtensa_lx7](../port/xtensa_lx7),
+ESP32-S3, in progress). What the Cortex-M ports share is in [port/cortex_m](../port/cortex_m).
+
+## Measurements against FreeRTOS
+
+[performance_comparisons](../performance_comparisons/README.md) runs `kbench` and the Thread-Metric suite on rto5s and on FreeRTOS on the same chip, compiler and flags (on a NUCLEO-H743ZI). Where the cycles of a wake-up path go - the lock-free interrupt notification, run statistics, preemption threshold, contracts, two-phase waits, DMB barriers - and which of them are by design: [Performance](performance.md#kernel-latency-where-the-cycles-go).
 
 ## Tests
 
 - Host: [kernel_test.cpp](../tests/kernel_test.cpp), [sync_test.cpp](../tests/sync_test.cpp), [block_pool_test.cpp](../tests/block_pool_test.cpp) on the mock port. `KernelWrapTest` runs the kernel tests with `initial_tick` just below the 32-bit wrap.
 - Target: [apps/selftest](../apps/selftest/main.cpp) in QEMU, Renode and on the board ([examples](examples.md#fcu_selftest-the-kernel-on-the-real-mechanisms)).
-
-## Measurements against FreeRTOS
-
-[performance_comparisons](../performance_comparisons/README.md) runs `kbench` and the Thread-Metric suite on rto5s and on FreeRTOS on the same chip, compiler and flags (on a NUCLEO-H743ZI). Where the cycles of a wake-up path go - the lock-free interrupt notification, run statistics, preemption threshold, contracts, two-phase waits, DMB barriers - and which of them are by design: [Performance](performance.md#kernel-latency-where-the-cycles-go).

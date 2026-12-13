@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // User accounts: name, role and PBKDF2-HMAC-SHA256 password record (salt, iteration count, hash -
 // never the password), and their store in the MCU's flash.

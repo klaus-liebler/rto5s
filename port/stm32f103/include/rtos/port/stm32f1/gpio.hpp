@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F103 GPIO and AFIO (RM0008 rev 21 chapter 9). The F1 port IP is older than the one
 // port/stm32/gpio.hpp drives: one 4-bit field per pin in CRL/CRH (MODE: input or output speed,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F407xE (Cortex-M4F, 512 KB flash, 128 KB SRAM, 64 KB CCM) for Renode, as a bare chip.
 // Addresses and IRQ numbers: ST's SVD STM32F407.svd, RM0090 Rev 22.

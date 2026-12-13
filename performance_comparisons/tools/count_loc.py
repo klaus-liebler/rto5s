@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Lines of code of rto5s components and of the projects they are modeled after.
 
     python performance_comparisons/tools/count_loc.py [--src build/perfcmp_src]

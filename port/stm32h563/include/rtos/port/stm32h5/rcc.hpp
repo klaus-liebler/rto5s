@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 reset and clock control: system clock from HSI or PLL1, peripheral
 // clock gates.

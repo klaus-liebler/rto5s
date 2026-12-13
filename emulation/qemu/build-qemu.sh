@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 #
 # Build QEMU with the STM32H563 SoC and the "fcu" machine (Factory Control Unit), the
 # STM32G431 SoC with the "stm32g431" machine, the STM32H743 SoC with the "stm32h743" machine and

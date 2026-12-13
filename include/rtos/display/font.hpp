@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Bitmap fonts for small displays. The fonts are generated before the build (FirmwareBuilder.DisplayFonts,
 // display_fonts.json -> font_<name>.hpp): text from a TTF/OTF font, symbols from icon libraries

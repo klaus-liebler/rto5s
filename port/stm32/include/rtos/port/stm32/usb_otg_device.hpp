@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 USB OTG core (Synopsys DWC2) in device mode, full speed with the embedded PHY, slave mode
 // (the CPU moves the FIFO data, no DMA): the rtos::usb::DeviceController for the USB stack. The

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Small 3D scenes: flat-shaded polygons, painter's algorithm. On a monochrome display brightness is
 // ordered (4 x 4 Bayer) dithering; on a colour one (color.hpp) every polygon has its colour (`paint`

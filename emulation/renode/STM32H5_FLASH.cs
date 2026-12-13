@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H5 flash interface (RM0481 chapter FLASH), the parts rto5s uses, for Renode. Compiled
 // at run time by fcu.resc:

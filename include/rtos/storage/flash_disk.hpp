@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // A disk of 512-byte blocks on raw NOR flash (FlashMemory: the STM32H5's 8 KB sectors), for a FAT
 // volume where there is no SD card:

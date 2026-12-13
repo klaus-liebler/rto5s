@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // One button is enough to operate a device: a short press steps on, a long press (held 400 ms) selects.
 // Boards nearly always have one (the user/boot button of the Nucleo and ESP32 boards). The decoder is

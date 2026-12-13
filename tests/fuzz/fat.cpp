@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: rtos::fs::Fat on a hostile medium - the boot sector, a partition table, the FAT,
 // directories with long names, cluster chains. Input: the first bytes of a 1 GB device; the rest
 // reads as zeros, writes are kept. The harness mounts, lists every directory (depth and count

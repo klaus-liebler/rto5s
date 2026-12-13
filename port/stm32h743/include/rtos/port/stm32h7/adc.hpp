@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 ADC (16-bit SAR, ADC1/2/3), one regular channel, and the CPU temperature sensor
 // on it (RM0433 chapter ADC; registers, bits: SVD v2.4; sequence, delays, encodings and the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host test fixture for the USB device stack (the idea of USBX's regression tests:
 // a simulated host drives the real device stack in-process):

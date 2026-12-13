@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The PLC image (docs/plc.md "Image format"): constants, records and the little-endian readers the
 // loader uses. The image is produced by the TypeScript compiler of the web UI; the VM keeps a view

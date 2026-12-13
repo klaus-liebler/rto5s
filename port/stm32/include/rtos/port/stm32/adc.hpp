@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 ADC (12-bit SAR of the STM32H5 and STM32G4), one regular channel (RM0481/RM0440
 // chapter ADC; the registers and bits the driver uses are the same in both SVDs v1.8;

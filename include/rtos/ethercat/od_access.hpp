@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Reading and writing one object dictionary entry (object_dictionary.hpp) - shared by the two SDO
 // servers over the same dictionary: CoE (coe.hpp, EtherCAT mailbox) and CANopen (rtos/canopen,

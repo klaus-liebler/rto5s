@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Colour on a TFT: a 16-bit frame buffer (RGB565, as the ST7789 takes it) that the monochrome Canvas
 // draws on with a pen colour, so text, rectangles and the 3D scenes of render3d.hpp work unchanged and

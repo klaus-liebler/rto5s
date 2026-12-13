@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: the PLC VM (rtos/plc, docs/plc.md) with a hostile program image - what a client
 // uploads over the web UI / IDE. load() verifies the image completely and the interpreter relies
 // on it, so a gap in the verifier is an out-of-bounds access here.

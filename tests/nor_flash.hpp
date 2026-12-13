@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // A simulated NOR flash (rtos::storage::FlashMemory) for the tests of the flash stores.
 #pragma once
 

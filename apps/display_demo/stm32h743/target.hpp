@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Display demo, STM32H743 part: NUCLEO-H743ZI(2) (UM2407): I2C1 on PB8 (SCL, Arduino D15) and PB9 (SDA,
 // D14), the user button B1 on PC13; an ST7789 TFT on SPI1: SCK PA5 (D13), MOSI PB5 (D11), D/CX PD15 (D9),

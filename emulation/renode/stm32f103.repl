@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F103xB (Cortex-M3, 128 KB flash, 20 KB SRAM) for Renode, as a bare chip.
 // Addresses and IRQ numbers: RM0008 rev 21 / ST's stm32f103xb.h.

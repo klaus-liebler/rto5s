@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Test results of one run: every check with its verdict, detail and duration, grouped in sections
 // (one per firmware image), plus the facts the report names (board, firmware, PC).

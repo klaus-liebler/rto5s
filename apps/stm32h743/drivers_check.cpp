@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Compile check of the STM32H743 chip drivers: instantiates every driver template with a
 // 400 MHz clock tree (HSE 25 MHz, the HSI48 on), so the compile-time configuration checks and

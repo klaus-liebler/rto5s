@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Display demo, Factory Control Unit revision 3 (STM32H743VI, boards/fcu_rev3): no SSD1306, I2C4 stays
 // off. The ST7789 TFT (240 x 240, no CS pin) on the UEXT jack J15, SPI4:

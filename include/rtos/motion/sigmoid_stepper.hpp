@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Stepper motion with a sigmoid speed ramp, computed by the compiler.
 //

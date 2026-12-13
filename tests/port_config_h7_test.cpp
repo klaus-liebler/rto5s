@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Compile-time configuration of the STM32H743 chip drivers: the register values the drivers
 // write are computed here exactly as on the target (they are constexpr), so their limits can be

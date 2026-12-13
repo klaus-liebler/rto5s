@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 flash programming: sector erase and quad-word programming of the main flash
 // (RM0481 chapter FLASH; registers, bits: SVD v1.8; keys, sector and bank size: ST's

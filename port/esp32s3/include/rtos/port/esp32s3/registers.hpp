@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ESP32-S3 peripheral registers the start-up and the console need. Addresses and bits: ESP32-S3
 // Technical Reference Manual and Espressif's generated register descriptions (ESP-IDF

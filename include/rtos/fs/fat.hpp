@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // FAT12/16/32 with long names (VFAT) on any BlockDevice: SD cards that a PC reads and writes, or a
 // volume in internal flash (FlashDisk). No heap, no exFAT, one thread per volume (no locks).

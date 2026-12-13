@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // A simulated ESC for the slave stack's host tests (ethercat_test.cpp): the ESC memory as the PDI
 // sees it (EscPort), and a master side that does what a master's datagrams do - with the ESC's

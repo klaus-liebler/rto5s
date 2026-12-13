@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: EUPL-1.2
  * STM32G431xB (e.g. CBU6, RBT6): 128 KB flash, 32 KB contiguous SRAM (SRAM1 16K + SRAM2 6K +
  * CCM SRAM 10K aliased at 0x20005800; stm32g431xx.h). No data cache: DMA works on any SRAM.
  */

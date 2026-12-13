@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // rtos::fs::Fat on a RAM disk, for FAT12, FAT16 and FAT32 alike (typed tests): format and mount,
 // files across a remount, long names (mixed case, UTF-8, many of them), plain lower-case 8.3 names

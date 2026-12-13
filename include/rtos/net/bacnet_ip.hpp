@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // BACnet/IP (ANSI/ASHRAE 135-2020 Annex J) for an rtos::bacnet::Device: a network service of
 // the NetRuntime on UDP port 47808 (0xBAC0).

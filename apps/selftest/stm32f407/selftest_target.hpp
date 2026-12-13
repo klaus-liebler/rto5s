@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test target: bare STM32F407xE (Cortex-M4F), no board package - the self-test sets up what it
 // needs itself: SYSCLK 168 MHz from the HSI (no HSE needed: the emulators and any board run it),

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 #include "board/fcu.hpp"
 #include "rtos/port/stm32h5/usb_device.hpp"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Run the BACnet Visual Test Shell's scripts without its window.
 
   vts.py --iut-exe build/host/tests/bacnet_vts_iut.exe  [--catalog tests/vts/catalog.tsv]

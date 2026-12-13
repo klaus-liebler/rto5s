@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // WCH CH224Q USB-PD sink controller, its I2C interface (datasheet CH224DS1-EN V2.0, 5.2.3), for Renode.
 // Compiled at run time by fcu_rev3.resc:

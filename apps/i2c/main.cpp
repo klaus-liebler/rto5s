@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // I2C on the Factory Control Unit: the interrupt-driven I2cMaster against the INA226 on I2C4
 // (Renode: STM32H5_I2C.cs with bus timing, INA226.cs at 0x40 with 24 V and 5 mV over the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Run comparison images on real hardware: flash over the ST-LINK, collect the console.
 
     python performance_comparisons/run_hw.py --build build/perfcmp-h743 --port COM10 [--only REGEX]

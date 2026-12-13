@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Compile check of the STM32H5 chip drivers: instantiates every driver template with the
 // FCU's clocks, so the compile-time configuration checks and the register code are built

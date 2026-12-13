@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 reset and clock control: oscillators (HSI, HSE, HSI48), PLL1, the domain
 // prescalers, peripheral clock gates (RM0433 "RCC"; registers, bits: SVD STM32H743 v2.4;

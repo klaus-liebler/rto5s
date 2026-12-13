@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // WebUSB over the simulated host: the descriptors a browser and Windows read (BOS with
 // the WebUSB and Microsoft OS 2.0 platform capabilities, the MS OS 2.0 descriptor set

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Trace of a communication link: one Operation per completed request or event of a protocol
 // - a Modbus read, an SDO write, an OPC UA service, a published MQTT topic - as numbers, not

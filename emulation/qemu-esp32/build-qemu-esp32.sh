@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 #
 # Build Espressif's QEMU fork (machine esp32s3) with the rto5s patches (patches/*.patch): models
 # that the fork leaves out or only stubs, so the ESP32-S3 drivers can be tested in the emulator

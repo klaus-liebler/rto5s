@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 # The state of a running or finished campaign (tools/fuzz/run.sh), per harness: executions, edges,
 # crashes, hangs. In the container: tools/fuzz/status.sh
 cd build/linux-afl/findings || exit 1

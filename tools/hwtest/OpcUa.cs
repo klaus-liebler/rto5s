@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // OPC UA checks with the OPC Foundation's .NET reference stack (UA-.NETStandard): an independent,
 // widely used client implementation against the device's server. SecurityPolicy None reads only;

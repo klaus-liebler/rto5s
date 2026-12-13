@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 #
 # Linux build environment for the sanitizer and fuzzing presets (linux-asan, linux-afl; see
 # docs/fuzzing.md): GCC 16 (the project's one compiler) with AddressSanitizer, which MinGW lacks,

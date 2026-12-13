@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 flash interface: read latency, prefetch and the ART caches (RM0440 "FLASH",
 // SVD STM32G431 v1.8; wait-state limits: ST's stm32g4xx_ll_utils.c, UTILS_SCALE1_LATENCYx_FREQ

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 Ethernet MAC with an RMII PHY (LAN8742A): the shared STM32 driver
 // (stm32/ethernet.hpp) with the H563's clock gates and RMII selection (SBS_PMCR.ETH_SEL_PHY =

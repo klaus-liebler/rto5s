@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Network byte order access on raw packet memory. Byte-wise, so headers can sit at
 // any alignment (an IPv4 header follows the 14-byte Ethernet header).

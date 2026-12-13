@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // TLS 1.3 server sessions (wolfSSL) over any byte transport.
 //

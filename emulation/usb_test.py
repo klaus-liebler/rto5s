@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """USB device in Renode: the STM32H743 USB2_OTG_FS driver and the USB stack against a scripted host.
 
   usb_test.py build/arm-h743/apps/stm32h743/h743_usb.elf [--exe C:/opt/renode/renode.exe]

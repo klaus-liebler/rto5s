@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 UCPD1 as USB Power Delivery sink PHY, the UCPD of the STM32H5 and STM32G4 (RM0481/RM0440
 // chapter UCPD; registers, bits: SVD v1.8 of both chips, identical but CFGR2.RXAFILTEN, which

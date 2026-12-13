@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The CPU port interface. The kernel never touches a register directly; everything
 // architecture-specific goes through a type satisfying `CpuPort`. All members are

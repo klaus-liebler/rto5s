@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // CDC-ACM over the simulated host: class requests (line coding, DTR/RTS), reception
 // with flow control (OUT is not re-armed while the ring is full), transmission with

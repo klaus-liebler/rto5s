@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The test report: a PDF (PDFsharp/MigraDoc, MIT licensed) written only after a run in which every
 // check passed, and a plain-text log written after every run (also the failed ones) with the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // AFL++ harness: the OPC UA server's protocol side (rtos/opcua: Hello, SecureChannel, Session, the
 // services, subscriptions) - one Connection as rtos::net::OpcUaServer drives it. Input: the client's
 // byte stream, cut into UA TCP messages by their header exactly as the server does (MessageSize

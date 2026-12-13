@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Create the project's development root CAs (once).
 
   make_ca.py <openssl executable> <directory> [--name rtoosCA]

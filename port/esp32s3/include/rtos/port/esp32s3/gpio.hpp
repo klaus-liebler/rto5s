@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ESP32-S3 GPIO: pads GPIO0..GPIO48 through the GPIO matrix, as plain GPIOs or carrying peripheral
 // signals by name (signals.hpp, generated from ESP-IDF's signal map). A pin's configuration is a

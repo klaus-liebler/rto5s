@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """The rto5s CANopen slave against lely-core (Lely Industries, Apache-2.0) as the master.
 
 Runs in the rto5s-canopen image (tools/canopen/Dockerfile), privileged for a vcan interface;
