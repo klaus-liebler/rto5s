@@ -201,7 +201,7 @@ void check_ethernet() {
 using SdHost = h7::Sdmmc<h7::SdmmcId::Sdmmc1, {.kernel_hz = board::pll1_q_hz, .cpu_hz = board::sysclk_hz}>;
 SdHost sd_host;
 rtos::storage::SdCard<SdHost> card{sd_host};
-alignas(32) std::array<std::byte, rtos::storage::sd_block_size> block;
+RTOS_SDMMC_BUFFER std::array<std::byte, rtos::storage::sd_block_size> block;  // IDMA: SDMMC1 reaches only this window
 
 constexpr std::string_view sd_status_name(SdStatus s) {
     switch (s) {

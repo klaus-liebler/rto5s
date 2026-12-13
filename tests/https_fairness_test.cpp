@@ -621,6 +621,32 @@ TEST_F(HttpsFairness, SilentConnectionsGiveUpTheirHandshakeTurn) {
     EXPECT_EQ(server.evictions(), 0u);
 }
 
+// A failed handshake must send its fatal alert and end with FIN. The combination: wolfSSL
+// queues the alert, the server aborted the connection (RST) in the same step, and Windows'
+// TCP drops received but unread data when the RST arrives - tlsfuzzer against the FCU saw
+// "Unexpected closure from peer" instead of the alert in 44 of 57 TLS 1.3 scripts.
+TEST_F(HttpsFairness, FailedHandshakeSendsItsAlertAndClosesWithFin) {
+    Client& c = add_silent_client();  // raw bytes instead of a wolfSSL client
+    for (int i = 0; i < 5; ++i) {
+        pass();
+    }
+    ASSERT_TRUE(c.peer.established);
+    // a TLS record with a ClientHello of one byte: decode_error (RFC 8446 6.2)
+    const std::array<std::byte, 10> hello{std::byte{0x16}, std::byte{0x03}, std::byte{0x01}, std::byte{0x00},
+                                          std::byte{0x05}, std::byte{0x01}, std::byte{0x00}, std::byte{0x00},
+                                          std::byte{0x01}, std::byte{0x00}};
+    send(c.peer, hello);
+    for (int i = 0; i < 20 && !c.peer.fin && !c.peer.reset; ++i) {
+        pass();
+    }
+    EXPECT_FALSE(c.peer.reset) << "the connection was reset: the peer's stack may drop the alert";
+    EXPECT_TRUE(c.peer.fin);
+    ASSERT_GE(c.peer.rx.size(), 7u) << "no alert record";
+    EXPECT_EQ(c.peer.rx[0], std::byte{0x15});  // content type alert
+    EXPECT_EQ(c.peer.rx[5], std::byte{2});     // level fatal
+    EXPECT_EQ(server.handshake_failures(), 1u);
+}
+
 TEST_F(HttpsFairness, RuntimeMeasuresStepsAndSleepsOnlyWhenIdle) {
     std::uint32_t fake_cycles = 0;
     static std::uint32_t* counter = nullptr;

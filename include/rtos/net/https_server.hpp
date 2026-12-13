@@ -454,16 +454,29 @@ private:
             std::size_t size = 0;
         };
 
-        /// A failed TLS session (e.g. MEMORY_E from the static pool) can never send
-        /// again: reset the connection instead of keeping a session that waits forever.
+        /// A failed TLS session (a fatal alert, MEMORY_E from the static pool) never sends
+        /// application data again: end the connection instead of keeping a session that waits
+        /// forever (close_failed: the alert first).
         bool abort_if_failed() noexcept {
             if (conn_ == nullptr || tls_.status() != TlsStatus::Failed || phase_ == Phase::Handshake) {
-                return false;  // (a failed handshake aborts in handshake())
+                return false;  // (a failed handshake closes in handshake())
             }
             ++owner_->tls_failures_;
             owner_->last_tls_error_ = tls_.last_error();
-            conn_->abort();  // -> closed()
+            close_failed();
             return true;
+        }
+
+        /// The end of a failed TLS session: the fatal alert wolfSSL queued goes out (RFC 8446
+        /// 6.2: the peer learns why; tlsfuzzer expects it), then TCP FIN - no close_notify after
+        /// a fatal alert. An abort (RST) instead lost the alert: Windows' TCP discards received
+        /// data that the application has not read yet when the RST arrives (tlsfuzzer on the
+        /// FCU: "Unexpected closure from peer" instead of the alert in 44 of 57 scripts).
+        /// What does not fit (the pool failed too) is dropped; the FIN goes out regardless.
+        void close_failed() noexcept {
+            (void)tls_.flush();
+            conn_->close();
+            finishing_ = finished_ = true;  // no more steps; TcpServer frees the session
         }
 
         [[nodiscard]] bool expired(std::uint32_t now) const noexcept {
@@ -500,7 +513,8 @@ private:
                 case TlsStatus::Failed:
                 case TlsStatus::Closed:
                     ++owner_->handshake_failures_;
-                    conn_->abort();  // -> closed()
+                    end_handshake_turn();
+                    close_failed();
                     break;
                 default: break;
             }
@@ -842,7 +856,7 @@ private:
         }
 
         void close_when_flushed() noexcept {
-            if (conn_ != nullptr && tls_.flush()) {
+            if (conn_ != nullptr && !finished_ && tls_.flush()) {
                 tls_.shutdown();  // close_notify (best effort)
                 conn_->close();
                 finished_ = true;  // TcpServer frees the session; TCP completes the close

@@ -183,9 +183,13 @@ net::DnsResolver<Stack> dns{stack};
 // 1024:2 (896), 2432-bucket:7 (2112), 16128-bucket:1 (5496), 29.6 KB in all. Block sizes fit the
 // largest requests; counts are the peaks plus ~50 %, the largest blocks for 2 concurrent
 // handshakes (max_handshakes) plus one. The 10 s report prints the marks (tls: pool peak).
+// On the real FCU (hwtest, 13.12.2026) more sessions overlap their handshakes than in Renode:
+// with 10 blocks of 2176 bytes the 5 parallel downloads plus WebSocket took all ten (and all
+// three 5632-byte blocks) and one allocation failed; with 14 the peak was 14, with 16 it was 15.
+// 18 and 4 leave a margin.
 constexpr std::array<std::uint32_t, 7> tls_bucket_sizes{64, 128, 256, 512, 1024, 2176, 5632};
-constexpr std::array<std::uint32_t, 7> tls_bucket_counts{64, 24, 36, 8, 6, 10, 3};
-alignas(16) std::array<std::byte, 72 * 1024> tls_memory;
+constexpr std::array<std::uint32_t, 7> tls_bucket_counts{64, 24, 36, 8, 6, 18, 4};
+alignas(16) std::array<std::byte, 96 * 1024> tls_memory;
 net::TlsServerContext tls_context;
 
 const std::array<net::HttpResource, 2> resources{{

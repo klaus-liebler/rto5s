@@ -34,6 +34,8 @@ public sealed class Options
     public bool Verbose;
     public HashSet<string> Only = [];
     public string Operator = Environment.UserName;
+    public string? Serve;
+    public bool NoBroker;
 
     public string WebDir => Path.Combine(BuildDir, "web");
     public string Elf(string name) => name switch
@@ -41,6 +43,7 @@ public sealed class Options
         "selftest" => Path.Combine(BuildDir, "apps", "stm32h743", "h743_selftest.elf"),
         "hwtest" => Path.Combine(BuildDir, "apps", "stm32h743", "hwtest", "fcu_hwtest.elf"),
         "net" => Path.Combine(BuildDir, "apps", "stm32h743", "net", "fcu_net.elf"),
+        "wsecho" => Path.Combine(BuildDir, "apps", "stm32h743", "net", "fcu_net_wsecho.elf"),
         _ => throw new ArgumentException(name),
     };
 
@@ -74,6 +77,8 @@ public sealed class Options
                 case "--root": o.Root = Next(); break;
                 case "--only": o.Only = [.. Next().Split(',')]; break;
                 case "--operator": o.Operator = Next(); break;
+                case "--serve": o.Serve = Next(); break;
+                case "--no-broker": o.NoBroker = true; break;
                 case "-v": case "--verbose": o.Verbose = true; break;
                 case "-h": case "--help": throw new ArgumentException("");
                 default: throw new ArgumentException($"unknown option {args[i]}");
@@ -112,6 +117,9 @@ public sealed class Options
           --only LIST        selftest,board,usb,net (default: all)
           --operator NAME    who ran the test (default: the Windows user)
           -v                 show the firmware's console
+          --serve IMAGE      no test: run net or wsecho (fcu_net_wsecho) on the FCU and serve DHCP,
+                             DNS, SNTP and MQTT until Enter, for the conformance tools (docs/conformance.md)
+          --no-broker        with --serve: leave TCP 1883 to another broker (Paho's interoperability broker)
         """;
 }
 
@@ -128,6 +136,8 @@ public static class Program
             Console.Error.WriteLine(Options.Usage);
             return 2;
         }
+        if (o.Serve != null)
+            return Serve(o);
         var results = new Results();
         Directory.CreateDirectory(o.OutDir);
         using ITarget target = o.Renode ? new RenodeTarget(o) : new BoardTarget(o);
@@ -159,6 +169,23 @@ public static class Program
         }
         Report.WritePdf(results, stem + ".pdf", o);
         Console.WriteLine($"=> PASSED: report {stem}.pdf");
+        return 0;
+    }
+
+    /// Runs one network image with the test network's services and no checks, until Enter:
+    /// the server under test of tlsfuzzer, testssl.sh, the Autobahn|Testsuite and the like.
+    static int Serve(Options o)
+    {
+        var elf = o.Elf(o.Serve!);
+        using var services = new HostServices(o.HostIp, o.DeviceIp, broker: !o.NoBroker);
+        using ITarget target = o.Renode ? new RenodeTarget(o) : new BoardTarget(o);
+        var console = target.Start(elf, "fcu_rev3-net.resc", "rto5s net");
+        Console.WriteLine($"serving {Path.GetFileName(elf)}: DHCP gives {o.DeviceIp}, DNS, SNTP :{HostServices.SntpPort}" +
+                          (o.NoBroker ? "" : ", MQTT broker :1883") + "; Enter ends");
+        Console.WriteLine(console.WaitFor(", https://", TimeSpan.FromSeconds(60)) != null ? "ready" : "(no HTTPS banner on the console yet)");
+        if (Console.ReadLine() == null)  // no console (started in the background): until killed
+            Thread.Sleep(Timeout.Infinite);
+        target.Stop();
         return 0;
     }
 
@@ -312,22 +339,30 @@ public static class Program
     }
 }
 
-/// COM ports of USB devices by vendor and product id (the registry's USB enumeration).
+/// COM ports of USB devices by vendor and product id (the registry's USB enumeration). A
+/// composite device (the CDC-ACM function behind an interface association) has its port under
+/// the interface's key, VID_xxxx&PID_yyyy&MI_nn, not under the device's.
 static class UsbPorts
 {
     public static string? Find(int vid, int pid)
     {
         if (!OperatingSystem.IsWindows())
             return null;
-        using var usb = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\USB\VID_{vid:X4}&PID_{pid:X4}");
+        using var usb = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB");
         if (usb == null)
             return null;
         var present = System.IO.Ports.SerialPort.GetPortNames();
-        foreach (var instance in usb.GetSubKeyNames())
+        var prefix = $"VID_{vid:X4}&PID_{pid:X4}";
+        foreach (var device in usb.GetSubKeyNames().Where(k => k.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                                                              k.StartsWith(prefix + "&MI_", StringComparison.OrdinalIgnoreCase)))
         {
-            using var parameters = usb.OpenSubKey($@"{instance}\Device Parameters");
-            if (parameters?.GetValue("PortName") is string name && present.Contains(name))
-                return name;
+            using var key = usb.OpenSubKey(device);
+            foreach (var instance in key?.GetSubKeyNames() ?? [])
+            {
+                using var parameters = key!.OpenSubKey($@"{instance}\Device Parameters");
+                if (parameters?.GetValue("PortName") is string name && present.Contains(name))
+                    return name;
+            }
         }
         return null;
     }

@@ -20,16 +20,17 @@ public sealed class HostServices : IDisposable
     readonly List<UdpClient> sockets = [];
     public List<string> DhcpLog { get; } = [];
     public List<string> DnsLog { get; } = [];
-    public MqttBroker Broker { get; }
+    /// null with `broker: false` (an external broker such as Paho's interoperability broker serves 1883)
+    public MqttBroker? Broker { get; }
 
-    public HostServices(IPAddress host, IPAddress device)
+    public HostServices(IPAddress host, IPAddress device, bool broker = true)
     {
         this.host = host;
         this.device = device;
         Serve(67, Dhcp, broadcast: true);
         Serve(53, Dns);
         Serve(SntpPort, Sntp);
-        Broker = new MqttBroker(host);
+        Broker = broker ? new MqttBroker(host) : null;
     }
 
     void Serve(int port, Func<byte[], IPEndPoint, (byte[] reply, IPEndPoint to)?> handler, bool broadcast = false)
@@ -157,7 +158,7 @@ public sealed class HostServices : IDisposable
         stop.Cancel();
         foreach (var s in sockets)
             s.Dispose();
-        Broker.Dispose();
+        Broker?.Dispose();
     }
 }
 

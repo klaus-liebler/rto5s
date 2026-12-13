@@ -386,7 +386,7 @@ public sealed class NetworkSuite(Options o, Results r, ConsoleLog console, HostS
 
     void MqttChecks()
     {
-        var b = services.Broker;
+        var b = services.Broker!;
         r.Add("MQTT: connected, status online (retained)",
               b.WaitFor("fcu/status", "online", 30) && b.Subscribed.Take(2).SequenceEqual(["fcu/set/#", "fcu/get/#"]) &&
               Encoding.UTF8.GetString(b.Will).Contains("offline"), string.Join(", ", b.Subscribed));
