@@ -39,6 +39,15 @@ if(TARGET rtos_esp32s3_wifi)
                                    "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\""
                                    RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
     endif()
+    # the web device: Wi-Fi, DHCP, mDNS esp32s3.local, HTTPS (built in every tree; without
+    # RTOS_WIFI_SSID it reports that and stops). Its certificate (ECDSA P-256, the project CA) lives
+    # in the build tree: development keys never go into version control.
+    rtos_certificates(esp32s3_web_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3 HOST esp32s3.local)
+    rtos_add_firmware(esp32s3_wifi_web SOURCES wifi_web.cpp
+                      LIBRARIES rtos_esp32s3_wifi rtos_tls esp32s3_web_certs
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    target_compile_definitions(esp32s3_wifi_web PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
+                               "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin

@@ -249,8 +249,16 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
 - On the board (2026-12-13): `esp32s3_wifi_connect` 18/18: connected, DHCP lease
   192.168.2.97 from the router, 10/10 pings from the PC (40-120 ms: modem power save, DTIM 1).
 
-Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting, a
-Wi-Fi interface in a full network application (`apps/net`).
+- `esp32s3_wifi_web` (`apps/esp32s3/wifi_web.cpp`): the web device. Station with reconnects
+  (backoff 1-30 s), DHCP, mDNS `esp32s3.local`, HTTPS (TLS 1.3, ECDSA P-256 certificate of the
+  project CA in `build/<tree>/certs-esp32s3`) with a status page and `/api/status`. Built in
+  every tree; without `RTOS_WIFI_SSID` it reports that and stops. On the board (2026-12-13):
+  20/20 sequential requests, a TLS handshake takes about 0.5 s (no ECC assembly for Xtensa in
+  wolfSSL), 5 of 6 parallel clients served (4 sessions, the sixth gets RST by design),
+  Wi-Fi heap peak 66 KB of 96 KB, TLS pool peak 24 KB of 88 KB.
+
+Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting (pings
+40-120 ms), the hardware ECC/SHA accelerators for TLS.
 
 Radio note: a firmware with modified PHY/RF code is no longer the configuration Espressif's module
 certification (CE/FCC) covers; for products the original calibration stays bit-identical until a
