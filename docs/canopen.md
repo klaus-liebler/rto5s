@@ -47,3 +47,31 @@ frames), SYNC producer, 29-bit COB-IDs, LSS. The FCU's choices (node 20h, 500 kb
 Tests: `tests/canopen_test.cpp` (a scripted client: NMT, heartbeat timing, every SDO protocol with its
 aborts, toggle errors, lost block segments, CRC errors, timeouts, the write filter; PDO timing and
 mapping rules, SYNC, EMCY, the heartbeat consumer, store/restore).
+
+## Independent masters
+
+The scripted client above is our own reading of CiA 301. Two masters written by others check it:
+the implementation under test [canopen_iut.cpp](../tests/canopen_interop/canopen_iut.cpp) is the
+slave over a test dictionary with every value source and data type it serves (RPDO1, TPDO1 on
+change, TPDO2 on SYNC, TPDO3 free for the master), in virtual time that runs with the real time the
+master waits.
+
+| Master | Test | Checks |
+|---|---|---|
+| [python-canopen](https://pypi.org/project/canopen/) 2.4.1 (MIT), through a python-can bus over the IUT's stdin/stdout | ctest `canopen_python` ([python_canopen_interop.py](../emulation/conformance/canopen/python_canopen_interop.py)) | boot-up, NMT and heartbeat; SDO expedited, segmented and block (with CRC) up and down; abort codes (no object, no sub-index, read-only, too short, NMT state); the PDO configuration read over SDO, a TPDO the master maps itself (`tpdo.save()`), RPDO into the registers and zero outputs when leaving OPERATIONAL, TPDO on change and on SYNC, the event timer; EMCY 8210h (short RPDO), the heartbeat consumer (EMCY 8130h, then PRE-OPERATIONAL); reset node |
+| [lely-core](https://gitlab.com/lely_industries/lely-core) 3.2.0 (Apache-2.0): `coctl`, the CiA 309-3 gateway on lely's master stack, over vcan | ctest `canopen_lely` ([lely_interop.py](../emulation/conformance/canopen/lely_interop.py), image `rto5s-canopen` from [tools/canopen/Dockerfile](../tools/canopen/Dockerfile)) | SDO of every data type, strings and octet strings segmented, abort codes; NMT start/stop/pre-operational with heartbeat; lely's heartbeat consumer (heartbeat lost); reset node and lely's boot-slave procedure (CiA 302-2) after the boot-up |
+
+Both report themselves skipped without their tools (python-canopen: `pip install canopen`; lely: Docker
+and `docker build -t rto5s-canopen tools/canopen`). lely's `dcfchk` (pip: lely-core's
+`python/dcf-tools`) finds nothing in the FCU's generated EDS (`FactoryControlUnit.eds`, checked
+13.12.2026).
+
+Result (13.12.2026): 14 of 14 and 6 of 6, no finding in the slave. One bug in a master: lely-core
+3.2.0's `coctl` sends nothing at all (its send callback lacks the `bus_id` parameter of
+`can_send_func_t`, so it takes the bus ID for its CAN handle; GCC 14 and later refuse to build it, the
+Dockerfile adds the parameter). For python-canopen the PDO mapping parameters must be RECORDs in its
+dictionary, as CiA 301 defines them: as ARRAYs, `tpdo.save()` reads the entry count back after
+setting it to 0 and maps nothing.
+
+The official conformance test (CiA's CANopen conformance test tool, CiA 310-1) is not freely
+available.

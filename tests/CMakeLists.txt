@@ -118,3 +118,17 @@ if(Python3_Interpreter_FOUND)
              --iut-exe $<TARGET_FILE:bacnet_vts_iut> --catalog ${PROJECT_SOURCE_DIR}/tests/vts/catalog.tsv)
     set_tests_properties(bacnet_vts PROPERTIES TIMEOUT 600)
 endif()
+
+# The implementation under test for independent CANopen masters (emulation/conformance/canopen):
+# the CANopen slave over a test dictionary, in virtual time, as a CAN bus over stdin/stdout.
+add_executable(canopen_iut canopen_interop/canopen_iut.cpp)
+target_link_libraries(canopen_iut PRIVATE rtos_kernel)
+target_compile_options(canopen_iut PRIVATE -Wall -Wextra -Werror)
+if(Python3_Interpreter_FOUND)
+    # python-canopen as the master (skipped without it: pip install canopen)
+    add_test(NAME canopen_python COMMAND Python3::Interpreter -I
+             ${PROJECT_SOURCE_DIR}/emulation/conformance/canopen/python_canopen_interop.py --iut-exe $<TARGET_FILE:canopen_iut>)
+    # lely-core's coctl as the master, over vcan in the rto5s-canopen container (skipped without Docker or the image)
+    add_test(NAME canopen_lely COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/emulation/conformance/canopen/lely_interop.py)
+    set_tests_properties(canopen_python canopen_lely PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+endif()

@@ -44,8 +44,10 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "opcua": (r"include/rtos/opcua/|src/opcua/|tests/open62541/", ["opcua*"], NET),
     "bacnet": (r"(include/rtos|src)/bacnet/|(emulation/conformance|tests|third_party)/vts/", ["bacnet*"],
                {**NET, "host": "bacnet_vts"}),  # bacnet_vts: the BACnet VTS scripts (tests/vts)
-    "ethercat": (r"include/rtos/ethercat/|include/rtos/devices/lan9253", ["ethercat", "canopen"], {}),
-    "canopen": (r"include/rtos/canopen/", ["canopen"], {}),
+    "ethercat": (r"include/rtos/ethercat/|include/rtos/devices/lan9253", ["ethercat", "canopen"],
+                 {"host": "canopen_python|canopen_lely"}),  # the CANopen slave serves the same dictionary
+    "canopen": (r"include/rtos/canopen/|tests/canopen_interop/|emulation/conformance/canopen/|tools/canopen/",
+                ["canopen"], {"host": "canopen_python|canopen_lely"}),  # independent masters (tests/canopen_interop)
     "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
@@ -101,7 +103,7 @@ def main() -> int:
             print("belongs to no package, all host tests:", f)
             everything = True
     if args.all:
-        emulator = {"host": {"bacnet_vts"}} | {preset: {"."} for preset in CHIPS}
+        emulator = {"host": {"bacnet_vts", "canopen_python|canopen_lely"}} | {preset: {"."} for preset in CHIPS}
 
     selected: list[str] = []
     for file in sorted(TESTS.glob("*_test.cpp")):

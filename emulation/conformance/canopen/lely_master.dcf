@@ -1,0 +1,93 @@
+; The master's own device description for lely-core's coctl (lely_interop.py): an NMT master
+; (1F80h bit 0) with node-ID 1 that knows one slave, node 32 (1F81h: the gateway accepts only
+; the nodes listed there; it is reached over the default SDO channel of CiA 301), and room for
+; one heartbeat to consume (1016h, set by "enable heartbeat").
+[DeviceInfo]
+VendorName=rto5s
+ProductName=lely interop master
+BaudRate_500=1
+NrOfRXPDO=0
+NrOfTXPDO=0
+
+[DeviceComissioning]
+NodeID=1
+Baudrate=500
+
+[MandatoryObjects]
+SupportedObjects=3
+1=0x1000
+2=0x1001
+3=0x1018
+
+[OptionalObjects]
+SupportedObjects=4
+1=0x1016
+2=0x1017
+3=0x1F80
+4=0x1F81
+
+[ManufacturerObjects]
+SupportedObjects=0
+
+[1000]
+ParameterName=Device type
+DataType=0x0007
+AccessType=ro
+DefaultValue=0x00000000
+
+[1001]
+ParameterName=Error register
+DataType=0x0005
+AccessType=ro
+DefaultValue=0
+
+[1016]
+ParameterName=Consumer heartbeat time
+ObjectType=0x8
+DataType=0x0007
+AccessType=rw
+CompactSubObj=1
+
+[1016Value]
+NrOfEntries=1
+1=0x00000000
+
+[1017]
+ParameterName=Producer heartbeat time
+DataType=0x0006
+AccessType=rw
+DefaultValue=0
+
+[1018]
+ParameterName=Identity object
+ObjectType=0x9
+SubNumber=2
+
+[1018sub0]
+ParameterName=Highest sub-index supported
+DataType=0x0005
+AccessType=const
+DefaultValue=1
+
+[1018sub1]
+ParameterName=Vendor-ID
+DataType=0x0007
+AccessType=ro
+DefaultValue=0
+
+[1F80]
+ParameterName=NMT startup
+DataType=0x0007
+AccessType=rw
+DefaultValue=0x00000001
+
+[1F81]
+ParameterName=NMT slave assignment
+ObjectType=0x8
+DataType=0x0007
+AccessType=rw
+CompactSubObj=127
+
+[1F81Value]
+NrOfEntries=1
+32=0x00000001
