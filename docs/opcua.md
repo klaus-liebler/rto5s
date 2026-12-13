@@ -117,10 +117,20 @@ The limits are constants in [subscriptions.hpp](../include/rtos/opcua/subscripti
 
 ## Tests
 
-- [opcua_test.cpp](../tests/opcua_test.cpp) has its own client with wolfCrypt (None, Sign, SignAndEncrypt). It checks the Hello limits, read-only None and GetEndpoints, a signed channel with write access, rejected foreign certificates and tampered signatures, the message limit, 32-bit values from two registers, the OpenSecureChannel as a background step and a Read answered while another client's RSA open waits, and the status codes against the specification.
-- [opcua_o6_view_test.cpp](../tests/opcua_o6_view_test.cpp), [opcua_o6_attributes_test.cpp](../tests/opcua_o6_attributes_test.cpp), [opcua_o6_subscriptions_test.cpp](../tests/opcua_o6_subscriptions_test.cpp) drive the services through a harness without TCP ([opcua_service_harness.hpp](../tests/opcua_service_harness.hpp)); [opcua_codec_test.cpp](../tests/opcua_codec_test.cpp) tests the codec.
-- A mutation fuzzer varies messages on None and signed channels.
-- Renode: `net_test.py` uses asyncua: Browse and Read over None, a rejected Write, Write with the client certificate `certs/opcua_client.*` (LED and Modbus registers), rejection of a self-signed client, SignAndEncrypt, and Reads during parallel downloads.
+Levels as in the [test overview](test-overview.md); counts are host test cases (13.12.2026), 198 in all.
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [opcua_test.cpp](../tests/opcua_test.cpp) (57), an own client with wolfCrypt (None, Sign, SignAndEncrypt) | the Hello limits, read-only None and GetEndpoints, a signed channel with write access, rejected foreign certificates and tampered signatures, the message limit, 32-bit values from two registers, the OpenSecureChannel as a background step and a Read answered while another client's RSA open waits, the status codes against the specification, the wolfSSL pool after RSA-OAEP |
+| Host | [opcua_o6_view_test.cpp](../tests/opcua_o6_view_test.cpp) (29), [opcua_o6_attributes_test.cpp](../tests/opcua_o6_attributes_test.cpp) (49), [opcua_o6_subscriptions_test.cpp](../tests/opcua_o6_subscriptions_test.cpp) (37), [opcua_ns0_full_test.cpp](../tests/opcua_ns0_full_test.cpp) (8), [opcua_compact_nodes_test.cpp](../tests/opcua_compact_nodes_test.cpp) (4) | the services through a harness without TCP ([opcua_service_harness.hpp](../tests/opcua_service_harness.hpp)): Browse with continuation points, TranslateBrowsePaths, Read and Write of every attribute, subscriptions and monitored items (`opcua_o6_*`: ported from open62541's service tests), the compact namespace 0 tables against the full one |
+| Host | [opcua_codec_test.cpp](../tests/opcua_codec_test.cpp) (14) | the binary encoding |
+| Ported suite | 309 of the 4503 test cases of open62541, the rest explained (see below) | |
+| Fuzzing | [fuzz_test.cpp](../tests/fuzz_test.cpp) (messages on None and signed channels), AFL++ harness `opcua` ([fuzzing](fuzzing.md)) | Hello, SecureChannel (None, Basic256Sha256), Session, all services, subscriptions; found the wolfSSL OAEP free of a stack address |
+| Emulator | `net_renode` ([net_test.py](../emulation/net_test.py)), with asyncua (FreeOpcUa, an independent implementation) | Browse and Read over None, a rejected Write, Write with the client certificate `certs/opcua_client.*` (LED and Modbus registers), rejection of a self-signed client, SignAndEncrypt, Reads during parallel downloads |
+| Hardware | `tools/hwtest`, part `net` ([hwtest](hwtest.md)), with the OPC Foundation's .NET Standard stack | browse, read, None read-only (BadSecurityModeInsufficient), a subscription, Basic256Sha256 Sign and SignAndEncrypt with a client certificate from the project CA, a self-signed client rejected, 20 Reads during five downloads (median 1.3 ms); 13.12.2026: all passed |
+
+The OPC Foundation's Compliance Test Tool (UACTT) has not been run: it and its test cases are
+available to members only.
 
 ### Tests from open62541
 

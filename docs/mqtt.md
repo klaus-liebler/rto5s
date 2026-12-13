@@ -71,7 +71,13 @@ Values are views into the text: no nodes, no heap, nesting up to 32.
 
 ## Tests
 
-- [mqtt_test.cpp](../tests/mqtt_test.cpp): the packets, the client and the gateway against a scripted broker over the stack.
-- [json_test.cpp](../tests/json_test.cpp): the grammar, numbers, strings, the writer; [JSONTestSuite](https://github.com/nst/JSONTestSuite) and cases of RapidJSON, imported by [import_json_suites.py](../tools/import_json_suites.py).
-- AFL++ harnesses `json` and `mqtt` ([fuzzing](fuzzing.md)).
-- Renode: `net_test.py` is the broker of `fcu_net` and checks status, get, set, publishing on change and errors.
+Levels as in the [test overview](test-overview.md); counts are host test cases (13.12.2026).
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [mqtt_test.cpp](../tests/mqtt_test.cpp) (28) | the packets (fixed header, CONNECT, PUBLISH, everything else refused), the client against a scripted broker over the stack: packets split anywhere, acknowledgments, oversized packets skipped, keep-alive and a silent broker, reconnects with growing pauses, a refused CONNECT, malformed packets, DNS names; the gateway: announcement and will, get, set and refused sets, publishing only changed variables, the selection again after a reconnect |
+| Host | [json_test.cpp](../tests/json_test.cpp) (13) | the grammar, exact integers in every spelling, doubles, escapes, nesting limit, the writer; [JSONTestSuite](https://github.com/nst/JSONTestSuite) and cases of RapidJSON ([json_suite.tsv](../tests/json_suite.tsv), 478 cases, imported by [import_json_suites.py](../tools/import_json_suites.py)) |
+| Fuzzing | AFL++ harnesses `json` and `mqtt` ([fuzzing](fuzzing.md)) | the parser, the client with whatever a broker sends |
+| Emulator | `net_renode` ([net_test.py](../emulation/net_test.py)) | the test script is the broker of `fcu_net`: status, get, set, publishing on change, errors |
+| Conformance (board) | Eclipse Paho MQTT test broker ([paho_interop.py](../emulation/conformance/paho_interop.py), [conformance](conformance.md)) | 6 of 6 scenarios, none of the 31 normative statements the broker checked violated |
+| Hardware | `tools/hwtest`, part `net` ([hwtest](hwtest.md)) | the PC is the broker (the runner's own): online status retained, get with time, set, set with an object, a read-only variable reports an error; 13.12.2026: all passed |

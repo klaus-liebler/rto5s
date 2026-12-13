@@ -111,6 +111,13 @@ The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](
 - **Fuzzer** ([usb_fuzz_test.cpp](../tests/usb_fuzz_test.cpp)): SETUP packets against an NCM+ACM composite device, and mutated NTBs.
 - **Controller** ([usb_drd_fs_test.cpp](../tests/usb_drd_fs_test.cpp)): the driver against a simulated USB_DRD_FS with the hardware's register semantics (toggle and clear-on-0 bits, NAK and toggle after each transaction, packet memory with buffer descriptors), driven by a simulated host at token level. It covers bus reset, SETUP, IN with a zero-length packet, OUT ending with a short packet or a full buffer, data toggles, STALL and CLEAR_FEATURE, early EP0 OUT data, packet memory allocation, and a full enumeration with bulk echo through `usb::Device`.
 
+- **Controller, STM32H743** ([usb_otg_fs_test.cpp](../tests/usb_otg_fs_test.cpp)): the USB2_OTG_FS driver against a simulated DWC2 core: core start, bus reset, SETUP and IN with a zero-length packet (the erratum sequence of ES0392 2.25.7), bulk OUT, data toggles, STALL, SET_ADDRESS before the status stage, an enumeration with echo.
+- **Serial framing** ([serial_frame_test.cpp](../tests/serial_frame_test.cpp)): the COBS frames with CRC-16 ([frame.hpp](../include/rtos/serial/frame.hpp)): all lengths around the block size, garbled and overlong frames, resynchronisation.
+- **Emulator** (`usb_renode`, [usb_test.py](../emulation/usb_test.py)): the H743 firmware `h743_usb` against the own USB2_OTG_FS model with a scripted host ([STM32_OTG_FS.cs](../emulation/renode/STM32_OTG_FS.cs)): enumeration, SET_ADDRESS, SET_CONFIGURATION, a CDC-ACM echo and a Modbus RTU request.
+- **Hardware** (`tools/hwtest`, part `usb`, [hwtest](hwtest.md)): the board enumerated by Windows' own USB stack, the CDC-ACM port (VID 1209, PID 0002) and an echo across the packet boundaries 63/64/65 and 4 KB; 13.12.2026: passed.
+
+Host test cases (13.12.2026): core 22, CDC-ACM 12, WebUSB 16, CDC-NCM 13, fuzzer 2, USB_DRD_FS 15, USB2_OTG_FS 12, Power Delivery 15. Levels as in the [test overview](test-overview.md).
+
 Bugs these tests found and that are fixed: standard requests with the wrong direction or a forbidden data stage; IN requests with `wLength 0`; NDP loops that delivered datagrams several times.
 
 ## USB Power Delivery sink

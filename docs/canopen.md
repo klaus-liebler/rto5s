@@ -44,11 +44,21 @@ Not supported: RTR (node guarding, RTR-only transmission types 252/253: the FDCA
 frames), SYNC producer, 29-bit COB-IDs, LSS. The FCU's choices (node 20h, 500 kbit/s):
 `firmware_factory_control_unit/docs/canopen-konzept.md` in the FCU repository.
 
-Tests: `tests/canopen_test.cpp` (a scripted client: NMT, heartbeat timing, every SDO protocol with its
-aborts, toggle errors, lost block segments, CRC errors, timeouts, the write filter; PDO timing and
-mapping rules, SYNC, EMCY, the heartbeat consumer, store/restore).
+## Tests
 
-## Independent masters
+Levels as in the [test overview](test-overview.md); counts are host test cases (13.12.2026).
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [canopen_test.cpp](../tests/canopen_test.cpp) (37), a scripted client | NMT (boot-up, commands to this node or all, STOPPED serves no SDO, resets), heartbeat timing; SDO expedited, segmented (toggle, wrong toggle, length check), block up and down (CRC, a lost segment repeated, the switch to expedited, client abort), aborts and access per NMT state, the write filter, timeouts; PDO defaults and their invariants, TPDO on entering OPERATIONAL, on change after the inhibit time and by the event timer, synchronous TPDOs, RPDO only in OPERATIONAL and zero outputs when leaving it, EMCY 8210h, the mapping rules, remapping slots; the heartbeat consumer (EMCY 8130h, error behaviour); store/restore; the trace |
+| Interop | ctest `canopen_python`: python-canopen as the master | 14 checks, see below |
+| Interop | ctest `canopen_lely`: lely-core's `coctl` as the master | 6 checks, see below |
+| EDS check | lely's `dcfchk` | the FCU's generated EDS: no finding |
+
+The fuzzers do not cover CANopen yet (an AFL++ harness after the `ethercat` one would be the next
+step), and no test has run on the CAN bus of a board yet.
+
+### Independent masters
 
 The scripted client above is our own reading of CiA 301. Two masters written by others check it:
 the implementation under test [canopen_iut.cpp](../tests/canopen_interop/canopen_iut.cpp) is the

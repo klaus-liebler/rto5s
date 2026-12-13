@@ -91,6 +91,8 @@ The BVLC rules (J.4, J.5): a BBMD forwards a local broadcast to its BDT peers (d
 
 ## Tests
 
+Levels as in the [test overview](test-overview.md). Host test cases (13.12.2026): codec 16, device 31, B/IP 9.
+
 | Test | Covers |
 |---|---|
 | [bacnet_codec_test.cpp](../tests/bacnet_codec_test.cpp) | the encoding examples of Clause 20.2, shortest integers, extended tags and lengths, malformed input, NPDU routing fields, APDU headers, BVLC, BDT/FDT |
@@ -99,6 +101,7 @@ The BVLC rules (J.4, J.5): a BBMD forwards a local broadcast to its BDT peers (d
 | [tests/fuzz/bacnet.cpp](../tests/fuzz/bacnet.cpp) | AFL++: BVLC + NPDU + the device with alarms, trend logs and BBMD tables; a response longer than the maximum APDU is a finding |
 | `net_renode` ([net_test.py](../emulation/net_test.py)) | `fcu_net` in Renode: Who-Is → I-Am broadcast, ReadProperty, RPM ALL, WriteProperty of the LED (Modbus reads it back), relinquish, an unknown object, SubscribeCOV |
 | `bacnet_vts` ([vts.py](../emulation/conformance/vts/vts.py)) | the test scripts of the BACnet Visual Test Shell, see below |
+| `tools/hwtest`, part `net` ([hwtest](hwtest.md)) | the real board over BACnet/IP with the runner's own client: Who-Is → I-Am, ReadProperty (Object_Name, an Analog Input), RPM ALL in one APDU, WriteProperty of the LED at priority 8 (Modbus reads it back), relinquish, an unknown object, SubscribeCOV with the notification; 13.12.2026: all passed |
 
 ### VTS scripts
 

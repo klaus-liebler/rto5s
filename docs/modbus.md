@@ -44,7 +44,17 @@ Registers can be shared with OPC UA or kept separate. In the Factory Control Uni
 
 ## Tests
 
-- [modbus_test.cpp](../tests/modbus_test.cpp): the examples of the specification, the exceptions, the RTU framing, and Modbus TCP over the stack.
-- [usb_cdc_test.cpp](../tests/usb_cdc_test.cpp): Modbus RTU over CDC-ACM with a simulated USB host.
-- The fuzzer covers the PDU, RTU and Modbus TCP in the receive path; the fairness test checks the Modbus reply during downloads.
-- Renode: `net_test.py` reads and writes the registers of `fcu_net` with a Modbus TCP client and measures the response time during parallel downloads.
+Levels as in the [test overview](test-overview.md); counts are host test cases (13.12.2026).
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [modbus_test.cpp](../tests/modbus_test.cpp) (33) | the request/response examples of the Modbus Application Protocol specification byte for byte, the last registers and the maximum counts, exceptions 01/02/03 for every malformed request, the guard per block, write hook and write filter; RTU: CRC-16 test vector, frames byte by byte, bad CRC and foreign addresses without an answer, broadcasts, the 3.5-character silence, two frames in one chunk, overruns; TCP: transaction and unit ID, requests split over segments, pipelined requests in order, bad protocol ID or length, idle clients, several clients, the monitor counters and the trace |
+| Host | [usb_cdc_test.cpp](../tests/usb_cdc_test.cpp) | Modbus RTU over CDC-ACM with a simulated USB host |
+| Host | [https_fairness_test.cpp](../tests/https_fairness_test.cpp) | a Modbus TCP reply is not held up by downloads |
+| Fuzzing | [fuzz_test.cpp](../tests/fuzz_test.cpp) (receive path), AFL++ harness `modbus` ([fuzzing](fuzzing.md)) | PDU server, RTU framing with silences, Modbus TCP |
+| Emulator | `net_renode` ([net_test.py](../emulation/net_test.py)) | `fcu_net` in Renode: read and write with the script's own Modbus TCP client, the response time during five parallel downloads |
+| Emulator | `usb_renode` | a Modbus RTU request over the USB CDC-ACM port of the STM32H743 model |
+| Hardware | `tools/hwtest`, part `net` ([hwtest](hwtest.md)) | the board with the runner's own Modbus TCP client: input registers, a holding register switches the LED, exception 02 beyond the map, two clients at the same time, 20 requests during five downloads (median 1.2 ms); 13.12.2026: all passed |
+
+No independent conformance suite was run: the Modbus Organization's conformance test is
+for members only.

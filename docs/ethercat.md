@@ -76,9 +76,15 @@ LEDs and puts its outputs into the safe state; rto5s itself does not log.
 
 ## Tests
 
-`tests/ethercat_test.cpp` against `tests/ethercat_sim.hpp` (the ESC as the PDI sees it, with the side effects
-the slave relies on: AL control event set by the master's write and cleared by the PDI's read, the EEPROM
-command handshake, the mailbox full/empty semantics of SM0/SM1 and the repeat request, the 3-buffer
-events of SM2/SM3 and the watchdog), the CoE server alone (SDO, aborts, information, assignment), process
-data (inputs paced by the master, outputs only in OP and only when changed, the safe state when leaving
-OP and on the watchdog), and the LAN9253 SPI framing against a recording bus.
+Levels as in the [test overview](test-overview.md); counts are host test cases (13.12.2026).
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [ethercat_test.cpp](../tests/ethercat_test.cpp) (40) against [ethercat_sim.hpp](../tests/ethercat_sim.hpp) | the ESC as the PDI sees it, with the side effects the slave relies on (AL control event set by the master's write and cleared by the PDI's read, the EEPROM command handshake, mailbox full/empty of SM0/SM1 and the repeat request, the 3-buffer events of SM2/SM3, the watchdog). SII: checksum, identity, categories. AL state machine: the transition table, PRE-OP refused without the mailbox SyncManagers, errors waiting for the acknowledge, BOOT refused, SAFE-OP checks the process data SyncManagers. CoE: expedited and normal upload, aborts, download through the register map and its write filter, PDO assignment, SDO information (object list in fragments, descriptions), duplicate counter, unknown protocols. Process data: inputs paced by the master, outputs only in OP and only when changed, zero on leaving OP and on the watchdog. The LAN9253 SPI framing against a recording bus |
+| Fuzzing | AFL++ harness `ethercat` ([fuzzing](fuzzing.md)) | a hostile master's operations against the slave over the simulated ESC, any SyncManager configuration |
+| Hardware | `tools/hwtest --ethercat` ([hwtest](hwtest.md), [EtherCatMaster.cs](../tools/hwtest/EtherCatMaster.cs)) | an own master on the PC (raw frames through Npcap) against the board's LAN9253: one slave on the bus, ESC identity and PDI, the SII from the EEPROM emulation, the AL state machine with its refusals (0016h, 0011h, 001Dh, 0013h), CoE upload/download/information/aborts, 2000 process data cycles in OP echoed by the slave, the IRQ line, the SyncManager watchdog (001Bh, outputs to 0), no frame errors; 13.12.2026: all passed |
+
+Found by the hardware test and fixed: `enable_irq()` wrote INT_EN to the address of RESET_CTL, so
+the chip reset itself and the IRQ line never went low
+(`Lan9253.EnableIrqWritesIntEnAndNeverTheResetControl`). No independent master has been run yet
+(the ETG conformance test tool is for members only; SOEM or IgH would be the free candidates).

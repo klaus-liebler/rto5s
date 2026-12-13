@@ -72,6 +72,7 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [USB](docs/usb.md) | device stack, CDC-ACM, CDC-NCM, Modbus RTU over USB, USB Power Delivery sink |
 | [Security](docs/security.md) | certificates and CA, TLS, OPC UA trust, ARP hardening |
 | [Testing](docs/testing.md) | host tests, fuzzing, QEMU, Renode, network test |
+| [Test overview](docs/test-overview.md) | every test on one page: key figures, protocols by level, independent references |
 | [Hardware end-to-end test](docs/hwtest.md) | the FCU revision 3 on the bench: test firmware, C# runner (tools/hwtest), PDF report |
 | [Design decisions](docs/decisions.md) | decisions backed by measurements (zero-copy TLS, memory pool) |
 | [Performance](docs/performance.md) | rto5s against FreeRTOS, open62541, lwIP, TinyUSB on real hardware: where the cycles go, TCP interfaces, Ethernet throughput, STM32H743 pitfalls |

@@ -171,3 +171,26 @@ Keep `pump()` short and bounded. Expensive work becomes a background step (`Back
 ## Ethernet driver (STM32H5)
 
 [ethernet.hpp](../port/stm32h563/include/rtos/port/stm32h5/ethernet.hpp) drives the EQoS MAC with RMII: DMA descriptor rings in the non-cacheable region, receive buffers taken directly from the packet pool (zero copy), MDIO for the PHY link (`poll_link()`), and an interrupt that wakes the network thread.
+
+## Tests
+
+Every level of the [test overview](test-overview.md) checks the network stack; the protocols above it
+(Modbus, MQTT, OPC UA, BACnet) have their own sections. Counts: host test cases, as of 13.12.2026.
+
+| Level | Test | What it checks |
+|---|---|---|
+| Host | [net_test.cpp](../tests/net_test.cpp) (64) | checksums (RFC 1071), ARP (spoofing defence, RFC 5227 probing, conflicts and their defence), malformed IPv4, UDP and TCP headers, routing and several interfaces, TCP server and client over simulated links: handshake and MSS, retransmission with backoff (and frames still held by the TX DMA), out-of-order segments, sequence number wrap, RFC 5961 challenge ACKs, zero-window probes, SYN flood, TIME_WAIT reuse, FIN after unread data; after every test all packet buffers must be back in the pool ([net_fixture.hpp](../tests/net_fixture.hpp)); cases after the lwIP, NetX Duo and FreeRTOS-Plus-TCP test suites |
+| Host | [dhcp_dns_test.cpp](../tests/dhcp_dns_test.cpp) (24), [dhcp_server_test.cpp](../tests/dhcp_server_test.cpp) (7), [net_services_test.cpp](../tests/net_services_test.cpp) (18) | DHCP client (lease, retransmission, ARP check and DECLINE, T1/T2, truncated options, INIT-REBOOT), DHCP server for point-to-point links, DNS (CNAME, negative cache, spoofed replies, random ID and port, RFC 5452), DNS name compression and pointer loops, mDNS (probing, simultaneous probes, renaming, legacy unicast and QU questions), SNTP (delay compensation, wrong originate) |
+| Host | [tls_test.cpp](../tests/tls_test.cpp) (12), [http_ws_test.cpp](../tests/http_ws_test.cpp) (18), [websocket_outbox_test.cpp](../tests/websocket_outbox_test.cpp) (5), [tcp_server_test.cpp](../tests/tcp_server_test.cpp) (5) | TLS 1.3 with a real wolfSSL client (chain and host name, pool high-water marks, records, KeyUpdate, close_notify, tampered records), HTTP parser (pipelining, request smuggling, oversized requests, Accept-Encoding), WebSocket (the RFC 6455 examples, fragmentation with interleaved ping, UTF-8, close frames, reserved opcodes, the length wrap), messages from other threads, the TCP server's session eviction |
+| Host | [https_fairness_test.cpp](../tests/https_fairness_test.cpp) (18) | the order on the wire under load: a request is answered before the next download record or handshake flight; handshake limit, bulk admission, eviction of silent connections |
+| Host | [ssh_test.cpp](../tests/ssh_test.cpp) (5) | the SSH log terminal: `authorized_keys` lines, a session with an authorized key, a refused key, output held while the transport is full |
+| Fuzzing | [fuzz_test.cpp](../tests/fuzz_test.cpp) (host, fixed seed); AFL++ `http`, `websocket`, `dns`, `dhcp` ([fuzzing](fuzzing.md)) | the receive path with all services, the parsers; AFL++ found the WebSocket length wrap |
+| Emulator | `net_renode` ([net_test.py](../emulation/net_test.py)), `fcu_net` on the H563 and on the FCU revision 3 in Renode over a TAP adapter | DHCP and renewal, DNS, ping (1472 bytes), mDNS, SNTP, TLS (RFC 5280 strict), the web app byte for byte, WebSocket, eviction, five parallel downloads with fairness, the wolfSSL pool ([Testing](testing.md#network-test-renode-over-tap)) |
+| Conformance (board) | tlsfuzzer, testssl.sh, Autobahn\|Testsuite, ssh-audit ([conformance](conformance.md)) | TLS 1.3 (14 of 57 scripts fully green, the rest are features not offered by design or alerts missing in wolfSSL), TLS configuration grade A+ (96), WebSocket 240 of 247 cases (the 7 others: 64 KB messages, refused with 1009 by design), SSH algorithms |
+| Hardware | `tools/hwtest`, part `net` ([hwtest](hwtest.md)) | the Renode checks against the real board over real Ethernet with its own clients on .NET's `SslStream` (Windows' TLS stack), the OPC Foundation's .NET stack and SSH.NET: 83 of 83 checks passed on 13.12.2026, including the latencies under load (WebSocket echo median 1.3 ms, maximum 8.1 ms during five downloads) and the network thread's stack (13016 of 20480 bytes) |
+
+Findings of these tests that were fixed (each with a regression test): a failed TLS handshake ended
+with RST, which discards the alert on Windows; wolfSSL closed silently on several record errors;
+TIME_WAIT filled the connection table; data after our FIN could hold up the peer's FIN; the WebSocket
+decoder had no UTF-8 check and accepted reserved opcodes; a WebSocket length near 2^64 wrapped the
+size check (AFL++); silent TLS clients kept the web UI away ("slowloris", found by the FCU firmware's black-box test).
