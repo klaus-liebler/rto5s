@@ -66,7 +66,7 @@ Test: `esp32s3_boot_test` in QEMU (`ctest --preset esp32s3`).
 Code in flash (XIP, `port/esp32s3/esp32s3.ld`, `xip.hpp`): the ROM loads only the small RAM part
 (vectors, start-up, the CPU port's interrupt entries, `.iram1*`, `.data`); code (`.flash.text`,
 instruction bus 0x42000000) and constant data (`.flash.rodata`, data bus 0x3C000000) stay in flash
-behind the boot image at 1 MB. One MMU entry maps a page of both buses, so the linker lays them out
+behind the boot image, from the next 64 KB page (the image stays as small as its content). One MMU entry maps a page of both buses, so the linker lays them out
 in one linear page range (code from page 0, constants from the next free page); the start-up maps
 those pages before anything else runs: first what ESP-IDF's bootloader and call_start_cpu0 do
 for a ROM that booted a "RAM app" (`ROM_Boot_Cache_Init`, then the cache geometry with

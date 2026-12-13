@@ -12,7 +12,7 @@
  * CPU's boot stack (0x3FCE9710..0x3FCEB710) stays the stack of main() and later the interrupt
  * stack. SRAM0 (0x40370000..0x40377FFF) is left to the instruction cache.
  *
- * Flash part, behind the boot image at flash offset _rtos_xip_flash_offset: .flash.text from page 0
+ * Flash part, behind the boot image at flash offset _rtos_xip_flash_offset (the next 64 KB page): .flash.text from page 0
  * of the instruction bus (0x42000000), .flash.rodata from the first page after it on the data bus
  * (0x3C000000 + that page). tools/esp_image.py writes both at _rtos_xip_flash_offset + (address -
  * bus base); the start-up maps pages 0.._rtos_xip_pages-1.
@@ -34,8 +34,6 @@ PROVIDE(Cache_Enable_ICache = 0x40001878);
 PROVIDE(Cache_Disable_DCache = 0x40001884);
 PROVIDE(Cache_Enable_DCache = 0x40001890);
 
-/* 1 MB: the boot image (RAM part) must end below it; the flash part starts here */
-_rtos_xip_flash_offset = 0x100000;
 
 MEMORY
 {
@@ -112,6 +110,10 @@ SECTIONS
     } > drom
 
     _rtos_xip_pages = (_flash_rodata_end - ORIGIN(drom) + 0xFFFF) / 0x10000;
+    /* the flash part starts at the first 64 KB page behind the boot image (its segments plus the
+     * image header, the segment headers, checksum and hash: 0x100 bytes are more than enough;
+     * tools/esp_image.py checks it). A fixed offset (it was 1 MB) only pads the image with 0xFF. */
+    _rtos_xip_flash_offset = ALIGN(SIZEOF(.vectors) + SIZEOF(.iram.text) + SIZEOF(.data) + 0x100, 0x10000);
 
     .xtensa.info 0 : { *(.xtensa.info) }
     .xt.prop 0 : { KEEP(*(.xt.prop .xt.prop.* .gnu.linkonce.prop.*)) }
