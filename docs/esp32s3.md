@@ -236,7 +236,21 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   with WPA2-Personal. On the board: 12/12, connected (authmode 3, WPA2-PSK) 727 ms after
   `esp_wifi_connect`, still connected 5 s later.
 
-Not yet: the WPA crypto table (wolfCrypt or hardware), the `NetDriver` (data frames, DHCP).
+- `NetDriver`: `wifi::Station` (`station.hpp`, host tests `Esp32s3WifiStation.*`). The libraries'
+  RX callback (Wi-Fi task) only queues their buffer in a lock-free ring; the network thread copies
+  it into a packet buffer and returns it. The ring (16) holds fewer frames than the libraries have
+  RX buffers (32): with a ring of 32 a stalled network thread kept all of them, no beacon came
+  through and the link died (beacon timeout, reason 200). Board self-test "link survives a stalled
+  network thread (45 s)" fails with 32 and passes with 16.
+- Reconnect: a board reset while associated leaves the access point (PMF) with the old
+  association: it refuses the new one for a comeback time, then deauthenticates the retry
+  (reason 9 = not authenticated) and the libraries report reason 203. The application connects
+  again, as ESP-IDF's examples do; on smopla the second attempt holds.
+- On the board (2026-12-13): `esp32s3_wifi_connect` 18/18: connected, DHCP lease
+  192.168.2.97 from the router, 10/10 pings from the PC (40-120 ms: modem power save, DTIM 1).
+
+Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting, a
+Wi-Fi interface in a full network application (`apps/net`).
 
 Radio note: a firmware with modified PHY/RF code is no longer the configuration Espressif's module
 certification (CE/FCC) covers; for products the original calibration stays bit-identical until a

@@ -7,6 +7,9 @@
 // from a literal transcription of rtc_init.c's C code (unsigned arithmetic included).
 #include <gtest/gtest.h>
 
+#include <array>
+#include <vector>
+
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
@@ -255,4 +258,113 @@ TEST(Esp32s3Wifi, PriorityMapping) {
 // 136 kHz: 7.35 us per cycle, in Q13.19.
 TEST(Esp32s3Wifi, NominalSlowClockCalibration) {
     EXPECT_EQ(rtos::port::esp32s3::wifi::nominal_slowclk_cal, 3855058u);
+}
+
+// ---- Wi-Fi station driver (station.hpp) against fakes of the libraries' frame interface -----
+#include "rtos/port/esp32s3/wifi/station.hpp"
+
+namespace {
+int (*fake_rxcb)(void*, std::uint16_t, void*) = nullptr;
+std::vector<void*> fake_freed;
+std::vector<std::vector<std::byte>> fake_sent;
+int fake_tx_result = 0;
+}  // namespace
+
+namespace rtos::port::esp32s3::wifi {
+extern "C" int esp_wifi_internal_reg_rxcb(int ifx, int (*fn)(void*, std::uint16_t, void*)) {
+    EXPECT_EQ(ifx, 0);
+    fake_rxcb = fn;
+    return 0;
+}
+extern "C" int esp_wifi_internal_tx(int ifx, void* buffer, std::uint16_t len) {
+    EXPECT_EQ(ifx, 0);
+    if (fake_tx_result == 0) {
+        const auto* b = static_cast<const std::byte*>(buffer);
+        fake_sent.emplace_back(b, b + len);
+    }
+    return fake_tx_result;
+}
+extern "C" void esp_wifi_internal_free_rx_buffer(void* eb) { fake_freed.push_back(eb); }
+}  // namespace rtos::port::esp32s3::wifi
+
+namespace {
+using StationPool = rtos::net::PacketPool<2>;
+using TestStation = rtos::port::esp32s3::wifi::Station<StationPool, 4>;
+StationPool station_pool;
+TestStation station{station_pool, {}};
+unsigned station_wakes = 0;
+
+void reset_station_fakes() {
+    fake_freed.clear();
+    fake_sent.clear();
+    fake_tx_result = 0;
+    while (station.receive()) {
+    }
+    fake_freed.clear();
+}
+}  // namespace
+
+TEST(Esp32s3WifiStation, ReceiveCopiesTheFrameAndReturnsTheLibraryBuffer) {
+    ASSERT_TRUE(station.start([](void*) noexcept { ++station_wakes; }, nullptr));
+    reset_station_fakes();
+    const unsigned wakes = station_wakes;
+    std::array<std::byte, 60> frame{};
+    frame[0] = std::byte{0xAA};
+    frame[59] = std::byte{0x55};
+    int eb = 0;
+    EXPECT_EQ(fake_rxcb(frame.data(), frame.size(), &eb), 0);
+    EXPECT_EQ(station_wakes, wakes + 1);
+    EXPECT_TRUE(fake_freed.empty());  // still the library's until the network thread copies it
+    rtos::net::PacketRef p = station.receive();
+    ASSERT_TRUE(p);
+    ASSERT_EQ(p->size(), 60u);
+    EXPECT_EQ(p->data()[0], std::byte{0xAA});
+    EXPECT_EQ(p->data()[59], std::byte{0x55});
+    ASSERT_EQ(fake_freed.size(), 1u);
+    EXPECT_EQ(fake_freed[0], &eb);
+    EXPECT_FALSE(station.receive());
+}
+
+TEST(Esp32s3WifiStation, FullRingDropsAtOnceAndAnEmptyPoolKeepsFramesQueued) {
+    ASSERT_TRUE(station.start(nullptr, nullptr));
+    reset_station_fakes();
+    std::array<std::byte, 20> frame{};
+    std::array<int, 5> ebs{};
+    for (int& eb : ebs) {
+        fake_rxcb(frame.data(), frame.size(), &eb);
+    }
+    ASSERT_EQ(fake_freed.size(), 1u);  // the fifth: ring of 4 full, freed at once
+    EXPECT_EQ(fake_freed[0], &ebs[4]);
+    rtos::net::PacketRef a = station.receive();
+    rtos::net::PacketRef b = station.receive();
+    ASSERT_TRUE(a && b);
+    EXPECT_FALSE(station.receive());  // pool of 2 empty: the frame waits
+    EXPECT_EQ(fake_freed.size(), 3u);
+    a = {};
+    EXPECT_TRUE(station.receive());  // a buffer again: the third frame
+    EXPECT_EQ(fake_freed.size(), 4u);
+}
+
+TEST(Esp32s3WifiStation, TransmitFollowsLinkAndRetriesOnlyOnNoMem) {
+    reset_station_fakes();
+    rtos::net::PacketRef p = station_pool.allocate(0);
+    ASSERT_TRUE(p);
+    const std::array<std::byte, 3> bytes{std::byte{1}, std::byte{2}, std::byte{3}};
+    p->append(bytes);
+    station.on_event(5);
+    EXPECT_FALSE(station.link_up());
+    EXPECT_TRUE(station.transmit(p));  // link down: dropped, not retried
+    EXPECT_TRUE(fake_sent.empty());
+    station.on_event(4);
+    EXPECT_TRUE(station.link_up());
+    fake_tx_result = rtos::port::esp32s3::wifi::esp_err_no_mem;
+    EXPECT_FALSE(station.transmit(p));
+    fake_tx_result = 0x3006;  // another error (ESP_ERR_WIFI_NOT_ASSOC range): dropped
+    EXPECT_TRUE(station.transmit(p));
+    fake_tx_result = 0;
+    EXPECT_TRUE(station.transmit(p));
+    ASSERT_EQ(fake_sent.size(), 1u);
+    EXPECT_EQ(fake_sent[0].size(), 3u);
+    station.on_event(3);  // STA_STOP
+    EXPECT_FALSE(station.link_up());
 }

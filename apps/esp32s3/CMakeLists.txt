@@ -30,12 +30,14 @@ if(TARGET rtos_esp32s3_wifi)
     # cache variables of the build tree (never in the repository)
     set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
     set(RTOS_WIFI_PASSWORD "" CACHE STRING "ESP32-S3 board test: WPA2 passphrase")
+    set(RTOS_WIFI_SERVE_MS 30000 CACHE STRING "esp32s3_wifi_connect: how long the stack serves (ping) after DHCP")
     if(RTOS_WIFI_SSID)
         rtos_add_firmware(esp32s3_wifi_connect SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
         target_compile_definitions(esp32s3_wifi_connect PRIVATE RTOS_WIFI_SCAN=1
                                    "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
-                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\""
+                                   RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
     endif()
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
