@@ -61,44 +61,46 @@
 <text x="1105.5" y="279.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">command terminal</text>
 <text x="1105.5" y="297.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">generated</text>
 <text x="1105.5" y="312.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">catalog</text>
-<rect x="20.0" y="354" width="490.5" height="104" rx="8" fill="#e0f0f8" stroke="#8a93a6" stroke-width="1"/>
-<text x="265.3" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Network core: one thread, fair scheduling</text>
-<rect x="32.0" y="380" width="147.5" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="105.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">NetRuntime</text>
-<text x="105.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">services</text>
-<text x="105.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">background steps</text>
-<rect x="191.5" y="380" width="147.5" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="265.3" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">TLS 1.3</text>
-<text x="265.3" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">wolfSSL</text>
-<text x="265.3" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">static pool</text>
-<rect x="351.0" y="380" width="147.5" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="424.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">IP stack</text>
-<text x="424.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">IPv4, ARP, ICMP, UDP, TCP</text>
-<text x="424.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">DHCP, DNS, mDNS, SNTP</text>
-<rect x="522.5" y="354" width="258.2" height="104" rx="8" fill="#fde8e0" stroke="#8a93a6" stroke-width="1"/>
-<text x="651.6" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">USB</text>
-<rect x="534.5" y="380" width="111.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="590.1" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">device stack</text>
-<text x="590.1" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">CDC-ACM, CDC-NCM</text>
-<text x="590.1" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">WebUSB</text>
-<rect x="657.6" y="380" width="111.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="713.2" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">Power Delivery</text>
-<text x="713.2" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">sink</text>
-<text x="713.2" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">fixed and PPS</text>
-<rect x="792.7" y="354" width="387.3" height="104" rx="8" fill="#efeadf" stroke="#8a93a6" stroke-width="1"/>
-<text x="986.4" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Storage</text>
-<rect x="804.7" y="380" width="113.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="861.3" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FAT12/16/32</text>
-<text x="861.3" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">long names</text>
-<text x="861.3" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">SD card with DMA</text>
-<rect x="929.8" y="380" width="113.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="986.4" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FlashFs</text>
-<text x="986.4" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">in the MCU&#x27;s flash</text>
-<text x="986.4" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">power-fail safe</text>
-<rect x="1054.9" y="380" width="113.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
-<text x="1111.5" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">settings</text>
-<text x="1111.5" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">typed</text>
-<text x="1111.5" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">NVS in flash</text>
+<rect x="20.0" y="354" width="432.3" height="104" rx="8" fill="#e0f0f8" stroke="#8a93a6" stroke-width="1"/>
+<text x="236.2" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Network core: one thread, fair scheduling</text>
+<rect x="32.0" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="96.1" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">NetRuntime</text>
+<text x="96.1" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">services</text>
+<text x="96.1" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">background steps</text>
+<rect x="172.1" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="236.2" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">TLS 1.3</text>
+<text x="236.2" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">wolfSSL</text>
+<text x="236.2" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">static pool</text>
+<rect x="312.2" y="380" width="128.1" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="376.3" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">IP stack</text>
+<text x="376.3" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">IPv4, UDP, TCP</text>
+<text x="376.3" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">DHCP, DNS, mDNS</text>
+<rect x="464.3" y="354" width="172.9" height="104" rx="8" fill="#fde8e0" stroke="#8a93a6" stroke-width="1"/>
+<text x="550.8" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">USB device</text>
+<rect x="476.3" y="380" width="148.9" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="550.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">device stack</text>
+<text x="550.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">CDC-ACM, CDC-NCM</text>
+<text x="550.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">WebUSB</text>
+<rect x="649.2" y="354" width="172.9" height="104" rx="8" fill="#fbeccb" stroke="#8a93a6" stroke-width="1"/>
+<text x="735.7" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">USB Power Delivery</text>
+<rect x="661.2" y="380" width="148.9" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="735.7" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">sink</text>
+<text x="735.7" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">fixed and PPS</text>
+<text x="735.7" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">UCPD</text>
+<rect x="834.2" y="354" width="345.8" height="104" rx="8" fill="#efeadf" stroke="#8a93a6" stroke-width="1"/>
+<text x="1007.1" y="372.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Storage</text>
+<rect x="846.2" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="895.8" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FAT12/16/32</text>
+<text x="895.8" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">long names</text>
+<text x="895.8" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">SD card with DMA</text>
+<rect x="957.4" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1007.1" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">FlashFs</text>
+<text x="1007.1" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">in the MCU&#x27;s flash</text>
+<text x="1007.1" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">power-fail safe</text>
+<rect x="1068.7" y="380" width="99.3" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>
+<text x="1118.4" y="401.0" font-size="13" font-weight="bold" fill="#1d2433" text-anchor="middle">settings</text>
+<text x="1118.4" y="419.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">typed</text>
+<text x="1118.4" y="434.0" font-size="11" font-weight="normal" fill="#4a5468" text-anchor="middle">NVS in flash</text>
 <rect x="20.0" y="476" width="1160.0" height="104" rx="8" fill="#e6e6f0" stroke="#8a93a6" stroke-width="1"/>
 <text x="600.0" y="494.0" font-size="14" font-weight="bold" fill="#1d2433" text-anchor="middle">Kernel: portable, header-only, no heap</text>
 <rect x="32.0" y="502" width="275.0" height="66" rx="5" fill="#ffffff" stroke="#b5bccb" stroke-width="1"/>

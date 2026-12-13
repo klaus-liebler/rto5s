@@ -29,7 +29,8 @@ application drives from its own thread with their bus driver (LAN9253, FDCAN, bx
 | BACnet | `include/rtos/bacnet/`, `src/bacnet/` | no |
 | EtherCAT | `include/rtos/ethercat/` | no: the ESC is reached through the `EscPort` concept (LAN9253 driver in `include/rtos/devices/`) |
 | CANopen | `include/rtos/canopen/` | no: frames in, frames out |
-| USB, USB Power Delivery | `include/rtos/usb/`, `include/rtos/usb_pd/` | no: the controller satisfies `DeviceController`, the PHY a UCPD concept |
+| USB device | `include/rtos/usb/` | no: the controller satisfies `DeviceController` |
+| USB Power Delivery | `include/rtos/usb_pd/` | no: the PHY satisfies a UCPD concept |
 | Storage | `include/rtos/storage/`, `include/rtos/fs/` | no: the SD card protocol over a host controller, the file systems over a block device or flash interface; applications use the `FileSystem` concept |
 | PLC | `include/rtos/plc/`, `src/plc/` | no |
 | Display, menu, terminal | `include/rtos/display/`, `include/rtos/ui/`, `include/rtos/terminal/` | no |

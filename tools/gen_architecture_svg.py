@@ -39,14 +39,15 @@ ROWS = [
         "HTTPS|WebSocket, API|logins, roles",
         "SSH|log terminal|public keys",
         "command terminal|generated|catalog"])],
-    [("Network core: one thread, fair scheduling", "#e0f0f8", 3.8, [
+    [("Network core: one thread, fair scheduling", "#e0f0f8", 3.5, [
         "NetRuntime|services|background steps",
         "TLS 1.3|wolfSSL|static pool",
-        "IP stack|IPv4, ARP, ICMP, UDP, TCP|DHCP, DNS, mDNS, SNTP"]),
-     ("USB", "#fde8e0", 2, [
-        "device stack|CDC-ACM, CDC-NCM|WebUSB",
-        "Power Delivery|sink|fixed and PPS"]),
-     ("Storage", "#efeadf", 3, [
+        "IP stack|IPv4, UDP, TCP|DHCP, DNS, mDNS"]),
+     ("USB device", "#fde8e0", 1.4, [
+        "device stack|CDC-ACM, CDC-NCM|WebUSB"]),
+     ("USB Power Delivery", "#fbeccb", 1.4, [
+        "sink|fixed and PPS|UCPD"]),
+     ("Storage", "#efeadf", 2.8, [
         "FAT12/16/32|long names|SD card with DMA",
         "FlashFs|in the MCU's flash|power-fail safe",
         "settings|typed|NVS in flash"])],

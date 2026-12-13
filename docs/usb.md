@@ -1,4 +1,4 @@
-# USB
+# USB device
 
 rto5s has its own small USB device stack ([include/rtos/usb](../include/rtos/usb)) instead of USBX or TinyUSB. It runs as a service in the network thread, which the USB interrupt wakes. No class driver has its own thread.
 
@@ -100,38 +100,6 @@ const r = await dev.transferIn(ep('in'), 64);                    // exactly one 
 
 Pages need a secure context (https or localhost); the user picks the device once, after that `navigator.usb.getDevices()` opens it without asking.
 
-## USB Power Delivery sink
-
-[include/rtos/usb_pd](../include/rtos/usb_pd) makes the board a USB PD sink: it asks a USB-C power supply for a voltage (fixed or PPS) and keeps the contract. It is ported from Manuel Bleichenbacher's [USB Power Delivery for Arduino](https://github.com/manuelbl/usb-pd-arduino) (MIT License), without heap, `std::function`, busy waits or a global instance.
-
-| Part | File | Contents |
-|---|---|---|
-| Messages | [message.hpp](../include/rtos/usb_pd/message.hpp) | header fields, data objects, wire bytes |
-| Capabilities | [source_capability.hpp](../include/rtos/usb_pd/source_capability.hpp) | parse Source_Capabilities (fixed, variable, battery, SPR PPS), build the Request data object |
-| Sink | [sink.hpp](../include/rtos/usb_pd/sink.hpp) | protocol layer (message IDs, GoodCRC, `nRetryCount` retries after `tReceive`) and policy: request the wanted voltage, fall back to 5 V, ask with Get_Source_Cap and finally a Hard Reset if the source stays silent, answer Wait, Soft Reset and unsupported requests, refresh PPS contracts every 8 s |
-| PHY | [ucpd.hpp](../port/stm32h563/include/rtos/port/stm32h5/ucpd.hpp) | UCPD1 with GPDMA (RX channel 0, TX channel 1); dividers computed and checked at compile time from the kernel clock (HSI / 4 = 16 MHz) |
-| Deadlines | `MicrosecondTimer` in [timer.hpp](../port/stm32h563/include/rtos/port/stm32h5/timer.hpp) | free-running 1 MHz 32-bit timer (TIM2 or TIM5) with a compare interrupt |
-
-```cpp
-namespace h5 = rtos::port::stm32h5;
-using PdClock = h5::MicrosecondTimer<h5::TimerId::Tim5, board::clocks.timer1_hz()>;
-PdClock pd_clock;
-RTOS_DMA_BUFFER h5::Ucpd<{.kernel_hz = board::clocks.ucpd_hz()}> ucpd;   // DMA buffers inside
-rtos::usb_pd::Sink<decltype(ucpd), PdClock, Kernel::Lock> sink{ucpd, pd_clock};
-
-extern "C" void UCPD1_IRQHandler() noexcept { ucpd.on_irq(sink); }
-extern "C" void TIM5_IRQHandler() noexcept { if (PdClock::take()) sink.on_timer(); }
-
-PdClock::init();
-sink.request_power(12'000);      // remembered until a source offers it
-ucpd.start();                    // Rd on CC1/CC2; then enable both IRQs at the same priority
-// in a thread:
-sink.poll([](rtos::usb_pd::SinkEvent e) { /* capabilities, voltage changed, rejected */ });
-const auto s = sink.status();    // attached, connected, active_mv, active_ma, capabilities
-```
-
-The UCPD and timer interrupts must have the same priority: the protocol runs in both and they must not preempt each other. Application calls run under the `Guard` (`Kernel::Lock` masks kernel-aware interrupts). The CC pins (PB13, PB14) go into the board's pin list as analog pins.
-
 ## Tests
 
 The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](../tests/usb_fixture.hpp)) drives the real stack through a mock controller.
@@ -146,8 +114,9 @@ The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](
 - **Serial framing** ([serial_frame_test.cpp](../tests/serial_frame_test.cpp)): the COBS frames with CRC-16 ([frame.hpp](../include/rtos/serial/frame.hpp)): all lengths around the block size, garbled and overlong frames, resynchronisation.
 - **Emulator** (`usb_renode`, [usb_test.py](../emulation/usb_test.py)): the H743 firmware `h743_usb` against the own USB2_OTG_FS model with a scripted host ([STM32_OTG_FS.cs](../emulation/renode/STM32_OTG_FS.cs)): enumeration, SET_ADDRESS, SET_CONFIGURATION, a CDC-ACM echo and a Modbus RTU request.
 - **Hardware** (`tools/hwtest`, part `usb`, [hwtest](hwtest.md)): the board enumerated by Windows' own USB stack, the CDC-ACM port (VID 1209, PID 0002) and an echo across the packet boundaries 63/64/65 and 4 KB; 13.12.2026: passed.
-- **USB Power Delivery** ([usb_pd_test.cpp](../tests/usb_pd_test.cpp)): the sink against a simulated source that plays its protocol layer and policy: negotiation, 5 V fallback, retries without GoodCRC, repeated message IDs, Reject, Wait, Get_Source_Cap with Hard Reset escalation, a request deferred while the transmitter is busy, PPS refresh, Soft Reset, a lost GoodCRC, detach. The UCPD dividers are checked in [port_config_test.cpp](../tests/port_config_test.cpp). Neither emulator models the UCPD, so the PHY has not run outside the board yet.
 
-Host test cases (13.12.2026): core 22, CDC-ACM 12, WebUSB 16, CDC-NCM 13, fuzzer 2, USB_DRD_FS 15, USB2_OTG_FS 12, Power Delivery 15. Levels as in the [test overview](test-overview.md).
+Host test cases (13.12.2026): core 22, CDC-ACM 12, WebUSB 16, CDC-NCM 13, fuzzer 2, USB_DRD_FS 15, USB2_OTG_FS 12. Levels as in the [test overview](test-overview.md).
 
 Bugs these tests found and that are fixed: standard requests with the wrong direction or a forbidden data stage; IN requests with `wLength 0`; NDP loops that delivered datagrams several times.
+
+USB Power Delivery (the board as a USB-C power sink) has nothing in common with the device stack: see [USB Power Delivery](usb-pd.md).

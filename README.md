@@ -45,7 +45,8 @@ place of the hardware. Details: [Architecture](docs/architecture.md).
 | **BACnet/IP** | device with register-backed objects, priority arrays, COV, intrinsic alarms, trend logs, BBMD and foreign devices |
 | **EtherCAT** | slave stack: SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
 | **CANopen** | slave (CiA 301): NMT, heartbeat producer and consumer, SDO server (expedited, segmented, block), PDOs, SYNC, EMCY, store/restore |
-| **USB** | device stack, CDC-ACM, CDC-NCM (Ethernet over USB), WebUSB, Modbus RTU over USB; USB Power Delivery sink (fixed and PPS) |
+| **USB device** | device stack, CDC-ACM, CDC-NCM (Ethernet over USB), WebUSB, Modbus RTU over a virtual serial port |
+| **USB Power Delivery** | USB-C power sink: negotiates fixed voltages and PPS with the power supply |
 | **Storage** | SD cards (SDMMC with DMA), FAT12/16/32 with long names, a power-fail-safe flash file system, typed settings in flash |
 | **Control** | IEC 61131-3 bytecode VM (ST, FBD, SFC compiled in the browser) with verifier and debugger; stepper moves with a sigmoid ramp computed by the compiler |
 | **Devices** | INA226, HX711, TMC2209, VL53L0X, TOFSense-F, TCS34725, Feetech servos, WS2812, SSD1306, ST7789, LAN9253, CH224Q |
@@ -120,7 +121,7 @@ Start with the [documentation index](docs/README.md). The most important pages:
 | [Architecture](docs/architecture.md) | [Kernel](docs/kernel.md) | [Test overview](docs/test-overview.md) |
 | [Examples](docs/examples.md) | [Networking](docs/networking.md) | [Testing](docs/testing.md) |
 | [Your own project and board](docs/integration.md) | [OPC UA](docs/opcua.md), [Modbus](docs/modbus.md), [MQTT](docs/mqtt.md), [BACnet](docs/bacnet.md) | [Hardware end-to-end test](docs/hwtest.md) |
-| [Security](docs/security.md) | [EtherCAT](docs/ethercat.md), [CANopen](docs/canopen.md), [USB](docs/usb.md) | [Performance](docs/performance.md) |
+| [Security](docs/security.md) | [EtherCAT](docs/ethercat.md), [CANopen](docs/canopen.md), [USB device](docs/usb.md), [USB Power Delivery](docs/usb-pd.md) | [Performance](docs/performance.md) |
 
 Rules for contributors (compiler, language standard, workarounds, tests) are in [CLAUDE.md](CLAUDE.md).
 

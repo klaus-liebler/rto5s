@@ -61,13 +61,14 @@ Host: test cases. ✓: covered. Empty: not covered.
 | [BACnet/IP](bacnet.md#tests) | 56 | Clause 20/Annex F examples | ✓ AFL++ | ✓ | | VTS scripts: 284 pass, 392 do not apply | ✓ |
 | [EtherCAT (CoE)](ethercat.md#tests) | 40 | | ✓ AFL++ | | own master (C#, raw frames) | (ETG tool: members only) | ✓ 31 checks |
 | [CANopen](canopen.md#tests) | 37 | | | | python-canopen (14), lely-core (6) | lely `dcfchk` on the EDS | |
-| [USB device](usb.md#tests) | 115 | cases from TinyUSB, USBX | ✓ host | ✓ H743 | Windows' USB stack | | ✓ |
+| [USB device](usb.md#tests) | 100 | cases from TinyUSB, USBX | ✓ host | ✓ H743 | Windows' USB stack | | ✓ |
+| [USB Power Delivery](usb-pd.md#tests) | 15 | | | | | | |
 | [Storage, FAT](storage.md#tests) | 107 | | ✓ AFL++ `fat` | ✓ SD card, FlashFs | dosfstools, mtools (`fat_compat`) | | ✓ SD card |
-| [PLC VM](plc.md#differential-tests) | 184 | the TypeScript compiler's corpus (133) | ✓ AFL++ `plc` | ✓ program slots | the TypeScript VM (byte-identical traces) | | |
+| [PLC VM](plc.md#tests) | 184 | the TypeScript compiler's corpus (133) | ✓ AFL++ `plc` | ✓ program slots | the TypeScript VM (byte-identical traces) | | |
 
 Host counts per protocol: kernel = kernel, sync, block pool; IP = net, tcp_server; DHCP... =
 dhcp_dns, dhcp_server, net_services; HTTP = http_ws, websocket_outbox; MQTT = mqtt, json; OPC UA = all
-`opcua_*`; BACnet = codec, device, B/IP; USB = all `usb_*` and serial_frame; storage = nvs, flash_fs,
+`opcua_*`; BACnet = codec, device, B/IP; USB device = all `usb_*` but usb_pd, and serial_frame; storage = nvs, flash_fs,
 flash_disk, fat, fs_path, sd_card; PLC = plc_vm, plc_corpus, plc_slot_store. The rest (port
 configuration 102, display 27, auth 23, motion and steppers 18, devices 15, UI 13, logging 10,
 terminal 9, the network fuzz driver 7) belongs to no protocol; all rows add up to the 1272.

@@ -34,7 +34,8 @@ how it works, and at the end **Tests**: what checks it, on which level. All test
 | [BACnet](bacnet.md) | BACnet/IP device: objects, services, COV, alarms, trend logs, BBMD; the VTS scripts |
 | [EtherCAT](ethercat.md) | slave stack: SII, AL state machine, mailbox, CoE, process data; LAN9253 driver |
 | [CANopen](canopen.md) | slave over the EtherCAT object dictionary: NMT, heartbeat, SDO, PDO, SYNC, EMCY; python-canopen and lely-core as masters |
-| [USB](usb.md) | device stack, CDC-ACM, CDC-NCM, WebUSB, Modbus RTU over USB, USB Power Delivery sink |
+| [USB device](usb.md) | device stack, CDC-ACM, CDC-NCM, WebUSB, Modbus RTU over a virtual serial port |
+| [USB Power Delivery](usb-pd.md) | the board as a USB-C power sink: fixed voltages and PPS, the UCPD driver |
 
 ## Application building blocks
 
