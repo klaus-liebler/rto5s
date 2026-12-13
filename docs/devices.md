@@ -30,6 +30,18 @@ The Renode test `hx711_renode` ([apps/hx711](../apps/hx711/main.cpp)) checks all
 
 `enable_conversion_ready_alert()` sets MASK/ENABLE.CNVR: ALERT (open drain, active low) goes low when a measurement is done and stays low until `acknowledge()` reads MASK/ENABLE. An EXTI interrupt on the ALERT pin tells the thread when `read()` has new values instead of reading on a fixed period. The default configuration (0x4327: 4 averages, 1.1 ms per conversion) gives a new measurement every 8.8 ms.
 
+## I2C target: the chip as an I2C EEPROM
+
+[i2c_target.hpp](../include/rtos/devices/i2c_target.hpp) is the target (slave) side, the same for every chip: a driver (`devices::I2cTargetDriver`: `init(handler)`, `on_interrupt()`, `disable()`) hands the bus events to a handler (`devices::I2cTargetHandler`: `start(read)`, `write(byte)`, `read()`, `stop(unsent)`). The drivers hold SCL (clock stretching) until the handler has answered, so the handler may take as long as it needs; `stop(unsent)` reports the bytes the driver fetched ahead and never sent.
+
+`EepromTarget<Size, AddressBytes, Hooks>` makes the chip look like an I2C EEPROM (24Cxx): the first bytes of a write set the address (big-endian, 1 or 2 bytes), the rest is stored there; a read starts at the address, which counts on and wraps at `Size`. Hooks: `pre_read(memory, address)` runs when a read is addressed, before its first byte (fill the memory with fresh values there), `post_write(memory, address, length)` after the STOP (or repeated START) that ends a write with data.
+
+| Chip | Driver | Tested |
+|---|---|---|
+| STM32H5/G4/H7 | `stm32h5::I2cTarget<I2cId, {.kernel_hz, .address, .bus_hz}, Handler>` (shared `stm32::I2cTarget`) | Renode `i2c_renode`: I2C4 writes and reads I2C1 as an EEPROM ([apps/i2c](../apps/i2c/main.cpp); the I2C model links the two instances, `ConnectTarget`) |
+| ESP32-S3 | `esp32s3::I2cTarget<i2c1_hw, {.address}, Handler>` | on the board, I2C0 to I2C1 over two jumpers ([apps/esp32s3/i2c_target.cpp](../apps/esp32s3/i2c_target.cpp)); QEMU has no I2C for the S3 |
+| STM32F1/F4 | not yet (first-generation I2C, Renode's own model has no target mode) | |
+
 ## Tests
 
 - **Host** ([devices_test.cpp](../tests/devices_test.cpp), 15 cases): every driver against a

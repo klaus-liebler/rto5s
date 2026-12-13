@@ -36,4 +36,9 @@ enum class I2cId : std::uint8_t { I2c1, I2c2, I2c3, I2c4 };
 template <I2cId Id, I2cConfig Config, class Wait = I2cPolled>
 using I2cMaster = stm32::I2cMaster<i2c_hw(Id), Config, Wait>;
 
+/// I2C target (slave), rtos::devices::I2cTargetDriver: see stm32::I2cTarget.
+template <I2cId Id, stm32::I2cTargetConfig Config, rtos::devices::I2cTargetHandler Handler>
+using I2cTarget = stm32::I2cTarget<i2c_hw(Id), Config, Handler>;
+using stm32::I2cTargetConfig;
+
 }  // namespace rtos::port::stm32h5

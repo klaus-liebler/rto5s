@@ -17,6 +17,8 @@ include $ORIGIN/INA226.cs
 include $ORIGIN/STM32H5_EXTI.cs
 include $ORIGIN/PulseGenerator.cs
 machine LoadPlatformDescription $ORIGIN/fcu.repl
+# I2C1 as a target (slave) on I2C4's bus: apps/i2c (EEPROM emulation at I2C1's own address)
+sysbus.i2c4 ConnectTarget sysbus.i2c1
 
 macro reset
 """

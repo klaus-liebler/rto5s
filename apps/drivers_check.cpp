@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "board/fcu.hpp"
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
@@ -51,6 +52,9 @@ using I2c1 = h5::I2cMaster<h5::I2cId::I2c1,
                            {.kernel_hz = board::clocks.pclk1_hz(), .cpu_hz = board::sysclk_hz, .bus_hz = 400'000}>;
 static_assert(rtos::devices::I2cController<I2c4> && rtos::devices::I2cController<I2c4Irq> &&
               rtos::devices::I2cController<I2c1>);
+using EepromTarget = rtos::devices::EepromTarget<128, 1>;
+using I2cTargetCheck = h5::I2cTarget<h5::I2cId::I2c2, {.kernel_hz = board::clocks.pclk1_hz(), .address = 0x50, .bus_hz = 400'000}, EepromTarget>;
+static_assert(rtos::devices::I2cTargetDriver<I2cTargetCheck, EepromTarget>);
 using Spi2 = h5::SpiMaster<h5::SpiId::Spi2, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = 1'000'000,
                                              .cpu_hz = board::sysclk_hz}>;
 using Pwm = h5::Timer<h5::TimerId::Tim4, {.kernel_hz = board::clocks.timer1_hz(), .update_hz = 20'000, .min_steps = 1000}>;
@@ -97,6 +101,13 @@ void drivers_check() noexcept {
     uart5.on_irq();
     (void)uart5.tx_idle();
 
+    {
+        static EepromTarget eeprom;
+        I2cTargetCheck::init(eeprom);
+        I2cTargetCheck::on_interrupt();
+        I2cTargetCheck::on_error_irq();
+        I2cTargetCheck::disable();
+    }
     I2c4::init();
     (void)I2c4::read_register(0x40, 0x02, b);
     (void)I2c4::write_register(0x40, 0x00, b);

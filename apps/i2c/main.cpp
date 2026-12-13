@@ -10,6 +10,10 @@
 //   4. the CPU while the bytes move: 20 register reads with the polled driver, then with the
 //      interrupt-driven one, while a less urgent thread counts. Busy-waiting holds it off
 //      completely; sleeping on the interrupt lets it run.
+//   5. I2C1 as a target on I2C4's bus (fcu.resc: ConnectTarget), a 256-byte EEPROM at 0x50
+//      (EepromTarget): page write (post_write), random read (pre_read at the address), a
+//      current-address read after it (the byte read ahead into TXDR is given back), pre_read
+//      refreshing the memory. Emulator only: on the board I2C1's pins are not wired to I2C4.
 //
 // Ends with one line:
 //     I2C RESULT: PASS (<polled> / <irq> background counts during 20 reads)
@@ -18,8 +22,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "board/fcu.hpp"
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/port/cm33/cycle_counter.hpp"
 #include "rtos/port/cm33/port.hpp"
@@ -67,6 +73,26 @@ using Bus = h5::I2cMaster<h5::I2cId::I2c4, bus_config, I2cWait>;
 using PolledBus = h5::I2cMaster<h5::I2cId::I2c4, bus_config>;
 using Supply = dev::Ina226<Bus, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>;
 
+struct Hooks {
+    unsigned post_writes = 0;
+    std::uint16_t last_pre_read = 0xFFFF, last_write = 0xFFFF;
+    std::size_t last_length = 0;
+    std::uint8_t live = 0;
+    void pre_read(std::span<std::byte> memory, std::uint16_t address) noexcept {
+        last_pre_read = address;
+        memory[0] = std::byte{++live};
+    }
+    void post_write(std::span<std::byte>, std::uint16_t address, std::size_t length) noexcept {
+        ++post_writes;
+        last_write = address;
+        last_length = length;
+    }
+};
+using Eeprom = dev::EepromTarget<256, 1, Hooks>;
+Eeprom eeprom;
+using Target = h5::I2cTarget<h5::I2cId::I2c1, {.kernel_hz = board::clocks.pclk1_hz(), .address = 0x50}, Eeprom>;
+static_assert(dev::I2cTargetDriver<Target, Eeprom>);
+
 std::atomic<std::uint32_t> background{0};
 
 Kernel::Thread main_tcb, background_tcb;
@@ -89,6 +115,42 @@ alignas(8) std::array<std::byte, 512> background_stack;
     for (;;) {
         kernel.sleep(1000);
     }
+}
+
+std::uint8_t at(std::size_t i) { return std::to_integer<std::uint8_t>(eeprom.memory()[i]); }
+
+void eeprom_target() {
+    using R = h5::I2cResult;
+    Target::init(eeprom);
+    const Hooks& h = eeprom.hooks();
+    if (!Bus::probe(0x50)) {
+        finish("EEPROM target: no answer at 0x50");
+    }
+    const std::array<std::byte, 9> page{std::byte{0x10}, std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
+                                        std::byte{5},    std::byte{6}, std::byte{7}, std::byte{8}};
+    if (Bus::write(0x50, page) != R::Ok || h.last_write != 0x10 || h.last_length != 8 || at(0x10) != 1 ||
+        at(0x17) != 8) {
+        finish("EEPROM target: page write");
+    }
+    std::array<std::byte, 4> rx{};
+    const std::array<std::byte, 1> addr{std::byte{0x12}};
+    if (Bus::write_read(0x50, addr, rx) != R::Ok || h.last_pre_read != 0x12 ||
+        rx != std::array{std::byte{3}, std::byte{4}, std::byte{5}, std::byte{6}}) {
+        finish("EEPROM target: random read");
+    }
+    std::array<std::byte, 2> rx2{};
+    if (Bus::read(0x50, rx2) != R::Ok || rx2 != std::array{std::byte{7}, std::byte{8}}) {
+        finish("EEPROM target: current-address read after a read");
+    }
+    const std::array<std::byte, 1> zero{std::byte{0}};
+    std::array<std::byte, 1> a{}, b{};
+    if (Bus::write_read(0x50, zero, a) != R::Ok || Bus::write_read(0x50, zero, b) != R::Ok ||
+        std::to_integer<int>(b[0]) != std::to_integer<int>(a[0]) + 1) {
+        finish("EEPROM target: pre_read refresh");
+    }
+    board::print("i2c: EEPROM target at 0x50: ");
+    board::print_dec(h.post_writes);
+    board::print(" writes\n");
 }
 
 template <class B>
@@ -143,6 +205,7 @@ void main_thread(void*) {
     if (polled != 0 || irq < 20) {
         finish("the thread must sleep while the bytes move (interrupt-driven), not busy-wait", polled, irq);
     }
+    eeprom_target();
     finish(nullptr, polled, irq);
 }
 
@@ -159,13 +222,16 @@ void background_thread(void*) {
 
 extern "C" void I2C4_EV_IRQHandler() noexcept { Bus::on_event_irq(); }
 extern "C" void I2C4_ER_IRQHandler() noexcept { Bus::on_error_irq(); }
+extern "C" void I2C1_EV_IRQHandler() noexcept { Target::on_interrupt(); }
+extern "C" void I2C1_ER_IRQHandler() noexcept { Target::on_error_irq(); }
 
 int main() {
     board::init();
     board::print("\nrto5s i2c - STM32H563 / Factory Control Unit\n");
     Port::configure(board::sysclk_hz, 1000);
     cm33::CycleCounter::enable();
-    for (const unsigned irq : {unsigned{Bus::irq_event}, unsigned{Bus::irq_error}}) {
+    for (const unsigned irq :
+         {unsigned{Bus::irq_event}, unsigned{Bus::irq_error}, unsigned{Target::irq_event}, unsigned{Target::irq_error}}) {
         cm33::nvic::ipr(irq) = 6u << (8 - RTOS_CM33_PRIO_BITS);  // kernel-aware: gives the semaphore
         cm33::nvic::enable(irq);
     }

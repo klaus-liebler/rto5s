@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
 
 namespace rtos::port::esp32s3 {
@@ -37,10 +38,11 @@ struct I2cConfig {
 struct I2cHw {
     std::uintptr_t base;
     std::uint32_t gate_bit;  ///< SYSTEM_PERIP_CLK_EN0 / SYSTEM_PERIP_RST_EN0
+    std::uint8_t source;     ///< interrupt matrix source (soc/interrupts.h, interrupt_core0_reg.h)
 };
 
-inline constexpr I2cHw i2c0_hw{0x6001'3000, 1u << 7};   // I2C_EXT0
-inline constexpr I2cHw i2c1_hw{0x6002'7000, 1u << 18};  // I2C_EXT1
+inline constexpr I2cHw i2c0_hw{0x6001'3000, 1u << 7, 42};   // I2C_EXT0, INTERRUPT_CORE0_I2C_EXT0_INTR_MAP_REG 0xA8
+inline constexpr I2cHw i2c1_hw{0x6002'7000, 1u << 18, 43};  // I2C_EXT1, 0xAC
 
 /// As stm32::I2cResult (rtos::devices::I2cController). BusError: SCL held low too long (the
 /// controller's SCL_ST_TO / SCL_MAIN_ST_TO), Timeout: the transfer exceeded its time.
@@ -56,24 +58,34 @@ inline constexpr std::uintptr_t scl_low_period = 0x00, ctr = 0x04, sr = 0x08, to
                                 data = 0x1C, int_raw = 0x20, int_clr = 0x24, int_ena = 0x28, sda_hold = 0x30,
                                 sda_sample = 0x34, scl_high_period = 0x38, scl_start_hold = 0x40,
                                 scl_rstart_setup = 0x44, scl_stop_hold = 0x48, scl_stop_setup = 0x4C,
-                                filter_cfg = 0x50, clk_conf = 0x54, comd0 = 0x58;
+                                filter_cfg = 0x50, clk_conf = 0x54, comd0 = 0x58, int_status = 0x2C,
+                                slave_addr = 0x10, scl_stretch_conf = 0x84;
 // CTR
 inline constexpr std::uint32_t sda_force_out = 1u << 0, scl_force_out = 1u << 1, ms_mode = 1u << 4,
-                               trans_start = 1u << 5, conf_upgate = 1u << 11;
+                               trans_start = 1u << 5, conf_upgate = 1u << 11, slv_tx_auto_start_en = 1u << 12;
 // SR
-inline constexpr std::uint32_t bus_busy = 1u << 4;
-inline constexpr unsigned rxfifo_cnt_shift = 8;
-inline constexpr std::uint32_t rxfifo_cnt_mask = 0x3F;
+inline constexpr std::uint32_t slave_rw = 1u << 1, bus_busy = 1u << 4;
+inline constexpr unsigned rxfifo_cnt_shift = 8, txfifo_cnt_shift = 18, stretch_cause_shift = 14;
+inline constexpr std::uint32_t rxfifo_cnt_mask = 0x3F, txfifo_cnt_mask = 0x3F, stretch_cause_mask = 3;
+// STRETCH_CAUSE (i2c_ll_slave_get_stretch_cause)
+inline constexpr std::uint32_t stretch_address_match = 0, stretch_tx_empty = 1, stretch_rx_full = 2;
 // TO
 inline constexpr std::uint32_t time_out_en = 1u << 5;
 // FIFO_CONF: its reset value (RXFIFO_WM_THRHD 11, TXFIFO_WM_THRHD 4, FIFO_PRT_EN), which ESP-IDF's
 // master keeps (it changes the register only read-modify-write)
 inline constexpr std::uint32_t fifo_conf_reset = 1u << 14 | 4u << 5 | 11u;
-inline constexpr std::uint32_t rx_fifo_rst = 1u << 12, tx_fifo_rst = 1u << 13;
+inline constexpr std::uint32_t rx_fifo_rst = 1u << 12, tx_fifo_rst = 1u << 13, fifo_prt_en = 1u << 14;
+inline constexpr unsigned txfifo_wm_thrhd_shift = 5;
 // INT_RAW / INT_CLR
+inline constexpr std::uint32_t int_rxfifo_wm = 1u << 0, int_txfifo_wm = 1u << 1, int_slave_stretch = 1u << 16;
 inline constexpr std::uint32_t int_end_detect = 1u << 3, int_arbitration_lost = 1u << 5,
                                int_trans_complete = 1u << 7, int_time_out = 1u << 8, int_nack = 1u << 10,
                                int_scl_st_to = 1u << 13, int_scl_main_st_to = 1u << 14;
+// SCL_STRETCH_CONF: STRETCH_PROTECT_NUM [9:0], SLAVE_SCL_STRETCH_EN 10, SLAVE_SCL_STRETCH_CLR 11
+inline constexpr std::uint32_t stretch_protect_max = 0x3FF, slave_scl_stretch_en = 1u << 10,
+                               slave_scl_stretch_clr = 1u << 11;
+// TO: TIME_OUT_VALUE [4:0]
+inline constexpr std::uint32_t time_out_max = 0x1F;
 // SCL_HIGH_PERIOD
 inline constexpr unsigned scl_wait_high_shift = 9;
 // FILTER_CFG
@@ -299,6 +311,142 @@ private:
     static volatile std::uint32_t& at(std::uintptr_t offset) noexcept { return reg(Hw.base + offset); }
 
     static inline std::uint32_t last_error_ = 0;
+};
+
+
+struct I2cTargetConfig {
+    std::uint8_t address;            ///< 7-bit target address
+    std::uint8_t glitch_filter = 7;  ///< as I2cConfig
+    std::uint8_t read_ahead = 4;     ///< bytes in the TX FIFO ahead of the controller's reads (1..16)
+};
+
+/// I2C target (slave) on controller Hw: the bus events go to a handler
+/// (rtos::devices::I2cTargetHandler, e.g. EepromTarget); satisfies rtos::devices::I2cTargetDriver.
+/// The application routes Hw.source to a level-1 CPU interrupt and calls on_interrupt() from it (as
+/// the UART). SCL stretching: the controller holds the clock after a read's address
+/// (STRETCH_CAUSE address match, the handler's start(true) runs and the TX FIFO is filled) and while
+/// the TX FIFO is empty or the RX FIFO full, as ESP-IDF's i2c_slave.c uses it. Received bytes are
+/// handed over when the RX FIFO reaches its threshold, at a read's address match (the write part of
+/// a write-then-read) and at the end of the transfer. Sequence: i2c_slave.c (i2c_new_slave_device,
+/// i2c_slave_isr_handler), i2c_hal_slave_init.
+template <I2cHw Hw, I2cTargetConfig Config, devices::I2cTargetHandler Handler>
+class I2cTarget {
+    static_assert(Config.address < 0x80, "7-bit address");
+    static_assert(Config.read_ahead >= 1 && Config.read_ahead <= 16, "read_ahead: 1..16 of the 32-byte FIFO");
+    static_assert(Config.glitch_filter <= 15, "FILTER_THRES: 4 bits");
+
+public:
+    static constexpr std::uint8_t address = Config.address;
+    static constexpr unsigned source = Hw.source;
+
+    static void init(Handler& handler) noexcept {
+        using namespace i2c_detail;
+        handler_ = &handler;
+        active_ = reading_ = false;
+        reg(perip_clk_en0) = reg(perip_clk_en0) | Hw.gate_bit;
+        reg(perip_rst_en0) = reg(perip_rst_en0) | Hw.gate_bit;
+        reg(perip_rst_en0) = reg(perip_rst_en0) & ~Hw.gate_bit;
+        at(clk_conf) = sclk_active;  // XTAL, undivided: the filter and the sampling run on it
+        // i2c_hal_slave_init: slave, open drain, no arbitration, MSB first; the TX side starts
+        // by itself when addressed for a read (i2c_ll_slave_enable_auto_start)
+        at(ctr) = sda_force_out | scl_force_out | slv_tx_auto_start_en;
+        at(fifo_conf) = fifo_prt_en | std::uint32_t{Config.read_ahead / 2} << txfifo_wm_thrhd_shift |
+                        rx_threshold | rx_fifo_rst | tx_fifo_rst;
+        at(fifo_conf) = fifo_prt_en | std::uint32_t{Config.read_ahead / 2} << txfifo_wm_thrhd_shift | rx_threshold;
+        at(filter_cfg) = Config.glitch_filter == 0
+                             ? 0
+                             : Config.glitch_filter | std::uint32_t{Config.glitch_filter} << sda_filter_thres_shift |
+                                   scl_filter_en | sda_filter_en;
+        at(sda_hold) = 10;  // i2c_ll_set_sda_timing(10, 10), XTAL cycles
+        at(sda_sample) = 10;
+        at(to) = time_out_max | time_out_en;
+        at(slave_addr) = Config.address;
+        at(scl_stretch_conf) = stretch_protect_max | slave_scl_stretch_en;
+        at(scl_stretch_conf) = stretch_protect_max | slave_scl_stretch_en | slave_scl_stretch_clr;
+        at(int_clr) = ~0u;
+        at(int_ena) = int_rxfifo_wm | int_trans_complete | int_slave_stretch;
+        at(ctr) = at(ctr) | conf_upgate;
+    }
+
+    /// Off the bus: interrupts off, clock gated.
+    static void disable() noexcept {
+        using namespace i2c_detail;
+        at(int_ena) = 0;
+        at(int_clr) = ~0u;
+        reg(perip_clk_en0) = reg(perip_clk_en0) & ~Hw.gate_bit;
+    }
+
+    static void on_interrupt() noexcept {
+        using namespace i2c_detail;
+        const std::uint32_t status = at(int_status);
+        at(int_clr) = status;
+        const std::uint32_t sr_now = at(sr);
+        drain_rx();
+        if ((status & int_trans_complete) != 0 && active_) {
+            // STOP: what is left in the TX FIFO was read ahead and never sent
+            const std::size_t unsent = reading_ ? (sr_now >> txfifo_cnt_shift) & txfifo_cnt_mask : 0;
+            handler_->stop(unsent);
+            if (reading_) {
+                at(fifo_conf) = at(fifo_conf) | tx_fifo_rst;
+                at(fifo_conf) = at(fifo_conf) & ~tx_fifo_rst;
+                at(int_ena) = at(int_ena) & ~int_txfifo_wm;
+            }
+            active_ = reading_ = false;
+        }
+        if ((status & int_slave_stretch) != 0) {
+            const std::uint32_t cause = (sr_now >> stretch_cause_shift) & stretch_cause_mask;
+            if (cause == stretch_address_match) {
+                const bool read = (sr_now & slave_rw) != 0;
+                begin(read);
+                if (read) {
+                    fill_tx();
+                    at(int_ena) = at(int_ena) | int_txfifo_wm;
+                }
+            } else if (cause == stretch_tx_empty) {
+                fill_tx();
+            }
+            at(scl_stretch_conf) = stretch_protect_max | slave_scl_stretch_en | slave_scl_stretch_clr;
+        }
+        if ((status & int_txfifo_wm) != 0 && reading_) {
+            fill_tx();
+        }
+    }
+
+private:
+    static constexpr std::uint32_t rx_threshold = 8;  // RXFIFO_WM_THRHD
+
+    static void begin(bool read) noexcept {
+        handler_->start(read);
+        active_ = true;
+        reading_ = read;
+    }
+
+    /// received bytes to the handler (a write transfer begins with the first of them)
+    static void drain_rx() noexcept {
+        using namespace i2c_detail;
+        for (std::uint32_t n = (at(sr) >> rxfifo_cnt_shift) & rxfifo_cnt_mask; n != 0; --n) {
+            const auto b = static_cast<std::byte>(at(data) & 0xFF);
+            if (!active_ || reading_) {
+                begin(false);
+            }
+            handler_->write(b);
+        }
+    }
+
+    /// the TX FIFO up to read_ahead bytes
+    static void fill_tx() noexcept {
+        using namespace i2c_detail;
+        for (std::uint32_t n = (at(sr) >> txfifo_cnt_shift) & txfifo_cnt_mask; n < Config.read_ahead; ++n) {
+            at(data) = std::to_integer<std::uint32_t>(handler_->read());
+        }
+    }
+
+    static volatile std::uint32_t& reg(std::uintptr_t a) noexcept { return *reinterpret_cast<volatile std::uint32_t*>(a); }
+    static volatile std::uint32_t& at(std::uintptr_t offset) noexcept { return reg(Hw.base + offset); }
+
+    static inline Handler* handler_ = nullptr;
+    static inline bool active_ = false;
+    static inline bool reading_ = false;
 };
 
 }  // namespace rtos::port::esp32s3

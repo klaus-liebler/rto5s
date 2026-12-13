@@ -151,6 +151,13 @@ Done:
   Lesson from the board: the transfer deadline is checked against the hardware once more after it
   has passed, because the Wi-Fi start-up holds the CPU for more than the transfer timeout (10 ms by default)
   (`i2c_detail::poll`, host test `Esp32s3I2c.DeadlineAfterAPreemptionChecksTheHardwareAgain`).
+- **I2C target** (`i2c.hpp`, `I2cTarget<i2c1_hw, {.address}, Handler>`, interface in
+  [devices.md](devices.md#i2c-target-the-chip-as-an-i2c-eeprom)): slave mode with SCL stretching
+  (`SCL_STRETCH_CONF`: after a read's address, TX FIFO empty, RX FIFO full), the TX side started by
+  the hardware (`SLV_TX_AUTO_START_EN`), bytes read ahead into the TX FIFO (`read_ahead`, default
+  4) and given back at the STOP. Sequence from ESP-IDF's `i2c_slave.c`. Board test
+  `esp32s3_i2c_target` (RAM image): I2C0 writes and reads I2C1 as an EEPROM; it needs two jumpers,
+  GPIO6 to GPIO4 and GPIO7 to GPIO5 (one pad has one output signal). Not yet run on the board.
 
 Next, in this order, each with a compile-time config, host tests of the `constexpr` calculations and
 a QEMU test where QEMU models it: SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C in QEMU, SPI master (GDMA), LEDC, RMT,

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/ch224q.hpp"
@@ -65,6 +66,9 @@ struct I2c1Wait {
 };
 using I2c1 = h7::I2cMaster<h7::I2cId::I2c1, {.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bus_hz = 400'000},
                            I2c1Wait>;
+using EepromTarget = rtos::devices::EepromTarget<128, 1>;
+using I2cTargetCheck = h7::I2cTarget<h7::I2cId::I2c2, {.kernel_hz = clocks.pclk1_hz(), .address = 0x50, .bus_hz = 400'000}, EepromTarget>;
+static_assert(rtos::devices::I2cTargetDriver<I2cTargetCheck, EepromTarget>);
 using Spi2 = h7::SpiMaster<h7::SpiId::Spi2, {.kernel_hz = clocks.pll1_q_hz(), .max_bus_hz = 1'000'000, .cpu_hz = cpu_hz}>;
 using Pwm = h7::Timer<h7::TimerId::Tim4, {.kernel_hz = clocks.timer1_hz(), .update_hz = 1'000, .min_steps = 1000}>;
 using Leds = h7::Timer<h7::TimerId::Tim15, {.kernel_hz = clocks.timer2_hz(), .update_hz = 800'000}>;
@@ -123,6 +127,13 @@ void drivers_check() noexcept {
     (void)servo.read(b);
     servo.on_irq();
 
+    {
+        static EepromTarget eeprom;
+        I2cTargetCheck::init(eeprom);
+        I2cTargetCheck::on_interrupt();
+        I2cTargetCheck::on_error_irq();
+        I2cTargetCheck::disable();
+    }
     I2c4::init();
     (void)I2c4::read_register(0x40, 0x02, b);
     I2c4::recover();
