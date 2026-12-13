@@ -11,6 +11,7 @@
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
+#include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
@@ -434,6 +435,22 @@ std::span<const std::byte> text(const char (&s)[N]) {
     selftest::report("SHA accelerator: SHA-1/256/384/512, two streams in turns", ok);
 }
 
+// RNG: 64 words, no two in a row equal, the ones among the 2048 bits within 5 standard deviations
+// of 1024 (sigma = 22.6).
+[[gnu::noinline]] void test_rng() {
+    using Rng = rtos::port::esp32s3::Rng<target::clocks>;
+    Rng::enable();
+    std::uint32_t prev = Rng::next(), ones = 0;
+    bool repeats = false;
+    for (int i = 0; i < 64; ++i) {
+        const std::uint32_t w = Rng::next();
+        repeats = repeats || w == prev;
+        ones += static_cast<std::uint32_t>(__builtin_popcount(w));
+        prev = w;
+    }
+    selftest::report("RNG: 64 words, no repeats, bit balance", !repeats && ones > 1024 - 113 && ones < 1024 + 113);
+}
+
 // AES accelerator: FIPS-197 appendix C.1 and C.3 (AES-128, AES-256), decryption back, and CTR
 // (NIST SP 800-38A F.5.1, two blocks: the counter carries into the next byte).
 [[gnu::noinline]] void test_aes() {
@@ -478,6 +495,7 @@ void selftest::target_tests() {
     test_mpi();
     test_sha();
     test_aes();
+    test_rng();
 }
 
 extern "C" {

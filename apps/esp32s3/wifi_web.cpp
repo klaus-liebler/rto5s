@@ -41,6 +41,7 @@
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/i2c.hpp"
 #endif
+#include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/station.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -548,8 +549,9 @@ Server::ApiResult api_begin(void*, const Server::ApiRequest& request, Server::Ap
 const Server::ApiHandler api_handler{.context = nullptr, .prefix = "/api/", .begin = &api_begin};
 
 bool rng_fill(std::span<std::byte> out) noexcept {
-    // the hardware RNG; with the radio on its source is true RF noise (TRM, Random Number Generator)
-    return g_wifi_osi_funcs._get_random(reinterpret_cast<std::uint8_t*>(out.data()), out.size()) == 0;
+    // the hardware RNG (RC_FAST noise, and RF noise with the radio on), 16 APB cycles per word
+    s3::Rng<clocks>::fill(out);
+    return true;
 }
 
 // ---- start-up ------------------------------------------------------------------------
@@ -642,6 +644,7 @@ void net_main(void*) {
 
 int main() {
     s3::clock::configure<clocks>();
+    s3::Rng<clocks>::enable();
     s3::systimer::enable();
     con::write(RTOS_WEATHER ? "\nrto5s weather station - ESP32-S3, BME280, Wi-Fi\n" : "\nrto5s web device - ESP32-S3 over Wi-Fi\n");
     rtos::port::xtensa::XtensaPort::configure(clocks.cpu_hz(), 1000);

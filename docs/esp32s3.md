@@ -315,6 +315,10 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   accesses and the wait); wolfCrypt's AES-128-GCM in software 583 us/KB. Bulk data would need the
   DMA block mode (GDMA). Both units: self-test in QEMU and on the board (FIPS 180-2, FIPS-197,
   SP 800-38A vectors). Not yet wired into wolfSSL.
+- RNG (`rng.hpp`, `Rng<clocks>`): WDEV_RND_REG with its entropy source switched on (RC_FAST
+  clock; the radio adds RF noise while it runs), words at least 16 APB cycles apart as
+  `esp_random()`; the SAR ADC noise ESP-IDF adds as insurance is left out (needs the ADC). The web
+  device seeds wolfSSL from it. Self-test (no repeats, bit balance) in QEMU and on the board.
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead
