@@ -290,6 +290,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   handshake dropped from about 0.5 s to 0.1 s (curl from the PC, including the extra round trip).
   Next: X25519 on the MPI unit (constant time in hardware), then the SHA and AES accelerators.
 
+- JTAG on the board over the native USB socket (USB-Serial-JTAG, interface 2): ESP-IDF's OpenOCD
+  (`openocd -c "set ESP_ONLYCPU 1" -f board/esp32s3-builtin.cfg`, core 1 is held in reset) halts
+  the running firmware and serves GDB on port 3333. Windows: the interface needs a WinUSB binding
+  with a `DeviceInterfaceGUIDs` value (Zadig's package, or the value set under the interface's
+  `Device Parameters`); Windows' own automatic WinUSB binding has none, OpenOCD then reports
+  `LIBUSB_ERROR_NOT_FOUND`.
+
 Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting (pings
 40-120 ms), the hardware ECC/SHA accelerators for TLS.
 
