@@ -14,6 +14,7 @@
 #include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
+#include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -539,6 +540,84 @@ std::span<const std::byte> text(const char (&s)[N]) {
     selftest::report("Timer group: 1 MHz count, alarm, auto-reload, watchdog stage 0", rate && alarm && reload && wdt);
 }
 
+// TWAI (CAN) in self test mode, TX and RX on GPIO6 (no transceiver, no other node): a standard
+// and an extended frame come back through the pad, received by interrupt; five extended 8-byte
+// frames (65 bytes) overflow the 64-byte receive FIFO, four of them are read back.
+constexpr unsigned twai_cpu_int = 3;
+static_assert(xt::int_level[twai_cpu_int] == 1);
+using TwaiSelf = s3::Twai<{.apb_hz = target::clocks.apb_hz(), .bitrate = 500'000, .tx = {6}, .rx = {6}, .self_test = true}>;
+volatile std::uint32_t twai_irqs = 0;
+std::array<rtos::devices::CanFrame, 2> twai_irq_frames{};
+
+[[gnu::noinline]] void test_twai() {
+    namespace st = s3::systimer;
+    static_assert(rtos::devices::CanController<TwaiSelf>);
+    const auto wait_idle = [] {
+        const std::uint32_t t0 = st::now32();
+        while (!TwaiSelf::tx_idle()) {
+            if (st::now32() - t0 > st::hz / 100) {
+                return false;
+            }
+        }
+        return true;
+    };
+    bool ok = TwaiSelf::init();
+    const bool came_up = ok;
+    s3::intmatrix::map(TwaiSelf::source) = twai_cpu_int;
+    TwaiSelf::enable_rx_irq();
+    xt::enable_interrupt(twai_cpu_int);
+    const rtos::devices::CanFrame a{.id = 0x5A5, .length = 3, .data = {0x11, 0x22, 0x33}};
+    const rtos::devices::CanFrame b{.id = 0x1234'5678, .extended = true, .length = 8, .data = {1, 2, 3, 4, 5, 6, 7, 8}};
+    ok = ok && TwaiSelf::send(a) && wait_idle();
+    ok = ok && TwaiSelf::send(b) && wait_idle();
+    const std::uint32_t t0 = st::now32();
+    while (twai_irqs < 2 && st::now32() - t0 < st::hz / 100) {
+    }
+    xt::disable_interrupt(twai_cpu_int);
+    const std::uint32_t irqs = twai_irqs;
+    const bool echoed = irqs == 2 && twai_irq_frames[0] == a && twai_irq_frames[1] == b;
+    // overflow
+    bool sent = true;
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        rtos::devices::CanFrame f = b;
+        f.id = 0x100 + i;
+        sent = sent && TwaiSelf::send(f) && wait_idle();
+    }
+    const bool overflowed = TwaiSelf::rx_overflowed();
+    std::uint32_t got = 0;
+    bool in_order = true;
+    rtos::devices::CanFrame f;
+    while (TwaiSelf::receive(f)) {
+        in_order = in_order && f.id == 0x100 + got && f.extended && f.length == 8;
+        ++got;
+    }
+    const rtos::devices::CanStatus status = TwaiSelf::status();
+    const bool clean = status.tx_errors == 0 && status.rx_errors == 0 && !status.bus_off && !TwaiSelf::rx_overflowed();
+    TwaiSelf::stop();
+    const bool pass = came_up && ok && echoed && sent && overflowed && got == 4 && in_order && clean;
+    if (!pass) {
+        namespace con = s3::console;
+        con::write("[selftest] twai: up ");
+        con::write_dec(came_up ? 1u : 0u);
+        con::write(" sent ");
+        con::write_dec(ok ? 1u : 0u);
+        con::write(" irqs ");
+        con::write_dec(irqs);
+        con::write(" echoed ");
+        con::write_dec(echoed ? 1u : 0u);
+        con::write(" overflow ");
+        con::write_dec(overflowed ? 1u : 0u);
+        con::write(" got ");
+        con::write_dec(got);
+        con::write(" tec ");
+        con::write_dec(status.tx_errors);
+        con::write(" rec ");
+        con::write_dec(status.rx_errors);
+        con::write("\n");
+    }
+    selftest::report("TWAI: self test over GPIO6, RX interrupt, FIFO overflow", pass);
+}
+
 // AES accelerator: FIPS-197 appendix C.1 and C.3 (AES-128, AES-256), decryption back, and CTR
 // (NIST SP 800-38A F.5.1, two blocks: the counter carries into the next byte).
 [[gnu::noinline]] void test_aes() {
@@ -585,6 +664,7 @@ void selftest::target_tests() {
     test_aes();
     test_rng();
     test_timer_group();
+    test_twai();
 }
 
 extern "C" {
@@ -596,6 +676,18 @@ void rtos_xtensa_irq_2() noexcept {
         uart2_pads.on_irq();
     } else {
         uart1.on_irq();
+    }
+}
+void rtos_xtensa_irq_3() noexcept {
+    if ((TwaiSelf::on_interrupt() & 1u) == 0) {
+        return;
+    }
+    rtos::devices::CanFrame f;
+    while (TwaiSelf::receive(f)) {
+        if (twai_irqs < twai_irq_frames.size()) {
+            twai_irq_frames[twai_irqs] = f;
+        }
+        twai_irqs = twai_irqs + 1;
     }
 }
 void rtos_xtensa_irq_1() noexcept {

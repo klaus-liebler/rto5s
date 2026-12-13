@@ -20,6 +20,7 @@
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
+#include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -590,6 +591,60 @@ TEST(Esp32s3TimerGroup, DividerAndWatchdogTicks) {
     EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 1}), 2u);  // rounded up
     EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 10, .prescaler = 8'000}), 100u);
     EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 10, .prescaler = 70'000}), 0u);
+}
+
+TEST(Esp32s3Twai, BitTiming) {
+    // 500 kbit/s from 80 MHz: 16 quanta, prescaler 10, sample point 87.5 %
+    constexpr auto t = s3c::twai_bit_timing(80'000'000, 500'000, 875);
+    static_assert(t.valid && t.prescaler == 10 && t.tseg1 == 13 && t.tseg2 == 2 && t.sjw == 2);
+    EXPECT_EQ(t.sample_permille(), 875u);
+    EXPECT_EQ(s3c::twai_btr0(t), 0x4004u);  // SJW-1 = 1 at [15:14], BRP/2-1 = 4
+    EXPECT_EQ(s3c::twai_btr1(t), 0x1Cu);    // TSEG2-1 = 1 at [6:4], TSEG1-1 = 12
+    for (std::uint32_t rate : {1'000'000u, 800'000u, 250'000u, 125'000u, 50'000u, 25'000u}) {
+        const auto r = s3c::twai_bit_timing(80'000'000, rate, 875);
+        ASSERT_TRUE(r.valid) << rate;
+        EXPECT_EQ(r.prescaler % 2, 0u) << rate;
+        EXPECT_EQ(80'000'000u, rate * r.prescaler * r.quanta()) << rate;
+    }
+    EXPECT_FALSE(s3c::twai_bit_timing(80'000'000, 3'000'000, 875).valid);  // fewer than 8 quanta
+    EXPECT_FALSE(s3c::twai_bit_timing(80'000'000, 0, 875).valid);
+}
+
+TEST(Esp32s3Twai, FrameBufferLayout) {
+    // twai_ll_format_frame_buffer: frame information, the identifier big-endian left-aligned
+    const rtos::devices::CanFrame std_frame{.id = 0x5A5, .length = 3, .data = {0x11, 0x22, 0x33}};
+    const auto b = s3c::twai_tx_buffer(std_frame);
+    EXPECT_EQ(b[0], 0x03);
+    EXPECT_EQ(b[1], 0x5A5 >> 3);
+    EXPECT_EQ(b[2], (0x5A5 << 5) & 0xE0);
+    EXPECT_EQ(b[3], 0x11);
+    EXPECT_EQ(b[5], 0x33);
+    EXPECT_EQ(s3c::twai_rx_frame(b), std_frame);
+    const rtos::devices::CanFrame ext{.id = 0x1234'5678, .extended = true, .length = 8, .data = {1, 2, 3, 4, 5, 6, 7, 8}};
+    const auto e = s3c::twai_tx_buffer(ext);
+    EXPECT_EQ(e[0], 0x88);
+    EXPECT_EQ(e[1], 0x91);  // 0x12345678 << 3 = 0x91A2B3C0
+    EXPECT_EQ(e[4], 0xC0);
+    EXPECT_EQ(e[5], 1);
+    EXPECT_EQ(e[12], 8);
+    EXPECT_EQ(s3c::twai_rx_frame(e), ext);
+    auto remote = e;
+    remote[0] |= 0x40;  // RTR: no data
+    EXPECT_EQ(s3c::twai_rx_frame(remote).length, 0);
+    auto long_dlc = b;
+    long_dlc[0] = 0x0F;  // DLC 15 means 8 bytes
+    EXPECT_EQ(s3c::twai_rx_frame(long_dlc).length, 8);
+}
+
+TEST(Esp32s3Twai, LastErrorFromErrorCodeCapture) {
+    using E = rtos::devices::CanLastError;
+    const auto code = [](E e) { return static_cast<std::uint8_t>(e); };
+    EXPECT_EQ(s3c::twai_last_error(0u << 6), code(E::Bit1));
+    EXPECT_EQ(s3c::twai_last_error(1u << 6), code(E::Form));
+    EXPECT_EQ(s3c::twai_last_error(2u << 6), code(E::Stuff));
+    EXPECT_EQ(s3c::twai_last_error(3u << 6 | 25), code(E::Ack));  // ACK slot
+    EXPECT_EQ(s3c::twai_last_error(3u << 6 | 8), code(E::Crc));   // CRC sequence
+    EXPECT_EQ(s3c::twai_last_error(3u << 6 | 10), code(E::Form));
 }
 
 TEST(Esp32s3Aes, ModeRegister) {

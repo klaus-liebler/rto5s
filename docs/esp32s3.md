@@ -328,6 +328,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   needed three fixes (patch 0008): its counters dropped up to one tick per read (a polled SYSTIMER
   ran 8 % slow), DIVIDER 0 divided by zero instead of 65536, and the S3 watchdog's configuration
   only took effect with the C3's CONF_UPDATE_EN bit.
+- TWAI (`twai.hpp`, `Twai<{apb_hz, bitrate, tx, rx}>`): classic CAN with the STM32 drivers'
+  interface (`devices::CanController`): compile-time bit timing (even prescaler 2..16384), accept
+  all, one transmit buffer, 64-byte receive FIFO, RX interrupt (source 37), bus-off recovery.
+  A frame that overran the FIFO still reaches its head, marked with SR.MS: `receive()` skips it
+  (seen on the board). Self-test: self test mode with TX and RX on GPIO6, a standard and an
+  extended frame back by interrupt, the overflow; QEMU (patch 0009: the SJA1000 model ignored the
+  self reception request) and the board.
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead

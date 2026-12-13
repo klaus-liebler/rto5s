@@ -13,7 +13,7 @@ codes, `may_read()`/`may_write()`).
 | Slave | `canopen/slave.hpp` | `Slave<TxDepth, SegmentBytes, Rpdos, Tpdos>`: NMT slave with boot-up, heartbeat producer (1017h) and consumer (1016h, error behaviour 1029h), SDO server (expedited, segmented, block with CRC-16), PDOs (1400h-1BFFh), SYNC consumer (1005h, 1006h), EMCY (1014h, history 1003h, 1001h), store/restore of the communication parameters (1010h/1011h); `standard_objects()` (1000h-1018h without EtherCAT's 1C00h-1C13h), `valid_dictionary()` |
 
 The slave is pure: `receive(frame, now_ms)`, `tick(now_ms)`, `pop(frame)`; the CAN driver
-(`port/stm32*/fdcan.hpp`, `stm32/bxcan.hpp`) and the thread are the application's. During a block upload
+(`port/stm32*/fdcan.hpp`, `stm32/bxcan.hpp`, `esp32s3/twai.hpp`) and the thread are the application's. During a block upload
 `pop()` makes the next segment when its queue is empty, so the transmit queue stays small.
 
 Access follows the NMT state: an entry's PRE-OP bits apply in PRE-OPERATIONAL, its OP bits in

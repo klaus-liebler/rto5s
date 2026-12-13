@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
@@ -97,6 +98,7 @@ using Diag = h7::ExtiLine<{h7::gpio::GpioPort::D, 6}, h7::ExtiEdge::Both>;
 using Pressure = h7::Adc<h7::AdcId::Adc1, {.cpu_hz = cpu_hz, .channel = 18}>;
 using CpuTemperature = h7::CpuTemperature<{.cpu_hz = cpu_hz}>;
 using Can = h7::Fdcan<{.kernel_hz = clocks.pll1_q_hz(), .cpu_hz = cpu_hz, .bitrate = 500'000}>;
+static_assert(rtos::devices::CanController<Can>);
 h7::flash::Region<0x081C'0000, 256 * 1024, cpu_hz> missions;
 using Pool = rtos::net::PacketPool<16>;
 RTOS_DMA_BUFFER Pool pool;

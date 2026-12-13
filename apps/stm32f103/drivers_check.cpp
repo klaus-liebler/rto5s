@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/devices/can.hpp"
 #include "rtos/port/stm32f1/bxcan.hpp"
 #include "rtos/devices/i2c.hpp"
 #include "rtos/devices/ws2812.hpp"
@@ -62,6 +63,7 @@ using I2c1Fast = f1::I2cMaster<f1::I2cId::I2c1, {.pclk1_hz = clocks.pclk1_hz(), 
                                                  .scl = {GpioPort::B, 8}, .sda = {GpioPort::B, 9}}>;
 static_assert(rtos::devices::I2cController<I2c2> && rtos::devices::I2cController<I2c1Fast>);
 using Can = f1::BxCan<{.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bitrate = 125'000}>;
+static_assert(rtos::devices::CanController<Can>);
 static_assert(Can::bit_timing.prescaler == 16 && Can::bit_timing.quanta() == 18);
 using Pwm = f1::Timer<f1::TimerId::Tim4, {.kernel_hz = clocks.timer1_hz(), .update_hz = 1'000, .min_steps = 1000}>;
 using Knob = f1::Timer<f1::TimerId::Tim2, {.kernel_hz = clocks.timer1_hz(), .tick_hz = clocks.timer1_hz()}>;

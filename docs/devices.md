@@ -42,6 +42,17 @@ The Renode test `hx711_renode` ([apps/hx711](../apps/hx711/main.cpp)) checks all
 | ESP32-S3 | `esp32s3::I2cTarget<i2c1_hw, {.address}, Handler>` | on the board, I2C0 to I2C1 over two jumpers ([apps/esp32s3/i2c_target.cpp](../apps/esp32s3/i2c_target.cpp)); QEMU has no I2C for the S3 |
 | STM32F1/F4 | not yet (first-generation I2C, Renode's own model has no target mode) | |
 
+## CAN: one interface for every chip
+
+[can.hpp](../include/rtos/devices/can.hpp) holds the classic CAN types the chip drivers share (`devices::CanFrame`, `devices::CanStatus` with the last error in the FDCAN's numbering, `devices::CanLastError`) and the concept `devices::CanController`: `init()`, `send(frame)`, `receive(frame)`, `rx_overflowed()`, `status()`, `recover()`. Every driver satisfies it (checked in the drivers_check of each chip and in the ESP32-S3 self-test).
+
+| Chip | Driver | Tested |
+|---|---|---|
+| STM32H5/G4 | `stm32h5::Fdcan`, `stm32g4::Fdcan` (shared `stm32::Fdcan`) | bit timing on the host; compiled in drivers_check |
+| STM32H7 | `stm32h7::Fdcan` | bit timing on the host; compiled in drivers_check |
+| STM32F1/F4 | `stm32f1::BxCan`, `stm32f4::BxCan` (shared `stm32::BxCan`) | bit timing on the host; compiled in drivers_check |
+| ESP32-S3 | `esp32s3::Twai<{.apb_hz, .bitrate, .tx, .rx}>` (SJA1000 in PeliCAN mode) | self test mode over one pad (no transceiver), QEMU and the board |
+
 ## Tests
 
 - **Host** ([devices_test.cpp](../tests/devices_test.cpp), 15 cases): every driver against a

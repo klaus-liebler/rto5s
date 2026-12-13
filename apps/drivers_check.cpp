@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "board/fcu.hpp"
+#include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/ina226.hpp"
@@ -64,6 +65,7 @@ using Pressure = h5::Adc<h5::AdcId::Adc1, {.kernel_hz = board::clocks.hclk_hz(),
                                            .channel = 18, .sample = h5::AdcSample::Cycles2_5}>;
 using CpuTemperature = h5::Dts<{.pclk_hz = board::clocks.pclk1_hz()}>;
 using Can = h5::Fdcan<{.kernel_hz = board::pll1_q_hz, .cpu_hz = board::sysclk_hz, .bitrate = 500'000}>;
+static_assert(rtos::devices::CanController<Can>);
 using Wide = h5::Timer<h5::TimerId::Tim2, {.kernel_hz = board::clocks.timer1_hz(), .tick_hz = 250'000'000}>;
 h5::UsbDrdFs<> usb_fs;
 using LedDma = h5::DmaChannel<{.channel = 2, .request = h5::DmaRequest::Tim15Ch1,

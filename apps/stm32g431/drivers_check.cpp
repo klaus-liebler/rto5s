@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/port/stm32g4/adc.hpp"
@@ -59,6 +60,7 @@ using Pwm = g4::Timer<g4::TimerId::Tim3, {.kernel_hz = clocks.timer1_hz(), .upda
 using Leds = g4::Timer<g4::TimerId::Tim16, {.kernel_hz = clocks.timer2_hz(), .update_hz = 800'000}>;
 using Supply = g4::Adc<g4::AdcId::Adc2, {.kernel_hz = clocks.sysclk_hz(), .cpu_hz = cpu_hz, .channel = 12}>;
 using Can = g4::Fdcan<{.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bitrate = 500'000}>;
+static_assert(rtos::devices::CanController<Can>);
 using LedDma = g4::DmaChannel<{.channel = 3, .request = g4::DmaRequest::Tim16Ch1,
                                .direction = g4::DmaDirection::MemoryToPeripheral, .memory_bytes = 2,
                                .peripheral_bytes = 2}>;
