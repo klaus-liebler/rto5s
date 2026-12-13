@@ -1,0 +1,340 @@
+PICS 0
+-- EPICS of the rto5s VTS test device (tests/vts/bacnet_vts_iut.cpp): the values the VTS
+-- scripts compare with {Property}. Format: emulation/conformance/vts/vts.py (class Epics):
+-- "text", (type, n), {T,F} bit string, 12 Unsigned, -3 or INT:n Integer, 1.5 Real, ENUM:n, TRUE/FALSE,
+-- NULL, [a, b] an array or list, ? a value that changes at run time.
+List of Objects in test device:
+{
+  {
+    object-identifier: (device, 481641)
+    object-name: "rto5s VTS IUT"
+    object-type: ENUM:8
+    system-status: ENUM:0
+    vendor-name: "rto5s"
+    vendor-identifier: 0
+    model-name: "rto5s"
+    firmware-revision: "1"
+    application-software-version: "1"
+    protocol-version: 1
+    protocol-revision: 22
+    protocol-services-supported: {T,F,F,T,T,T,F,F,F,F,F,F,T,F,T,T,T,T,F,F,T,F,F,F,F,F,T,T,T,T,F,F,T,T,T,T,T,F,T,T,F,F,F,F,F,F,F,F,F,F}
+    protocol-object-types-supported: {T,T,T,T,T,T,F,F,T,F,F,F,F,T,T,T,F,F,F,T,T,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,F,T,F,F,F,F,F,F}
+    object-list: [(device, 481641), (analog-input, 1), (analog-input, 2), (analog-output, 1), (analog-value, 1), (binary-input, 1), (binary-input, 2), (binary-output, 1), (binary-value, 1), (multi-state-input, 1), (multi-state-output, 1), (multi-state-value, 1), (analog-value, 2), (analog-value, 3), (binary-value, 2), (binary-value, 3), (multi-state-input, 2), (multi-state-value, 2), (notification-class, 1), (trend-log, 1), (network-port, 1)]
+    max-apdu-length-accepted: 1024
+    segmentation-supported: ENUM:3
+    apdu-timeout: 3000
+    number-of-apdu-retries: 3
+    device-address-binding: []
+    database-revision: ?
+    description: "VTS"
+    location: "Labor"
+    local-date: ?
+    local-time: ?
+    utc-offset: INT:0
+    daylight-savings-status: FALSE
+    active-cov-subscriptions: []
+    last-restart-reason: ENUM:0
+    time-of-device-restart: ?
+    status-flags: ?
+  }
+  {
+    object-identifier: (analog-input, 1)
+    object-name: "AI Temperatur"
+    object-type: ENUM:0
+    present-value: ?
+    description: "Vorlauf"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:62
+    min-pres-value: -3.4028234663852886e+38
+    max-pres-value: 3.4028234663852886e+38
+    resolution: 0.10000000149011612
+    cov-increment: 1.0
+  }
+  {
+    object-identifier: (analog-input, 2)
+    object-name: "AI Druck"
+    object-type: ENUM:0
+    present-value: ?
+    description: "Druck"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:98
+    min-pres-value: -3.4028234663852886e+38
+    max-pres-value: 3.4028234663852886e+38
+    resolution: 1.0
+    cov-increment: 1.0
+    time-delay: 0
+    notification-class: 1
+    event-enable: {T,T,T}
+    acked-transitions: ?
+    notify-type: ENUM:0
+    event-time-stamps: ?
+    high-limit: 50.0
+    low-limit: 10.0
+    deadband: 2.0
+    limit-enable: {T,T}
+  }
+  {
+    object-identifier: (analog-output, 1)
+    object-name: "AO Ventil"
+    object-type: ENUM:1
+    present-value: ?
+    description: "Ventil"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:98
+    min-pres-value: 0.0
+    max-pres-value: 100.0
+    resolution: 0.10000000149011612
+    cov-increment: 1.0
+    priority-array: [NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL]
+    relinquish-default: 0.0
+  }
+  {
+    object-identifier: (analog-value, 1)
+    object-name: "AV Sollwert"
+    object-type: ENUM:2
+    present-value: ?
+    description: "Sollwert"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:62
+    min-pres-value: -3.4028234663852886e+38
+    max-pres-value: 3.4028234663852886e+38
+    resolution: 0.10000000149011612
+    cov-increment: 5.0
+  }
+  {
+    object-identifier: (analog-value, 2)
+    object-name: "AV Grenzwert"
+    object-type: ENUM:2
+    present-value: ?
+    description: "Grenzwert"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:98
+    min-pres-value: -3.4028234663852886e+38
+    max-pres-value: 3.4028234663852886e+38
+    resolution: 0.10000000149011612
+    cov-increment: 1.0
+  }
+  {
+    object-identifier: (analog-value, 3)
+    object-name: "AV Faktor"
+    object-type: ENUM:2
+    present-value: ?
+    description: "Faktor"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    units: ENUM:95
+    min-pres-value: -3.4028234663852886e+38
+    max-pres-value: 3.4028234663852886e+38
+    resolution: 0.10000000149011612
+    cov-increment: 1.0
+  }
+  {
+    object-identifier: (binary-input, 1)
+    object-name: "BI Schalter"
+    object-type: ENUM:3
+    present-value: ?
+    description: "Schalter"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    polarity: ENUM:0
+    inactive-text: "inactive"
+    active-text: "active"
+  }
+  {
+    object-identifier: (binary-input, 2)
+    object-name: "BI Stoerung"
+    object-type: ENUM:3
+    present-value: ?
+    description: "Stoerung"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    polarity: ENUM:0
+    inactive-text: "inactive"
+    active-text: "active"
+    time-delay: 0
+    notification-class: 1
+    event-enable: {T,T,T}
+    acked-transitions: ?
+    notify-type: ENUM:0
+    event-time-stamps: ?
+    alarm-value: ENUM:1
+  }
+  {
+    object-identifier: (binary-output, 1)
+    object-name: "BO Pumpe"
+    object-type: ENUM:4
+    present-value: ?
+    description: "Pumpe"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    polarity: ENUM:0
+    inactive-text: "inactive"
+    active-text: "active"
+    priority-array: [NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL]
+    relinquish-default: ENUM:0
+  }
+  {
+    object-identifier: (binary-value, 1)
+    object-name: "BV Freigabe"
+    object-type: ENUM:5
+    present-value: ?
+    description: "Freigabe"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    inactive-text: "inactive"
+    active-text: "active"
+  }
+  {
+    object-identifier: (binary-value, 2)
+    object-name: "BV Handbetrieb"
+    object-type: ENUM:5
+    present-value: ?
+    description: "Handbetrieb"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    inactive-text: "inactive"
+    active-text: "active"
+  }
+  {
+    object-identifier: (binary-value, 3)
+    object-name: "BV Quittung"
+    object-type: ENUM:5
+    present-value: ?
+    description: "Quittung"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    inactive-text: "inactive"
+    active-text: "active"
+  }
+  {
+    object-identifier: (multi-state-input, 1)
+    object-name: "MSI Luefter"
+    object-type: ENUM:13
+    present-value: ?
+    description: "Luefter"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    number-of-states: 3
+    state-text: ["aus", "stufe 1", "stufe 2"]
+  }
+  {
+    object-identifier: (multi-state-input, 2)
+    object-name: "MSI Klappe"
+    object-type: ENUM:13
+    present-value: ?
+    description: "Klappe"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    number-of-states: 3
+    state-text: ["aus", "stufe 1", "stufe 2"]
+  }
+  {
+    object-identifier: (multi-state-output, 1)
+    object-name: "MSO Luefter"
+    object-type: ENUM:14
+    present-value: ?
+    description: "Luefter"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    number-of-states: 3
+    state-text: ["aus", "stufe 1", "stufe 2"]
+    priority-array: [NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL]
+    relinquish-default: 1
+  }
+  {
+    object-identifier: (multi-state-value, 1)
+    object-name: "MSV Betriebsart"
+    object-type: ENUM:19
+    present-value: ?
+    description: "Betriebsart"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    number-of-states: 4
+    state-text: ["auto", "hand", "aus", "service"]
+  }
+  {
+    object-identifier: (multi-state-value, 2)
+    object-name: "MSV Modus"
+    object-type: ENUM:19
+    present-value: ?
+    description: "Modus"
+    status-flags: ?
+    event-state: ?
+    reliability: ?
+    out-of-service: FALSE
+    number-of-states: 4
+    state-text: ["auto", "hand", "aus", "service"]
+  }
+  {
+    object-identifier: (notification-class, 1)
+    object-name: "NC Stoerungen"
+    object-type: ENUM:15
+    notification-class: 1
+    priority: [100, 50, 200]
+    ack-required: {T,T,F}
+    recipient-list: []
+    description: "Stoerungen"
+  }
+  {
+    object-identifier: (trend-log, 1)
+    object-name: "TL Temperatur"
+    object-type: ENUM:20
+    enable: TRUE
+    stop-when-full: FALSE
+    buffer-size: 16
+    log-buffer: ?
+    record-count: ?
+    total-record-count: ?
+    event-state: ?
+    logging-type: ENUM:0
+    status-flags: ?
+    description: "Temperatur"
+    log-device-object-property: ?
+    log-interval: 6000
+  }
+  {
+    object-identifier: (network-port, 1)
+    object-name: "port0"
+    object-type: ENUM:56
+    status-flags: ?
+    reliability: ?
+    out-of-service: FALSE
+  }
+}

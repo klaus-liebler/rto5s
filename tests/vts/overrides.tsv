@@ -1,0 +1,15 @@
+# script (or *)	variable	value: replaces the script's SETUP value for the rto5s test device
+DataSharing/ReadProperty -IP.vts	OBJECT5	binary-output, 1
+DeviceManagement/Who-has-IP.vts	SOUGHT_OBJECT_NAME	"AI Temperatur"
+*	MONITORED_DEVICE	device, 481641
+*	IUT_IP	"IUT"
+ObjectFunctionality/CommandPrioritization-IP.vts	OBJECT1	analog-output, 1
+DeviceManagement/DeviceCommunicationControl-IP.vts	PASSW	ANSI, "filister"
+DeviceManagement/ReinitializeDevice-IP .vts	PASSWORD	ANSI, "filister"
+Transport/Transport -IP.vts	PASSW	ANSI, "filister"
+ObjectFunctionality/RelinquishDefault-IP.vts	OBJECT1	analog-output, 1
+DataSharing/WritePropertyMultiple-IP .vts	INITVAL2	5.0
+DataSharing/WritePropertyMultiple-IP .vts	INITVAL3	1.0
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	MIDDLEVAL1	2
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	MIDDLEVAL2	3
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	HIGHVAL	3

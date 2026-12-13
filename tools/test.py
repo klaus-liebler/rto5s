@@ -23,7 +23,7 @@ CHIPS = ["arm", "arm-g431", "arm-h743", "arm-f103", "arm-f407", "esp32s3"]
 SELFTEST = {preset: "selftest" for preset in CHIPS}  # the kernel self-test (apps/selftest)
 NET = {"arm-h743": "net_renode"}  # the target hardware (FCU revision 3); the same test on the H563 runs with its port
 
-# package: changed paths, its test files (glob in tests/), emulator tests (preset: ctest -R)
+# package: changed paths, its test files (glob in tests/), emulator tests and other ctests (preset: ctest -R)
 PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32|xtensa_lx7)/|apps/selftest/", ["kernel", "sync", "block_pool"], SELFTEST),
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),
@@ -42,7 +42,8 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "json": (r"include/rtos/json/|tests/json_suite", ["json", "mqtt"], {}),
     "mqtt": (r"include/rtos/(mqtt/|net/mqtt)", ["mqtt"], NET),
     "opcua": (r"include/rtos/opcua/|src/opcua/|tests/open62541/", ["opcua*"], NET),
-    "bacnet": (r"(include/rtos|src)/bacnet/", ["bacnet*"], NET),
+    "bacnet": (r"(include/rtos|src)/bacnet/|(emulation/conformance|tests|third_party)/vts/", ["bacnet*"],
+               {**NET, "host": "bacnet_vts"}),  # bacnet_vts: the BACnet VTS scripts (tests/vts)
     "ethercat": (r"include/rtos/ethercat/|include/rtos/devices/lan9253", ["ethercat", "canopen"], {}),
     "canopen": (r"include/rtos/canopen/", ["canopen"], {}),
     "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
@@ -100,7 +101,7 @@ def main() -> int:
             print("belongs to no package, all host tests:", f)
             everything = True
     if args.all:
-        emulator = {preset: {"."} for preset in CHIPS}
+        emulator = {"host": {"bacnet_vts"}} | {preset: {"."} for preset in CHIPS}
 
     selected: list[str] = []
     for file in sorted(TESTS.glob("*_test.cpp")):

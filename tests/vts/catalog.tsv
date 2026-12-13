@@ -1,0 +1,679 @@
+# BACnet VTS 3.6.7 scripts against the rto5s test device (tests/vts/bacnet_vts_iut.cpp).
+# Generated with vts.py --write-catalog and triaged by hand: every test that does not pass has a reason.
+# script	test	status (run: must pass; na: not applicable, see reason; open: a deviation to fix)	reason
+AlarmAndEvent/ae-ack-b-negative-helper-script-IP.vts	#1	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/ae-ack-b-negative-helper-script-IP.vts	#4	run	
+AlarmAndEvent/ae-ack-b-negative-helper-script-IP.vts	#7	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/ae-ack-b-negative-helper-script-IP.vts	#12	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/alm19 yymmdd-IP.vts	#9.4.1	na	script error: expects a SimpleAck; the GetAlarmSummary-ACK with an empty list is a ComplexAck (135-2020 13.10.1.2)
+AlarmAndEvent/alm19 yymmdd-IP.vts	#9.4.2	na	needs exactly one/two active alarms set up by the operator
+AlarmAndEvent/alm19 yymmdd-IP.vts	#9.4.3	na	needs exactly one/two active alarms set up by the operator
+AlarmAndEvent/enrlcombo yymmdd.vts	#9.5.2.6	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrlfilt yymmdd.vts	#9.5.2.1	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrlnotify yymmdd.vts	#9.5.2.5	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrlpri yymmdd.vts	#9.5.2.4	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrlstate yymmdd.vts	#9.5.2.2	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3a	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3b	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3c	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3d	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3e	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3f	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3g	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3h	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3I	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/enrltype yymmdd.vts	#9.5.2.3j	na	needs Event Enrollment objects of every event type (not implemented)
+AlarmAndEvent/evnt01 yymmdd.vts	#8.3.1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt02 yymmdd.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt02 yymmdd.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt02 yymmdd.vts	#3	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt02 yymmdd.vts	#8.3.2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt03 yymmdd33.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt03 yymmdd33.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt03 yymmdd33.vts	#3	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt03 yymmdd33.vts	#8.3.3.1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt04 yymmdd.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt04 yymmdd.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt04 yymmdd.vts	#3	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt04 yymmdd.vts	#8.3.3.2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt05 yymmdd.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt05 yymmdd.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt05 yymmdd.vts	#3	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt05 yymmdd.vts	#8.3.4	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt06 yymmdd.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt06 yymmdd.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt06 yymmdd.vts	#8.3.5	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt07 yymmdd.vts	#1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt07 yymmdd.vts	#2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/evnt07 yymmdd.vts	#8.3.6	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Exe_EnrlSum yymmdd.vts	#9.5.1.1	na	needs Event Enrollment objects (not implemented); the script also uses enumeration names VTS does not define
+AlarmAndEvent/Exe_EnrlSum yymmdd.vts	#9.5.1.2	na	needs Event Enrollment objects (not implemented); the script also uses enumeration names VTS does not define
+AlarmAndEvent/Exe_EnrlSum yymmdd.vts	#9.5.1.3	na	needs Event Enrollment objects (not implemented); the script also uses enumeration names VTS does not define
+AlarmAndEvent/Exe_EnrlSum yymmdd.vts	#9.5.1.4	na	needs Event Enrollment objects (not implemented); the script also uses enumeration names VTS does not define
+AlarmAndEvent/Exec_AckAlarm_Conf-Unconf_9.1.1.1-6-IP.vts	#1	run	
+AlarmAndEvent/Exec_AckAlarm_Conf-Unconf_9.1.1.1-6-IP.vts	#4	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/Exec_AckAlarm_Conf-Unconf_9.1.1.1-6-IP.vts	#5	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/Exec_AckAlarm_Conf-Unconf_9.1.1.1-6-IP.vts	#9	na	template: time stamps and sequence numbers must be filled in from a captured notification (the Time-of-Acknowledgment holds all three choices at once)
+AlarmAndEvent/Unevnt01 yymmdd.vts	#8.8.1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt02 yymmdd.vts	#8.8.2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt03 yymmdd.vts	#8.8.3.1	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt04 yymmdd.vts	#8.8.3.2	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt05 yymmdd.vts	#8.8.4	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt06 yymmdd.vts	#8.8.5	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+AlarmAndEvent/Unevnt07 yymmdd.vts	#8.8.6	na	algorithmic reporting (Event Enrollment object) is not implemented; rto5s has intrinsic reporting only
+DataSharing/AddListElement-IP.vts	#1	na	AddListElement/RemoveListElement and Time_Synchronization_Recipients are not supported
+DataSharing/AddListElement-IP.vts	#1a	na	AddListElement/RemoveListElement and Time_Synchronization_Recipients are not supported
+DataSharing/AddListElement-IP.vts	#1b	na	AddListElement/RemoveListElement and Time_Synchronization_Recipients are not supported
+DataSharing/CanConfCOV yymmdd-IP.vts	#1a	run	
+DataSharing/CanConfCOV yymmdd-IP.vts	#1b	run	
+DataSharing/CanExpCOV yymmdd-IP.vts	#1a	run	
+DataSharing/CanExpCOV yymmdd-IP.vts	#1b	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1b	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1c	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1d	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1e	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1f	run	
+DataSharing/CCOVBOPV yymmdd60-IP.vts	#1g	run	
+DataSharing/CCOVBOSF yymmdd-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/CCOVBOSF yymmdd-IP.vts	#1b	run	
+DataSharing/CCOVBOSF yymmdd-IP.vts	#1c	run	
+DataSharing/CCOVBOSF yymmdd-IP.vts	#1d	run	
+DataSharing/CCOVBOSF yymmdd-IP.vts	#1e	run	
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1b	run	
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1c	na	Loop object is not implemented
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1d	na	Loop object is not implemented
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1e	run	
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1f	na	Loop object is not implemented
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1g	na	Loop object is not implemented
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1h	run	
+DataSharing/ConfCOV_LPV yymmdd75-IP.vts	#1i	na	Loop object is not implemented
+DataSharing/ConfCOV_LSF yymmdd77-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/ConfCOV_LSF yymmdd77-IP.vts	#1b	run	
+DataSharing/ConfCOV_LSF yymmdd77-IP.vts	#1c	na	Loop object is not implemented
+DataSharing/ConfCOV_LSF yymmdd77-IP.vts	#1d	run	
+DataSharing/ConfCOV_LSF yymmdd77-IP.vts	#1e	na	Loop object is not implemented
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1b	run	
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1c	run	
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1d	run	
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1e	run	
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1f	run	
+DataSharing/ConfCOV_MPV yymmdd69-IP.vts	#1g	run	
+DataSharing/ConfCOV_MSF yymmdd71-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/ConfCOV_MSF yymmdd71-IP.vts	#1b	run	
+DataSharing/ConfCOV_MSF yymmdd71-IP.vts	#1c	run	
+DataSharing/ConfCOV_MSF yymmdd71-IP.vts	#1d	run	
+DataSharing/ConfCOV_MSF yymmdd71-IP.vts	#1e	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1b	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1c	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1d	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1e	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1f	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1g	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1h	run	
+DataSharing/Confirmed Change of Value (COV) Notification Service Initiation Tests42-IP.vts	#1i	run	
+DataSharing/ConfirmedCOV yymmdd-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/ConfirmedCOV yymmdd-IP.vts	#1b	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/ConfirmedCOV_ASF-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/ConfirmedCOV_ASF-IP.vts	#1b	run	
+DataSharing/ConfirmedCOV_ASF-IP.vts	#1c	run	
+DataSharing/ConfirmedCOV_ASF-IP.vts	#1d	run	
+DataSharing/ConfirmedCOV_ASF-IP.vts	#1e	run	
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1b	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1c	run	
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1d	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1e	run	
+DataSharing/FiniteLifeSubs yymmdd84-IP.vts	#1f	run	
+DataSharing/nSubsCOV yymmdd-IP.vts	#1a	na	needs an object without COV support; every rto5s point supports COV
+DataSharing/ReadProperty -IP.vts	#1a	run	
+DataSharing/ReadProperty -IP.vts	#1b	run	
+DataSharing/ReadProperty -IP.vts	#1c	run	
+DataSharing/ReadProperty -IP.vts	#1d	run	
+DataSharing/ReadProperty -IP.vts	#1e	run	
+DataSharing/ReadProperty -IP.vts	#1f	run	
+DataSharing/ReadProperty -IP.vts	#1g	run	
+DataSharing/ReadProperty -IP.vts	#1h	run	
+DataSharing/ReadProperty -IP.vts	#1i	run	
+DataSharing/ReadProperty -IP.vts	#1j	run	
+DataSharing/ReadProperty -IP.vts	#1k	run	
+DataSharing/ReadProperty -IP.vts	#1l	run	
+DataSharing/ReadProperty -IP.vts	#1m	run	
+DataSharing/ReadProperty -IP.vts	#10	run	
+DataSharing/ReadProperty -IP.vts	#1p	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1a	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1b	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1c	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1d	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1e	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1f	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1g	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1h	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1i	na	reads Priority_Array of the Device object and expects the pre-2004 Error PDU; 135-2020 15.7.1.3.1 returns a ComplexAck with the access error UNKNOWN_PROPERTY in it
+DataSharing/ReadPropertyMultiple -IP.vts	#1j	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1k	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1l	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1m	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1o	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1p	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1q	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1r	run	
+DataSharing/ReadPropertyMultiple -IP.vts	#1s	run	
+DataSharing/ReadPropertyMultiple AllRequiredOptional-IP.vts	#1a	na	expects one device's property set and order
+DataSharing/ReadPropertyMultiple AllRequiredOptional-IP.vts	#1b	na	expects one device's property set and order
+DataSharing/ReadPropertyMultiple AllRequiredOptional-IP.vts	#1c	na	expects one device's property set and order
+DataSharing/ReadPropertyMultipleMaximum-IP.vts	#1a	na	the response exceeds 1024 octets: segmentation is not supported (Abort SEGMENTATION_NOT_SUPPORTED is the correct answer)
+DataSharing/ReadPropertyMultipleNegative -ip.vts	#1	run	
+DataSharing/ReadPropertyMultipleNegative -ip.vts	#2	run	
+DataSharing/ReadPropertyMultipleNegative -ip.vts	#3	run	
+DataSharing/ReadPropertyMultipleNegative -ip.vts	#4	na	script expects the pre-2004 Error PDU; 135-2020 15.7.1.3.1 returns a ComplexAck with the access errors in it
+DataSharing/ReadPropertyNegative-IP.vts	#n1a	na	script predates PROPERTY_IS_NOT_AN_ARRAY (135-2020 15.5.1.3.1), which rto5s returns
+DataSharing/ReadPropertyNegative-IP.vts	#n1b	run	
+DataSharing/ReadPropertyNegative-IP.vts	#n1c	run	
+DataSharing/ReadPropertyNegative-IP.vts	#n1d	na	script error: uses the variable object1, which the script does not define
+DataSharing/RemoveListElement -IP.vts	#1	na	AddListElement/RemoveListElement and Time_Synchronization_Recipients are not supported
+DataSharing/RemoveListElement-IP .vts	#1	na	AddListElement/RemoveListElement and Time_Synchronization_Recipients are not supported
+DataSharing/UnconfCOV yymmdd-IP.vts	#1a	run	
+DataSharing/UnconfCOV yymmdd-IP.vts	#1b	na	script error: requires Time_Remaining != Lifetime in the initial notification, which goes out at once (135.1-2019 8.2.x: approximately the lifetime)
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1a	run	
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1b	run	
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1c	run	
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1d	run	
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1e	run	
+DataSharing/UnconfCOV_APV yymmdd54-IP.vts	#1f	run	
+DataSharing/UnconfCOV_ASF yymmdd56-IP.vts	#1a	run	
+DataSharing/UnconfCOV_ASF yymmdd56-IP.vts	#1b	run	
+DataSharing/UnconfCOV_ASF yymmdd56-IP.vts	#1c	run	
+DataSharing/UnconfCOV_BSF yymmdd63-IP.vts	#1a	run	
+DataSharing/UnconfCOV_BSF yymmdd63-IP.vts	#1b	run	
+DataSharing/UnconfCOV_BSF yymmdd63-IP.vts	#1c	run	
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1b	na	Loop object is not implemented
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1c	na	Loop object is not implemented
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1d	na	Loop object is not implemented
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1e	na	Loop object is not implemented
+DataSharing/UnconfCOV_LPV yymmdd79-IP.vts	#1f	na	Loop object is not implemented
+DataSharing/UnconfCOV_LSF yymmdd81-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/UnconfCOV_LSF yymmdd81-IP.vts	#1b	na	Loop object is not implemented
+DataSharing/UnconfCOV_LSF yymmdd81-IP.vts	#1c	na	Loop object is not implemented
+DataSharing/UnconfCOV_MPV yymmdd-IP.vts	#1a	run	
+DataSharing/UnconfCOV_MPV yymmdd-IP.vts	#1b	run	
+DataSharing/UnconfCOV_MPV yymmdd-IP.vts	#1c	run	
+DataSharing/UnconfCOV_MPV yymmdd-IP.vts	#1d	run	
+DataSharing/UnconfCOV_MSF yymmdd-IP.vts	#1a	run	
+DataSharing/UnconfCOV_MSF yymmdd-IP.vts	#1b	run	
+DataSharing/UnconfCOV_MSF yymmdd-IP.vts	#1c	run	
+DataSharing/UpdExistSubs yymmdd-IP.vts	#1a	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/UpdExistSubs yymmdd-IP.vts	#1b	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/UpdExistSubs yymmdd-IP.vts	#1c	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/UpdExistSubs yymmdd-IP.vts	#1d	na	confirmed COV notifications are not supported (SubscribeCOV with issueConfirmedNotifications TRUE: Error SERVICES/OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED)
+DataSharing/UUnconfCOV_APV yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_APV yymmdd-IP.vts	#1b	run	
+DataSharing/UUnconfCOV_APV yymmdd-IP.vts	#1c	run	
+DataSharing/UUnconfCOV_APV yymmdd-IP.vts	#1d	run	
+DataSharing/UUnconfCOV_APV yymmdd-IP.vts	#1e	run	
+DataSharing/UUnconfCOV_ASF yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_ASF yymmdd-IP.vts	#1b	run	
+DataSharing/UUnconfCOV_BPV yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_BPV yymmdd-IP.vts	#1b	run	
+DataSharing/UUnconfCOV_BPV yymmdd-IP.vts	#1c	run	
+DataSharing/UUnconfCOV_BSF yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_BSF yymmdd-IP.vts	#1b	run	
+DataSharing/UUnconfCOV_LPV yymmdd-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LPV yymmdd-IP.vts	#1b	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LPV yymmdd-IP.vts	#1c	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LPV yymmdd-IP.vts	#1d	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LPV yymmdd-IP.vts	#1e	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LSF yymmdd-IP.vts	#1a	na	Loop object is not implemented
+DataSharing/UUnconfCOV_LSF yymmdd-IP.vts	#1b	na	Loop object is not implemented
+DataSharing/UUnconfCOV_MPV yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_MPV yymmdd-IP.vts	#1b	run	
+DataSharing/UUnconfCOV_MPV yymmdd-IP.vts	#1c	run	
+DataSharing/UUnconfCOV_MSF yymmdd-IP.vts	#1a	run	
+DataSharing/UUnconfCOV_MSF yymmdd-IP.vts	#1b	run	
+DataSharing/WriteProperty -IP.vts	#1a	na	writes properties of an object type rto5s does not have (File, Schedule, Calendar ...)
+DataSharing/WriteProperty -IP.vts	#1b	run	
+DataSharing/WriteProperty -IP.vts	#1c	na	Location is read-only in rto5s: Write-Access-Denied is allowed, but the script then still expects the new value
+DataSharing/WriteProperty -IP.vts	#1d	run	
+DataSharing/WriteProperty -IP.vts	#1e	na	writes properties of an object type rto5s does not have (File, Schedule, Calendar ...)
+DataSharing/WriteProperty -IP.vts	#1f	na	writes properties of an object type rto5s does not have (File, Schedule, Calendar ...)
+DataSharing/WriteProperty -IP.vts	#1g	na	writes properties of an object type rto5s does not have (File, Schedule, Calendar ...)
+DataSharing/WriteProperty -IP.vts	#1h	na	the script's object has no Priority_Array (a value object; rto5s commands outputs only)
+DataSharing/WriteProperty -IP.vts	#1i	na	writes a bit string property (Event_Enable) that is read-only in rto5s
+DataSharing/WriteProperty -IP.vts	#1j	na	writes properties of an object type rto5s does not have (File, Schedule, Calendar ...)
+DataSharing/WriteProperty -IP.vts	#1k	na	the script's object has no Priority_Array (a value object; rto5s commands outputs only)
+DataSharing/WriteProperty -IP.vts	#1l	run	
+DataSharing/WriteProperty -IP.vts	#1m	na	UTC_Offset: written, then compared with the EPICS value instead of the written one (script error)
+DataSharing/WriteProperty -IP.vts	#1n	run	
+DataSharing/WriteProperty -IP.vts	#1o	run	
+DataSharing/WriteProperty -IP.vts	#1p	na	Local_Time/Local_Date are read-only (set by TimeSynchronization)
+DataSharing/WriteProperty -IP.vts	#1q	run	
+DataSharing/WriteProperty -IP.vts	#1r	run	
+DataSharing/WriteProperty -IP.vts	#1s	run	
+DataSharing/WriteProperty -IP.vts	#1t	run	
+DataSharing/WritePropertyMultiple(Device245146)-IP.vts	1	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultiple(Device245146)-IP.vts	2	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1a	na	writes properties rto5s does not have (Priority_Array of a value object, optional properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1b	na	writes properties rto5s does not have (Priority_Array of a value object, optional properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1c	na	script error: after the SimpleAck it expects the old value ('if Property Write not Supported'); VTS cannot branch on the answer
+DataSharing/WritePropertyMultiple-IP .vts	#1d	na	writes properties rto5s does not have (Priority_Array of a value object, optional properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1e	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1f	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1g	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1h	run	
+DataSharing/WritePropertyMultiple-IP .vts	#1i	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1j	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1k	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1l	na	writes properties rto5s does not have (Priority_Array of a value object, optional properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1m	na	writes a bit string property that is read-only in rto5s
+DataSharing/WritePropertyMultiple-IP .vts	#1n	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1o	na	writes properties rto5s does not have (Priority_Array of a value object, optional properties)
+DataSharing/WritePropertyMultiple-IP .vts	#1p	run	
+DataSharing/WritePropertyMultiple-IP .vts	#1q	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1r	run	
+DataSharing/WritePropertyMultiple-IP .vts	#1s	run	
+DataSharing/WritePropertyMultiple-IP .vts	#1t	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1u	na	writes properties of an object type rto5s does not have
+DataSharing/WritePropertyMultiple-IP .vts	#1v	run	
+DataSharing/WritePropertyMultiple-IP .vts	#1W	run	
+DataSharing/WritePropertyMultipleMaximum-IP.VTS	#1a	run	
+DataSharing/WritePropertyMultipleMaximum-IP.VTS	#1B	run	
+DataSharing/WritePropertyMultipleNegative(Device245146)-IP.vts	#1A	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultipleNegative(Device245146)-IP.vts	#1B	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultipleNegative(Device245146)-IP.vts	#1C	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultipleNegative(Device245146)-IP.vts	#1D	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyMultipleNegative-IP.vts	*	na	script error: line 41 'OBJECT1  Analog-Value, 1' lacks the '=' (VTS rejects it too)
+DataSharing/WritePropertyNegative(Device245146)-IP.vts	#1a	run	
+DataSharing/WritePropertyNegative(Device245146)-IP.vts	#1b	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyNegative(Device245146)-IP.vts	#1c	na	script written for device 245146 (its object names and writable properties)
+DataSharing/WritePropertyNegative(Device245146)-IP.vts	#1d	run	
+DataSharing/WritePropertyNegative-IP.vts	#1a	run	
+DataSharing/WritePropertyNegative-IP.vts	#1b	na	script writes Priority_Array of a value object; rto5s answers UNKNOWN_PROPERTY (no priority array), the script expects INVALID_ARRAY_INDEX
+DataSharing/WritePropertyNegative-IP.vts	#1c	na	script error: uses the variable DEVICE-ID, which the script does not define
+DataSharing/WritePropertyNegative-IP.vts	#1d	run	
+DecoderTests/BACnetIP.vts	*	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Send@22	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Make	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Set@50	run	
+DecoderTests/Comparisons.vts	Compare@65	run	
+DecoderTests/Comparisons.vts	Compare@82	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@99	run	
+DecoderTests/Comparisons.vts	Compare@116	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@133	run	
+DecoderTests/Comparisons.vts	Compare@150	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@167	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Set@186	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@201	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@218	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@235	run	
+DecoderTests/Comparisons.vts	Compare@252	run	
+DecoderTests/Comparisons.vts	Compare@269	run	
+DecoderTests/Comparisons.vts	Compare@286	run	
+DecoderTests/Comparisons.vts	Compare@303	run	
+DecoderTests/Comparisons.vts	Compare@320	run	
+DecoderTests/Comparisons.vts	Compare@339	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@356	run	
+DecoderTests/Comparisons.vts	Compare@373	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@390	run	
+DecoderTests/Comparisons.vts	Compare@407	run	
+DecoderTests/Comparisons.vts	Compare@426	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@443	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@460	run	
+DecoderTests/Comparisons.vts	Compare@477	run	
+DecoderTests/Comparisons.vts	Compare@494	run	
+DecoderTests/Comparisons.vts	Compare@513	run	
+DecoderTests/Comparisons.vts	Compare@530	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@547	run	
+DecoderTests/Comparisons.vts	Compare@564	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@581	run	
+DecoderTests/Comparisons.vts	Send@600	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@636	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@655	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Compare@674	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Comparisons.vts	Delete	na	VTS decoder self-test: checks VTS's own encoder/decoder, not an IUT
+DecoderTests/Datatests.vts	Application	run	
+DecoderTests/Datatests.vts	Tags	run	
+DecoderTests/Datatests.vts	Empty	run	
+DecoderTests/Datatests.vts	No	run	
+DecoderTests/Datatests.vts	Missing@230	run	
+DecoderTests/Datatests.vts	Missing@243	run	
+DecoderTests/Datatests.vts	Incorrect	run	
+DecoderTests/Datatests.vts	Illegal	run	
+DecoderTests/Datatests.vts	Orphan@284	run	
+DecoderTests/Datatests.vts	Orphan@297	run	
+DecoderTests/Datatests.vts	Primitive	run	
+DecoderTests/EventNotifications.vts	0	run	
+DecoderTests/EventNotifications.vts	1.1	run	
+DecoderTests/EventNotifications.vts	1.2	run	
+DecoderTests/EventNotifications.vts	1.3	run	
+DecoderTests/EventNotifications.vts	2.1	run	
+DecoderTests/EventNotifications.vts	2.2	run	
+DecoderTests/EventNotifications.vts	3.1	run	
+DecoderTests/EventNotifications.vts	3.2	run	
+DecoderTests/EventNotifications.vts	3.3	run	
+DecoderTests/EventNotifications.vts	3.4	run	
+DecoderTests/EventNotifications.vts	4	run	
+DecoderTests/EventNotifications.vts	5	run	
+DecoderTests/EventNotifications.vts	6	run	
+DecoderTests/EventNotifications.vts	8.1	run	
+DecoderTests/EventNotifications.vts	8.2	run	
+DecoderTests/EventNotifications.vts	9	run	
+DecoderTests/EventNotifications.vts	10.1	run	
+DecoderTests/EventNotifications.vts	10.2	run	
+DecoderTests/EventNotifications.vts	11	run	
+DecoderTests/EventNotifications.vts	N	run	
+DecoderTests/PropertyData.vts	1@12	run	
+DecoderTests/PropertyData.vts	2@100	run	
+DecoderTests/PropertyData.vts	1@213	run	
+DecoderTests/PropertyData.vts	2@225	run	
+DecoderTests/PropertyData.vts	1@239	run	
+DecoderTests/PropertyData.vts	2@251	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#1	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#2(a)	na	sends DeviceCommunicationControl without a password; the IUT has one (Error SECURITY/PASSWORD_FAILURE is correct)
+DeviceManagement/DeviceCommunicationControl-IP.vts	#2(B)	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#3@323	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#3@388	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#4@437	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#4@499	na	sends the ReadProperty right after the SimpleAck, while the IUT restarts: the request is lost (VTS: the operator waits for the restart)
+DeviceManagement/DeviceCommunicationControl-IP.vts	#5	run	
+DeviceManagement/DeviceCommunicationControl-IP.vts	#5(B)9.21.1.3	na	needs a minute of real time after DISABLE with an operator check
+DeviceManagement/DeviceCommunicationControl-IP.vts	#6	na	script error: uses the same password variable for the invalid password
+DeviceManagement/DeviceCommunicationControl-IP.vts	#7	na	script error: expects ReadProperty as the Error choice
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#1	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#2	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#3	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#4	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#5n	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#6n	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#7n	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#8n	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#9n	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#10	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#11	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/DeviceObjectCreation & Deletion-IP .vts	#12	na	CreateObject/DeleteObject are not supported (Reject UNRECOGNIZED_SERVICE)
+DeviceManagement/ReinitializeDevice-IP .vts	#1	na	script expects Error class SERVICES for PASSWORD_FAILURE (135-2004); 135-2020 16.4.1.3.1 requires SECURITY
+DeviceManagement/ReinitializeDevice-IP .vts	#2	na	script error: the password is sent with an application tag instead of context tag 1 (Reject is correct)
+DeviceManagement/ReinitializeDevice-IP .vts	#3	na	script expects Error class SERVICES for PASSWORD_FAILURE (135-2004); 135-2020 16.4.1.3.1 requires SECURITY
+DeviceManagement/ReinitializeDevice-IP .vts	#4	run	
+DeviceManagement/ReinitializeDevice-IP .vts	#1a	run	
+DeviceManagement/ReinitializeDevice-IP .vts	#1b	run	
+DeviceManagement/TimeSynchronization-IP.vts	#1a	run	
+DeviceManagement/TimeSynchronization-IP.vts	#1b	na	script error: date 21-1-2001 (VTS reads month/day/year: month 21)
+DeviceManagement/UTCTimeSynchronization-IP.vts	#1a	run	
+DeviceManagement/UTCTimeSynchronization-IP.vts	#1b	run	
+DeviceManagement/Who-has-IP.vts	#1.0	run	
+DeviceManagement/Who-has-IP.vts	#1a	run	
+DeviceManagement/Who-has-IP.vts	#1b	run	
+DeviceManagement/Who-has-IP.vts	#1c	run	
+DeviceManagement/Who-has-IP.vts	#1d	na	script error: 'the IUT should not respond' is written as EXPECT instead of EXPECT NOT
+DeviceManagement/Who-has-IP.vts	#1e	run	
+DeviceManagement/Who-has-IP.vts	#1f	na	script error: 'the IUT should not respond' is written as EXPECT instead of EXPECT NOT
+DeviceManagement/Who-has-IP.vts	#1g	run	
+DeviceManagement/Who-has-IP.vts	#1h	run	
+DeviceManagement/Who-has-IP.vts	#1i	run	
+DeviceManagement/Who-has-IP.vts	#1j	run	
+DeviceManagement/Who-has-IP.vts	#1k	run	
+DeviceManagement/Who-has-IP.vts	#2a	na	remote networks: rto5s is not a router and the TD has no second network
+DeviceManagement/Who-has-IP.vts	#2b	na	remote networks: rto5s is not a router and the TD has no second network
+DeviceManagement/Who-Is-IP.vts	#1a	run	
+DeviceManagement/Who-Is-IP.vts	#1b	run	
+DeviceManagement/Who-Is-IP.vts	#1c	run	
+DeviceManagement/Who-Is-IP.vts	#1d	run	
+DeviceManagement/Who-Is-IP.vts	#1e	run	
+DeviceManagement/Who-Is-IP.vts	#1f	run	
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#1	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#2	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#3	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#4	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#5	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#6	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 ANALOG LOOP yymmdd-IP.VTS	#7	na	Loop object is not implemented
+ObjectFunctionality/7.3.1.1 BINARY  yymmdd-IP.vts	#1	run	
+ObjectFunctionality/7.3.1.1 BINARY  yymmdd-IP.vts	#6	na	script error: a ReadProperty request with a value appended (Reject TOO_MANY_ARGUMENTS is correct)
+ObjectFunctionality/7.3.1.1 BINARY  yymmdd-IP.vts	#7	run	
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	#1	run	
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	#6	na	script edited for one device: expects FAULT false with Reliability NO_SENSOR; 135.1-2019 7.3.1.1 requires Status_Flags (?,TRUE,?,TRUE), which rto5s returns
+ObjectFunctionality/7.3.1.1 MULTISTATE yymmdd-IP.VTS	#7	na	script error: step 7 reads Out_Of_Service = FALSE without writing it back first
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#1	run	
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#C	run	
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#D	run	
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#F	run	
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#G	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/Binary Object Elapsed Active Time Tests Service Execution Tests-IP.VTS	#H	run	
+ObjectFunctionality/BinaryObjectChangeOfState-IP.VTS	#1	run	
+ObjectFunctionality/BinaryObjectChangeOfState-IP.VTS	#2	run	
+ObjectFunctionality/BinaryObjectChangeOfState-IP.VTS	step@285	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectChangeOfState-IP.VTS	step@328	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#1	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#C	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#D	run	
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#F	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#G	na	Elapsed_Active_Time/Change_Of_State_Count are not implemented
+ObjectFunctionality/BinaryObjectElapsedActiveTime-IP.VTS	#H	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1a	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1b	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1c	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1d	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1e	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1f	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1g	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1h	na	script edited for one device: expects NULL/100.0 where the test plan has V_MED
+ObjectFunctionality/CommandPrioritization-IP.vts	#1i	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1j	na	script edited for one device: expects NULL/100.0 where the test plan has V_MED
+ObjectFunctionality/CommandPrioritization-IP.vts	#1k	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1l	na	script edited for one device: expects NULL/100.0 where the test plan has V_MED
+ObjectFunctionality/CommandPrioritization-IP.vts	#1m	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1n	run	
+ObjectFunctionality/CommandPrioritization-IP.vts	#1o	run	
+ObjectFunctionality/CVRTLoopObject-IP.vts	#1a	na	Loop object is not implemented
+ObjectFunctionality/CVRTLoopObject-IP.vts	#1b	na	Loop object is not implemented
+ObjectFunctionality/CVRTLoopObject-IP.vts	#1c	na	Loop object is not implemented
+ObjectFunctionality/LoopObject-IP.vts	#1a	na	Loop object is not implemented
+ObjectFunctionality/LoopObject-IP.vts	#1b	na	Loop object is not implemented
+ObjectFunctionality/LoopObject-IP.vts	#1c	na	Loop object is not implemented
+ObjectFunctionality/LoopObject-IP.vts	#1d	run	
+ObjectFunctionality/MinOffTimefinal-IP.vts	#1	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOffTimefinal-IP.vts	#1.1	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOffTimefinal-IP.vts	#1.2	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOffTimefinal-IP.vts	#1.3	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOffTimefinal-IP.vts	#2	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOffTimefinal-IP.vts	#2.1	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#1@97	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#1@274	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#4	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#5	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#2@390	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/MinOnTimeFinal-IP.vts	#2@556	na	Minimum_On_Time/Minimum_Off_Time are not implemented
+ObjectFunctionality/NumberOfStates-IP.vts	#1	run	
+ObjectFunctionality/Polarity-IP.vts	#1	na	Polarity is read-only in rto5s
+ObjectFunctionality/Polarity-IP.vts	#2	na	Polarity is read-only in rto5s
+ObjectFunctionality/RelinquishDefault-IP.vts	#1a	run	
+ObjectFunctionality/RelinquishDefault-IP.vts	#1b	run	
+ObjectFunctionality/RelinquishDefault-IP.vts	#1c	run	
+ObjectFunctionality/RelinquishDefault-IP.vts	#1d	run	
+ObjectFunctionality/SRTLoopObjec-IP.vts	#1a	na	Loop object is not implemented
+ObjectFunctionality/SRTLoopObjec-IP.vts	#1b	na	Loop object is not implemented
+ObjectFunctionality/SRTLoopObjec-IP.vts	#1c	na	Loop object is not implemented
+ObjectFunctionality/SRTLoopObjec-IP.vts	#1d	run	
+ObjectFunctionality/SRTLoopObjec-IP.vts	#1e	na	Loop object is not implemented
+ObjectFunctionality/StateText-IP.vts	#1	run	
+ObjectFunctionality/StateText-IP.vts	#1.3	run	
+Scheduling/cal-IP.vts	#1	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#1.1	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#1.2	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#2	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#2.1	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#2.2	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#2.3	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#2.4	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#3	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#3.1	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#3.2	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#3.3	na	Schedule and Calendar objects are not implemented
+Scheduling/cal-IP.vts	#3.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#1.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#1.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#1.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.1@481	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.1@517	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.5	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.6	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.7	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-1-IP.vts	#2.8	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3a	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3a.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3a.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3a.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3b	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3b.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3b.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3b.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3c	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3cTS	run	
+Scheduling/sched-2-IP.vts	#3c.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3c.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3c.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3c.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3d	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3d.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3d.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3d.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3d.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3e	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3e.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3e.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3e.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3e.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3f	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3f.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3f.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3f.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-2-IP.vts	#3f.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3g	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3g.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3g.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3g.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3h	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3h.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3i	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3i.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#3i.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#4.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#4.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#5	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#5.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#5.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#6	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#6.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#6.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#7	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#1.1	run	
+Scheduling/sched-3-IP.vts	#1.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched-3-IP.vts	#1.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#1.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#1.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#1.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.1@472	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.1@507	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.5	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.6	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.7	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#2.8	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3a	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3a.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3a.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3a.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3b	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3b.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3b.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3b.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3c	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3cTS	run	
+Scheduling/sched.vts	#3c.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3c.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3c.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3c.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3d	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3d.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3d.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3d.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3d.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3e	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3e.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3e.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3e.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3e.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3f	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3f.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3f.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3f.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3f.4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3g	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3g.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3g.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3g.3	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3h	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3h.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3i	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3i.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#3i.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#4	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#4.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#4.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#5.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#5.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#6	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#6.1	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#6.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#7	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#7.1	run	
+Scheduling/sched.vts	#7.2	na	Schedule and Calendar objects are not implemented
+Scheduling/sched.vts	#7.3	na	Schedule and Calendar objects are not implemented
+Transport/Transport -IP.vts	#A	run	
+Transport/Transport -IP.vts	#B	run	
+Transport/Transport -IP.vts	#C	run	
+Transport/Transport -IP.vts	#D	run	
+Transport/Transport -IP.vts	#E	run	
+Transport/Transport -IP.vts	#E1	run	
+Transport/Transport -IP.vts	#E2	run	
+Transport/Transport -IP.vts	#0	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#1	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#2	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#3	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#4	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#5	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#6	run	
+Transport/Transport -IP.vts	#7	run	
+Transport/Transport -IP.vts	#8	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#9	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#10	run	
+Transport/Transport -IP.vts	#11	run	
+Transport/Transport -IP.vts	#12	run	
+Transport/Transport -IP.vts	#13	run	
+Transport/Transport -IP.vts	#14	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#15	run	
+Transport/Transport -IP.vts	#16	run	
+Transport/Transport -IP.vts	#17	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#18	run	
+Transport/Transport -IP.vts	#19	run	
+Transport/Transport -IP.vts	#20	na	expects one device's set of supported services
+Transport/Transport -IP.vts	#21	run	
+Transport/Transport -IP.vts	#22	run	
+Transport/Transport -IP.vts	#23	run	
+Transport/Transport -IP.vts	#24	run	
+Transport/Transport -IP.vts	#25	run	
+Transport/Transport -IP.vts	#G	run	

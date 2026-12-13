@@ -45,6 +45,15 @@ std::optional<std::int32_t> Device::read_raw(const RegisterRef& r) noexcept {
 float Device::to_engineering(const PointDef& d, std::int32_t raw) const noexcept {
     const float base = (d.value.words == 2 && !d.value.is_signed) ? static_cast<float>(static_cast<std::uint32_t>(raw))
                                                                   : static_cast<float>(raw);
+    // A decimal grid (scale 0.1, 0.01 ...): divide by 10, 100 ... instead. 0.1f is not 0.1, and
+    // 9 * 0.1f rounds to 0.90000004 - not the 0.9 a client wrote. The quotient is correctly
+    // rounded: the float nearest to raw/10, which is the float of the decimal.
+    if (std::fabs(d.scale) < 1.0f) {
+        const float divisor = std::nearbyint(1.0f / d.scale);
+        if (std::fabs(divisor * d.scale - 1.0f) < 1e-6f) {
+            return base / divisor + d.offset;
+        }
+    }
     return base * d.scale + d.offset;
 }
 

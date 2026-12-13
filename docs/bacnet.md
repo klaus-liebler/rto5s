@@ -98,5 +98,51 @@ The BVLC rules (J.4, J.5): a BBMD forwards a local broadcast to its BDT peers (d
 | [bacnet_ip_test.cpp](../tests/bacnet_ip_test.cpp) | through the network stack: broadcasts on the subnet, unicast answers, routed requests, BBMD forwarding and FDT, two-hop re-broadcast, foreign device registration |
 | [tests/fuzz/bacnet.cpp](../tests/fuzz/bacnet.cpp) | AFL++: BVLC + NPDU + the device with alarms, trend logs and BBMD tables; a response longer than the maximum APDU is a finding |
 | `net_renode` ([net_test.py](../emulation/net_test.py)) | `fcu_net` in Renode: Who-Is → I-Am broadcast, ReadProperty, RPM ALL, WriteProperty of the LED (Modbus reads it back), relinquish, an unknown object, SubscribeCOV |
+| `bacnet_vts` ([vts.py](../emulation/conformance/vts/vts.py)) | the test scripts of the BACnet Visual Test Shell, see below |
+
+### VTS scripts
+
+The BACnet Visual Test Shell (VTS, NIST, public domain) is the tool of the BACnet Testing
+Laboratories; its test scripts implement test cases of ASHRAE 135.1. Its 101 scripts (VTS 3.6.7,
+[third_party/vts](../third_party/vts/README.md)) run here without VTS's window:
+
+- [vtsscript.py](../emulation/conformance/vts/vtsscript.py) parses the script language (SETUP
+  variables, INCLUDE, TEST, SEND/EXPECT with AND/OR, EXPECT NOT, WAIT, `>>`), as VTS 3.5.5's
+  source defines it; [vts.py](../emulation/conformance/vts/vts.py) runs the scripts: a SEND
+  builds the BVLC/NPDU/APDU, an EXPECT matches every field it names and the application data
+  element by element, nothing left over; `{Property}` reads the value from the EPICS.
+- The implementation under test is [bacnet_vts_iut.cpp](../tests/vts/bacnet_vts_iut.cpp): the
+  network stack with `BacnetIpServer` and a `Device` with 17 points (all nine point types), a
+  Notification Class and a Trend Log, in virtual time (a WAIT costs nothing; the full run takes
+  a few seconds). Its EPICS is [iut.tpi](../tests/vts/iut.tpi) (read from the device with
+  ReadPropertyMultiple ALL, dynamic values as `?`). ReinitializeDevice restarts it.
+- [config.vts](../tests/vts/config.vts) replaces VTS's configuration include;
+  [overrides.tsv](../tests/vts/overrides.tsv) sets script variables that name objects or
+  passwords of one particular device to this IUT's (the scripts say "CHANGE" there).
+- [catalog.tsv](../tests/vts/catalog.tsv) lists every test: `run` (must pass) or `na` with the
+  reason. ctest `bacnet_vts` fails when a `run` test fails, a test is missing from the catalog, or
+  an `na` test passes. Tests within a script build on each other as in VTS (one IUT per script),
+  so `na` tests still run; only their result is ignored.
+
+`vts.py --udp <ip>` runs the scripts against a device over BACnet/IP instead (with that
+device's EPICS and overrides; not yet run against the FCU); `--only`, `--test` and `-v` narrow
+and trace a run, `--write-catalog` writes the results in the catalog format.
+
+Result (13.12.2026): 284 tests pass, 392 do not apply. 56 of the passing ones come from VTS's
+decoder tests: 37 only send packets (the IUT must not trip over them), 19 check the comparison
+operators of EXPECT against the IUT's answers. The reasons for the others, by number of tests:
+
+| Reason | Tests |
+|---|---|
+| Schedule, Calendar, Loop, Event Enrollment (algorithmic reporting) not implemented | 229 |
+| other features not implemented: confirmed COV notifications, CreateObject/DeleteObject, Add/RemoveListElement, Minimum_On/Off_Time, Elapsed_Active_Time, segmentation | 54 |
+| scripts written for one device (its objects, services, property order, a device without password) | 50 |
+| VTS's decoder self-tests, templates that need values from a captured notification, operator steps, remote networks | 33 |
+| script errors (undefined variables, EXPECT instead of EXPECT NOT, an invalid date, malformed requests that the IUT rightly rejects) | 15 |
+| properties that are read-only in rto5s (Location, Polarity, Event_Enable, Local_Time) | 6 |
+| scripts older than 135-2020 (error class SERVICES instead of SECURITY for PASSWORD_FAILURE, an Error PDU instead of a ReadPropertyMultiple-ACK with access errors, PROPERTY_IS_NOT_AN_ARRAY) | 5 |
+
+Found and fixed: an analog value on a decimal grid (scale 0.1) read back 0.90000004 after a
+client wrote 0.9 (`BacnetDeviceTest.ScaledAnalogReadsBackTheDecimalWritten`).
 
 [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) served as a reference for the encodings and the property lists; no code was taken from it.

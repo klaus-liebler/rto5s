@@ -107,3 +107,14 @@ endif()# ssh_test.cpp includes wolfSSH's headers (see cmake/wolfssh.cmake)
 if(RTOS_WOLFSSH_HOST_FLAGS)
     set_source_files_properties(ssh_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
 endif()
+
+# The implementation under test for the BACnet VTS scripts (emulation/conformance/vts/vts.py,
+# third_party/vts): the network stack with BACnet/IP and a test device in virtual time.
+add_executable(bacnet_vts_iut vts/bacnet_vts_iut.cpp)
+target_link_libraries(bacnet_vts_iut PRIVATE rtos_kernel rtos_bacnet GTest::gtest)
+target_compile_options(bacnet_vts_iut PRIVATE -Wall -Wextra -Werror)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME bacnet_vts COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/emulation/conformance/vts/vts.py
+             --iut-exe $<TARGET_FILE:bacnet_vts_iut> --catalog ${PROJECT_SOURCE_DIR}/tests/vts/catalog.tsv)
+    set_tests_properties(bacnet_vts PROPERTIES TIMEOUT 600)
+endif()

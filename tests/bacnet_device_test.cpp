@@ -397,6 +397,19 @@ TEST_F(BacnetDeviceTest, WritePropertyChecks) {
               error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::ValueOutOfRange));
 }
 
+// Found by the VTS script WritePropertyMultiple-IP (test #1r): an analog value on a decimal grid
+// (scale 0.1) read back 0.90000004 after 0.9 was written - the register held 9 and 9 * 0.1f
+// rounds twice (0.1f is not 0.1). The value must read back as the float of the decimal written.
+TEST_F(BacnetDeviceTest, ScaledAnalogReadsBackTheDecimalWritten) {
+    for (const float v : {0.9f, 37.3f, 0.3f, 99.9f, 12.7f}) {
+        EXPECT_EQ(write(ao1, PropertyId::PresentValue, [&](Writer& w) { w.real(v); }),
+                  simple_ack(ConfirmedService::WriteProperty));
+        EXPECT_EQ(read_value(ao1, PropertyId::PresentValue).real, v) << v;
+    }
+    bank.set_input(0, 0xFFF9);  // the signed temperature input (scale 1): -7
+    EXPECT_EQ(read_value(ai5, PropertyId::PresentValue).real, -7.0f);
+}
+
 TEST_F(BacnetDeviceTest, RegisterWriteFilterRefusesTheCommand) {
     bank.set_write_filter({nullptr, [](void*, std::uint16_t start, std::uint16_t) noexcept { return start != 1; }});
     EXPECT_EQ(write(bo1, PropertyId::PresentValue, [](Writer& w) { w.enumerated(1); }),

@@ -1,0 +1,8 @@
+; config.vts for the rto5s test device (tests/vts/bacnet_vts_iut.cpp); replaces
+; third_party/vts/scripts/config.vts, which the scripts INCLUDE.
+TD_DEVICE_OBJECT = (device, 100)
+TD_PROCESS_ID = 10
+IUT_ADDR = "IUT"
+FIND_ROUTER = 0
+IUT_DEVICE_OBJECT = (device, 481641)
+IUT_DEVICE_INSTANCE = 481641
