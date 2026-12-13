@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: MIT
+//
+// ESP32-S3 Wi-Fi bring-up (docs/esp32s3.md, stage 4): Espressif's Wi-Fi libraries initialised on
+// the rto5s adapter (port/esp32s3/wifi). Prints the station MAC, the result of
+// esp_wifi_init_internal and what the libraries took from their heap, and ends with one line
+//
+//     SELFTEST RESULT: PASS (n/n)      or      SELFTEST RESULT: FAIL (k/n)
+//
+// No radio yet: the PHY is not initialised (phy_enable logs and returns), so this stops before
+// esp_wifi_start().
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+#include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/clock.hpp"
+#include "rtos/port/esp32s3/clock_init.hpp"
+#include "rtos/port/esp32s3/registers.hpp"
+#include "rtos/port/esp32s3/wifi/adapter.hpp"
+#include "rtos/port/xtensa/port.hpp"
+#include "rtos/rtos.hpp"
+
+namespace con = rtos::port::esp32s3::console;
+namespace s3 = rtos::port::esp32s3;
+namespace wifi = rtos::port::esp32s3::wifi;
+
+namespace {
+
+struct Config : rtos::DefaultConfig {
+    static constexpr std::size_t max_threads = 12;
+};
+using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort, Config>;
+
+/// Wi-Fi threads take rto5s priorities 4..15 (FreeRTOS 24..13 and below); the application's own
+/// threads decide where they stand relative to them.
+struct WifiConfig {
+    static constexpr std::size_t heap_bytes = 96 * 1024;
+    static constexpr std::uint8_t base_priority = 4;
+    static constexpr std::uint8_t lowest_priority = 15;
+    static constexpr unsigned log_level = 3;  // errors, warnings, info
+    static constexpr unsigned max_tx_power_dbm = 20;  // ESP-IDF's default
+};
+
+constexpr s3::clock::ClockTree clocks{};
+
+}  // namespace
+
+Kernel kernel;
+RTOS_XTENSA_BIND_KERNEL(kernel)
+RTOS_ESP32S3_WIFI_BIND(kernel, WifiConfig)
+
+namespace {
+
+using Adapter = rtos_esp32s3_wifi_adapter;
+
+unsigned passed = 0;
+unsigned failed = 0;
+
+void report(std::string_view name, bool ok) {
+    con::write(ok ? "[wifi] PASS " : "[wifi] FAIL ");
+    con::write_dec(passed + failed + 1);
+    con::write(" ");
+    con::write(name);
+    con::write("\n");
+    (ok ? passed : failed)++;
+}
+
+void print_mac(const std::uint8_t* m) {
+    for (int i = 0; i < 6; ++i) {
+        constexpr char hex[] = "0123456789abcdef";
+        if (i != 0) {
+            con::put(':');
+        }
+        con::put(hex[m[i] >> 4]);
+        con::put(hex[m[i] & 15]);
+    }
+}
+
+unsigned events = 0;
+void on_event(const char* base, std::int32_t id, const void*, std::size_t) {
+    ++events;
+    con::write("[wifi] event ");
+    con::write(base);
+    con::write(" ");
+    con::write_dec(static_cast<std::uint32_t>(id));
+    con::write("\n");
+}
+
+/// esp32s3_wifi_scan (the board, not QEMU: no radio model): start the station, which enables and
+/// calibrates the PHY, and list the access points in range.
+[[maybe_unused]] void scan() {
+    int r = wifi::esp_wifi_set_mode(wifi::wifi_mode_sta);
+    report("esp_wifi_set_mode(STA)", r == 0);
+    const std::uint32_t t0 = rtos::port::esp32s3::systimer::now32();
+    r = wifi::esp_wifi_start();
+    const std::uint32_t start_ms = (rtos::port::esp32s3::systimer::now32() - t0) / 16'000;
+    con::write("[wifi] esp_wifi_start = ");
+    con::write_dec(static_cast<std::uint32_t>(r));
+    con::write(" after ");
+    con::write_dec(start_ms);
+    con::write(" ms\n");
+    report("esp_wifi_start returns ESP_OK (PHY calibrated)", r == 0);
+    kernel.sleep(100);
+    r = wifi::esp_wifi_scan_start(nullptr, true);
+    report("blocking scan", r == 0);
+    std::uint16_t count = 0;
+    (void)wifi::esp_wifi_scan_get_ap_num(&count);
+    con::write("[wifi] ");
+    con::write_dec(count);
+    con::write(" access points\n");
+    alignas(8) std::array<std::byte, wifi::ap_record_capacity> record;
+    for (std::uint16_t i = 0; i < count && wifi::esp_wifi_scan_get_ap_record(record.data()) == 0; ++i) {
+        const auto* ap = reinterpret_cast<const wifi::ApRecordHead*>(record.data());
+        con::write("[wifi]   ");
+        print_mac(ap->bssid);
+        con::write("  ch ");
+        con::write_dec(ap->primary);
+        con::write("  rssi -");
+        con::write_dec(static_cast<std::uint32_t>(-ap->rssi));
+        con::write("  ");
+        con::write(std::string_view(reinterpret_cast<const char*>(ap->ssid)));
+        con::write("\n");
+    }
+    report("at least one access point in range", count > 0);
+}
+
+Kernel::Thread main_thread;
+alignas(16) std::array<std::byte, 8192> main_stack;
+
+void main_entry(void*) {
+    Adapter::start(kernel);
+    Adapter::set_event_handler(&on_event);
+
+    std::uint8_t mac[6];
+    const bool mac_ok = rtos_esp32s3_wifi_osi._read_mac(mac, 0) == 0;
+    con::write("[wifi] station MAC ");
+    print_mac(mac);
+    con::write("\n");
+    const bool programmed = (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0;
+    report("station MAC from eFuse (programmed, unicast)", mac_ok && programmed && (mac[0] & 1) == 0);
+
+    const wifi::wpa_crypto_funcs_t crypto{.size = sizeof(wifi::wpa_crypto_funcs_t), .version = wifi::crypto_version};
+    const wifi::wifi_init_config_t config = wifi::default_init_config(&rtos_esp32s3_wifi_osi, crypto);
+    const int result = wifi::esp_wifi_init_internal(&config);
+    con::write("[wifi] esp_wifi_init_internal = ");
+    con::write_dec(static_cast<std::uint32_t>(result));
+    con::write("\n");
+    report("esp_wifi_init_internal returns ESP_OK", result == 0);
+
+    kernel.sleep(100);  // the Wi-Fi task starts and settles
+#if RTOS_WIFI_SCAN
+    scan();
+#endif
+    const auto heap = Adapter::heap_stats();
+    con::write("[wifi] heap: ");
+    con::write_dec(static_cast<std::uint32_t>(heap.used));
+    con::write(" bytes in ");
+    con::write_dec(static_cast<std::uint32_t>(heap.allocations));
+    con::write(" blocks, high water ");
+    con::write_dec(static_cast<std::uint32_t>(heap.high_water));
+    con::write(" of ");
+    con::write_dec(static_cast<std::uint32_t>(heap.capacity));
+    con::write(", ");
+    con::write_dec(static_cast<std::uint32_t>(heap.failures));
+    con::write(" failed\n");
+    report("the libraries' heap was large enough", heap.failures == 0);
+
+    con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
+    con::write_dec(passed);
+    con::write("/");
+    con::write_dec(passed + failed);
+    con::write(")\n");
+    con::flush();
+}
+
+}  // namespace
+
+int main() {
+    s3::clock::configure<clocks>();
+    s3::systimer::enable();
+    con::write("\nrto5s Wi-Fi bring-up - ESP32-S3\n");
+    rtos::port::xtensa::XtensaPort::configure(clocks.cpu_hz(), 1000);
+    kernel.create_thread(main_thread, {.name = "main", .entry = &main_entry, .stack = main_stack, .priority = 20});
+    kernel.start();
+}

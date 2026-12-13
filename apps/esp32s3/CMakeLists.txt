@@ -17,3 +17,18 @@ if(EXISTS "${RTOS_QEMU_ESP32}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_selftest>/esp32s3_selftest.flash.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
 endif()
+
+# ---- Wi-Fi bring-up (stage 4): needs the ESP-IDF libraries (RTOS_ESP_IDF) -------------------
+if(TARGET rtos_esp32s3_wifi)
+    rtos_add_firmware(esp32s3_wifi_init SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    # the same with the station started and a scan: for the board (QEMU has no radio)
+    rtos_add_firmware(esp32s3_wifi_scan SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    target_compile_definitions(esp32s3_wifi_scan PRIVATE RTOS_WIFI_SCAN=1)
+    if(EXISTS "${RTOS_QEMU_ESP32}")
+        add_test(NAME esp32s3_wifi_init_qemu
+                 COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin
+                         --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+    endif()
+endif()

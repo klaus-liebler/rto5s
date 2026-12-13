@@ -578,6 +578,26 @@ public:
         return t;
     }
 
+    /// Wake, in FIFO order, every thread blocked on `queue` for which `fn(thread)` returns true
+    /// (WaitResult::Ok, its wait_data as `fn` left it). For objects whose waiters wait for
+    /// different conditions (event bits). Returns the number woken. O(waiters).
+    template <class Fn>
+    std::size_t wake_if_locked(WaitQueue& queue, Fn&& fn) noexcept {
+        std::size_t n = 0;
+        queue.waiters_.for_each_safe([&](Thread& t) noexcept {
+            if (fn(t)) {
+                detach_from_wait_queue(t);
+                t.wait_result = WaitResult::Ok;
+                make_ready(t);
+                ++n;
+            }
+        });
+        if (n != 0) {
+            reschedule();
+        }
+        return n;
+    }
+
     /// Wake every thread blocked on `queue`. Returns the number woken.
     std::size_t wake_all_locked(WaitQueue& queue, std::uintptr_t data = 0) noexcept {
         std::size_t n = 0;

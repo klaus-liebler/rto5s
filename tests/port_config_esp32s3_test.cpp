@@ -10,6 +10,7 @@
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
+#include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
 
 namespace {
@@ -229,3 +230,29 @@ TEST(Esp32s3Xip, MmuEntriesAndPages) {
 }
 
 }  // namespace
+
+// The bench board's factory MAC 48:27:e2:d2:5d:64 as it sits in EFUSE_RD_MAC_SPI_SYS_0/1
+// (esp_efuse_table.csv: MAC byte 0 in BLOCK1 bits 47:40, byte 5 in bits 7:0).
+TEST(Esp32s3Wifi, MacFromEfuse) {
+    using rtos::port::esp32s3::wifi::mac_from_efuse;
+    constexpr std::uint32_t word0 = 0xE2D2'5D64;
+    constexpr std::uint32_t word1 = 0x0000'4827;
+    static_assert(mac_from_efuse(word0, word1, 0) == std::array<std::uint8_t, 6>{0x48, 0x27, 0xE2, 0xD2, 0x5D, 0x64});
+    EXPECT_EQ(mac_from_efuse(word0, word1, 1)[5], 0x65);  // soft-AP
+    EXPECT_EQ(mac_from_efuse(word0, word1, 3)[5], 0x67);  // Ethernet
+}
+
+// FreeRTOS 24 (most urgent) -> the base, each step down one rto5s level, clamped at the lowest.
+TEST(Esp32s3Wifi, PriorityMapping) {
+    using rtos::port::esp32s3::wifi::map_priority;
+    EXPECT_EQ(map_priority(24, 4, 15), 4);
+    EXPECT_EQ(map_priority(23, 4, 15), 5);
+    EXPECT_EQ(map_priority(99, 4, 15), 4);
+    EXPECT_EQ(map_priority(0, 4, 15), 15);
+    EXPECT_EQ(map_priority(13, 4, 15), 15);
+}
+
+// 136 kHz: 7.35 us per cycle, in Q13.19.
+TEST(Esp32s3Wifi, NominalSlowClockCalibration) {
+    EXPECT_EQ(rtos::port::esp32s3::wifi::nominal_slowclk_cal, 3855058u);
+}

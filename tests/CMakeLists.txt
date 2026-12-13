@@ -29,6 +29,8 @@ add_executable(rtos_tests
     port_config_esp32s3_test.cpp
     block_pool_test.cpp
     sync_test.cpp
+    sync_foreign_test.cpp
+    foreign_heap_test.cpp
     net_test.cpp
     net_services_test.cpp
     dhcp_dns_test.cpp
@@ -76,7 +78,8 @@ target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/stm32h563/include ${PROJECT_SOURCE_DIR}/port/cortex_m33/include
                            ${PROJECT_SOURCE_DIR}/port/stm32g431/include ${PROJECT_SOURCE_DIR}/port/stm32h743/include
                            ${PROJECT_SOURCE_DIR}/port/cortex_m7/include ${PROJECT_SOURCE_DIR}/port/stm32f103/include
-                          ${PROJECT_SOURCE_DIR}/port/stm32f407/include ${PROJECT_SOURCE_DIR}/port/esp32s3/include)
+                          ${PROJECT_SOURCE_DIR}/port/stm32f407/include ${PROJECT_SOURCE_DIR}/port/esp32s3/include
+                          ${PROJECT_SOURCE_DIR}/port/esp32s3/wifi/include)
 # the STM32G431 pin database is filtered for one package (port/stm32g431/CMakeLists.txt)
 target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RTOS_STM32H743_PACKAGE=LQFP100 RTOS_STM32H563_PACKAGE=LQFP100)
 # the differential tests' images and traces (docs/plc.md)

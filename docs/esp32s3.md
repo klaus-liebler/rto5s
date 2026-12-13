@@ -178,6 +178,44 @@ The plan:
    device); host tests for what is pure logic (frame parsing, state machines, rate control).
 4. BLE controller (`libbtdm_app`, VHCI) after Wi-Fi, with the same method.
 
+### State of the shim (step 1)
+
+`esp_wifi_init_internal` returns `ESP_OK` on rto5s in QEMU (test `esp32s3_wifi_init_qemu`, firmware
+`apps/esp32s3/wifi_init.cpp`): the unmodified libraries create their task, queues, semaphores and
+timers on the kernel and take 35 KB in 34 blocks from their heap; the image has ~200 KB of code in
+flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default scheme).
+
+- `port/esp32s3/wifi/osi_funcs.hpp` is generated from ESP-IDF's `wifi_os_adapter.h` with only
+  `CONFIG_IDF_TARGET_ESP32S3` set (`tools/gen_esp32s3_wifi_osi.py`): on the ESP32-S3 the table has
+  118 entries (version 8). `src/regulatory.cpp` (the country table) is generated from
+  `esp_wifi_regulatory.c` (`tools/gen_esp32s3_wifi_regulatory.py`).
+- `adapter.hpp` implements the table, bound with `RTOS_ESP32S3_WIFI_BIND(kernel, Config)`:
+  semaphores, `RecursiveMutex`, `ByteQueue`, `EventGroup` (`include/rtos/sync`, for foreign code:
+  FreeRTOS semantics, no priority inheritance), placement-new'ed into one static heap
+  (`rtos::foreign::Heap`, size from the application, failures counted); tasks are kernel threads
+  with FreeRTOS priority 24 at `Config::base_priority` and one rto5s level per step below; ETSTimer
+  callbacks run in one timer thread; the Wi-Fi interrupt is CPU interrupt 0 (level 1, kernel-aware)
+  through the interrupt matrix; NVS answers "not found" (`nvs_enable = 0`); MAC from eFuse BLOCK1.
+- `stubs.cpp`: what the libraries take from other ESP-IDF components or from libraries rto5s does
+  not link (ESP-NOW, mesh, Bluetooth). Their direct `free()` calls are wrapped (`--wrap=free`): a
+  block of the adapter's heap goes back there.
+- The ROM's function addresses (`esp32s3.rom.ld`) are appended to the chip's linker script for Wi-Fi
+  firmware (one script per link: GNU ld 2.47 on Windows rejects a second one, see the comment in
+  `port/esp32s3/CMakeLists.txt`). The libraries come from `RTOS_ESP_IDF` (preset `esp32s3`).
+- QEMU: `emulation/run.py` gives the emulated chip an eFuse file with a locally administered MAC
+  (02:00:00:00:53:01); a blank QEMU eFuse array has none.
+
+- PHY: `phy_enable`/`phy_disable` follow `esp_phy_enable`/`esp_phy_disable` for the Wi-Fi modem
+  alone: the modem clocks of ESP-IDF's start-up (`esp_perip_clk_init` sets bit 11, which the PHY
+  requires), the power domain, a full RF calibration at the first enable (no NVS: nothing stored),
+  the PHY's digital registers saved and restored around disable/enable, PLL tracking once a second.
+  The 128 init bytes are generated from `esp_phy/esp32s3/phy_init_data.c` as a function of the
+  maximum TX power (`Config::max_tx_power_dbm`, `tools/gen_esp32s3_phy_init_data.py`).
+- `esp32s3_wifi_scan` (the same firmware with `esp_wifi_start` and a blocking scan) is for the
+  board: QEMU has no radio, the calibration does not finish there.
+
+Not yet: the scan on the board, the WPA crypto table (wolfCrypt), connect, the `NetDriver`.
+
 Radio note: a firmware with modified PHY/RF code is no longer the configuration Espressif's module
 certification (CE/FCC) covers; for products the original calibration stays bit-identical until a
 measurement says otherwise.

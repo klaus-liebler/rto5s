@@ -19,10 +19,12 @@ known to be missing, e.g. Renode does not enforce PSPLIM).
 from __future__ import annotations
 
 import argparse
+import atexit
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -51,11 +53,33 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+# The station MAC of the emulated ESP32-S3: locally administered, so it is never a real device's.
+ESP32S3_QEMU_MAC = bytes([0x02, 0x00, 0x00, 0x00, 0x53, 0x01])
+
+
+def esp32s3_efuse_file() -> Path:
+    """The eFuse array (QEMU's ESPEfuseBlocks, from EFUSE_RD_WR_DIS on) with the MAC in BLOCK1:
+    EFUSE_RD_MAC_SPI_SYS_0 (offset 0x18) holds MAC bytes 2..5, _SYS_1 (0x1C) bytes 0..1 in 15:0,
+    most significant byte of the address in the highest bits (esp_efuse_table.csv MAC_FACTORY)."""
+    m = ESP32S3_QEMU_MAC
+    fuses = bytearray(1024)
+    fuses[0x18:0x1C] = int.from_bytes(m[2:6], "big").to_bytes(4, "little")
+    fuses[0x1C:0x20] = int.from_bytes(m[0:2], "big").to_bytes(4, "little")
+    f = tempfile.NamedTemporaryFile(prefix="rto5s-efuse-", suffix=".bin", delete=False)
+    f.write(fuses)
+    f.close()
+    atexit.register(Path(f.name).unlink, missing_ok=True)  # QEMU has exited by then
+    return Path(f.name)
+
+
 def firmware_args(firmware: Path, platform: str) -> list[str]:
     if platform == "esp32s3":
         # the chip's ROM boots from the flash image; snapshot: what the firmware writes to the flash
-        # stays in the emulator
-        return ["-drive", f"file={firmware},if=mtd,format=raw,snapshot=on"]
+        # stays in the emulator. The eFuses: a chip with its factory MAC (a blank QEMU eFuse array
+        # has none), from a file the model reads at reset.
+        return ["-drive", f"file={firmware},if=mtd,format=raw,snapshot=on",
+                "-drive", f"file={esp32s3_efuse_file()},if=none,format=raw,id=efuse",
+                "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse"]
     return ["-kernel", str(firmware)]
 
 

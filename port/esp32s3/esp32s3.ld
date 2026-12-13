@@ -87,6 +87,10 @@ SECTIONS
     .flash.text ORIGIN(irom) :
     {
         *(.literal .text .literal.* .text.* .stub .gnu.linkonce.literal.* .gnu.linkonce.t.*.literal .gnu.linkonce.t.*)
+        /* the Wi-Fi libraries' "IRAM" code: in flash, as ESP-IDF's default (esp_wifi/linker.lf,
+         * scheme wifi_default without the *_IRAM_OPT options) */
+        *(.wifi0iram .wifi0iram.* .wifirxiram .wifirxiram.* .wifislpiram .wifislpiram.*)
+        *(.wifislprxiram .wifislprxiram.* .wifiorslpiram .wifiorslpiram.* .wifiextrairam .wifiextrairam.*)
         . = ALIGN(4);
         _flash_text_end = ABSOLUTE(.);
     } > irom
@@ -94,6 +98,10 @@ SECTIONS
     .flash.rodata ORIGIN(drom) + ALIGN(_flash_text_end - ORIGIN(irom), 0x10000) :
     {
         *(.rodata .rodata.* .gnu.linkonce.r.*)
+        /* the Wi-Fi libraries' log format strings, every level (the adapter filters at run time) */
+        *(.rodata_wlog_error .rodata_wlog_error.* .rodata_wlog_warning .rodata_wlog_warning.*)
+        *(.rodata_wlog_info .rodata_wlog_info.* .rodata_wlog_debug .rodata_wlog_debug.*)
+        *(.rodata_wlog_verbose .rodata_wlog_verbose.*)
         . = ALIGN(4);
         __init_array_start = .;
         KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
