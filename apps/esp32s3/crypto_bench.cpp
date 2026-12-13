@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+//
+// ESP32-S3 crypto benchmark (docs/esp32s3.md): what a TLS 1.3 handshake of the web device costs
+// in wolfCrypt's software on the Xtensa LX7 at 240 MHz, and the record ciphers per KB. Cycles
+// from CCOUNT: real CPU cycles on the board (in QEMU they count instructions). It decides which
+// accelerator (SHA, AES, MPI) is worth a driver for TLS. Runs without the kernel; ends with
+//
+//     BENCH DONE (errors: n)
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/aes.h>
+#include <wolfssl/wolfcrypt/chacha20_poly1305.h>
+#include <wolfssl/wolfcrypt/curve25519.h>
+#include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/memory.h>
+#include <wolfssl/wolfcrypt/random.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
+#include "rtos/net/tls.hpp"
+#include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/clock.hpp"
+#include "rtos/port/esp32s3/clock_init.hpp"
+#include "rtos/port/xtensa/core.hpp"
+
+namespace con = rtos::port::esp32s3::console;
+namespace s3 = rtos::port::esp32s3;
+
+namespace {
+
+constexpr s3::clock::ClockTree clocks{};
+unsigned errors = 0;
+
+void check(int r) {
+    if (r != 0) {
+        ++errors;
+        con::write("[bench] wolfCrypt error ");
+        con::write_dec(static_cast<std::uint32_t>(-r));
+        con::put('\n');
+    }
+}
+
+std::uint32_t cycles() noexcept { return rtos::port::xtensa::read_ccount(); }
+
+/// Best of `n` runs of `f`, in CPU cycles.
+template <class F>
+std::uint32_t best(int n, F f) {
+    std::uint32_t m = ~0u;
+    for (int i = 0; i < n; ++i) {
+        const std::uint32_t t0 = cycles();
+        f();
+        const std::uint32_t d = cycles() - t0;
+        m = d < m ? d : m;
+    }
+    return m;
+}
+
+void report(const char* name, std::uint32_t c) {
+    con::write("[bench] ");
+    con::write(name);
+    con::write(": ");
+    con::write_dec(c);
+    con::write(" cycles = ");
+    con::write_dec(c / (clocks.cpu_hz() / 1'000'000));
+    con::write(" us\n");
+}
+
+// wolfCrypt's static pool (WOLFSSL_STATIC_MEMORY + WOLFSSL_NO_MALLOC), the web device's buckets
+constexpr std::array<word32, 8> bucket_sizes{64, 128, 256, 512, 1024, 2176, 5632, 16704};
+constexpr std::array<word32, 8> bucket_counts{40, 16, 24, 6, 4, 10, 3, 1};
+alignas(16) std::array<unsigned char, 88 * 1024> pool;
+
+/// wolfCrypt's seed: the RNG register (WDEV_RND_REG, soc/wdev_reg.h). Without the radio its
+/// entropy is weak - irrelevant for timing, never for keys.
+bool bench_entropy(std::span<std::byte> out) noexcept {
+    for (std::byte& b : out) {
+        b = static_cast<std::byte>(*reinterpret_cast<volatile std::uint32_t*>(0x6003'507C));
+    }
+    return true;
+}
+
+std::array<byte, 1024> data{};
+std::array<byte, 1024 + 16> out{};
+
+}  // namespace
+
+
+int main() {
+    s3::clock::configure<clocks>();
+    con::write("\nrto5s crypto bench - ESP32-S3 at ");
+    con::write_dec(clocks.cpu_hz() / 1'000'000);
+    con::write(" MHz, wolfCrypt software\n");
+
+    if (!rtos::net::TlsServerContext::initialize_library(
+            &bench_entropy, []() noexcept -> std::uint32_t { return 0; }, []() noexcept { return cycles(); })) {
+        ++errors;
+    }
+    WOLFSSL_HEAP_HINT* heap = nullptr;
+    auto sizes = bucket_sizes;
+    auto counts = bucket_counts;
+    check(wc_LoadStaticMemory_ex(&heap, static_cast<unsigned int>(sizes.size()), sizes.data(), counts.data(),
+                                 pool.data(), static_cast<unsigned int>(pool.size()), WOLFMEM_GENERAL, 1) == 0 ? 0 : -1);
+    wolfSSL_SetGlobalHeapHint(heap);
+
+    static WC_RNG rng;
+    check(wc_InitRng_ex(&rng, heap, INVALID_DEVID));
+
+    // ---- P-256: the certificate's ECDSA signature, ECDH fallback --------------------------
+    static ecc_key key, peer;
+    check(wc_ecc_init_ex(&key, heap, INVALID_DEVID));
+    check(wc_ecc_init_ex(&peer, heap, INVALID_DEVID));
+    report("P-256 make key", best(3, [&] { check(wc_ecc_make_key_ex(&rng, 32, &key, ECC_SECP256R1)); }));
+    check(wc_ecc_make_key_ex(&rng, 32, &peer, ECC_SECP256R1));
+    std::array<byte, 32> hash{};
+    hash.fill(0x5A);
+    std::array<byte, 80> sig{};
+    word32 sig_len = 0;
+    report("P-256 ECDSA sign", best(3, [&] {
+               sig_len = sig.size();
+               check(wc_ecc_sign_hash(hash.data(), hash.size(), sig.data(), &sig_len, &rng, &key));
+           }));
+    report("P-256 ECDSA verify", best(3, [&] {
+               int ok = 0;
+               check(wc_ecc_verify_hash(sig.data(), sig_len, hash.data(), hash.size(), &ok, &key));
+               if (ok != 1) {
+                   ++errors;
+               }
+           }));
+    std::array<byte, 32> secret{};
+    report("P-256 ECDH shared", best(3, [&] {
+               word32 n = secret.size();
+               check(wc_ecc_shared_secret(&key, &peer, secret.data(), &n));
+           }));
+
+    // ---- X25519: the browsers' key share ---------------------------------------------------
+    static curve25519_key x, xp;
+    check(wc_curve25519_init_ex(&x, heap, INVALID_DEVID));
+    check(wc_curve25519_init_ex(&xp, heap, INVALID_DEVID));
+    report("X25519 make key", best(3, [&] { check(wc_curve25519_make_key(&rng, 32, &x)); }));
+    check(wc_curve25519_make_key(&rng, 32, &xp));
+    report("X25519 shared", best(3, [&] {
+               word32 n = secret.size();
+               check(wc_curve25519_shared_secret(&x, &xp, secret.data(), &n));
+           }));
+
+    // ---- hashes and record ciphers, per KB --------------------------------------------------
+    report("SHA-256 1 KB", best(8, [&] {
+               wc_Sha256 sha;
+               check(wc_InitSha256_ex(&sha, heap, INVALID_DEVID));
+               check(wc_Sha256Update(&sha, data.data(), data.size()));
+               check(wc_Sha256Final(&sha, hash.data()));
+           }));
+    static Aes aes;
+    std::array<byte, 16> aes_key{}, tag{};
+    std::array<byte, 12> iv{};
+    check(wc_AesInit(&aes, heap, INVALID_DEVID));
+    check(wc_AesGcmSetKey(&aes, aes_key.data(), aes_key.size()));
+    report("AES-128-GCM 1 KB", best(8, [&] {
+               check(wc_AesGcmEncrypt(&aes, out.data(), data.data(), data.size(), iv.data(), iv.size(), tag.data(),
+                                      tag.size(), nullptr, 0));
+           }));
+    std::array<byte, 32> cc_key{};
+    report("ChaCha20-Poly1305 1 KB", best(8, [&] {
+               check(wc_ChaCha20Poly1305_Encrypt(cc_key.data(), iv.data(), nullptr, 0, data.data(), data.size(),
+                                                 out.data(), tag.data()));
+           }));
+
+    con::write("BENCH DONE (errors: ");
+    con::write_dec(errors);
+    con::write(")\n");
+    for (;;) {
+    }
+}

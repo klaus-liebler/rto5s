@@ -280,6 +280,16 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   `CONFIG_ESP_PHY_ENABLE_USB`); the adapter calls it, `WifiConfig::keep_usb_phy = false` turns the
   USB PHY off for the best radio performance.
 
+- Crypto on the LX7 (`esp32s3_crypto_bench`, wolfCrypt in software, board at 240 MHz, CCOUNT):
+  P-256 make key 8.5 ms, ECDSA sign 13.5 ms, verify 24.8 ms, ECDH 21.6 ms; X25519 make key and
+  shared secret 225 ms each (wolfSSL forces its small Curve25519 code on Xtensa: settings.h warns
+  that compilers there produced non-constant-time code from the fast one); SHA-256 285 us/KB,
+  AES-128-GCM 583 us/KB, ChaCha20-Poly1305 259 us/KB. The ESP32-S3 has no ECC accelerator (only
+  AES, SHA, MPI/RSA, HMAC, DS: `soc_caps.h`). The web device therefore accepts only P-256
+  (`TlsKeyExchange::P256Only`): a browser's X25519 key share gets a HelloRetryRequest, the TLS
+  handshake dropped from about 0.5 s to 0.1 s (curl from the PC, including the extra round trip).
+  Next: X25519 on the MPI unit (constant time in hardware), then the SHA and AES accelerators.
+
 Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting (pings
 40-120 ms), the hardware ECC/SHA accelerators for TLS.
 

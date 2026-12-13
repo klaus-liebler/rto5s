@@ -611,7 +611,8 @@ void net_main(void*) {
     }
     net::tls_pool_tracking_start();
     if (const auto r = tls_context.init(tls_memory, {as_span(server_certificate), as_span(server_private_key)},
-                                        static_cast<int>(max_https_sessions), {tls_bucket_sizes, tls_bucket_counts});
+                                        static_cast<int>(max_https_sessions), {tls_bucket_sizes, tls_bucket_counts},
+                                        net::TlsKeyExchange::P256Only);
         r != net::TlsInitResult::Ok) {
         con::write("[tls] context init failed\n");
         return;
