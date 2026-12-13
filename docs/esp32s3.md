@@ -344,6 +344,16 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   over the firmware's own flash part (boot image + XIP pages, from the linker script) is refused.
   Self-test (raw operations, a FlashFs file across a remount) in QEMU and on the board; it runs
   in its own thread, the ROM's functions and FlashFs need more than the runner's 1 KB stack.
+- LEDC (`ledc.hpp`): `ledc::Timer<{source_hz, frequency_hz, resolution_bits, clock}, n>` and
+  `ledc::Channel<Timer, {channel, pin, idle_high}>`: the fixed-point divider (1/256) computed at
+  compile time as ESP-IDF rounds it and checked; duty and phase change at the start of the next
+  period; 100 % duty except at 14 bits (the erratum ESP-IDF names). No hardware fade yet.
+  Self-test: 1 kHz, 10 bits on GPIO6, sampled through the pad (25 %, 75 %, 20 periods, idle after
+  stop), in QEMU (LEDC model in patch 0010) and on the board.
+- QEMU's APP CPU: on the chip core 1 stays in reset with its clock off until the firmware starts it
+  (SYSTEM_CORE_1_CONTROL_0). Espressif's model let it run the ROM from power-on, and under
+  `-icount` its instructions took ~88 % of the virtual time, so the firmware ran in bursts of
+  ~65 us per millisecond (patch 0010 holds it).
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead

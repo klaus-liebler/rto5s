@@ -15,6 +15,7 @@
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
+#include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/spi_flash.hpp"
 #include "rtos/fs/flash_fs.hpp"
 #include "rtos/storage/flash_memory.hpp"
@@ -621,6 +622,76 @@ std::array<rtos::devices::CanFrame, 2> twai_irq_frames{};
     selftest::report("TWAI: self test over GPIO6, RX interrupt, FIFO overflow", pass);
 }
 
+// LEDC: a 1 kHz PWM with 10 bits on GPIO6, measured by sampling the pad (its input reads the level
+// the matrix drives) against SYSTIMER for 20 periods: duty 25 %, then 75 % from the next period,
+// 20 rising edges; stop() leaves the pad at the idle level (low); the counter runs at 1.024 MHz.
+// In QEMU this also checks that the APP CPU stays held until started (SYSTEM_CORE_1_CONTROL_0):
+// running the ROM on its own it took 88 % of the virtual time in bursts, and the sampled duty
+// came out the same for 25 % and 75 %.
+using PwmTimer = s3::ledc::Timer<{.source_hz = target::clocks.apb_hz(), .frequency_hz = 1'000, .resolution_bits = 10}, 0>;
+using PwmOut = s3::ledc::Channel<PwmTimer, {.channel = 0, .pin = {6}}>;
+
+struct PwmSample {
+    std::uint32_t high_permille, rising;
+};
+PwmSample sample_pwm(std::uint32_t us) {
+    namespace st = s3::systimer;
+    std::uint32_t high = 0, total = 0, rising = 0;
+    bool last = s3::gpio::read({6});
+    const std::uint32_t t0 = st::now32();
+    while (st::now32() - t0 < us * (st::hz / 1'000'000)) {
+        const bool l = s3::gpio::read({6});
+        high += l ? 1u : 0u;
+        rising += (l && !last) ? 1u : 0u;
+        last = l;
+        ++total;
+    }
+    return {total == 0 ? 0u : high * 1000 / total, rising};
+}
+
+[[gnu::noinline]] void test_ledc() {
+    namespace st = s3::systimer;
+    PwmTimer::init();
+    PwmOut::init(256);
+    const PwmSample quarter = sample_pwm(20'000);
+    PwmOut::set_duty(768);
+    const std::uint32_t w = st::now32();
+    while (st::now32() - w < 2'000 * (st::hz / 1'000'000)) {
+    }
+    const std::uint32_t duty_r = PwmOut::duty();
+    const PwmSample three_quarters = sample_pwm(20'000);
+    PwmOut::stop();
+    while (st::now32() - w < 24'000 * (st::hz / 1'000'000)) {
+    }
+    const PwmSample stopped = sample_pwm(3'000);
+    const std::uint32_t c0 = PwmTimer::count();  // the timer runs on after stop()
+    const std::uint32_t w1 = st::now32();
+    while (st::now32() - w1 < 100 * (st::hz / 1'000'000)) {  // 100 us: about 102 timer ticks
+    }
+    const std::uint32_t c1 = PwmTimer::count();
+    const std::uint32_t advanced = (c1 - c0) & (PwmTimer::period_ticks - 1);
+    const bool counts = c0 < PwmTimer::period_ticks && advanced >= 90 && advanced <= 115;
+    const bool q = quarter.high_permille >= 220 && quarter.high_permille <= 280 && quarter.rising >= 19 && quarter.rising <= 21;
+    const bool t = three_quarters.high_permille >= 720 && three_quarters.high_permille <= 780 &&
+                   three_quarters.rising >= 19 && three_quarters.rising <= 21;
+    const bool idle = stopped.high_permille == 0 && stopped.rising == 0;
+    namespace con = s3::console;
+    con::write("[selftest] ledc: 25 % -> ");
+    con::write_dec(quarter.high_permille);
+    con::write(" permille, ");
+    con::write_dec(quarter.rising);
+    con::write(" periods; 75 % -> ");
+    con::write_dec(three_quarters.high_permille);
+    con::write(" permille, ");
+    con::write_dec(three_quarters.rising);
+    con::write(" periods; duty_r ");
+    con::write_dec(duty_r);
+    con::write("; stopped ");
+    con::write_dec(stopped.high_permille);
+    con::write("\n");
+    selftest::report("LEDC: 1 kHz PWM on GPIO6, duty 25 % / 75 %, stop to idle", q && t && idle && duty_r == 768 && counts);
+}
+
 // SPI flash for data, 64 KB at the 7 MB mark (inside the 8 MB of the smallest module): erase,
 // program across a 256-byte page from a constant in flash (through the bounce buffer, the caches
 // are suspended meanwhile), unaligned reads; a region over the firmware itself is refused; then
@@ -762,6 +833,7 @@ void selftest::target_tests() {
     test_timer_group();
     test_twai();
     test_spi_flash();
+    test_ledc();
 }
 
 extern "C" {

@@ -21,6 +21,7 @@
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
+#include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -655,3 +656,26 @@ TEST(Esp32s3Aes, ModeRegister) {
 }
 
 }  // namespace
+
+// ---- LEDC -----------------------------------------------------------------------------------------
+
+TEST(Esp32s3Ledc, DividerAsEspIdfComputesIt) {
+    namespace l = rtos::port::esp32s3::ledc;
+    // 80 MHz / (5 kHz * 2^13) = 1.953125: 500/256 exactly
+    EXPECT_EQ(l::divider({.source_hz = 80'000'000, .frequency_hz = 5'000, .resolution_bits = 13}), 500u);
+    EXPECT_EQ(l::frequency_mhz({.source_hz = 80'000'000, .frequency_hz = 5'000, .resolution_bits = 13}), 5'000'000u);
+    // 80 MHz / (1 kHz * 2^10) = 78.125 = 20000/256
+    EXPECT_EQ(l::divider({.source_hz = 80'000'000, .frequency_hz = 1'000, .resolution_bits = 10}), 20'000u);
+    // 80 MHz / (3 kHz * 2^10) = 26.0417: 6666.67/256, rounded to 6667 -> 2999.85 Hz
+    EXPECT_EQ(l::divider({.source_hz = 80'000'000, .frequency_hz = 3'000, .resolution_bits = 10}), 6'667u);
+    EXPECT_EQ(l::frequency_mhz({.source_hz = 80'000'000, .frequency_hz = 3'000, .resolution_bits = 10}), 2'999'850u);
+    // out of reach: divider below 1.0 (40 MHz at 14 bits gives at most 2441 Hz) and above 1023.99
+    EXPECT_EQ(l::divider({.source_hz = 40'000'000, .frequency_hz = 5'000, .resolution_bits = 14}), 0u);
+    EXPECT_EQ(l::divider({.source_hz = 80'000'000, .frequency_hz = 10, .resolution_bits = 1}), 0u);
+    EXPECT_EQ(l::divider({.source_hz = 80'000'000, .frequency_hz = 1'000, .resolution_bits = 15}), 0u);
+    // register value: divider [21:4], resolution [3:0]
+    EXPECT_EQ(l::timer_conf({.source_hz = 80'000'000, .frequency_hz = 1'000, .resolution_bits = 10}), 20'000u << 4 | 10u);
+    // 100 % duty except at 14 bits (the erratum)
+    EXPECT_EQ(l::max_duty(10), 1024u);
+    EXPECT_EQ(l::max_duty(14), 16'383u);
+}
