@@ -48,6 +48,12 @@ if(TARGET rtos_esp32s3_wifi)
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_wifi_web PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
                                "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+    # the same as a weather station: a BME280 on I2C0 (SCL GPIO4, SDA GPIO5), /api/weather, /api/history
+    rtos_add_firmware(esp32s3_weather SOURCES wifi_web.cpp
+                      LIBRARIES rtos_esp32s3_wifi rtos_tls esp32s3_web_certs
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1 "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
+                               "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin

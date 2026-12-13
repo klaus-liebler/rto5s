@@ -167,6 +167,7 @@ class I2cMaster {
     static_assert(cycles_per_us != 0, "cpu_hz below 1 MHz");
 
 public:
+    using Result = I2cResult;  ///< rtos::devices::I2cController
     static constexpr std::uintptr_t base = hw.base;  ///< the instance (resource checks: rtos/distinct.hpp)
     static constexpr std::uint8_t irq_event = hw.irq_event, irq_error = hw.irq_error;
     static constexpr I2cTiming register_values = timing;

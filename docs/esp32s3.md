@@ -140,9 +140,20 @@ Done:
   route a signal to or from any usable pad; an input signal has exactly one source (compile-time
   check). Self-test: UART1 and UART2 crossed over GPIO6/7 without wires (a pad's input sees what it
   drives).
+- **I2C master** (`i2c.hpp`): `I2cMaster<i2c0_hw, I2cConfig{...}>`, polled, clocked from the
+  crystal; the bus timing is ESP-IDF's (`i2c_ll_master_cal_bus_clk`), computed and checked at compile
+  time (SDA sample point inside SCL high). A transfer is one command list (RSTART, WRITE, READ,
+  STOP; up to 31 bytes out and 32 in); errors reset the controller. The interface is the STM32
+  drivers' (`devices::I2cController`: write_read/write/read with a timeout, read_register,
+  write_register, probe, busy, recover; results Ok/Nack/BusError/ArbitrationLost/Timeout), checked by
+  static_assert for both families.
+  On the board with a BME280; no QEMU test yet (Espressif's QEMU models I2C only for the ESP32).
+  Lesson from the board: the transfer deadline is checked against the hardware once more after it
+  has passed, because the Wi-Fi start-up holds the CPU for more than the transfer timeout (10 ms by default)
+  (`i2c_detail::poll`, host test `Esp32s3I2c.DeadlineAfterAPreemptionChecksTheHardwareAgain`).
 
 Next, in this order, each with a compile-time config, host tests of the `constexpr` calculations and
-a QEMU test where QEMU models it: SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C, SPI master (GDMA), LEDC, RMT,
+a QEMU test where QEMU models it: SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C in QEMU, SPI master (GDMA), LEDC, RMT,
 USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, so `port/stm32`'s USB device
 driver is the starting point), RNG, SHA/AES (wolfCrypt hardware hooks), the second core.
 
@@ -256,6 +267,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   20/20 sequential requests, a TLS handshake takes about 0.5 s (no ECC assembly for Xtensa in
   wolfSSL), 5 of 6 parallel clients served (4 sessions, the sixth gets RST by design),
   Wi-Fi heap peak 66 KB of 96 KB, TLS pool peak 24 KB of 88 KB.
+- `esp32s3_weather` (the same source with `RTOS_WEATHER=1`): a weather station. A Bosch BME280
+  (`include/rtos/devices/bme280.hpp`, Bosch's integer compensation) on I2C0, SCL GPIO4, SDA GPIO5,
+  100 kHz; one forced-mode measurement every 2 s by a service of the network thread, one sample per
+  10 min into a 24 h history. The page shows the values and three curves; `/api/weather` the current
+  reading, `/api/history?page=k` the history in pages of 16 (the API body holds 384 bytes). On the
+  board (2026-12-13): sensor at 0x76 after every reset (10/10), about 19-21 degC, 41-47 %RH,
+  1009.8 hPa, no I2C errors over the run.
 
 Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting (pings
 40-120 ms), the hardware ECC/SHA accelerators for TLS.

@@ -49,6 +49,8 @@ struct CheckWait {  // interrupt-driven I2C: a waiting policy (here without a ke
 using I2c4Irq = h5::I2cMaster<h5::I2cId::I2c4, {.kernel_hz = board::clocks.pclk3_hz(), .cpu_hz = board::sysclk_hz}, CheckWait>;
 using I2c1 = h5::I2cMaster<h5::I2cId::I2c1,
                            {.kernel_hz = board::clocks.pclk1_hz(), .cpu_hz = board::sysclk_hz, .bus_hz = 400'000}>;
+static_assert(rtos::devices::I2cController<I2c4> && rtos::devices::I2cController<I2c4Irq> &&
+              rtos::devices::I2cController<I2c1>);
 using Spi2 = h5::SpiMaster<h5::SpiId::Spi2, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = 1'000'000,
                                              .cpu_hz = board::sysclk_hz}>;
 using Pwm = h5::Timer<h5::TimerId::Tim4, {.kernel_hz = board::clocks.timer1_hz(), .update_hz = 20'000, .min_steps = 1000}>;

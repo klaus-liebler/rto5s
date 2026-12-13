@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // External chip drivers (rtos/devices/) against simulated buses: INA226, VL53L0X, TOFSense, TCS34725 on
-// a register-file I2C bus; HX711 bit decoding; TMC2209 and Feetech protocol frames and a
+// a register-file I2C bus, BME280 compensation; HX711 bit decoding; TMC2209 and Feetech protocol frames and a
 // TMC2209 that answers on a single-wire line (with echo); WS2812 bit slots.
 #include <gtest/gtest.h>
 
@@ -20,6 +20,8 @@
 #include "rtos/devices/vl53l0x.hpp"
 #include "rtos/devices/ws2812.hpp"
 #include "rtos/devices/ch224q.hpp"
+#include "rtos/devices/bme280.hpp"
+#include <cmath>
 
 namespace {
 
@@ -441,6 +443,123 @@ TEST(Ws2812, GrbBitsMsbFirstAndResetSlot) {
     for (int i = 0; i < 8; ++i) EXPECT_EQ(slots[i], t.zero) << "green first";
     for (int i = 8; i < 16; ++i) EXPECT_EQ(slots[i], t.one) << "then red";
     EXPECT_EQ(slots[24], 0) << "reset slot";
+}
+
+// ---- BME280: Bosch's integer compensation against the floating-point formulas of the same API
+// (bme280.c, BME280_DOUBLE_ENABLE), with the example calibration of Bosch's BMP280 datasheet --------------------
+
+constexpr std::array<std::uint8_t, 26> bme_tp{0x70, 0x6B, 0x43, 0x67, 0x18, 0xFC, 0x7D, 0x8E, 0x43, 0xD6, 0xD0, 0x0B, 0x27,
+                                              0x0B, 0x8C, 0x00, 0xF9, 0xFF, 0x8C, 0x3C, 0xF8, 0xC6, 0x70, 0x17, 0x00, 0x4B};
+constexpr std::array<std::uint8_t, 7> bme_h{0x6A, 0x01, 0x00, 0x13, 0x2C, 0x03, 0x1E};
+
+struct BmeDouble {
+    double t, p, h;
+};
+BmeDouble bme_double(const bme280::Raw& r, const bme280::Calibration& c) {
+    double v1 = (r.temperature / 16384.0 - c.t1 / 1024.0) * c.t2;
+    double v2 = r.temperature / 131072.0 - c.t1 / 8192.0;
+    v2 = v2 * v2 * c.t3;
+    const auto t_fine = static_cast<std::int32_t>(v1 + v2);
+    const double t = (v1 + v2) / 5120.0;
+    v1 = t_fine / 2.0 - 64000.0;
+    v2 = v1 * v1 * c.p6 / 32768.0;
+    v2 = v2 + v1 * c.p5 * 2.0;
+    v2 = v2 / 4.0 + c.p4 * 65536.0;
+    const double v3 = c.p3 * v1 * v1 / 524288.0;
+    v1 = (v3 + c.p2 * v1) / 524288.0;
+    v1 = (1.0 + v1 / 32768.0) * c.p1;
+    double p = 1048576.0 - r.pressure;
+    p = (p - v2 / 4096.0) * 6250.0 / v1;
+    p = p + (c.p9 * p * p / 2147483648.0 + p * c.p8 / 32768.0 + c.p7) / 16.0;
+    const double h1 = t_fine - 76800.0;
+    const double h2 = c.h4 * 64.0 + c.h5 / 16384.0 * h1;
+    const double h5 = 1.0 + c.h3 / 67108864.0 * h1;
+    const double h6 = (r.humidity - h2) * (c.h2 / 65536.0) * (h5 * (1.0 + c.h6 / 67108864.0 * h1 * h5));
+    return {t, p, h6 * (1.0 - c.h1 * h6 / 524288.0)};
+}
+
+TEST(Bme280, CalibrationParsing) {
+    constexpr bme280::Calibration c = bme280::parse_calibration(bme_tp, bme_h);
+    static_assert(c.t1 == 0x6B70 && c.t2 == 0x6743 && c.t3 == -1000);
+    static_assert(c.p1 == 0x8E7D && c.p2 == -10685 && c.p3 == 3024 && c.p4 == 2855 && c.p5 == 140 && c.p6 == -7);
+    static_assert(c.p7 == 15500 && c.p8 == -14600 && c.p9 == 6000 && c.h1 == 0x4B);
+    // H4 = E4[7:0] << 4 | E5[3:0], H5 = E6 << 4 | E5[7:4] (signed 12 bit), H6 signed
+    static_assert(c.h2 == 362 && c.h3 == 0 && c.h4 == (0x13 << 4 | 0xC) && c.h5 == (0x03 << 4 | 0x2) && c.h6 == 30);
+    constexpr std::array<std::uint8_t, 7> neg{0x6A, 0x01, 0x00, 0xF3, 0x2C, 0xFE, 0xE2};
+    constexpr bme280::Calibration n = bme280::parse_calibration(bme_tp, neg);
+    static_assert(n.h4 == -(0x0D << 4) + 0xC && n.h5 == -(0x02 << 4) + 0x2 && n.h6 == -30);
+}
+
+TEST(Bme280, IntegerCompensationMatchesTheFloatingPointFormulas) {
+    const bme280::Calibration c = bme280::parse_calibration(bme_tp, bme_h);
+    int checked = 0;
+    for (std::uint32_t t = 0x60000; t <= 0x90000; t += 0x2000) {
+        for (std::uint32_t p = 0x40000; p <= 0x60000; p += 0x4000) {
+            for (std::uint32_t h = 0x5000; h <= 0x9000; h += 0x1000) {
+                const bme280::Raw raw{p, t, h};
+                const bme280::Reading r = bme280::compensate(raw, c);
+                const BmeDouble d = bme_double(raw, c);
+                if (d.t < -40 || d.t > 85 || d.p < 30000 || d.p > 110000 || d.h < 1 || d.h > 99) {
+                    continue;  // clamped: checked below
+                }
+                EXPECT_NEAR(r.temperature_centi_c / 100.0, d.t, 0.02) << t;
+                EXPECT_NEAR(r.pressure_centi_pa / 100.0, d.p, 1.0) << t << " " << p;
+                EXPECT_NEAR(r.humidity_q10 / 1024.0, d.h, 0.05) << t << " " << h;
+                ++checked;
+            }
+        }
+    }
+    EXPECT_GT(checked, 200);
+}
+
+TEST(Bme280, CompensationClampsToTheSensorRange) {
+    const bme280::Calibration c = bme280::parse_calibration(bme_tp, bme_h);
+    const bme280::Reading cold = bme280::compensate({0x50000, 0x10000, 0x0000}, c);
+    EXPECT_EQ(cold.temperature_centi_c, -4000);
+    EXPECT_EQ(cold.humidity_q10, 0u);
+    const bme280::Reading hot = bme280::compensate({0x00000, 0xF0000, 0xFFFF}, c);
+    EXPECT_EQ(hot.temperature_centi_c, 8500);
+    EXPECT_EQ(hot.pressure_centi_pa, 11'000'000u);
+    EXPECT_EQ(hot.humidity_q10, 102'400u);
+    EXPECT_EQ(bme280::compensate({0x50000, 0x80000, 0x6000}, bme280::Calibration{}).pressure_centi_pa, 3'000'000u)
+        << "no calibration: no division by zero";
+}
+
+TEST(Bme280, FindsTheSensorConfiguresAndMeasuresInForcedMode) {
+    FakeI2c::reset();
+    Bme280<FakeI2c> sensor;
+    EXPECT_FALSE(sensor.init()) << "no sensor";
+    FakeI2c::set(0x77, bme280::reg_chip_id, {0x58});  // a BMP280 on the second address: not ours
+    EXPECT_FALSE(sensor.init());
+    FakeI2c::set(0x77, bme280::reg_chip_id, {0x60});
+    FakeI2c::set(0x77, bme280::reg_calib_tp, {bme_tp.begin(), bme_tp.end()});
+    FakeI2c::set(0x77, bme280::reg_calib_h, {bme_h.begin(), bme_h.end()});
+    FakeI2c::set(0x77, bme280::reg_status, {0x00});
+    ASSERT_TRUE(sensor.init());
+    EXPECT_EQ(sensor.address(), 0x77);
+    EXPECT_EQ(FakeI2c::get(0x77, bme280::reg_reset), (std::vector<std::uint8_t>{0xB6}));
+    EXPECT_EQ(FakeI2c::get(0x77, bme280::reg_ctrl_hum), (std::vector<std::uint8_t>{0x01}));
+    EXPECT_EQ(FakeI2c::get(0x77, bme280::reg_config), (std::vector<std::uint8_t>{0x00}));
+    EXPECT_EQ(FakeI2c::get(0x77, bme280::reg_ctrl_meas), (std::vector<std::uint8_t>{0x24})) << "x1/x1, sleep";
+    ASSERT_TRUE(sensor.start());
+    EXPECT_EQ(FakeI2c::get(0x77, bme280::reg_ctrl_meas), (std::vector<std::uint8_t>{0x25})) << "x1/x1, forced";
+    FakeI2c::set(0x77, bme280::reg_status, {0x08});
+    EXPECT_EQ(sensor.busy(), std::optional<bool>{true});
+    FakeI2c::set(0x77, bme280::reg_status, {0x00});
+    EXPECT_EQ(sensor.busy(), std::optional<bool>{false});
+    // the calibration above is the example of Bosch's BMP280 datasheet (section 3.12), these are its
+    // raw values: press 415148 = 0x655AC, temp 519888 = 0x7EED0 (25.08 degC, 1006.53 hPa); hum 0x6B60
+    FakeI2c::set(0x77, bme280::reg_data, {0x65, 0x5A, 0xC0, 0x7E, 0xED, 0x00, 0x6B, 0x60});
+    const auto r = sensor.read();
+    ASSERT_TRUE(r.has_value());
+    const BmeDouble d = bme_double({0x655AC, 0x7EED0, 0x6B60}, sensor.calibration());
+    EXPECT_EQ(r->temperature_centi_c, 2508);
+    EXPECT_NEAR(r->pressure_centi_pa / 100.0, 100653.27, 1.0);
+    EXPECT_NEAR(r->temperature_centi_c / 100.0, d.t, 0.02);
+    EXPECT_NEAR(r->pressure_centi_pa / 100.0, d.p, 1.0);
+    EXPECT_NEAR(r->humidity_q10 / 1024.0, d.h, 0.05);
+    FakeI2c::devices.erase(0x77);
+    EXPECT_FALSE(sensor.read().has_value()) << "sensor gone: nullopt";
 }
 
 }  // namespace

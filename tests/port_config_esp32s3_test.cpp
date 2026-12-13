@@ -12,6 +12,7 @@
 
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
+#include "rtos/port/esp32s3/i2c.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -215,6 +216,64 @@ TEST(Esp32s3Uart, FractionalDividerError) {
     EXPECT_EQ(s3::uart_registers({.baud = 3'000'000}).div16, 213u);
     EXPECT_EQ(s3::uart_baud_error({.baud = 3'000'000}), 15u);
     EXPECT_EQ(s3::uart_baud_error({.baud = 5'000'000}), 0u);  // 40 MHz / 8: exact
+}
+
+TEST(Esp32s3I2c, BusTimingFromTheCrystal) {
+    // i2c_ll_master_cal_bus_clk, 40 MHz XTAL: 100 kHz -> no divider, half period 200 cycles,
+    // wait_high 200/2 - 2 = 98, high 102; sample 100 lies between them; timeout 2^(10+2) cycles
+    constexpr s3::I2cTiming t = s3::checked_i2c_timing<s3::I2cConfig{}>();
+    EXPECT_EQ(t.clkm_div, 1u);
+    EXPECT_EQ(t.scl_low, 200u);
+    EXPECT_EQ(t.scl_wait_high, 98u);
+    EXPECT_EQ(t.scl_high, 102u);
+    EXPECT_EQ(t.sda_hold, 50u);
+    EXPECT_EQ(t.sda_sample, 100u);
+    EXPECT_EQ(t.setup, 200u);
+    EXPECT_EQ(t.hold, 200u);
+    EXPECT_EQ(t.tout, 12u);
+    EXPECT_EQ(s3::i2c_actual_hz({}), 100'000u);
+    constexpr s3::I2cTiming fast = s3::checked_i2c_timing<s3::I2cConfig{.frequency_hz = 400'000}>();
+    EXPECT_EQ(fast.scl_low, 50u);
+    EXPECT_EQ(fast.scl_wait_high, 23u);
+    EXPECT_EQ(fast.scl_high, 27u);
+    EXPECT_EQ(fast.tout, 10u);
+    EXPECT_EQ(s3::i2c_actual_hz({.frequency_hz = 400'000}), 400'000u);
+}
+
+TEST(Esp32s3I2c, SlowClocksUseTheDividerAndAQuarterWaitHigh) {
+    // 10 kHz: divider 40e6 / (10e3 * 1024) + 1 = 4, 10 MHz source, half 500; below 80 kHz
+    // wait_high = half / 4 (ESP-IDF: more makes the clock faster)
+    constexpr s3::I2cTiming t = s3::checked_i2c_timing<s3::I2cConfig{.frequency_hz = 10'000}>();
+    EXPECT_EQ(t.clkm_div, 4u);
+    EXPECT_EQ(t.scl_low, 500u);
+    EXPECT_EQ(t.scl_wait_high, 125u);
+    EXPECT_EQ(t.scl_high, 375u);
+    EXPECT_EQ(t.tout, 14u);
+    EXPECT_EQ(s3::i2c_actual_hz({.frequency_hz = 10'000}), 10'000u);
+    constexpr s3::I2cTiming fm_plus = s3::checked_i2c_timing<s3::I2cConfig{.frequency_hz = 1'000'000}>();
+    EXPECT_LT(fm_plus.scl_wait_high, fm_plus.sda_sample);
+    EXPECT_LT(fm_plus.sda_sample, fm_plus.scl_high);
+}
+
+TEST(Esp32s3I2c, DeadlineAfterAPreemptionChecksTheHardwareAgain) {
+    // The board: the polling thread was preempted for more than the transfer timeout (20 ms then, 10 ms now) between
+    // reading INT_RAW (not done yet) and the clock (Wi-Fi start-up); meanwhile the transfer
+    // completed. Combination: preemption + deadline checked after a stale hardware read; the
+    // transfer must count as done, not as timed out.
+    std::uint32_t clock = 0;
+    int reads = 0;
+    const auto done = [&] {
+        ++reads;
+        if (reads == 1) {
+            clock = 1'000;  // preempted right after this read: the transfer finishes meanwhile
+            return false;
+        }
+        return true;
+    };
+    EXPECT_TRUE(s3::i2c_detail::poll(done, [&] { return clock; }, 320));
+    // a transfer that really hangs still times out
+    std::uint32_t t = 0;
+    EXPECT_FALSE(s3::i2c_detail::poll([] { return false; }, [&] { return t += 100; }, 320));
 }
 
 TEST(Esp32s3Xip, MmuEntriesAndPages) {
