@@ -42,6 +42,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -587,7 +588,7 @@ private:
                 add_length(res.body.size());
                 add_header("Cache-Control", "no-cache");
                 end_header();
-                body_ = res.body;
+                set_body(res.body);
                 bulk_ = body_.size() > owner_->config_.inline_response_max;
                 conn_->set_bulk(bulk_);
                 return;
@@ -665,7 +666,7 @@ private:
             }
             add_length(a.body_size);
             end_header();
-            body_ = std::as_bytes(std::span<const char>(a.body.data(), a.body_size));
+            set_body(std::as_bytes(std::span<const char>(a.body.data(), a.body_size)));
             bulk_ = false;
             conn_->set_bulk(false);
         }
@@ -677,9 +678,8 @@ private:
             close_after_ = true;
             add_header("Connection", "close");
             end_header();
-            // Body: the status text. `status` is a string literal (static storage), so
-            // the span stays valid while a TLS record referencing it is queued.
-            body_ = std::as_bytes(std::span<const char>(status.data(), status.size()));
+            // Body: the status text (copied behind the header, one record).
+            set_body(std::as_bytes(std::span<const char>(status.data(), status.size())));
         }
 
         /// Send header and up to `max_body` body bytes. True if body bytes are left
@@ -887,6 +887,19 @@ private:
             append("Content-Length: ");
             add_number(length);
             append("\r\n");
+        }
+        /// The response body after end_header(). A body that fits behind the header is
+        /// copied there: header and body leave in one TLS record (one AEAD pass, one
+        /// segment, 22 bytes of record overhead less). A larger one is sent from where
+        /// it lies (zero-copy) and must stay valid until it is out.
+        void set_body(std::span<const std::byte> body) noexcept {
+            if (body.size() <= header_.size() - header_size_) {
+                std::memcpy(header_.data() + header_size_, body.data(), body.size());
+                header_size_ += body.size();
+                body_ = {};
+            } else {
+                body_ = body;
+            }
         }
         void end_header() noexcept {
             if (!close_after_) {

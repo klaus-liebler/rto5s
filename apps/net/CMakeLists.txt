@@ -53,6 +53,12 @@ endif()
 configure_file(fcu_net_config.hpp.in ${CMAKE_BINARY_DIR}/generated/fcu_net_config.hpp @ONLY)
 target_include_directories(fcu_net PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
+# fcu_net_wsecho: fcu_net whose WebSocket sends every message back unchanged, the server
+# under test of the Autobahn|Testsuite (emulation/conformance.py, docs/conformance.md)
+rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
+target_compile_definitions(fcu_net_wsecho PRIVATE FCU_NET_WS_ECHO)
+target_include_directories(fcu_net_wsecho PRIVATE ${CMAKE_BINARY_DIR}/generated)
+
 # ---- web assets for fcu_net: brotli-compressed app + 100 KB throughput test blob ----
 find_program(RTOS_BROTLI brotli PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -69,8 +75,10 @@ add_custom_command(
     COMMAND ${Python3_EXECUTABLE} -I -c "import random; random.seed(1); open(r'${RTOS_WEB_OUT}/blob.bin','wb').write(random.randbytes(102400))"
     COMMENT "100 KB test blob")
 add_custom_target(rtos_web_assets DEPENDS ${RTOS_WEB_OUT}/index.html.br ${RTOS_WEB_OUT}/blob.bin)
-add_dependencies(fcu_net rtos_web_assets)
-target_compile_options(fcu_net PRIVATE --embed-dir=${RTOS_WEB_OUT})
+foreach(target fcu_net fcu_net_wsecho)
+    add_dependencies(${target} rtos_web_assets)
+    target_compile_options(${target} PRIVATE --embed-dir=${RTOS_WEB_OUT})
+endforeach()
 
 if(EXISTS "${RTOS_RENODE}")
     # End-to-end network test of fcu_net over the TAP adapter (ping, mDNS, SNTP, HTTPS,

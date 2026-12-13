@@ -85,6 +85,7 @@ struct Client {
     std::deque<std::byte> out;  ///< TLS bytes waiting to be sent
     enum class State { Connecting, Request, Reading, Done, Failed } state = State::Connecting;
     std::string response;
+    std::vector<std::size_t> reads;  ///< bytes per wolfSSL_read: one TLS record each
     std::size_t expected = std::string::npos;  ///< header + body, once the header is in
 };
 
@@ -337,6 +338,7 @@ protected:
                     int n = 0;
                     while ((n = wolfSSL_read(c.ssl, buf.data(), static_cast<int>(buf.size()))) > 0) {
                         c.response.append(buf.data(), static_cast<std::size_t>(n));
+                        c.reads.push_back(static_cast<std::size_t>(n));
                     }
                     if (c.expected == std::string::npos) {
                         if (const auto end = c.response.find("\r\n\r\n"); end != std::string::npos) {
@@ -692,13 +694,14 @@ protected:
         server.set_api({.context = &api, .prefix = "/api/", .begin = &FakeApi::begin, .step = &FakeApi::step,
                         .cancel = &FakeApi::cancel, .authorize_upgrade = &FakeApi::authorize});
     }
-    std::string run(const std::string& request) {
+    std::string run(const std::string& request) { return run_client(request).response; }
+    Client& run_client(const std::string& request) {
         Client& c = add_client();
         c.request = request;
         for (int i = 0; i < 5'000 && c.state != Client::State::Done && !c.peer.reset; ++i) {
             pass();
         }
-        return c.response;
+        return c;
     }
     static std::string upgrade(std::string_view extra) {
         return "GET /ws HTTP/1.1\r\nHost: fcu.local\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -744,6 +747,18 @@ TEST_F(HttpsApi, OtherMethodsOnTheApiAre405AndPostElsewhereToo) {
     EXPECT_EQ(run("DELETE /api/session HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n\r\n").rfind("HTTP/1.1 405", 0), 0u);
     EXPECT_EQ(run("POST /blob HTTP/1.1\r\nHost: fcu.local\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").rfind("HTTP/1.1 405", 0), 0u);
     EXPECT_EQ(run("GET /api/nothing HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n\r\n").rfind("HTTP/1.1 404", 0), 0u);
+}
+
+// A small response leaves in one TLS record: header and body together (tlsfuzzer's probes
+// expect a single application data record before close_notify, as from openssl s_server -www).
+TEST_F(HttpsApi, SmallResponsesLeaveInOneRecord) {
+    const Client& error = run_client("POST /blob HTTP/1.0\r\nHost: fcu.local\r\nContent-Length: 0\r\n\r\n");
+    EXPECT_EQ(error.response.rfind("HTTP/1.1 405", 0), 0u) << error.response;
+    EXPECT_EQ(error.response.substr(error.response.find("\r\n\r\n") + 4), "405 Method Not Allowed");
+    EXPECT_EQ(error.reads.size(), 1u);
+    const Client& api_reply = run_client("GET /api/nothing HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n\r\n");
+    EXPECT_EQ(api_reply.response.substr(api_reply.response.find("\r\n\r\n") + 4), "{}");
+    EXPECT_EQ(api_reply.reads.size(), 1u);
 }
 
 TEST_F(HttpsApi, WebSocketUpgradeNeedsTheHandlersConsentAfterTheOriginCheck) {

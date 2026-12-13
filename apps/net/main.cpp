@@ -193,6 +193,14 @@ const std::array<net::HttpResource, 2> resources{{
     {"/blob", "application/octet-stream", "", as_span(test_blob)},
 }};
 
+// fcu_net_wsecho, the server under test of the Autobahn|Testsuite (emulation/conformance.py):
+// /ws sends every message back unchanged and nothing else (no status messages).
+#ifdef FCU_NET_WS_ECHO
+inline constexpr bool ws_echo = true;
+#else
+inline constexpr bool ws_echo = false;
+#endif
+
 constexpr std::uint8_t msg_status = 0x01, msg_set_led = 0x10, msg_echo = 0x20, msg_echo_reply = 0x21;
 bool led_state = false;
 std::uint32_t echo_cycles = 0;  ///< last echo: start of the TLS read -> reply handed to TCP
@@ -597,6 +605,9 @@ std::array<std::byte, 47> status_message() {
 }
 
 void send_status() {
+    if constexpr (ws_echo) {
+        return;
+    }
     const auto m = status_message();
     server.broadcast(m);
 }
@@ -606,6 +617,9 @@ void on_ws_opened(void*, Server::SessionId id) noexcept {
     board::print("ws: client ");
     board::print_dec(id);
     board::print(" connected\n");
+    if constexpr (ws_echo) {
+        return;
+    }
     const auto m = status_message();
     server.send(id, m);  // first data at once, not with the next 100 ms tick
 }
@@ -617,6 +631,10 @@ void on_ws_closed(void*, Server::SessionId id) noexcept {
 }
 
 void on_ws_message(void*, Server::SessionId id, std::span<const std::byte> data, bool binary) noexcept {
+    if constexpr (ws_echo) {
+        server.send(id, data, binary);
+        return;
+    }
     if (!binary || data.empty()) {
         return;
     }
