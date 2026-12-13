@@ -543,6 +543,32 @@ TEST_F(TcpTest, PeekAndConsumeTakeDataWithoutCopying) {
     EXPECT_EQ(f.back().ack(), peer_seq);
 }
 
+// Found with the Autobahn|Testsuite against the FCU (cases 3.4, 5.16, 13.12.2026): the server
+// sent its close frame and FIN while the client still sent bytes in tiny segments. Nobody read
+// them any more, so they filled the connection's receive queue (rx_segments buffers, however
+// small), every later segment was dropped - with the peer's FIN in it - and both ends waited for
+// a timeout. TcpServer hands a finished session's connection over with discard_input().
+TEST_F(TcpTest, DiscardedInputCannotHoldUpThePeersFin) {
+    server.read_on_receive = false;
+    connect();
+    server.connection->close();
+    server.connection->discard_input();
+    poll();
+    const std::uint32_t our_fin = sent().back().seq();
+    std::uint32_t seq = peer_seq;
+    for (std::size_t i = 0; i < TestStack::TcpLayer::rx_segments + 2; ++i) {
+        deliver(tcp(peer_port, port, seq, our_fin + 1, tcp_flag::ack | tcp_flag::psh, "x"));
+        ++seq;
+    }
+    deliver(tcp(peer_port, port, seq, our_fin + 1, tcp_flag::ack | tcp_flag::fin));
+    poll();
+    const auto f = sent();
+    ASSERT_FALSE(f.empty());
+    EXPECT_EQ(f.back().ack(), seq + 1) << "every byte and the FIN acknowledged";
+    EXPECT_EQ(server.connection->state(), TcpState::TimeWait);
+    EXPECT_EQ(server.connection->readable(), 0u);
+}
+
 TEST_F(TcpTest, FinWait2TimesOutWhenPeerNeverCloses) {
     connect();
     server.connection->close();  // our side closes first
@@ -733,6 +759,35 @@ TEST_F(TcpTest, ConnectionTableFullAnswersReset) {
     const auto f = sent();
     ASSERT_EQ(f.size(), 1u);
     EXPECT_TRUE(f[0].flags() & tcp_flag::rst);
+}
+
+// Found on the FCU with the Autobahn|Testsuite (13.12.2026): the server closes every WebSocket
+// first, so each connection then holds its slot in TIME_WAIT; a client opening connections
+// faster than slots / time_wait_ms got RSTs ("connection refused") although no connection was
+// in use. lwIP alike (tcp_kill_timewait): a new SYN takes the oldest TIME_WAIT slot.
+TEST_F(TcpTest, NewConnectionRecyclesTheOldestTimeWaitSlot) {
+    for (std::uint16_t i = 0; i < 4; ++i) {
+        const auto client_port = static_cast<std::uint16_t>(peer_port + i);
+        deliver(tcp(client_port, port, peer_seq, 0, tcp_flag::syn, {}, 8192, 1460));
+        const std::uint32_t s = sent().at(0).seq();
+        deliver(tcp(client_port, port, peer_seq + 1, s + 1, tcp_flag::ack));
+        server.connection->close();  // the server closes first
+        poll(1);
+        const std::uint32_t fin = sent().back().seq();
+        deliver(tcp(client_port, port, peer_seq + 1, fin + 1, tcp_flag::ack | tcp_flag::fin));
+        (void)sent();
+        ASSERT_EQ(server.connection->state(), TcpState::TimeWait);
+    }
+    ASSERT_EQ(stack.tcp().active_connections(), 4u);
+    deliver(tcp(peer_port + 10, port, peer_seq, 0, tcp_flag::syn, {}, 8192, 1460));
+    const auto f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].flags(), tcp_flag::syn | tcp_flag::ack) << "a TIME_WAIT slot is not in use";
+    deliver(tcp(peer_port + 10, port, peer_seq + 1, f[0].seq() + 1, tcp_flag::ack));
+    EXPECT_EQ(server.accepted, 5);
+    EXPECT_EQ(server.closed, 1) << "the recycled connection is reported closed";
+    EXPECT_EQ(stack.tcp().time_wait_recycled(), 1u);
+    EXPECT_EQ(stack.tcp().active_connections(), 4u);
 }
 
 // Found by the fuzz test (fuzz_test.cpp); lwIP kills the oldest SYN_RCVD pcb alike.

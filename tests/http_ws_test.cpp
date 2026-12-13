@@ -229,6 +229,89 @@ TEST(WebSocket, SixtyFourBitLengthWithTheTopBitIsAProtocolError) {
     EXPECT_EQ(d.close_code(), 1002);
 }
 
+// Found with the Autobahn|Testsuite against the FCU (13.12.2026, cases 4.2.x, 6.x, 7.3.2, 7.5.1,
+// 7.9.x): the decoder only checked the frame layout. RFC 6455 5.2/5.5/7.4/8.1 also require
+// failing the connection on a reserved control opcode, on text that is not UTF-8 (1007, as early
+// as possible), and on a close frame with 1 byte, an invalid status code or a reason that is not
+// UTF-8.
+namespace {
+Decoder::Event feed_all(Decoder& d, std::span<const std::byte> in) {
+    Decoder::Event e = Decoder::Event::None;
+    std::size_t pos = 0;
+    while (pos < in.size()) {
+        pos += d.feed(in.subspan(pos), e);
+        if (e != Decoder::Event::None) break;
+    }
+    return e;
+}
+}  // namespace
+
+TEST(WebSocket, ReservedControlOpcodeIsAProtocolError) {
+    for (int op = 0xB; op <= 0xF; ++op) {
+        Decoder d;
+        EXPECT_EQ(feed_all(d, client_frame(static_cast<std::uint8_t>(0x80 | op), {})), Decoder::Event::Error) << op;
+        EXPECT_EQ(d.close_code(), 1002) << op;
+    }
+}
+
+TEST(WebSocket, TextMustBeUtf8) {
+    // valid: ASCII, 2-, 3- and 4-byte sequences ("κόσμε", U+FFFF, U+10FFFF)
+    const auto good = bytes({0xce, 0xba, 0xe1, 0xbd, 0xb9, 0xcf, 0x83, 0xce, 0xbc, 0xce, 0xb5, 0xef, 0xbf, 0xbf,
+                             0xf4, 0x8f, 0xbf, 0xbf, 'x'});
+    Decoder ok;
+    ASSERT_EQ(feed_all(ok, client_frame(0x81, good)), Decoder::Event::Message);
+    EXPECT_EQ(ok.message().size(), good.size());
+    // a binary message is not checked
+    Decoder bin;
+    EXPECT_EQ(feed_all(bin, client_frame(0x82, bytes({0xff, 0xfe}))), Decoder::Event::Message);
+
+    const std::initializer_list<std::initializer_list<int>> bad = {
+        {0xed, 0xa0, 0x80},        // surrogate U+D800
+        {0xc0, 0xaf},              // overlong '/'
+        {0xe0, 0x80, 0xaf},        // overlong
+        {0xf4, 0x90, 0x80, 0x80},  // above U+10FFFF
+        {0xff},                    // never valid
+        {0x80},                    // lone continuation byte
+        {0xce},                    // truncated at the end of the message
+    };
+    for (const auto& b : bad) {
+        Decoder d;
+        EXPECT_EQ(feed_all(d, client_frame(0x81, bytes(b))), Decoder::Event::Error) << b.size();
+        EXPECT_EQ(d.close_code(), 1007) << b.size();
+    }
+}
+
+TEST(WebSocket, InvalidUtf8FailsAtTheFirstBadFragment) {
+    Decoder d;
+    EXPECT_EQ(feed_all(d, client_frame(0x01, bytes({'o', 'k'}))), Decoder::Event::None);
+    EXPECT_EQ(feed_all(d, client_frame(0x00, bytes({0xed, 0xa0, 0x80}))), Decoder::Event::Error)
+        << "not only at the end of the message";
+    EXPECT_EQ(d.close_code(), 1007);
+
+    // a sequence split across two fragments is fine
+    Decoder split;
+    EXPECT_EQ(feed_all(split, client_frame(0x01, bytes({0xce}))), Decoder::Event::None);
+    EXPECT_EQ(feed_all(split, client_frame(0x80, bytes({0xba}))), Decoder::Event::Message);
+}
+
+TEST(WebSocket, CloseFrameIsValidated) {
+    const auto close_with = [](std::initializer_list<int> payload) {
+        Decoder d;
+        const Decoder::Event e = feed_all(d, client_frame(0x88, bytes(payload)));
+        return std::pair{e, d.close_code()};
+    };
+    EXPECT_EQ(close_with({}).first, Decoder::Event::Close);
+    for (int code : {1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 3999, 4000, 4999}) {
+        EXPECT_EQ(close_with({code >> 8, code & 0xff}).first, Decoder::Event::Close) << code;
+    }
+    EXPECT_EQ(close_with({0x03}), std::pair(Decoder::Event::Error, std::uint16_t{1002})) << "1 byte";
+    for (int code : {0, 999, 1004, 1005, 1006, 1012, 1013, 1014, 1015, 1016, 1100, 2000, 2999, 5000, 65535}) {
+        EXPECT_EQ(close_with({code >> 8, code & 0xff}), std::pair(Decoder::Event::Error, std::uint16_t{1002})) << code;
+    }
+    EXPECT_EQ(close_with({0x03, 0xe8, 'b', 'y', 'e'}).first, Decoder::Event::Close);
+    EXPECT_EQ(close_with({0x03, 0xe8, 0xce, 0xba, 0xed, 0xa0, 0x80}), std::pair(Decoder::Event::Error, std::uint16_t{1007}));
+}
+
 TEST(WebSocket, ServerFrameHeader) {
     std::array<std::byte, 4> h{};
     EXPECT_EQ(websocket_frame_header(h.data(), ws_opcode::binary, 100), 2u);

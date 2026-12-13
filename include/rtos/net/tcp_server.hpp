@@ -215,6 +215,7 @@ private:
     void reap(Slot& slot) noexcept {
         if (slot.connection != nullptr && slot.session.finished()) {
             slot.connection->user = nullptr;
+            slot.connection->discard_input();  // nobody reads it again: it must not hold up the peer's FIN
             slot.connection = nullptr;
             slot.ready = false;
             slot.session.closed();

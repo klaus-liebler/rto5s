@@ -172,6 +172,22 @@ public static class Program
         return 0;
     }
 
+    static bool HttpsReachable(System.Net.IPAddress device, TimeSpan timeout)
+    {
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until)
+        {
+            try
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                if (tcp.ConnectAsync(device, 443).Wait(TimeSpan.FromSeconds(2)) && tcp.Connected) return true;
+            }
+            catch (AggregateException) { }
+            Thread.Sleep(500);
+        }
+        return false;
+    }
+
     /// Runs one network image with the test network's services and no checks, until Enter:
     /// the server under test of tlsfuzzer, testssl.sh, the Autobahn|Testsuite and the like.
     static int Serve(Options o)
@@ -182,7 +198,12 @@ public static class Program
         var console = target.Start(elf, "fcu_rev3-net.resc", "rto5s net");
         Console.WriteLine($"serving {Path.GetFileName(elf)}: DHCP gives {o.DeviceIp}, DNS, SNTP :{HostServices.SntpPort}" +
                           (o.NoBroker ? "" : ", MQTT broker :1883") + "; Enter ends");
-        Console.WriteLine(console.WaitFor(", https://", TimeSpan.FromSeconds(60)) != null ? "ready" : "(no HTTPS banner on the console yet)");
+        var banner = console.WaitFor(", https://", TimeSpan.FromSeconds(60)) != null;
+        // The banner comes before the host is back on the link: after the FCU's reset Windows
+        // re-checks its own address for some seconds, and a tool started at once got "connection
+        // refused". Ready means: port 443 answers from here.
+        Console.WriteLine(banner && HttpsReachable(o.DeviceIp, TimeSpan.FromSeconds(30)) ? "ready"
+                          : "(no HTTPS on the device yet)");
         if (Console.ReadLine() == null)  // no console (started in the background): until killed
             Thread.Sleep(Timeout.Infinite);
         target.Stop();

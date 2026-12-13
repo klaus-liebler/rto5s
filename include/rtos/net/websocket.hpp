@@ -10,6 +10,9 @@
 //   websocket_frame_header() header for an unmasked server frame
 //
 // Limits: messages up to MaxMessage bytes (larger: protocol error 1009).
+// Checks (RFC 6455 5.2, 5.5, 7.4, 8.1): reserved bits and opcodes, masking, control frame
+// length, text messages and close reasons are UTF-8 (1007, checked as the bytes arrive), close
+// status codes.
 #pragma once
 
 #include <algorithm>
@@ -43,6 +46,53 @@ bool websocket_accept_key(std::string_view key, std::array<char, 29>& out) noexc
     return 4;
 }
 
+/// Incremental UTF-8 check (RFC 3629: no overlong forms, no surrogates, at most U+10FFFF).
+class Utf8Validator {
+public:
+    /// false: `in` continues the text with an invalid sequence.
+    [[nodiscard]] constexpr bool feed(std::span<const std::byte> in) noexcept {
+        for (const std::byte x : in) {
+            const auto b = std::to_integer<std::uint8_t>(x);
+            if (need_ != 0) {
+                if (b < lo_ || b > hi_) {
+                    return false;
+                }
+                lo_ = 0x80;
+                hi_ = 0xBF;
+                --need_;
+            } else if (b >= 0x80) {
+                if (b >= 0xC2 && b <= 0xDF) {
+                    need_ = 1;
+                } else if (b >= 0xE0 && b <= 0xEF) {
+                    need_ = 2;
+                    lo_ = b == 0xE0 ? 0xA0 : 0x80;  // overlong
+                    hi_ = b == 0xED ? 0x9F : 0xBF;  // surrogates
+                } else if (b >= 0xF0 && b <= 0xF4) {
+                    need_ = 3;
+                    lo_ = b == 0xF0 ? 0x90 : 0x80;  // overlong
+                    hi_ = b == 0xF4 ? 0x8F : 0xBF;  // above U+10FFFF
+                } else {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    /// The text ends here: no sequence may be open.
+    [[nodiscard]] constexpr bool complete() const noexcept { return need_ == 0; }
+    constexpr void reset() noexcept { *this = {}; }
+
+private:
+    std::uint8_t need_ = 0;
+    std::uint8_t lo_ = 0x80;
+    std::uint8_t hi_ = 0xBF;
+};
+
+/// RFC 6455 7.4: status codes an endpoint may send in a close frame.
+[[nodiscard]] constexpr bool websocket_close_code_valid(std::uint16_t code) noexcept {
+    return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1011) || (code >= 3000 && code <= 4999);
+}
+
 template <std::size_t MaxMessage = 512>
 class WebSocketDecoder {
 public:
@@ -63,11 +113,16 @@ public:
                 // Copy and unmask in one pass into the message (or control) buffer.
                 std::byte* dst = control_ ? control_buffer_.data() : message_.data();
                 const std::size_t take = std::min(remaining_, in.size() - used);
+                const std::size_t from = write_pos_;
                 for (std::size_t i = 0; i < take; ++i) {
                     dst[write_pos_++] = in[used + i] ^ mask_[payload_pos_++ & 3];
                 }
                 used += take;
                 remaining_ -= take;
+                // Text: fail as soon as the bytes are no UTF-8 (8.1), not only at the message end.
+                if (!control_ && message_opcode_ == ws_opcode::text && !utf8_.feed({dst + from, take})) {
+                    return fail(used, event, 1007);
+                }
                 if (remaining_ == 0) {
                     finish_frame(event);
                 }
@@ -134,7 +189,8 @@ private:
     bool begin_payload(std::size_t used, Event& event) noexcept {
         control_ = (opcode_ & 0x8) != 0;
         if (control_) {
-            if (!fin_ || length_ > 125) {
+            const bool known = opcode_ == ws_opcode::close || opcode_ == ws_opcode::ping || opcode_ == ws_opcode::pong;
+            if (!known || !fin_ || length_ > 125) {
                 fail(used, event, 1002);
                 return false;
             }
@@ -153,6 +209,7 @@ private:
                 in_message_ = true;
                 message_opcode_ = opcode_;
                 message_size_ = 0;
+                utf8_.reset();
             }
             // Not message_size_ + length_ > MaxMessage: with a 64-bit length that sum can wrap to a
             // small value and pass (WebSocket.ContinuationLengthCannotWrapTheSizeCheck).
@@ -178,14 +235,39 @@ private:
             if (opcode_ == ws_opcode::ping) {
                 event = Event::Ping;
             } else if (opcode_ == ws_opcode::close) {
-                event = Event::Close;
+                close_frame(event);
             }  // pong: ignored
             return;
         }
         message_size_ = write_pos_;
         if (fin_) {
             in_message_ = false;
+            if (message_opcode_ == ws_opcode::text && !utf8_.complete()) {
+                close_code_ = 1007;  // the text ends inside a sequence
+                event = Event::Error;
+                return;
+            }
             event = Event::Message;
+        }
+    }
+
+    /// Close: no payload, or a valid status code and a UTF-8 reason (5.5.1, 7.4).
+    void close_frame(Event& event) noexcept {
+        event = Event::Close;
+        if (control_size_ == 0) {
+            return;
+        }
+        const auto code = static_cast<std::uint16_t>(std::to_integer<unsigned>(control_buffer_[0]) << 8 |
+                                                     std::to_integer<unsigned>(control_buffer_[1]));
+        if (control_size_ == 1 || !websocket_close_code_valid(code)) {
+            close_code_ = 1002;
+            event = Event::Error;
+            return;
+        }
+        Utf8Validator reason;
+        if (!reason.feed({control_buffer_.data() + 2, control_size_ - 2}) || !reason.complete()) {
+            close_code_ = 1007;
+            event = Event::Error;
         }
     }
 
@@ -207,6 +289,7 @@ private:
     std::array<std::byte, 125> control_buffer_{};
     std::size_t control_size_ = 0;
     std::uint16_t close_code_ = 0;
+    Utf8Validator utf8_;  ///< the text message being received
 };
 
 }  // namespace rtos::net

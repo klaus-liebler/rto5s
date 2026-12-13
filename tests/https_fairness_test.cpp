@@ -342,8 +342,8 @@ protected:
                     }
                     if (c.expected == std::string::npos) {
                         if (const auto end = c.response.find("\r\n\r\n"); end != std::string::npos) {
-                            const auto at = c.response.find("Content-Length: ");
-                            c.expected = end + 4 + std::stoul(c.response.substr(at + 16));
+                            const auto at = c.response.find("Content-Length: ");  // none: 101
+                            c.expected = end + 4 + (at == std::string::npos ? 0 : std::stoul(c.response.substr(at + 16)));
                         }
                     }
                     if (c.response.size() >= c.expected) {
@@ -796,4 +796,69 @@ TEST_F(HttpsApi, WebSocketUpgradeNeedsTheHandlersConsentAfterTheOriginCheck) {
     EXPECT_EQ(api.cookie, "s=forged");
 }
 
+
+// WebSocket sessions after the upgrade: masked client frames in, server frames out.
+class HttpsWebSocket : public HttpsApi {
+protected:
+    Client& open_websocket() {
+        Client& c = run_client(upgrade("Origin: https://fcu.local\r\nCookie: s=ok\r\n"));
+        EXPECT_EQ(c.response.rfind("HTTP/1.1 101", 0), 0u) << c.response;
+        c.response.clear();
+        return c;
+    }
+    static std::vector<std::byte> frame(std::uint8_t first, std::span<const std::byte> payload) {
+        std::vector<std::byte> f{static_cast<std::byte>(first), static_cast<std::byte>(0x80 | payload.size())};
+        const std::array<std::byte, 4> mask{std::byte{0x11}, std::byte{0x22}, std::byte{0x33}, std::byte{0x44}};
+        f.insert(f.end(), mask.begin(), mask.end());
+        for (std::size_t i = 0; i < payload.size(); ++i) f.push_back(payload[i] ^ mask[i & 3]);
+        return f;
+    }
+    void write(Client& c, std::span<const std::byte> data) {
+        ASSERT_EQ(wolfSSL_write(c.ssl, data.data(), static_cast<int>(data.size())), static_cast<int>(data.size()));
+    }
+    /// Run the network, collect what the server sends (frames start with their opcode byte).
+    std::string read(Client& c, int passes = 2'000) {
+        std::string got;
+        for (int i = 0; i < passes; ++i) {
+            pass();
+            std::array<char, 4096> buf{};
+            int n = 0;
+            while ((n = wolfSSL_read(c.ssl, buf.data(), static_cast<int>(buf.size()))) > 0) {
+                got.append(buf.data(), static_cast<std::size_t>(n));
+            }
+        }
+        return got;
+    }
+};
+
+// Found with the Autobahn|Testsuite against the FCU (case 2.10, 13.12.2026): ten pings in one TLS
+// record overflowed the session's queue of 4 frames, and the pongs that did not fit were
+// dropped. The session now stops reading while its queue is full (back-pressure), and the
+// application's echo of a message is never lost the same way.
+TEST_F(HttpsWebSocket, BurstOfPingsGetsEveryPong) {
+    Client& c = open_websocket();
+    std::vector<std::byte> pings;
+    for (int i = 0; i < 10; ++i) {
+        const std::array<std::byte, 1> payload{static_cast<std::byte>('0' + i)};
+        const auto f = frame(0x89, payload);
+        pings.insert(pings.end(), f.begin(), f.end());
+    }
+    write(c, pings);
+    const std::string got = read(c);
+    std::string expected;
+    for (int i = 0; i < 10; ++i) expected += std::string{"\x8a\x01"} + static_cast<char>('0' + i);
+    EXPECT_EQ(got, expected);
+    EXPECT_FALSE(c.peer.reset);
+}
+
+// Autobahn 6.x/7.x: a protocol error is answered with a close frame carrying the reason, and
+// the connection ends with close_notify and FIN, not a reset.
+TEST_F(HttpsWebSocket, InvalidUtf8IsClosedWith1007) {
+    Client& c = open_websocket();
+    write(c, frame(0x81, std::array{std::byte{0xed}, std::byte{0xa0}, std::byte{0x80}}));
+    const std::string got = read(c);
+    EXPECT_EQ(got, std::string("\x88\x02\x03\xef", 4));
+    EXPECT_TRUE(c.peer.fin);
+    EXPECT_FALSE(c.peer.reset);
+}
 }  // namespace

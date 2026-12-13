@@ -787,19 +787,29 @@ private:
                 finish();
                 return;
             }
-            auto& [decoder, rx] = std::get<WebSocketIo>(io_);
+            auto& [decoder, rx, pos, n] = std::get<WebSocketIo>(io_);
             for (;;) {
-                const std::size_t n = tls_.read(rx);
-                if (n == 0) {
-                    if (tls_.status() != TlsStatus::Open) {
-                        finish();
+                if (pos == n) {
+                    pos = 0;
+                    n = tls_.read(rx);
+                    if (n == 0) {
+                        if (tls_.status() != TlsStatus::Open) {
+                            finish();
+                        }
+                        return;
                     }
-                    return;
+                    last_rx_ms_ = now;  // any frame, pongs included, proves the peer is there
+                    ping_outstanding_ = false;
                 }
-                last_rx_ms_ = now;  // any frame, pongs included, proves the peer is there
-                ping_outstanding_ = false;
-                std::size_t pos = 0;
                 while (pos < n) {
+                    // Back-pressure: every event may queue one frame (a pong, the application's
+                    // reply); with the queue full, the rest of rx waits for the next pump.
+                    if (tx_count_ == TxQueue) {
+                        (void)flush_queue();
+                        if (tx_count_ == TxQueue) {
+                            return;
+                        }
+                    }
                     typename WebSocketDecoder<MaxMessage>::Event event;
                     pos += decoder.feed({rx.data() + pos, n - pos}, event);
                     using E = typename WebSocketDecoder<MaxMessage>::Event;
@@ -935,6 +945,8 @@ private:
         struct WebSocketIo {
             WebSocketDecoder<MaxMessage> decoder;
             std::array<std::byte, 16 + MaxMessage> rx{};  ///< a whole frame per TLS read
+            std::size_t pos = 0;  ///< rx[pos, n) not decoded yet (back-pressure)
+            std::size_t n = 0;
         };
         std::variant<Http, WebSocketIo> io_;
         Http& request() noexcept { return std::get<Http>(io_); }

@@ -193,9 +193,14 @@ net::DnsResolver<Stack> dns{stack};
 // with 10 blocks of 2176 bytes the 5 parallel downloads plus WebSocket took all ten (and all
 // three 5632-byte blocks) and one allocation failed; with 14 the peak was 14, with 16 it was 15.
 // 18 and 4 leave a margin.
-constexpr std::array<std::uint32_t, 7> tls_bucket_sizes{64, 128, 256, 512, 1024, 2176, 5632};
-constexpr std::array<std::uint32_t, 7> tls_bucket_counts{64, 24, 36, 8, 6, 18, 4};
-alignas(16) std::array<std::byte, 96 * 1024> tls_memory;
+// A client may send records of 2^14 bytes plaintext (RFC 8446 5.1; browsers' uploads,
+// Autobahn's 64 KB messages, tlsfuzzer's record limits): wolfSSL grows the input buffer of
+// the session to the whole record (up to 2^14 + 256 + 5 bytes). Without a block of that size the
+// allocation failed (MEMORY_E) and the connection ended with an alert instead of a 1009 close.
+// Two such blocks: two sessions may receive full records at the same time.
+constexpr std::array<std::uint32_t, 8> tls_bucket_sizes{64, 128, 256, 512, 1024, 2176, 5632, 16704};
+constexpr std::array<std::uint32_t, 8> tls_bucket_counts{64, 24, 36, 8, 6, 18, 4, 2};
+alignas(16) std::array<std::byte, 130 * 1024> tls_memory;
 net::TlsServerContext tls_context;
 
 const std::array<net::HttpResource, 2> resources{{

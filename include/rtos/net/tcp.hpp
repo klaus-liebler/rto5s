@@ -199,6 +199,15 @@ public:
     /// Graceful close: FIN after all queued data.
     void close() noexcept { close_requested_ = true; }
 
+    /// The application reads no more (it has handed the connection over to finish its close):
+    /// queued data is freed, later data is acknowledged and dropped. Otherwise data that
+    /// arrives after our FIN fills the receive queue, and the peer's FIN behind it is never
+    /// accepted: both ends wait until a timeout.
+    void discard_input() noexcept {
+        discard_input_ = true;
+        clear_rx();
+    }
+
     [[nodiscard]] bool can_send() const noexcept {
         return (state_ == TcpState::Established || state_ == TcpState::CloseWait) && !close_requested_;
     }
@@ -223,6 +232,7 @@ protected:
     }
 
     TcpState state_ = TcpState::Closed;
+    bool discard_input_ = false;
     Ipv4Address remote_ip_{};
     Ipv4Address local_ip_{};
     std::uint16_t remote_port_ = 0;
@@ -560,6 +570,7 @@ public:
     [[nodiscard]] std::uint32_t checksum_errors() const noexcept { return checksum_errors_; }
     /// Half-open connections dropped to make room for a new SYN.
     [[nodiscard]] std::uint32_t syn_recycled() const noexcept { return syn_recycled_; }
+    [[nodiscard]] std::uint32_t time_wait_recycled() const noexcept { return time_wait_recycled_; }
     /// Bulk connections with data in flight right now (see set_bulk()).
     [[nodiscard]] std::uint32_t bulk_active() const noexcept { return bulk_.active; }
 
@@ -653,25 +664,38 @@ private:
         send_reset(seg);
     }
 
-    /// A closed connection, else the oldest half-open one (like lwIP): otherwise a
-    /// few SYNs that are never completed (a SYN flood, a scan) would hold every slot
-    /// for the minutes of SYN-ACK retransmissions.
+    /// A closed connection, else the oldest one in TIME_WAIT, else the oldest half-open
+    /// one (like lwIP's tcp_kill_timewait / SYN_RCVD recycling). TIME_WAIT: a server that
+    /// closes first (every WebSocket close) keeps each slot time_wait_ms after the end; a
+    /// client opening connections faster than that got RSTs although no slot was in use.
+    /// Half-open: a few SYNs that are never completed (a SYN flood, a scan) would hold
+    /// every slot for the minutes of SYN-ACK retransmissions.
     Connection* free_slot() noexcept {
-        Connection* oldest = nullptr;
+        Connection* time_wait = nullptr;
+        Connection* half_open = nullptr;
         for (auto& c : connections_) {
             if (c.state_ == TcpState::Closed) {
                 return &c;
             }
+            if (c.state_ == TcpState::TimeWait &&
+                (time_wait == nullptr || rtos::earlier(c.deadline_ms_, time_wait->deadline_ms_))) {
+                time_wait = &c;
+            }
             if (c.state_ == TcpState::SynReceived &&
-                (oldest == nullptr || rtos::earlier(c.opened_ms_, oldest->opened_ms_))) {
-                oldest = &c;
+                (half_open == nullptr || rtos::earlier(c.opened_ms_, half_open->opened_ms_))) {
+                half_open = &c;
             }
         }
-        if (oldest != nullptr) {
-            ++syn_recycled_;
-            oldest->reset_state();  // never reported to the application
+        if (time_wait != nullptr) {
+            ++time_wait_recycled_;
+            terminate(*time_wait, TcpCloseReason::Normal);  // the application hears closed() now
+            return time_wait;
         }
-        return oldest;
+        if (half_open != nullptr) {
+            ++syn_recycled_;
+            half_open->reset_state();  // never reported to the application
+        }
+        return half_open;
     }
 
     void open(Connection& c, const Incoming& seg, const TcpHandler* handler) noexcept {
@@ -821,7 +845,10 @@ private:
         }
 
         bool notify = false;
-        if (seg.payload_len != 0 && accepts_data(c.state_)) {
+        if (seg.payload_len != 0 && accepts_data(c.state_) && c.discard_input_) {
+            c.rcv_nxt_ += static_cast<std::uint32_t>(seg.payload_len);  // discard_input(): acknowledged, dropped
+            c.ack_pending_ = true;
+        } else if (seg.payload_len != 0 && accepts_data(c.state_)) {
             if (c.rx_segments_ >= rx_segments) {
                 ++rx_overruns_;
                 c.ack_pending_ = true;  // drop; the peer retransmits once we have read
@@ -1160,6 +1187,7 @@ private:
     std::uint32_t checksum_errors_ = 0;
     std::uint32_t rx_overruns_ = 0;
     std::uint32_t syn_recycled_ = 0;
+    std::uint32_t time_wait_recycled_ = 0;
     TcpBulkBudget bulk_{static_cast<std::uint32_t>(bulk_connections), 0};
     std::uint32_t bulk_reported_ = 0;  ///< bulk_.active at the last wake_bulk_waiters()
 };
