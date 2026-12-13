@@ -208,7 +208,7 @@ const std::array<net::HttpResource, 2> resources{{
     {"/blob", "application/octet-stream", "", as_span(test_blob)},
 }};
 
-// fcu_net_wsecho, the server under test of the Autobahn|Testsuite (emulation/conformance.py):
+// fcu_net_wsecho, the server under test of the Autobahn|Testsuite (docs/conformance.md):
 // /ws sends every message back unchanged and nothing else (no status messages).
 #ifdef FCU_NET_WS_ECHO
 inline constexpr bool ws_echo = true;
