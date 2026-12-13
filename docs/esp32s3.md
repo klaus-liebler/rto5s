@@ -303,6 +303,18 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   scanning, MULL/MULUH, 1260 cycles) 17 ms: still not below P-256 (keygen 8.5 ms + ECDH 21.6
   ms), so TLS stays P-256-only and the X25519 code was not kept. The unit is for RSA (modexp up
   to 4096 bits), should OPC UA come to the ESP32-S3.
+- SHA accelerator (`sha.hpp`, `Sha1`/`Sha224`/`Sha256`/`Sha384`/`Sha512` = `ShaStream<Mode>`):
+  one block per operation without DMA, padding in software (constexpr, host-tested against FIPS
+  vectors with a software unit). The unit holds one state; a stream that takes it from another one
+  has that one save its state (SHA_H) and the other writes it back before its next block (host test
+  `Esp32s3Sha.StreamsSharingTheUnitSaveAndResumeTheirState`). Board: SHA-256 71 us/KB (17 cycles
+  per byte), wolfCrypt in software 285 us/KB.
+- AES accelerator (`aes.hpp`, `Aes<16>`/`Aes<32>`: the S3 has no AES-192; `AesCtr`): one block per
+  operation without DMA; the key goes into the unit only when it holds another object's key or the
+  other direction. Board: AES-128-CTR 187 us/KB (about 700 cycles per block, mostly the register
+  accesses and the wait); wolfCrypt's AES-128-GCM in software 583 us/KB. Bulk data would need the
+  DMA block mode (GDMA). Both units: self-test in QEMU and on the board (FIPS 180-2, FIPS-197,
+  SP 800-38A vectors). Not yet wired into wolfSSL.
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead

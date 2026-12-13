@@ -22,9 +22,11 @@
 
 #include "rtos/net/tls.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
+#include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/xtensa/core.hpp"
 
 namespace con = rtos::port::esp32s3::console;
@@ -166,6 +168,13 @@ int main() {
                check(wc_Sha256Update(&sha, data.data(), data.size()));
                check(wc_Sha256Final(&sha, hash.data()));
            }));
+    s3::sha::enable();
+    report("SHA-256 1 KB, SHA unit", best(8, [&] {
+               s3::Sha256 h;
+               h.update(std::as_bytes(std::span(data)));
+               const auto d = h.finish();
+               hash[0] = static_cast<byte>(d[0]);
+           }));
     static Aes aes;
     std::array<byte, 16> aes_key{}, tag{};
     std::array<byte, 12> iv{};
@@ -175,6 +184,16 @@ int main() {
                check(wc_AesGcmEncrypt(&aes, out.data(), data.data(), data.size(), iv.data(), iv.size(), tag.data(),
                                       tag.size(), nullptr, 0));
            }));
+    {
+        s3::aes::enable();
+        const std::array<std::byte, 16> k{};
+        const s3::Aes<16> hw{k};
+        const std::array<std::byte, 16> ctr0{};
+        report("AES-128-CTR 1 KB, AES unit", best(8, [&] {
+                   s3::AesCtr ctr{hw, ctr0};
+                   ctr.apply(std::as_bytes(std::span(data)), std::as_writable_bytes(std::span(out)));
+               }));
+    }
     std::array<byte, 32> cc_key{};
     report("ChaCha20-Poly1305 1 KB", best(8, [&] {
                check(wc_ChaCha20Poly1305_Encrypt(cc_key.data(), iv.data(), nullptr, 0, data.data(), data.size(),

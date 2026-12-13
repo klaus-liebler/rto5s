@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
+#include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -379,6 +381,89 @@ namespace {
 }
 }  // namespace
 
+namespace {
+template <std::size_t N>
+consteval std::array<std::byte, N / 2> unhex(const char (&s)[N]) {
+    std::array<std::byte, N / 2> r{};
+    const auto nib = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    for (std::size_t i = 0; i + 1 < N; i += 2) {
+        r[i / 2] = static_cast<std::byte>(nib(s[i]) << 4 | nib(s[i + 1]));
+    }
+    return r;
+}
+template <std::size_t N>
+std::span<const std::byte> text(const char (&s)[N]) {
+    return std::as_bytes(std::span(s, N - 1));
+}
+
+// SHA accelerator: FIPS 180-2 "abc" digests of SHA-1/256/384/512, the two-block 56-byte message,
+// and two SHA-256 streams in turns (the unit's state saved and resumed between them).
+[[gnu::noinline]] void test_sha() {
+    namespace s3 = rtos::port::esp32s3;
+    s3::sha::enable();
+    static s3::Sha1 h1;
+    static s3::Sha256 h256, other;
+    static s3::Sha384 h384;
+    static s3::Sha512 h512;
+    h1.update(text("abc"));
+    bool ok = h1.finish() == unhex("a9993e364706816aba3e25717850c26c9cd0d89d");
+    h256.update(text("abc"));
+    ok = ok && h256.finish() == unhex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    h384.update(text("abc"));
+    ok = ok && h384.finish() == unhex("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed"
+                                      "8086072ba1e7cc2358baeca134c825a7");
+    h512.update(text("abc"));
+    ok = ok && h512.finish() == unhex("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+                                      "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    // in turns: the 56-byte message to h256, 64 x 'm' to other, a block each at a time
+    constexpr char msg[] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    static const std::array<char, 64> m = [] {
+        std::array<char, 64> r{};
+        r.fill('m');
+        return r;
+    }();
+    h256.update(text(msg));
+    other.update(std::as_bytes(std::span(m)));
+    ok = ok && h256.finish() == unhex("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    other.update(std::as_bytes(std::span(m)));  // 128 x 'm'
+    const auto d_other = other.finish();
+    static s3::Sha256 ref;
+    ref.update(std::as_bytes(std::span(m)));
+    ref.update(std::as_bytes(std::span(m)));
+    ok = ok && d_other == ref.finish();
+    selftest::report("SHA accelerator: SHA-1/256/384/512, two streams in turns", ok);
+}
+
+// AES accelerator: FIPS-197 appendix C.1 and C.3 (AES-128, AES-256), decryption back, and CTR
+// (NIST SP 800-38A F.5.1, two blocks: the counter carries into the next byte).
+[[gnu::noinline]] void test_aes() {
+    namespace s3 = rtos::port::esp32s3;
+    s3::aes::enable();
+    constexpr auto pt = unhex("00112233445566778899aabbccddeeff");
+    const s3::Aes<16> a128{std::span<const std::byte, 16>(unhex("000102030405060708090a0b0c0d0e0f"))};
+    const s3::Aes<32> a256{std::span<const std::byte, 32>(
+        unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))};
+    s3::aes::Block c{}, back{};
+    a128.encrypt_block(pt, c);
+    bool ok = c == unhex("69c4e0d86a7b0430d8cdb78070b4c55a");
+    a128.decrypt_block(c, back);
+    ok = ok && back == pt;
+    a256.encrypt_block(pt, c);
+    ok = ok && c == unhex("8ea2b7ca516745bfeafc49904b496089");
+    a256.decrypt_block(c, back);
+    ok = ok && back == pt;
+    const s3::Aes<16> k{std::span<const std::byte, 16>(unhex("2b7e151628aed2a6abf7158809cf4f3c"))};
+    constexpr auto counter = unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+    constexpr auto plain = unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+    std::array<std::byte, 32> ct{};
+    s3::AesCtr ctr{k, counter};
+    ctr.apply(std::span(plain).first(5), std::span(ct).first(5));  // in uneven pieces
+    ctr.apply(std::span(plain).subspan(5), std::span(ct).subspan(5));
+    ok = ok && ct == unhex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff");
+    selftest::report("AES accelerator: AES-128/256 blocks, CTR", ok);
+}
+}  // namespace
+
 // The tests stay out of line: inlined, their locals (UART buffers) would all sit in this frame,
 // below the register window test's deep call chain on the runner's 1 KB stack (the kernel's stack
 // check caught exactly that).
@@ -391,6 +476,8 @@ void selftest::target_tests() {
     test_uart();
     test_uart_pins();
     test_mpi();
+    test_sha();
+    test_aes();
 }
 
 extern "C" {
