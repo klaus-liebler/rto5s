@@ -49,6 +49,9 @@ struct OpcUaIdentity {
     std::span<const std::byte> certificate_der;
     std::span<const std::byte> private_key_der;
     std::span<const std::byte> ca_der;
+    /// Sent after the certificate (Part 6 6.2.3: the chain, leaf first): its issuer when that is
+    /// not `ca_der` (make_certs.py opcua_chain.der: an RSA CA of its own). Empty: `ca_der`.
+    std::span<const std::byte> chain_der = {};
 };
 
 enum class OpcUaInitResult : std::uint8_t { Ok, Crypto, Key, TrustedCa };
@@ -93,7 +96,7 @@ public:
             return OpcUaInitResult::Crypto;
         }
         identity_.certificateDer = bytes(id.certificate_der);
-        identity_.caCertificateDer = bytes(id.ca_der);
+        identity_.caCertificateDer = bytes(id.chain_der.empty() ? id.ca_der : id.chain_der);
         if (!sec::LoadServerKey(bytes(id.private_key_der), identity_.privateKey)) {
             return OpcUaInitResult::Key;
         }

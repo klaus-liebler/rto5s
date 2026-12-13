@@ -128,6 +128,9 @@ constexpr unsigned char opcua_private_key[] = {
 constexpr unsigned char ca_certificate[] = {
 #embed "ca.der"
 };
+constexpr unsigned char opcua_chain[] = {  // the CA, or the RSA CA of OPC UA (RTOS_OPCUA_RSA_CA)
+#embed "opcua_chain.der"
+};
 constexpr unsigned char ssh_host_key[] = {
 #embed "ssh_host.key.der"
 };
@@ -141,18 +144,21 @@ std::span<const std::byte> as_span(const unsigned char (&a)[N]) {
 }
 
 // ---- network stack ---------------------------------------------------------------------
-using Pool = net::PacketPool<32>;
+using Pool = net::PacketPool<36>;
 constexpr std::size_t eth_rx_descriptors = 8;
 using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
 struct NetConfig : net::DefaultStackConfig {
     static constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, spare
     // Browsers open several connections per page (spare sockets, keep-alive, the
     // WebSocket); closing ones linger in TIME_WAIT. Plus Modbus and OPC UA clients.
-    static constexpr std::size_t tcp_connections = 12;
+    // On the FCU (hwtest load test with OPC UA Basic256Sha256 before it, 13.12.2026) 12 were
+    // too few: the stack gave the slots of half-open connections to newer SYNs and reset 3
+    // of the 5 downloads; with 16 the peak was 15 (tcp: peak in the 10 s report).
+    static constexpr std::size_t tcp_connections = 20;
     static constexpr std::size_t tcp_listeners = 4;  // HTTPS, Modbus TCP, OPC UA, SSH
     // At most 2 downloads (bulk connections) send at a time, holding at most 2 x 5
     // transmit buffers: with the RX ring (8) and the receive reserve (8) that leaves
-    // 6 of the 32 buffers for the replies of interactive connections, however many
+    // 10 of the 36 buffers for the replies of interactive connections, however many
     // downloads run.
     static constexpr std::size_t tcp_bulk_connections = 2;
 };
@@ -674,6 +680,7 @@ struct AppTasks {
     bool synced = false;
     std::uint32_t handshakes = 0;
     rtos::Tick next_latency_report = latency_report_ms;
+    static inline std::size_t tcp_peak = 0;  ///< TCP slots in use, highest since the last report
 
     /// Longest service() call and background step since the last report (service.hpp).
     static void report_latency() noexcept {
@@ -721,6 +728,36 @@ struct AppTasks {
             board::print_dec(pool.buckets[i].largest);
         }
         board::print("\n");
+        // TCP slots in use: peak since the last report, then local port/state of each
+        // (state: TcpState's index; 3 = Established, 9 = TimeWait)
+        board::print("tcp: peak ");
+        board::print_dec(static_cast<std::uint32_t>(tcp_peak));
+        board::print(" of ");
+        board::print_dec(static_cast<std::uint32_t>(NetConfig::tcp_connections));
+        board::print(",");
+        tcp_peak = 0;
+        stack.tcp().for_each_connection([](const auto& c) noexcept {
+            board::print(" ");
+            board::print_dec(c.local_port());
+            board::print("/");
+            board::print_dec(static_cast<std::uint32_t>(c.state()));
+        });
+        board::print("\n");
+        board::print("https: refused ");
+        board::print_dec(server.refused());
+        board::print(", evictions ");
+        board::print_dec(server.evictions());
+        board::print(", stale handshakes ");
+        board::print_dec(server.stale_handshakes());
+        board::print(", handshake failures ");
+        board::print_dec(server.handshake_failures());
+        board::print(", tls failures ");
+        board::print_dec(server.tls_failures());
+        board::print(" (last wolfSSL error -");
+        board::print_dec(static_cast<std::uint32_t>(-server.last_tls_error()));
+        board::print("), timeouts ");
+        board::print_dec(server.timeouts());
+        board::print("\n");
         board::print("net: stack ");
         board::print_dec(static_cast<std::uint32_t>(net_stack_used()));
         board::print(" of ");
@@ -731,6 +768,7 @@ struct AppTasks {
 
     void service() noexcept {
         const rtos::Tick now = stack.now_ms();
+        tcp_peak = std::max(tcp_peak, stack.tcp().active_connections());
         if (rtos::reached(now, next_latency_report)) {
             next_latency_report = now + latency_report_ms;
             report_latency();
@@ -840,7 +878,9 @@ void net_main(void*) {
 
     // OPC UA: after the TLS library (wolfCrypt is initialised, the global heap hint set).
     ua::SetClock([]() noexcept { return sntp.unix_ms(kernel.now()); }, []() noexcept { return kernel.now64(); });
-    if (const auto r = opcua.init({as_span(opcua_certificate), as_span(opcua_private_key), as_span(ca_certificate)}, {});
+    if (const auto r = opcua.init({as_span(opcua_certificate), as_span(opcua_private_key), as_span(ca_certificate),
+                                       as_span(opcua_chain)},
+                                      {});
         r != net::OpcUaInitResult::Ok) {
         board::print("opcua: init failed, step ");
         board::print_dec(static_cast<std::uint32_t>(r));

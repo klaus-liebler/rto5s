@@ -219,6 +219,8 @@ public:
     [[nodiscard]] std::uint32_t requests() const noexcept { return requests_; }
     [[nodiscard]] std::uint32_t handshake_failures() const noexcept { return handshake_failures_; }
     [[nodiscard]] std::uint32_t evictions() const noexcept { return tcp_.stats().evictions; }
+    /// Connections refused (RST): no session free or evictable, or the TLS session did not open.
+    [[nodiscard]] std::uint32_t refused() const noexcept { return tcp_.stats().refused; }
     /// Handshakes older than handshake_evict_ms that gave up their turn to another one.
     [[nodiscard]] std::uint32_t stale_handshakes() const noexcept { return stale_handshakes_; }
     [[nodiscard]] std::uint32_t timeouts() const noexcept { return timeouts_; }

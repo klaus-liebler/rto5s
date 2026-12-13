@@ -417,9 +417,9 @@ public sealed class NetworkSuite(Options o, Results r, ConsoleLog console, HostS
                 {
                     using var c = Tls.Connect();
                     var (status, _, body) = Http.Request(c, "GET", "/blob");
-                    return status == 200 && body.SequenceEqual(blob);
+                    return status == 200 && body.SequenceEqual(blob) ? null : $"status {status}, {body.Length} bytes";
                 }
-                catch (Exception) { return false; }
+                catch (Exception e) { return e.GetBaseException().Message; }
             })).ToArray();
             bool echo_ok = ws != null, modbus_ok = mb != null, opcua_ok = ua != null;
             List<double> echo_rtts = [], modbus_rtts = [], opcua_rtts = [];
@@ -445,11 +445,13 @@ public sealed class NetworkSuite(Options o, Results r, ConsoleLog console, HostS
                     }
                 }
             }
-            var ok = await Task.WhenAll(downloads);
+            var errors = await Task.WhenAll(downloads);
             var dt = sw.Elapsed.TotalSeconds;
             ws?.Dispose();
-            r.Add("5 parallel 100 KB downloads + WebSocket echo (buffer budget)", ok.All(x => x) && echo_ok,
-                  $"{ok.Count(x => x)}/5 downloads byte-exact, echo {(echo_ok ? "ok" : "FAILED")}, {500 / dt:F0} KiB/s in all");
+            var failed = errors.Where(e => e != null).Distinct().ToArray();
+            r.Add("5 parallel 100 KB downloads + WebSocket echo (buffer budget)", failed.Length == 0 && echo_ok,
+                  $"{errors.Count(e => e == null)}/5 downloads byte-exact, echo {(echo_ok ? "ok" : "FAILED")}, {500 / dt:F0} KiB/s in all" +
+                  (failed.Length > 0 ? "; " + string.Join("; ", failed) : ""));
             r.Add("WebSocket echo under download load (fair scheduling)", echo_rtts.Count > 0 && Median(echo_rtts) < 50,
                   $"median {Median(echo_rtts):F1} ms, max {(echo_rtts.Count > 0 ? echo_rtts.Max() : 0):F1} ms");
             r.Add("Modbus TCP request under download load (fair scheduling)", modbus_ok && modbus_rtts.Count > 0 && Median(modbus_rtts) < 50,

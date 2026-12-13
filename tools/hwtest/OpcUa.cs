@@ -52,6 +52,10 @@ public sealed class OpcUa
         using var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.CustomTrustStore.Add(ca);
+        // RTOS_OPCUA_RSA_CA: the OPC UA certificate's own RSA root CA (make_certs.py opcua_ca)
+        var rsa_ca = Path.Combine(certs, "opcua_ca.der");
+        if (File.Exists(rsa_ca))
+            chain.ChainPolicy.CustomTrustStore.Add(X509CertificateLoader.LoadCertificateFromFile(rsa_ca));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         if (!chain.Build(server))
             return false;

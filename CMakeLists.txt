@@ -74,12 +74,17 @@ set(RTOS_CA_KEY "$ENV{RTOS_CA_KEY}" CACHE FILEPATH "CA private key (PEM); only r
 find_program(RTOS_OPENSSL openssl PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(RTOS_TOOLS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+# OFF: rtoosCA signs the OPC UA certificate (ECDSA signature). ON: an RSA root CA of its own does
+# (sha256WithRSAEncryption), which the OPC Foundation's .NET stack requires for Basic256Sha256;
+# an intermediate under rtoosCA is impossible (pathlen 0). tools/make_certs.py. Use its own
+# RTOS_CERT_DIR: the host tests expect OFF.
+option(RTOS_OPCUA_RSA_CA "Sign the OPC UA certificate by an RSA root CA of its own" OFF)
 
 # rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [OPCUA_URI <uri>])
 # Creates/refreshes the HTTPS (ECDSA P-256) and OPC UA (RSA-2048) certificates of a device in
 # <dir> (development only: the keys are not encrypted - keep <dir> out of version control)
 # and an INTERFACE target <target> whose users can #embed "server.der", "server.key.der",
-# "opcua.der", "opcua.key.der" and "ca.der".
+# "opcua.der", "opcua.key.der", "opcua_chain.der" (sent after the OPC UA certificate) and "ca.der".
 function(rtos_certificates target)
     cmake_parse_arguments(C "" "DIR;HOST;IP;OPCUA_URI" "" ${ARGN})
     set(args)
@@ -96,6 +101,9 @@ function(rtos_certificates target)
     endif()
     if(C_OPCUA_URI)
         list(APPEND args --opcua-uri ${C_OPCUA_URI})
+    endif()
+    if(RTOS_OPCUA_RSA_CA)
+        list(APPEND args --opcua-rsa-ca)
     endif()
     execute_process(COMMAND ${Python3_EXECUTABLE} -I ${RTOS_TOOLS_DIR}/make_certs.py ${RTOS_OPENSSL} ${C_DIR} ${args}
                     COMMAND_ERROR_IS_FATAL ANY)

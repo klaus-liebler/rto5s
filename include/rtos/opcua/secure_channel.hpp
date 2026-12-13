@@ -41,6 +41,7 @@ struct ServerIdentity {
     // (SenderCertificate/serverCertificate), so a client (e.g. UAExpert) can build a complete
     // trust chain without a separate out-of-band CA fetch -- found necessary via live UAExpert
     // testing 2026-08-19 (BadCertificateChainIncomplete when only the leaf was sent).
+    // (Or the certificate's own issuers when that is another CA: OpcUaIdentity::chain_der.)
     std::span<const Byte> caCertificateDer;
     security::RsaPrivateKey privateKey;
 };
