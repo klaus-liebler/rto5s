@@ -18,9 +18,12 @@
 // reads: a loopback without a wire. Software chip select, as on the STM32: the device driver
 // drives its CS as a GPIO (the hardware CS lines are off).
 //
-// A transfer runs in chunks of the 64-byte data buffer (W0..W15): each chunk is written, sent
-// and read back while the CPU polls TRANS_DONE (between chunks SCK pauses: harmless for SPI
-// devices that frame by CS; DMA comes with GDMA). Timeout on SYSTIMER.
+// Without DMA a transfer runs in chunks of the 64-byte data buffer (W0..W15): each chunk is
+// written, sent and read back while the CPU polls TRANS_DONE (between chunks SCK pauses: harmless
+// for SPI devices that frame by CS). With a GDMA channel (dma_channel) a transfer of more than 64
+// bytes, up to dma_max_bytes, goes in one piece from and to memory (gdma.hpp), if its buffers lie
+// in internal RAM and the receive buffer is word-aligned with a multiple of 4 bytes; otherwise,
+// and for read(), the chunks. The CPU still waits for TRANS_DONE. Timeout on SYSTIMER.
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/spi_reg.h, reg_base.h
 // (DR_REG_SPI2_BASE), system_reg.h (PERIP_CLK_EN0/RST_EN0 SPI2 bit 6), gpio_sig_map.h
@@ -35,6 +38,7 @@
 
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/gdma.hpp"
 
 namespace rtos::port::esp32s3 {
 
@@ -44,6 +48,8 @@ struct SpiConfig {
     gpio::Pin sck, mosi, miso;
     std::uint8_t mode = 0;          ///< SPI mode 0..3 (CPOL = bit 1, CPHA = bit 0)
     bool lsb_first = false;
+    std::int8_t dma_channel = -1;   ///< GDMA channel 0..4 for transfers above 64 bytes; -1: none
+    std::uint32_t dma_max_bytes = 4092;  ///< the longest DMA transfer (descriptors in RAM: 12 B per 4092)
 };
 
 struct SpiClock {
@@ -83,6 +89,10 @@ inline constexpr std::uintptr_t base = 0x6002'4000;
 inline constexpr std::uintptr_t cmd = 0x00, ctrl = 0x08, user = 0x10, user1 = 0x14, user2 = 0x18,
                                 clock_reg = 0x0C, ms_dlen = 0x1C, misc = 0x20, dma_conf = 0x30, dma_int_ena = 0x34,
                                 dma_int_clr = 0x38, dma_int_raw = 0x3C, w0 = 0x98, slave = 0xE0, clk_gate = 0xE8;
+// DMA_CONF: FIFO resets (spi_ll_dma_tx/rx_fifo_reset), the DMA enables
+inline constexpr std::uint32_t dma_afifo_rst = 1u << 31, rx_afifo_rst = 1u << 29, dma_tx_ena = 1u << 28,
+                               dma_rx_ena = 1u << 27;
+inline constexpr std::uint32_t outfifo_empty_err = 1u << 1, infifo_full_err = 1u << 0;
 inline constexpr std::uintptr_t perip_clk_en0 = 0x600C'0018, perip_rst_en0 = 0x600C'0020;
 inline constexpr std::uint32_t gate = 1u << 6;
 inline constexpr std::uint32_t cmd_usr = 1u << 24, cmd_update = 1u << 23;
@@ -108,6 +118,15 @@ class SpiMaster {
     static_assert(Config.mode < 4, "SPI mode 0..3");
     static_assert(gpio::usable(Config.sck) && gpio::usable(Config.mosi) && gpio::usable(Config.miso),
                   "SPI pins: GPIOs that exist and are not flash/PSRAM");
+    static_assert(Config.dma_channel < 5, "GDMA channels 0..4");
+    static_assert(Config.dma_channel < 0 || (Config.dma_max_bytes > 64 && Config.dma_max_bytes * 8 <= 0x4'0000),
+                  "SPI DMA: above 64 bytes (the buffer does those), MS_DLEN holds at most 32 KB");
+    static constexpr bool use_dma = Config.dma_channel >= 0;
+    using Dma = gdma::Channel<use_dma ? static_cast<unsigned>(Config.dma_channel) : 0u>;
+    struct DmaChains {
+        gdma::Chain<Config.dma_max_bytes> tx, rx;
+    };
+    static inline DmaChains chains_{};  // .bss: internal RAM, where the GDMA reads descriptors
 
     static constexpr auto pins = [] {
         if constexpr (Config.mosi == Config.miso) {
@@ -155,6 +174,9 @@ public:
         reg(user2) = 0;
         reg(misc) = misc_value;
         gpio::configure<pins>();
+        if constexpr (use_dma) {
+            gdma::enable();
+        }
         apply();
     }
 
@@ -182,11 +204,52 @@ private:
         }
     }
 
+    static bool dma_fits(std::size_t n, const std::byte* tx, const std::byte* rx) noexcept {
+        if constexpr (!use_dma) {
+            return false;
+        } else {
+            return n > buffer_bytes_for_dma && n <= Config.dma_max_bytes && gdma::reachable(tx, n) &&
+                   (rx == nullptr ||
+                    (gdma::reachable(rx, n) && reinterpret_cast<std::uintptr_t>(rx) % 4 == 0 && n % 4 == 0));
+        }
+    }
+    static constexpr std::size_t buffer_bytes_for_dma = spi_detail::buffer_bytes;
+
+    /// One DMA transfer (spi_master.c s_spi_prepare_data + spi_hal_hw_prepare_rx/tx + user_start).
+    static bool run_dma(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t limit, std::uint32_t t0) noexcept {
+        using namespace spi_detail;
+        reg(dma_conf) = dma_afifo_rst | rx_afifo_rst;
+        reg(dma_int_clr) = outfifo_empty_err | infifo_full_err | trans_done;
+        if (rx != nullptr) {
+            Dma::start_rx(gdma::Peripheral::spi2, chains_.rx.link(std::span<const std::byte>(rx, n)));
+        }
+        Dma::start_tx(gdma::Peripheral::spi2, chains_.tx.link(std::span(tx, n)));
+        reg(dma_conf) = dma_tx_ena | (rx != nullptr ? dma_rx_ena : 0u);
+        reg(user) = rx != nullptr ? user_value : user_value & ~user_usr_miso;
+        reg(ms_dlen) = static_cast<std::uint32_t>(n * 8 - 1);
+        apply();
+        reg(cmd) = cmd_usr;
+        bool ok = true;
+        while ((reg(dma_int_raw) & trans_done) == 0) {
+            if (systimer::now32() - t0 > limit) {
+                ok = false;
+                break;
+            }
+        }
+        reg(dma_conf) = 0;
+        reg(user) = user_value;
+        Dma::release();
+        return ok;
+    }
+
     static bool run(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t timeout_us,
                     bool repeat_tx = false) noexcept {
         using namespace spi_detail;
         const std::uint32_t limit = timeout_us * (systimer::hz / 1'000'000);
         const std::uint32_t t0 = systimer::now32();
+        if (!repeat_tx && dma_fits(n, tx, rx)) {
+            return run_dma(n, tx, rx, limit, t0);
+        }
         for (std::size_t done = 0; done < n;) {
             const std::size_t chunk = n - done < buffer_bytes ? n - done : buffer_bytes;
             for (std::size_t i = 0; i < chunk; i += 4) {

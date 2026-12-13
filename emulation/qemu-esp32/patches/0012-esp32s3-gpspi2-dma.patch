@@ -1,0 +1,117 @@
+ESP32-S3: GPSPI2 transfers through the GDMA.
+
+With DMA_CONF.DMA_TX_ENA a GPSPI2 transfer takes its MS_DLEN bits from the GDMA OUT channel
+connected to SPI2 instead of the data buffer; with DMA_RX_ENA the received bits (loopback or the
+MISO pad's level, as in 0011) go to the IN channel. The FIFO resets in DMA_CONF read back as 0.
+
+--- a/include/hw/ssi/esp32s3_gpspi.h
++++ b/include/hw/ssi/esp32s3_gpspi.h
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "hw/sysbus.h"
++#include "hw/dma/esp_gdma.h"
+ #include "hw/hw.h"
+ 
+ #define TYPE_ESP32S3_GPSPI "ssi.esp32s3.gpspi"
+@@ -31,4 +32,5 @@
+     uint32_t regs[0x100 / 4];
+     Esp32s3GpspiMisoSource miso_source;
+     void *miso_opaque;
++    ESPGdmaState *gdma;     /* the GDMA that DMA_CONF.DMA_TX_ENA/DMA_RX_ENA transfers go through */
+ };
+--- a/hw/ssi/esp32s3_gpspi.c
++++ b/hw/ssi/esp32s3_gpspi.c
+@@ -11,8 +11,11 @@
+  * CMD.USR clears. CMD.UPDATE clears at once. The received bits replace the buffer: what MOSI sent when the GPIO matrix takes MISO
+  * (FSPIQ) from the pad that drives MOSI (FSPID), else the MISO pad's level for every bit (an open
+  * pad with pull-up: 0xFF). The SoC answers which (miso_source).
+- * Not modelled: command/address/dummy phases, DMA (GDMA), the CS lines, dual/quad/octal modes,
+- * slave mode, the pauses between bytes.
++ * With DMA_CONF.DMA_TX_ENA the bits come from the GDMA channel connected to SPI2 (OUT) instead of
++ * the buffer, with DMA_RX_ENA the received ones go to its IN channel (SUC_EOF on the last
++ * descriptor); MS_DLEN counts them, up to 32 KB.
++ * Not modelled: command/address/dummy phases, the CS lines, dual/quad/octal modes, slave mode,
++ * the pauses between bytes, the FIFO errors.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 or
+@@ -31,6 +34,7 @@
+ #define A_CMD           0x00
+ #define A_USER          0x10
+ #define A_MS_DLEN       0x1C
++#define A_DMA_CONF      0x30
+ #define A_DMA_INT_ENA   0x34
+ #define A_DMA_INT_CLR   0x38
+ #define A_DMA_INT_RAW   0x3C
+@@ -44,6 +48,9 @@
+ #define USER_USR_MISO   BIT(28)
+ #define USER_USR_MOSI   BIT(27)
+ #define TRANS_DONE      BIT(12)
++#define DMA_TX_ENA      BIT(28)
++#define DMA_RX_ENA      BIT(27)
++#define DMA_CONF_RESETS (BIT(31) | BIT(30) | BIT(29))   /* DMA_AFIFO_RST, BUF_AFIFO_RST, RX_AFIFO_RST: WT */
+ 
+ #define R(a)            (s->regs[(a) / 4])
+ 
+@@ -62,11 +69,39 @@
+     return 80000000 / ((((c >> 18) & 0xF) + 1) * (((c >> 12) & 0x3F) + 1));
+ }
+ 
++/* A transfer through the GDMA: MS_DLEN bits (whole bytes) out of the OUT channel, back into the IN one */
++static void esp32s3_gpspi_dma(Esp32s3GpspiState *s, uint32_t bits)
++{
++    const uint32_t user = R(A_USER);
++    const uint32_t conf = R(A_DMA_CONF);
++    const uint32_t n = (bits + 7) / 8;
++    uint32_t out_chan = 0, in_chan = 0;
++    g_autofree uint8_t *data = g_malloc(n);
++    if (s->gdma == NULL || !esp_gdma_get_channel_periph(s->gdma, GDMA_SPI2, ESP_GDMA_OUT_IDX, &out_chan) ||
++        !esp_gdma_read_channel(s->gdma, out_chan, data, n)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_gpspi: DMA_TX_ENA without a GDMA OUT channel for SPI2\n");
++        memset(data, 0xFF, n);
++    }
++    if ((conf & DMA_RX_ENA) && (user & USER_USR_MISO)) {
++        const int src = s->miso_source ? s->miso_source(s->miso_opaque) : 1;
++        const bool looped = src < 0 && (user & USER_USR_MOSI);
++        if (!looped) {
++            memset(data, src > 0 ? 0xFF : 0, n);
++        }
++        if (s->gdma == NULL || !esp_gdma_get_channel_periph(s->gdma, GDMA_SPI2, ESP_GDMA_IN_IDX, &in_chan) ||
++            !esp_gdma_write_channel(s->gdma, in_chan, data, n)) {
++            qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_gpspi: DMA_RX_ENA without a GDMA IN channel for SPI2\n");
++        }
++    }
++}
++
+ static void esp32s3_gpspi_transfer(Esp32s3GpspiState *s)
+ {
+     const uint32_t bits = (R(A_MS_DLEN) & 0x3FFFF) + 1;
+     const uint32_t user = R(A_USER);
+-    if ((user & USER_USR_MISO) && bits <= 64 * 8) {
++    if (R(A_DMA_CONF) & DMA_TX_ENA) {
++        esp32s3_gpspi_dma(s, bits);
++    } else if ((user & USER_USR_MISO) && bits <= 64 * 8) {
+         const int src = s->miso_source ? s->miso_source(s->miso_opaque) : 1;
+         const bool looped = src < 0 && (user & USER_USR_MOSI);
+         if (!looped) {
+@@ -121,6 +156,9 @@
+         R(A_DMA_INT_RAW) |= v;
+         esp32s3_gpspi_irq(s);
+         break;
++    case A_DMA_CONF:
++        R(A_DMA_CONF) = v & ~DMA_CONF_RESETS;
++        break;
+     case A_DMA_INT_ENA:
+         R(A_DMA_INT_ENA) = v;
+         esp32s3_gpspi_irq(s);
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -912,6 +912,7 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->ledc, ESP32S3_LEDC_BASE);
+         ss->gpspi2.miso_source = esp32s3_gpspi2_miso;
+         ss->gpspi2.miso_opaque = ss;
++        ss->gpspi2.gdma = ESP_GDMA(&ss->gdma);
+         qdev_realize(DEVICE(&ss->gpspi2), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->gpspi2, ESP32S3_GPSPI2_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->gpspi2), 0,

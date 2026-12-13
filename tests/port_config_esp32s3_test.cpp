@@ -15,6 +15,7 @@
 
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
+#include "rtos/port/esp32s3/gdma.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/i2c.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
@@ -700,4 +701,23 @@ TEST(Esp32s3Spi, ClockDivider) {
     EXPECT_EQ(s::spi_clock(80'000'000, 78'000).n, 0u);
     // register: n 8 -> L 7, H 3 (50 %), N 7, PRE 0
     EXPECT_EQ(s::spi_clock_reg({1, 8}), 7u | 3u << 6 | 7u << 12 | 0u << 18);
+}
+
+// GDMA descriptors as dma_types.h lays them out; a chain splits at 4092 bytes and ends in suc_eof.
+TEST(Esp32s3Gdma, DescriptorChain) {
+    namespace gdma = rtos::port::esp32s3::gdma;
+    static_assert(gdma::descriptor_word(4092, 4092, false) == (1u << 31 | 4092u << 12 | 4092u));
+    static_assert(gdma::descriptor_word(8, 8, true) == (1u << 31 | 1u << 30 | 8u << 12 | 8u));
+    static std::array<std::byte, 9000> buf{};
+    static gdma::Chain<9000> chain;
+    const gdma::Descriptor* d = chain.link(buf);
+    std::vector<std::uint32_t> lengths;
+    const std::byte* expect = buf.data();
+    for (; d != nullptr; d = d->next) {
+        EXPECT_EQ(d->buffer, expect);
+        lengths.push_back(d->dw0 >> 12 & 0xFFF);
+        expect += d->dw0 & 0xFFF;
+        EXPECT_EQ((d->dw0 & gdma::suc_eof) != 0, d->next == nullptr);
+    }
+    EXPECT_EQ(lengths, (std::vector<std::uint32_t>{4092, 4092, 816}));
 }

@@ -356,7 +356,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   pins through the GPIO matrix (at most 40 MHz), software chip select; transfers in chunks of
   the 64-byte buffer, polled. Self-test: 100 bytes at 10 MHz over one looped pad (GPIO6) come
   back, an open MISO (GPIO15, pull-up) reads 0xFF; board: 114 us. QEMU model in patch 0011.
-  GDMA for long transfers is next.
+  With `dma_channel` a transfer of more than 64 bytes (up to `dma_max_bytes`, buffers in internal
+  RAM, a word-aligned receive buffer) goes through GDMA in one piece, without gaps; the rest, and
+  transmit data in flash, uses the buffer. Self-test: 1000 bytes at 10 MHz, 841 us on the board
+  (800 us of SCK). QEMU: patch 0012.
+- GDMA (`gdma.hpp`): the channel a template argument, `Chain<N>` descriptors (dma_types.h layout,
+  4092 bytes each) in .bss, `start_tx`/`start_rx` as gdma_ll.h does it; SPI2 uses it, AES/SHA
+  still run their own block interfaces.
 - QEMU's APP CPU: on the chip core 1 stays in reset with its clock off until the firmware starts it
   (SYSTEM_CORE_1_CONTROL_0). Espressif's model let it run the ROM from power-on, and under
   `-icount` its instructions took ~88 % of the virtual time, so the firmware ran in bursts of

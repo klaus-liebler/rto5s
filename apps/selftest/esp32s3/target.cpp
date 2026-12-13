@@ -731,6 +731,34 @@ using OpenSpi = s3::SpiMaster<{.apb_hz = target::clocks.apb_hz(), .max_bus_hz = 
 using LoopSpi = s3::SpiMaster<{.apb_hz = target::clocks.apb_hz(), .max_bus_hz = 10'000'000, .sck = {7}, .mosi = {6}, .miso = {6}}>;
 static_assert(LoopSpi::bus_hz == 10'000'000);
 
+// The same over GDMA channel 0: 1000 bytes in one transfer (descriptors and buffers in internal
+// RAM), at 10 MHz 800 us of SCK without a gap; a transmit buffer in flash takes the chunked path.
+using LoopSpiDma = s3::SpiMaster<{.apb_hz = target::clocks.apb_hz(), .max_bus_hz = 10'000'000, .sck = {7}, .mosi = {6},
+                                  .miso = {6}, .dma_channel = 0, .dma_max_bytes = 1024}>;
+alignas(4) std::array<std::byte, 1000> spi_dma_tx{}, spi_dma_rx{};
+constexpr std::array<std::byte, 100> spi_flash_tx = [] {
+    std::array<std::byte, 100> a{};
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        a[i] = static_cast<std::byte>(255 - i);
+    }
+    return a;
+}();
+
+[[gnu::noinline]] bool test_spi_dma(std::uint32_t& us) {
+    namespace st = s3::systimer;
+    LoopSpiDma::init();
+    for (std::size_t i = 0; i < spi_dma_tx.size(); ++i) {
+        spi_dma_tx[i] = static_cast<std::byte>(i * 13 + 1);
+    }
+    spi_dma_rx.fill(std::byte{0});
+    const std::uint32_t t0 = st::now32();
+    const bool ok = LoopSpiDma::transfer(spi_dma_tx, spi_dma_rx);
+    us = (st::now32() - t0) / (st::hz / 1'000'000);
+    std::array<std::byte, 100> back{};
+    const bool from_flash = LoopSpiDma::transfer(spi_flash_tx, back) && back == spi_flash_tx;
+    return ok && spi_dma_rx == spi_dma_tx && from_flash && us >= 800 && us < 1'000;
+}
+
 [[gnu::noinline]] void test_spi() {
     namespace st = s3::systimer;
     LoopSpi::init();
@@ -761,12 +789,18 @@ static_assert(LoopSpi::bus_hz == 10'000'000);
         }
     }
     con::write("\n");
+    std::uint32_t dma_us = 0;
+    const bool dma = test_spi_dma(dma_us);
+    con::write("[selftest] spi: 1000 bytes by GDMA in ");
+    con::write_dec(dma_us);
+    con::write(" us\n");
     if (!high) {
         con::write("[selftest] spi: open MISO read ");
         con::write_dec(static_cast<unsigned>(open[0]));
         con::write("\n");
     }
     selftest::report("SPI master: 100 bytes full duplex over a looped pad (GPIO6), 10 MHz", same && read && high && us >= 80);
+    selftest::report("SPI master with GDMA: 1000 bytes in one transfer, 10 MHz", dma);
 }
 
 // SPI flash for data, 64 KB at the 7 MB mark (inside the 8 MB of the smallest module): erase,
