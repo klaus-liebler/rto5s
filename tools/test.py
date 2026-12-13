@@ -28,7 +28,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32)/|apps/selftest/", ["kernel", "sync", "block_pool"], SELFTEST),
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),
     "g431": (r"port/(stm32g431|cortex_m4)/|apps/stm32g431/", ["port_config_g4"], {"arm-g431": "."}),
-    "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/stm32h743/", ["port_config_h7"], {"arm-h743": "."}),
+    "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/(stm32h743|hwtest)/", ["port_config_h7"], {"arm-h743": "."}),
     "f103": (r"port/(stm32f103|cortex_m3)/|apps/stm32f103/", ["port_config_f1"], {"arm-f103": "."}),
     "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["port_config_f4"], {"arm-f407": "."}),
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),

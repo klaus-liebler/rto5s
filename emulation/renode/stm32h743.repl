@@ -79,9 +79,8 @@ ethernet: Network.SynopsysDWCEthernetQualityOfService @ {
     dmaBusWidth: BusWidth.Bits32
     -> nvic@61
 
-// RNG: Renode's STM32 model in its H7 variant (as Renode's own platforms/cpus/stm32h7.repl). IRQ 80.
-rng: Miscellaneous.STM32_RNG @ sysbus 0x48021800
-    series: STM32Series.H7
+// RNG: an own model (STM32_TRNG.cs: full 32-bit words; Renode's STM32_RNG never sets bit 31). IRQ 80.
+rng: Miscellaneous.STM32_TRNG @ sysbus 0x48021800
     -> nvic@80
 
 // GPIO reset values: GPIOA from the SVD; GPIOB with the usual debug-pin defaults (the SVD

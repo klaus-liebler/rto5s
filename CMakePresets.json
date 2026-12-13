@@ -226,6 +226,19 @@
     }
 ,
     {
+      "name": "fcu-rev3-hwtest",
+      "inherits": "fcu-rev3",
+      "displayName": "FCU revision 3 firmware for the hardware end-to-end test (tools/hwtest: the PC at 192.168.250.1 serves DHCP, DNS, SNTP on 12300 and the MQTT broker mqtt.test)",
+      "binaryDir": "${sourceDir}/build/fcu-rev3-hwtest",
+      "cacheVariables": {
+        "RTOS_NET_SNTP_PORT": "12300",
+        "RTOS_NET_MQTT_HOST": "mqtt.test",
+        "RTOS_NET_WS_PING_MS": "4000",
+        "RTOS_NET_WS_PONG_TIMEOUT_MS": "3000"
+      }
+    }
+,
+    {
       "name": "nucleo-h563",
       "inherits": "board",
       "displayName": "STM32H563 firmware for a NUCLEO-H563ZI (FCU revision 0, LQFP144), e.g. fcu_display_demo",
@@ -300,6 +313,11 @@
     {
       "name": "fcu-rev3",
       "configurePreset": "fcu-rev3"
+    }
+,
+    {
+      "name": "fcu-rev3-hwtest",
+      "configurePreset": "fcu-rev3-hwtest"
     }
 ,
     {

@@ -28,7 +28,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_QEMU = Path("C:/opt/qemu-stm32h5/qemu-system-arm.exe")
 DEFAULT_RENODE = Path("C:/opt/renode/renode.exe")
-UNSUPPORTED = re.compile(r"\[selftest\] UNSUPPORTED (.*)")
+# the self-test's "[selftest] UNSUPPORTED <name>", the hardware test's "HWTEST CASE <id> UNSUPPORTED <why>"
+UNSUPPORTED = re.compile(r"(?:\[selftest\] UNSUPPORTED |HWTEST CASE (?=\S+ UNSUPPORTED))(.*)")
 
 # platform -> QEMU machine, Renode script, Renode console UART
 PLATFORMS = {

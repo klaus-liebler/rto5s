@@ -7,7 +7,7 @@ Every layer is covered by a test pyramid:
 1. **host-based unit tests** for all of the logic,
 2. **QEMU** for the kernel on the emulated CPU,
 3. **Renode** for everything that also involves the CPU's peripherals, such as networking over the emulated Ethernet controller,
-4. **real hardware** (NUCLEO-H743ZI) for performance: every figure in [Performance](docs/performance.md) and [performance_comparisons](performance_comparisons/README.md) is measured on the board, against FreeRTOS, open62541, lwIP and TinyUSB.
+4. **real hardware**: the FCU revision 3 end to end ([Hardware end-to-end test](docs/hwtest.md): kernel self-test, board checks, USB, every network protocol, PDF report), and the NUCLEO-H743ZI for performance: every figure in [Performance](docs/performance.md) and [performance_comparisons](performance_comparisons/README.md) is measured on the board, against FreeRTOS, open62541, lwIP and TinyUSB.
 
 Built in:
 
@@ -72,6 +72,7 @@ cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm
 | [USB](docs/usb.md) | device stack, CDC-ACM, CDC-NCM, Modbus RTU over USB, USB Power Delivery sink |
 | [Security](docs/security.md) | certificates and CA, TLS, OPC UA trust, ARP hardening |
 | [Testing](docs/testing.md) | host tests, fuzzing, QEMU, Renode, network test |
+| [Hardware end-to-end test](docs/hwtest.md) | the FCU revision 3 on the bench: test firmware, C# runner (tools/hwtest), PDF report |
 | [Design decisions](docs/decisions.md) | decisions backed by measurements (zero-copy TLS, memory pool) |
 | [Performance](docs/performance.md) | rto5s against FreeRTOS, open62541, lwIP, TinyUSB on real hardware: where the cycles go, TCP interfaces, Ethernet throughput, STM32H743 pitfalls |
 

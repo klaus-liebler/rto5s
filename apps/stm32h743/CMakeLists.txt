@@ -8,6 +8,9 @@ target_include_directories(h743_selftest PRIVATE ../selftest ../selftest/stm32h7
 set(RTOS_NET_TEST_ARGS --resc fcu_rev3-net.resc --mcu STM32H743 --mhz 400)
 add_subdirectory(../net net)
 
+# the board checks of the hardware end-to-end test (docs/hwtest.md, PC side tools/hwtest)
+add_subdirectory(../hwtest hwtest)
+
 # USB device check on the FCU revision 3 (USB2_OTG_FS, CDC-ACM echo) and its Renode test
 rtos_add_firmware(h743_usb SOURCES usb_echo.cpp LIBRARIES rtos_board_fcu)
 
@@ -44,6 +47,12 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_plcslots> --platform fcu_rev3
                      --exe ${RTOS_RENODE} --result "PLCSLOTS RESULT")
     set_tests_properties(h743_plcslots_renode PROPERTIES TIMEOUT 120)
+    # the hardware test firmware's board checks against the FCU revision 3 model (on the board:
+    # tools/hwtest). Renode's Cortex-M7 does not keep CCR.IC set (no I-cache model).
+    add_test(NAME hwtest_renode
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_hwtest> --platform fcu_rev3
+                     --exe ${RTOS_RENODE} --result "HWTEST RESULT" --allow-unsupported cache)
+    set_tests_properties(hwtest_renode PROPERTIES TIMEOUT 120)
     add_test(NAME h743_selftest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_selftest> --platform stm32h743
                      --exe ${RTOS_RENODE})

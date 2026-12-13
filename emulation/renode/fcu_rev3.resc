@@ -7,6 +7,7 @@ $bin?=@build/arm-h743/apps/stm32h743/net/fcu_net.elf
 using sysbus
 mach create $name
 include $ORIGIN/STM32H7_FLASH.cs
+include $ORIGIN/STM32_TRNG.cs
 include $ORIGIN/STM32H7_EXTI_SYSCFG.cs
 include $ORIGIN/STM32H7_DMA.cs
 include $ORIGIN/STM32H7_DMAMUX.cs
