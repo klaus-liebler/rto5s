@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
-// ESP32-S3 GPIO: pads GPIO0..GPIO48 as plain GPIOs through the GPIO matrix. A pin's configuration
-// is a compile-time value; configure<Pins>() writes register values computed and checked at
-// compile time (IO_MUX function/pull/drive/input enable, GPIO_PINn interrupt type and open drain,
-// FUNCn_OUT_SEL_CFG = the GPIO_OUT bit, GPIO_ENABLE).
+// ESP32-S3 GPIO: pads GPIO0..GPIO48 through the GPIO matrix, as plain GPIOs or carrying peripheral
+// signals by name (signals.hpp, generated from ESP-IDF's signal map). A pin's configuration is a
+// compile-time value; configure<Pins>() writes register values computed and checked at compile time
+// (IO_MUX function/pull/drive/input enable, GPIO_PINn interrupt type and open drain,
+// FUNCn_OUT_SEL_CFG = the GPIO_OUT bit or an output signal, FUNC<signal>_IN_SEL_CFG = the pad,
+// GPIO_ENABLE). The IO_MUX direct functions (faster, fixed pads) are not used.
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/gpio_reg.h, io_mux_reg.h;
 // pads that exist: soc_caps.h SOC_GPIO_VALID_GPIO_MASK (no GPIO22..25); the interrupt enable bit
@@ -15,6 +17,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+
+#include "rtos/port/esp32s3/signals.hpp"
 
 namespace rtos::port::esp32s3::gpio {
 
@@ -44,6 +48,10 @@ struct PinConfig {
     bool open_drain = false;
     bool initial_high = false;  ///< output level set before the pad drives
     Interrupt interrupt = Interrupt::None;
+    bool has_out_signal = false;  ///< an output drives the pad with out_signal instead of GPIO_OUT
+    OutSignal out_signal{};
+    bool has_in_signal = false;   ///< the pad feeds in_signal (any mode: an output reads itself)
+    InSignal in_signal{};
 };
 
 [[nodiscard]] constexpr PinConfig input(Pin p, Pull pull = Pull::None, Interrupt irq = Interrupt::None) noexcept {
@@ -52,6 +60,21 @@ struct PinConfig {
 [[nodiscard]] constexpr PinConfig output(Pin p, bool initial_high = false, Drive drive = Drive::mA20,
                                          bool open_drain = false) noexcept {
     return {.pin = p, .mode = Mode::Output, .drive = drive, .open_drain = open_drain, .initial_high = initial_high};
+}
+
+/// A peripheral output on a pad (UART TX, SPI clock, LEDC, ...).
+[[nodiscard]] constexpr PinConfig peripheral_output(Pin p, OutSignal sig, Drive drive = Drive::mA20) noexcept {
+    return {.pin = p, .mode = Mode::Output, .drive = drive, .has_out_signal = true, .out_signal = sig};
+}
+/// A peripheral input from a pad (UART RX, SPI MISO, ...).
+[[nodiscard]] constexpr PinConfig peripheral_input(Pin p, InSignal sig, Pull pull = Pull::None) noexcept {
+    return {.pin = p, .mode = Mode::Input, .pull = pull, .has_in_signal = true, .in_signal = sig};
+}
+/// A pad that a peripheral drives and reads (I2C SDA/SCL: open drain with pull-up).
+[[nodiscard]] constexpr PinConfig peripheral_inout(Pin p, InSignal in, OutSignal out, bool open_drain = true,
+                                                   Pull pull = Pull::Up) noexcept {
+    return {.pin = p, .mode = Mode::Output, .pull = pull, .open_drain = open_drain, .has_out_signal = true,
+            .out_signal = out, .has_in_signal = true, .in_signal = in};
 }
 
 namespace reg {
@@ -68,6 +91,7 @@ inline constexpr std::uintptr_t status1 = gpio + 0x50, status1_w1tc = gpio + 0x5
 inline constexpr std::uintptr_t pcpu_int = gpio + 0x5C, pcpu_int1 = gpio + 0x68;
 [[nodiscard]] constexpr std::uintptr_t pin(unsigned n) noexcept { return gpio + 0x74 + 4 * n; }
 [[nodiscard]] constexpr std::uintptr_t func_out_sel(unsigned n) noexcept { return gpio + 0x554 + 4 * n; }
+[[nodiscard]] constexpr std::uintptr_t func_in_sel(unsigned signal) noexcept { return gpio + 0x154 + 4 * signal; }
 [[nodiscard]] constexpr std::uintptr_t io_mux_pad(unsigned n) noexcept { return io_mux + 0x04 + 4 * n; }
 }  // namespace reg
 
@@ -79,6 +103,8 @@ inline constexpr std::uint32_t pad_driver = 1u << 2;
 inline constexpr unsigned int_type_shift = 7, int_ena_shift = 13;
 inline constexpr std::uint32_t int_ena_cpu = 1;    // GPIO_LL_INTR_ENA
 inline constexpr std::uint32_t out_sel_gpio = 256; // SIG_GPIO_OUT_IDX: the GPIO_OUT bit drives the pad
+inline constexpr std::uint32_t oen_sel = 1u << 10;  // output enable from GPIO_ENABLE, not the peripheral
+inline constexpr std::uint32_t sig_in_sel = 1u << 7; // the input signal comes through the matrix (IN_SEL = pad)
 }  // namespace field
 
 /// IO_MUX_GPIOn: the GPIO function, pulls, drive strength, input always enabled (reading back an
@@ -96,17 +122,31 @@ inline constexpr std::uint32_t out_sel_gpio = 256; // SIG_GPIO_OUT_IDX: the GPIO
            (c.interrupt != Interrupt::None ? int_ena_cpu << int_ena_shift : 0);
 }
 
+/// GPIO_FUNCn_OUT_SEL_CFG: the GPIO_OUT bit or the output signal; GPIO_ENABLE switches the driver.
+[[nodiscard]] constexpr std::uint32_t func_out_value(const PinConfig& c) noexcept {
+    return c.has_out_signal ? static_cast<std::uint32_t>(c.out_signal) | field::oen_sel : field::out_sel_gpio;
+}
+
+/// GPIO_FUNC<in_signal>_IN_SEL_CFG: the signal through the matrix from this pad.
+[[nodiscard]] constexpr std::uint32_t func_in_value(const PinConfig& c) noexcept {
+    return field::sig_in_sel | c.pin.number;
+}
+
 template <std::size_t N>
 [[nodiscard]] consteval bool valid(const std::array<PinConfig, N>& pins) {
     for (std::size_t i = 0; i < N; ++i) {
         if (!usable(pins[i].pin)) {
             return false;
         }
-        if (pins[i].mode == Mode::Input && (pins[i].open_drain || pins[i].initial_high)) {
+        if (pins[i].mode == Mode::Input && (pins[i].open_drain || pins[i].initial_high || pins[i].has_out_signal)) {
             return false;
         }
         for (std::size_t j = i + 1; j < N; ++j) {
             if (pins[i].pin == pins[j].pin) {
+                return false;
+            }
+            // an input signal has one source (an output signal may drive several pads)
+            if (pins[i].has_in_signal && pins[j].has_in_signal && pins[i].in_signal == pins[j].in_signal) {
                 return false;
             }
         }
@@ -125,16 +165,19 @@ inline void set_bit(std::uintptr_t lo, std::uintptr_t hi, unsigned n) noexcept {
 template <std::array Pins>
 void configure() noexcept {
     static_assert(valid(Pins), "ESP32-S3 GPIO list: a pad that does not exist or carries the flash/PSRAM "
-                               "(GPIO26..32), a pin twice, or an output setting on an input");
+                               "(GPIO26..32), a pin or an input signal twice, or an output setting on an input");
     for (const PinConfig& c : Pins) {
         const unsigned n = c.pin.number;
         if (c.mode == Mode::Output) {
             c.initial_high ? detail::set_bit(reg::out_w1ts, reg::out1_w1ts, n)
                            : detail::set_bit(reg::out_w1tc, reg::out1_w1tc, n);
         }
-        detail::r(reg::func_out_sel(n)) = field::out_sel_gpio;  // the GPIO_OUT bit, no inversion, OE from GPIO_ENABLE
+        detail::r(reg::func_out_sel(n)) = func_out_value(c);
         detail::r(reg::pin(n)) = pin_value(c);
         detail::r(reg::io_mux_pad(n)) = io_mux_value(c);
+        if (c.has_in_signal) {
+            detail::r(reg::func_in_sel(static_cast<unsigned>(c.in_signal))) = func_in_value(c);
+        }
         c.mode == Mode::Output ? detail::set_bit(reg::enable_w1ts, reg::enable1_w1ts, n)
                                : detail::set_bit(reg::enable_w1tc, reg::enable1_w1tc, n);
     }

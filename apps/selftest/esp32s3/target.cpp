@@ -206,6 +206,26 @@ namespace {
 constexpr unsigned uart_cpu_int = 2;
 static_assert(xt::int_level[uart_cpu_int] == 1);
 rtos::port::esp32s3::BufferedUart<rtos::port::esp32s3::uart1_hw, rtos::port::esp32s3::UartConfig{.loopback = true}> uart1;
+// UART1 and UART2 crossed over pads (test_uart_pins)
+rtos::port::esp32s3::BufferedUart<rtos::port::esp32s3::uart1_hw, rtos::port::esp32s3::UartConfig{}> uart1_pads;
+rtos::port::esp32s3::BufferedUart<rtos::port::esp32s3::uart2_hw, rtos::port::esp32s3::UartConfig{}> uart2_pads;
+volatile bool uart_pads_active = false;
+
+template <class Tx, class Rx>
+bool send_and_compare(Tx& tx, Rx& rx, std::span<const std::byte> sent) {
+    std::array<std::byte, 256> got{};
+    const std::size_t queued = tx.write(sent);
+    std::size_t n = 0;
+    const std::uint32_t t0 = s3::systimer::now32();
+    while (n < sent.size() && s3::systimer::now32() - t0 < s3::systimer::hz / 10) {
+        n += rx.read(std::span(got).subspan(n));
+    }
+    bool same = queued == sent.size() && n == sent.size();
+    for (std::size_t i = 0; same && i < n; ++i) {
+        same = got[i] == sent[i];
+    }
+    return same;
+}
 
 void test_uart() {
     uart1.start();
@@ -232,6 +252,43 @@ void test_uart() {
     selftest::report("UART interrupt-driven loopback (200 bytes)", queued == sent.size() && same && st.overruns == 0 &&
                                                                      st.frame_errors == 0 && st.rx_dropped == 0);
 }
+// Peripheral signals through the GPIO matrix, by name: UART1 TX drives GPIO6, which UART2 RX reads;
+// UART2 TX drives GPIO7, which UART1 RX reads. No wires: a pad's input sees what the pad drives
+// (IO_MUX FUN_IE), so the test runs on a bare module as well.
+void test_uart_pins() {
+    namespace gpio = rtos::port::esp32s3::gpio;
+    using gpio::InSignal;
+    using gpio::OutSignal;
+    gpio::configure<std::array{
+        gpio::PinConfig{.pin = {6}, .mode = gpio::Mode::Output, .pull = gpio::Pull::Up, .has_out_signal = true,
+                        .out_signal = OutSignal::U1TXD, .has_in_signal = true, .in_signal = InSignal::U2RXD},
+        gpio::PinConfig{.pin = {7}, .mode = gpio::Mode::Output, .pull = gpio::Pull::Up, .has_out_signal = true,
+                        .out_signal = OutSignal::U2TXD, .has_in_signal = true, .in_signal = InSignal::U1RXD},
+    }>();
+    uart1_pads.start();
+    uart2_pads.start();
+    uart_pads_active = true;
+    s3::intmatrix::map(decltype(uart1_pads)::source) = uart_cpu_int;
+    s3::intmatrix::map(decltype(uart2_pads)::source) = uart_cpu_int;
+    xt::enable_interrupt(uart_cpu_int);
+    std::array<std::byte, 150> a{};
+    std::array<std::byte, 90> b{};
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        a[i] = static_cast<std::byte>(i * 11 + 1);
+    }
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        b[i] = static_cast<std::byte>(0xA5 ^ i);
+    }
+    const bool one_to_two = send_and_compare(uart1_pads, uart2_pads, a);
+    const bool two_to_one = send_and_compare(uart2_pads, uart1_pads, b);
+    xt::disable_interrupt(uart_cpu_int);
+    s3::intmatrix::map(decltype(uart1_pads)::source) = s3::intmatrix::disabled;
+    s3::intmatrix::map(decltype(uart2_pads)::source) = s3::intmatrix::disabled;
+    uart_pads_active = false;
+    const auto ok = [](const auto& st) { return st.overruns == 0 && st.frame_errors == 0 && st.rx_dropped == 0; };
+    selftest::report("UART1 <-> UART2 over GPIO6/7 through the GPIO matrix",
+                     one_to_two && two_to_one && ok(uart1_pads.stats()) && ok(uart2_pads.stats()));
+}
 }  // namespace
 
 void selftest::target_tests() {
@@ -240,12 +297,20 @@ void selftest::target_tests() {
     test_clock_switch();
     test_gpio();
     test_uart();
+    test_uart_pins();
 }
 
 extern "C" {
 void rtos_xtensa_irq_19() noexcept { spare_sources(target::kernel_aware_int); }
 void rtos_xtensa_irq_23() noexcept { spare_sources(target::zero_latency_int); }
-void rtos_xtensa_irq_2() noexcept { uart1.on_irq(); }
+void rtos_xtensa_irq_2() noexcept {
+    if (uart_pads_active) {
+        uart1_pads.on_irq();
+        uart2_pads.on_irq();
+    } else {
+        uart1.on_irq();
+    }
+}
 void rtos_xtensa_irq_1() noexcept {
     const std::uint64_t pads = gpio::pending();
     gpio::clear(pads);

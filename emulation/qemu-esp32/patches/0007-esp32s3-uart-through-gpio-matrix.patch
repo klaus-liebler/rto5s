@@ -1,0 +1,165 @@
+ESP32-S3: UART signals through the GPIO matrix.
+
+A byte the transmitter sends goes to every UART receiver whose RX signal the GPIO matrix takes from
+the pad that carries the TX signal (FUNCn_OUT_SEL = U<n>TXD_OUT, FUNCm_IN_SEL_CFG = pad with
+SIG_IN_SEL, IO_MUX FUN_IE): two UARTs talk over pads as on the chip, a TX routed to a pad that the
+own RX reads gives a loopback through the pad. Without a matrix route the byte goes to the serial
+backend as before (UART0 on the IO_MUX console pins). The byte arrives at once, without the bit
+timing; the pad level of a peripheral signal is not modelled.
+
+--- a/include/hw/char/esp32s3_uart.h
++++ b/include/hw/char/esp32s3_uart.h
+@@ -15,11 +15,24 @@
+  * For example, it can be used to convert an ObjectClass to a ESP32S3UARTClass*/
+ #define ESP32S3_UART_CLASS(klass) OBJECT_CLASS_CHECK(ESP32S3UARTClass, klass, TYPE_ESP32S3_UART)
+ 
+-typedef struct ESP32S3UARTState {
++typedef struct ESP32S3UARTState ESP32S3UARTState;
++
++/* The SoC routes a transmitted byte through the GPIO matrix: true if the TX signal leaves on a pad
++ * (the byte then goes to the receivers whose RX signal the matrix takes from that pad), false if
++ * it does not (the byte goes to the character device, as through the IO_MUX console pins) */
++typedef bool (*ESP32S3UARTRouteTx)(void *opaque, ESP32S3UARTState *uart, uint8_t byte);
++
++struct ESP32S3UARTState {
+     ESP32UARTState parent;
+ 
+     uint32_t conf1;
+-} ESP32S3UARTState;
++    unsigned index;                 /* UART0..2: the matrix signals U<n>TXD_OUT / U<n>RXD_IN */
++    ESP32S3UARTRouteTx route_tx;
++    void *route_opaque;
++};
++
++/* A byte arrives at the receiver (from the loopback or through the GPIO matrix) */
++void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte);
+ 
+ typedef struct ESP32S3UARTClass {
+     ESP32UARTClass parent_class;
+--- a/hw/char/esp32s3_uart.c
++++ b/hw/char/esp32s3_uart.c
+@@ -43,6 +43,17 @@
+     return r;
+ }
+ 
++void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte)
++{
++    if (fifo8_num_free(&s->parent.rx_fifo) > 0) {
++        fifo8_push(&s->parent.rx_fifo, byte);
++    } else {
++        s->parent.reg[R_UART_INT_RAW] |= R_UART_INT_RAW_RXFIFO_OVF_MASK;
++    }
++    esp32_uart_set_rx_timeout(&s->parent);
++    esp32_uart_update_irq(&s->parent);
++}
++
+ static void esp32s3_uart_write(void *opaque, hwaddr addr,
+                        uint64_t value, unsigned int size)
+ {
+@@ -81,12 +92,9 @@
+         case A_UART_FIFO:
+             /* LOOPBACK: the transmitter's output feeds the receiver inside the chip */
+             if (FIELD_EX32(s->parent.reg[A_ESP32S3_UART_CONF0 / 4], ESP32S3_UART_CONF0, LOOPBACK)) {
+-                if (fifo8_num_free(&s->parent.rx_fifo) > 0) {
+-                    fifo8_push(&s->parent.rx_fifo, (uint8_t)value);
+-                } else {
+-                    s->parent.reg[R_UART_INT_RAW] |= R_UART_INT_RAW_RXFIFO_OVF_MASK;
+-                }
+-                esp32_uart_set_rx_timeout(&s->parent);
++                esp32s3_uart_rx_byte(s, (uint8_t)value);
++            } else if (s->route_tx && s->route_tx(s->route_opaque, s, (uint8_t)value)) {
++                /* TX through the GPIO matrix: the transmitter is done at once */
+                 esp32_uart_update_irq(&s->parent);
+             } else {
+                 class->parent_uart_write(opaque, addr, value, size);
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -42,6 +42,13 @@
+     qemu_irq pad_out[ESP32S3_GPIO_PADS];
+ } ESP32S3GPIOState;
+ 
++/* The pad that drives output signal `sig` (FUNCn_OUT_SEL = sig, IO_MUX function GPIO, output
++ * enabled by the peripheral (OEN_SEL = 0) or by GPIO_ENABLE), -1 if none */
++int esp32s3_gpio_signal_pad(const ESP32S3GPIOState *s, unsigned sig);
++/* Input signal `sig` comes through the matrix from `pad` (FUNCn_IN_SEL_CFG: SIG_IN_SEL, IN_SEL =
++ * pad) and the pad's input is enabled (IO_MUX FUN_IE) */
++bool esp32s3_gpio_signal_from_pad(const ESP32S3GPIOState *s, unsigned sig, unsigned pad);
++
+ typedef struct ESP32S3GPIOClass {
+     Esp32GpioClass parent;
+ } ESP32S3GPIOClass;
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -63,6 +63,9 @@
+ #define GPIO_FUNC_OUT_SEL_M     0x1FF   /* [8:0]; 256 = the GPIO_OUT bit */
+ #define GPIO_FUNC_OUT_INV       BIT(9)
+ #define GPIO_FUNC_OUT_SIMPLE    0x100
++#define GPIO_FUNC_OEN_SEL       BIT(10)
++#define GPIO_SIG_IN_SEL         BIT(7)
++#define GPIO_FUNC_IN_SEL_M      0x3F
+ 
+ /* io_mux_reg.h */
+ #define IOMUX_FUN_PD            BIT(7)
+@@ -92,6 +95,24 @@
+     return (s->iomux[n] & IOMUX_FUN_PU) && !(s->iomux[n] & IOMUX_FUN_PD);
+ }
+ 
++int esp32s3_gpio_signal_pad(const ESP32S3GPIOState *s, unsigned sig)
++{
++    for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
++        const uint32_t cfg = s->func_out[n];
++        if (((s->iomux[n] >> IOMUX_MCU_SEL_S) & 7) == IOMUX_PIN_FUNC_GPIO && (cfg & GPIO_FUNC_OUT_SEL_M) == sig &&
++            (!(cfg & GPIO_FUNC_OEN_SEL) || (s->enable >> n & 1))) {
++            return n;
++        }
++    }
++    return -1;
++}
++
++bool esp32s3_gpio_signal_from_pad(const ESP32S3GPIOState *s, unsigned sig, unsigned pad)
++{
++    const uint32_t cfg = s->func_in[sig];
++    return (cfg & GPIO_SIG_IN_SEL) && (cfg & GPIO_FUNC_IN_SEL_M) == pad && (s->iomux[pad] & IOMUX_FUN_IE);
++}
++
+ /* New pad and input levels: pad outputs, edge/level interrupts, the interrupt line */
+ static void esp32s3_gpio_update(ESP32S3GPIOState *s)
+ {
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -355,6 +355,25 @@
+ }
+ 
+ 
++/* UART TX through the GPIO matrix (gpio_sig_map.h: U<n>TXD_OUT_IDX = U<n>RXD_IN_IDX = 12 + 3n): the
++ * byte goes, at once and without the bit timing, to every receiver whose RX signal the matrix
++ * takes from the pad that carries the TX signal. Not modelled: the pad levels of a peripheral
++ * signal (GPIO_IN reads such a pad as low) */
++static bool esp32s3_uart_route_tx(void *opaque, ESP32S3UARTState *uart, uint8_t byte)
++{
++    Esp32s3SocState *s = opaque;
++    const int pad = esp32s3_gpio_signal_pad(&s->gpio, 12 + 3 * uart->index);
++    if (pad < 0) {
++        return false;
++    }
++    for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
++        if (esp32s3_gpio_signal_from_pad(&s->gpio, 12 + 3 * i, pad)) {
++            esp32s3_uart_rx_byte(&s->uart[i], byte);
++        }
++    }
++    return true;
++}
++
+ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
+ {
+     Esp32s3SocState *s = ESP32S3_SOC(dev);
+@@ -425,6 +444,9 @@
+ 
+     for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
+         const hwaddr uart_base[] = {DR_REG_UART_BASE, DR_REG_UART1_BASE, DR_REG_UART2_BASE};
++        s->uart[i].index = i;
++        s->uart[i].route_tx = esp32s3_uart_route_tx;
++        s->uart[i].route_opaque = s;
+         qdev_realize(DEVICE(&s->uart[i]), &s->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &s->uart[i], uart_base[i]);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&s->uart[i]), 0,

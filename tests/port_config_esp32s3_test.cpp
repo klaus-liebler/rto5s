@@ -139,6 +139,46 @@ TEST(Esp32s3Gpio, ListChecks) {
     EXPECT_FALSE(gpio::valid(std::array{gpio::PinConfig{.pin = {5}, .open_drain = true}}));  // input
 }
 
+TEST(Esp32s3Gpio, SignalsFromTheIdfSignalMap) {
+    // gpio_sig_map.h: the same number names an input and an output signal
+    EXPECT_EQ(static_cast<unsigned>(gpio::InSignal::U0RXD), 12u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::OutSignal::U0TXD), 12u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::InSignal::U2RXD), 18u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::OutSignal::I2CEXT0_SDA), 90u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::InSignal::I2CEXT0_SDA), 90u);
+    // direction from twai_periph.c (rx_sig / tx_sig), the name does not say it
+    EXPECT_EQ(static_cast<unsigned>(gpio::InSignal::TWAI_RX), 116u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::OutSignal::TWAI_TX), 116u);
+    EXPECT_EQ(static_cast<unsigned>(gpio::OutSignal::LEDC_LS_SIG_OUT0), 73u);
+}
+
+TEST(Esp32s3Gpio, PeripheralSignalRegisters) {
+    // FUNCn_OUT_SEL_CFG: OUT_SEL [8:0] = signal, OEN_SEL [10] = enable from GPIO_ENABLE
+    EXPECT_EQ(gpio::func_out_value(gpio::peripheral_output({6}, gpio::OutSignal::U1TXD)), 15u | 1u << 10);
+    EXPECT_EQ(gpio::func_out_value(gpio::output({6})), 256u);
+    // FUNC<signal>_IN_SEL_CFG: SIG_IN_SEL [7], IN_SEL [5:0] = pad
+    EXPECT_EQ(gpio::func_in_value(gpio::peripheral_input({41}, gpio::InSignal::U1RXD)), 1u << 7 | 41u);
+    EXPECT_EQ(gpio::reg::func_in_sel(15), 0x6000'4000u + 0x154 + 4 * 15);
+    // I2C: open drain with pull-up, both directions
+    constexpr auto sda = gpio::peripheral_inout({8}, gpio::InSignal::I2CEXT0_SDA, gpio::OutSignal::I2CEXT0_SDA);
+    EXPECT_EQ(gpio::pin_value(sda) & gpio::field::pad_driver, gpio::field::pad_driver);
+    EXPECT_EQ(gpio::io_mux_value(sda) & gpio::field::fun_pu, gpio::field::fun_pu);
+}
+
+TEST(Esp32s3Gpio, SignalListChecks) {
+    using gpio::InSignal, gpio::OutSignal;
+    EXPECT_TRUE(gpio::valid(std::array{gpio::peripheral_output({6}, OutSignal::U1TXD),
+                                       gpio::peripheral_input({7}, InSignal::U1RXD)}));
+    // an input signal has one source
+    EXPECT_FALSE(gpio::valid(std::array{gpio::peripheral_input({6}, InSignal::U1RXD),
+                                        gpio::peripheral_input({7}, InSignal::U1RXD)}));
+    // one output signal may drive several pads
+    EXPECT_TRUE(gpio::valid(std::array{gpio::peripheral_output({6}, OutSignal::U1TXD),
+                                       gpio::peripheral_output({7}, OutSignal::U1TXD)}));
+    // an input does not drive a signal
+    EXPECT_FALSE(gpio::valid(std::array{gpio::PinConfig{.pin = {6}, .has_out_signal = true, .out_signal = OutSignal::U1TXD}}));
+}
+
 namespace s3 = rtos::port::esp32s3;
 
 TEST(Esp32s3Uart, DividersFromTheCrystal) {
