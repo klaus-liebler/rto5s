@@ -1,0 +1,130 @@
+ESP32-S3 timer group and SYSTIMER: exact counting, direct watchdog configuration, divider 65536.
+
+- SYSTIMER and the timer group counters added floor(elapsed x f) ticks per update and moved the
+  time base to now: each update dropped up to one tick, so a counter that is read often ran slow
+  (SYSTIMER read every 400 ns: 8 %). The fraction now carries over to the next update.
+- TnCONFIG.DIVIDER 0 divides by 65536 (timer_ll_set_clock_prescale), not by 0.
+- The ESP32-S3 watchdog has no WDT_CONF_UPDATE_EN (mwdt_ll.h): WDTCONFIG0..5 take effect when
+  written. The model applied them only on a write with CONF_UPDATE_EN (the ESP32-C3 register).
+
+--- a/hw/timer/esp_systimer.c
++++ b/hw/timer/esp_systimer.c
+@@ -33,7 +33,9 @@
+ static void esp_systimer_update_counter(ESPSysTimerCounter *counter) {
+     const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     const int64_t elapsed_ns = now - counter->base;
+-    const int64_t ticks = (elapsed_ns * (ESP_SYSTIMER_CNT_CLK / 1000000)) / 1000;
++    const int64_t scaled = elapsed_ns * (ESP_SYSTIMER_CNT_CLK / 1000000) + counter->rem;
++    const int64_t ticks = scaled / 1000;
++    counter->rem = scaled % 1000;
+     counter->value = (counter->value + ticks) & ESP_SYSTIMER_52BIT_MASK;
+     counter->base = now;
+ }
+--- a/include/hw/timer/esp_systimer.h
++++ b/include/hw/timer/esp_systimer.h
+@@ -76,6 +76,9 @@
+     uint64_t flushed; // Mirror of the internal counter that can be seen by the guest program
+     /* Absolute time, in ns, when value was updated last */
+     int64_t base;
++    /* Fraction of a tick (in ns x CNT_CLK/1e6) not yet counted at base: without it, every update
++     * dropped up to one tick and a polled counter ran slow (8 % when read every 400 ns) */
++    int64_t rem;
+ } ESPSysTimerCounter;
+ 
+ 
+--- a/hw/timer/esp_timg.c
++++ b/hw/timer/esp_timg.c
+@@ -47,7 +47,9 @@
+ {
+     const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     const int64_t elapsed_ns = now - counter->base;
+-    const int64_t ticks = (elapsed_ns * (counter->frequency / 1000)) / 1000000;
++    const int64_t scaled = elapsed_ns * (int64_t) (counter->frequency / 1000) + counter->rem;
++    const int64_t ticks = scaled / 1000000;
++    counter->rem = scaled % 1000000;
+     counter->value += ticks;
+     counter->base = now;
+     return counter->value;
+@@ -65,6 +67,7 @@
+     /* This function will reschedule the clock if it was already scheduled */
+     counter->base = now;
+     counter->value = 0;
++    counter->rem = 0;
+     timer_mod_ns(&counter->timer, now + delay_ns);
+ }
+ 
+@@ -83,6 +86,7 @@
+     timer_del(&counter->timer);
+     counter->base = 0;
+     counter->value = 0;
++    counter->rem = 0;
+     counter->frequency = ESP_APB_CLK; // Hz
+ }
+ 
+@@ -425,7 +429,8 @@
+     }
+ 
+     /* Calculate the new frequency */
+-    const uint32_t new_divider = FIELD_EX32(value, TIMG_T0CONFIG, DIVIDER);
++    /* DIVIDER 0 divides by 65536 (timer_ll_set_clock_prescale writes 0 for it) */
++    const uint32_t new_divider = FIELD_EX32(value, TIMG_T0CONFIG, DIVIDER) ? FIELD_EX32(value, TIMG_T0CONFIG, DIVIDER) : 65536;
+     const uint64_t new_clk = FIELD_EX32(value, TIMG_T0CONFIG, USE_XTAL) ? ESP_XTAL_CLK : ESP_APB_CLK;
+     const uint64_t new_freq = new_clk / new_divider;
+     if (new_freq != t0->counter.frequency) {
+@@ -669,16 +674,23 @@
+ 
+         /* Watchdog related registers */
+         case A_TIMG_WDTCONFIG0:
+-            esp_wdt_update_config(&s->wdt, value);
++            esp_wdt_update_config(&s->wdt, klass->m_wdt_direct_update ?
++                                  value | R_TIMG_WDTCONFIG0_CONF_UPDATE_EN_MASK : value);
+             break;
+         case A_TIMG_WDTCONFIG1:
+             s->wdt.prescaler_mirror = value;
++            if (klass->m_wdt_direct_update) {
++                esp_wdt_update_config(&s->wdt, s->wdt.config0 | R_TIMG_WDTCONFIG0_CONF_UPDATE_EN_MASK);
++            }
+             break;
+         case A_TIMG_WDTCONFIG2:
+         case A_TIMG_WDTCONFIG3:
+         case A_TIMG_WDTCONFIG4:
+         case A_TIMG_WDTCONFIG5:
+             s->wdt.stage_mirror[(addr - A_TIMG_WDTCONFIG2) / sizeof(uint32_t)] = value;
++            if (klass->m_wdt_direct_update) {
++                esp_wdt_update_config(&s->wdt, s->wdt.config0 | R_TIMG_WDTCONFIG0_CONF_UPDATE_EN_MASK);
++            }
+             break;
+         case A_TIMG_WDTFEED:
+             esp_wdt_feed(&s->wdt);
+--- a/include/hw/timer/esp_timg.h
++++ b/include/hw/timer/esp_timg.h
+@@ -88,6 +88,9 @@
+     uint64_t base;
+     /* Frequency, in Hz, of the timer */
+     uint64_t frequency;
++    /* Fraction of a tick (in ns x frequency/1000) not yet counted at base: without it, every
++     * update dropped up to one tick and a polled counter ran slow */
++    int64_t rem;
+ } ESPVirtualCounter;
+ 
+ 
+@@ -165,6 +168,9 @@
+     SysBusDeviceClass parent_class;
+     /* Virtual attribute */
+     size_t m_has_t1;
++    /* The watchdog takes WDTCONFIG0..5 as they are written (ESP32-S3: no WDT_CONF_UPDATE_EN,
++     * mwdt_ll.h); otherwise only when CONF_UPDATE_EN is written */
++    bool m_wdt_direct_update;
+ } ESPTimgClass;
+ 
+ 
+--- a/hw/timer/esp32s3_timg.c
++++ b/hw/timer/esp32s3_timg.c
+@@ -14,6 +14,7 @@
+ {
+     ESPTimgClass* esp = ESP_TIMG_CLASS(klass);
+     esp->m_has_t1 = true;
++    esp->m_wdt_direct_update = true;
+ }
+ 
+ static const TypeInfo esp32s3_timg_info = {

@@ -13,6 +13,7 @@
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
+#include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -451,6 +452,93 @@ std::span<const std::byte> text(const char (&s)[N]) {
     selftest::report("RNG: 64 words, no repeats, bit balance", !repeats && ones > 1024 - 113 && ones < 1024 + 113);
 }
 
+// Timer group, against SYSTIMER over the same windows (other threads may run in between):
+// TIMG1 T0 at 1 MHz counts within 3 % of SYSTIMER; an alarm at 500 does not come early and the
+// count is at least 500 when it has come; with auto-reload the count restarts (below 500 after
+// the alarm); the TIMG1 watchdog (interrupt action, 10 ms) fed every 1 ms stays quiet, then
+// expires no earlier than its timeout.
+[[gnu::noinline]] void test_timer_group() {
+    namespace s3 = rtos::port::esp32s3;
+    namespace st = s3::systimer;
+    using T = s3::GpTimer<s3::TimgId::Timg1, 0, {.source_hz = target::clocks.apb_hz(), .tick_hz = 1'000'000}>;
+    using Wdt = s3::Watchdog<s3::TimgId::Timg1, {.apb_hz = target::clocks.apb_hz(), .timeout_ms = 10,
+                                                 .action = s3::WatchdogAction::Interrupt, .prescaler = 8'000}>;
+    constexpr std::uint32_t st_per_us = st::hz / 1'000'000;
+    const auto wait_us = [](std::uint32_t us) {
+        const std::uint32_t t0 = st::now32();
+        while (st::now32() - t0 < us * st_per_us) {
+        }
+    };
+    T::init();
+    T::start();
+    const std::uint64_t c0 = T::now();
+    const std::uint32_t z0 = st::now32();
+    wait_us(2000);
+    const std::uint64_t c1 = T::now();
+    const std::uint32_t z1 = st::now32();
+    const std::uint32_t counted = static_cast<std::uint32_t>(c1 - c0), window_us = (z1 - z0) / st_per_us;
+    const bool rate = counted * 100 >= window_us * 97 && counted * 100 <= window_us * 103;
+    // one-shot alarm
+    T::stop();
+    T::reload_to(0);
+    T::set_alarm(500, false, false);
+    const std::uint32_t a0 = st::now32();
+    T::start();
+    bool alarm = !T::alarmed();
+    while (!T::alarmed() && st::now32() - a0 < 20'000 * st_per_us) {
+    }
+    const std::uint32_t alarm_us = (st::now32() - a0) / st_per_us;
+    const std::uint64_t at_alarm = T::now();
+    alarm = alarm && T::alarmed() && alarm_us >= 485 && at_alarm >= 500;
+    T::acknowledge();
+    // auto-reload
+    T::stop();
+    T::reload_to(0);
+    T::set_alarm(500, true, false);
+    T::start();
+    const std::uint32_t r0 = st::now32();
+    while (!T::alarmed() && st::now32() - r0 < 20'000 * st_per_us) {
+    }
+    const std::uint64_t after_reload = T::now();
+    const bool reload = T::alarmed() && after_reload < 500;
+    T::acknowledge();
+    T::stop();
+    // watchdog
+    Wdt::start();
+    bool quiet = true;
+    for (int i = 0; i < 20; ++i) {
+        wait_us(1000);
+        quiet = quiet && !Wdt::expired();
+        Wdt::feed();
+    }
+    const std::uint32_t e0 = st::now32();
+    while (!Wdt::expired() && st::now32() - e0 < 50'000 * st_per_us) {
+    }
+    const std::uint32_t expired_us = (st::now32() - e0) / st_per_us;
+    const bool wdt = quiet && Wdt::expired() && expired_us >= 9'700;
+    Wdt::stop();
+    Wdt::acknowledge();
+    if (!rate || !alarm || !reload || !wdt) {
+        namespace con = s3::console;
+        con::write("[selftest] timer group: counted ");
+        con::write_dec(counted);
+        con::write(" in ");
+        con::write_dec(window_us);
+        con::write(" us, alarm after ");
+        con::write_dec(alarm_us);
+        con::write(" us at ");
+        con::write_dec(static_cast<std::uint32_t>(at_alarm));
+        con::write(", after reload ");
+        con::write_dec(static_cast<std::uint32_t>(after_reload));
+        con::write(", watchdog quiet ");
+        con::write_dec(quiet ? 1u : 0u);
+        con::write(", expired after ");
+        con::write_dec(expired_us);
+        con::write(" us\n");
+    }
+    selftest::report("Timer group: 1 MHz count, alarm, auto-reload, watchdog stage 0", rate && alarm && reload && wdt);
+}
+
 // AES accelerator: FIPS-197 appendix C.1 and C.3 (AES-128, AES-256), decryption back, and CTR
 // (NIST SP 800-38A F.5.1, two blocks: the counter carries into the next byte).
 [[gnu::noinline]] void test_aes() {
@@ -496,6 +584,7 @@ void selftest::target_tests() {
     test_sha();
     test_aes();
     test_rng();
+    test_timer_group();
 }
 
 extern "C" {

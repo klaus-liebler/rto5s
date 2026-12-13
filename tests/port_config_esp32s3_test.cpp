@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/i2c.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
+#include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -575,6 +576,20 @@ TEST(Esp32s3Sha, StreamsSharingTheUnitSaveAndResumeTheirState) {
     ref.update(bytes(m));
     EXPECT_EQ(dy, hex(ref.finish()));
     EXPECT_NE(dx, dy);
+}
+
+TEST(Esp32s3TimerGroup, DividerAndWatchdogTicks) {
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 80'000'000, .tick_hz = 1'000'000}), 80u);
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 40'000'000, .tick_hz = 20'000'000, .xtal = true}), 2u);
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 80'000'000, .tick_hz = 80'000'000}), 0u);  // divider 1
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 80'000'000, .tick_hz = 3'000'000}), 0u);   // not integer
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 65'536'000, .tick_hz = 1'000}), 65536u);
+    EXPECT_EQ(s3c::gptimer_divider({.source_hz = 80'000'000, .tick_hz = 1'000}), 0u);  // 80000 > 65536
+    // ESP-IDF's prescaler 40000 at 80 MHz: 500 us per tick
+    EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 2000}), 4000u);
+    EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 1}), 2u);  // rounded up
+    EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 10, .prescaler = 8'000}), 100u);
+    EXPECT_EQ(s3c::watchdog_ticks({.apb_hz = 80'000'000, .timeout_ms = 10, .prescaler = 70'000}), 0u);
 }
 
 TEST(Esp32s3Aes, ModeRegister) {

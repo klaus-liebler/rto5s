@@ -319,6 +319,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   clock; the radio adds RF noise while it runs), words at least 16 APB cycles apart as
   `esp_random()`; the SAR ADC noise ESP-IDF adds as insurance is left out (needs the ADC). The web
   device seeds wolfSSL from it. Self-test (no repeats, bit balance) in QEMU and on the board.
+- Timer groups (`timer_group.hpp`): `GpTimer<TimgId, index, {source_hz, tick_hz, xtal}>`, the
+  four 54-bit timers with a compile-time prescaler (2..65536), count (`now()` latches it with
+  UPDATE), reload, alarm with or without auto-reload, interrupt sources 50..55;
+  `Watchdog<TimgId, {apb_hz, timeout_ms, action}>`, the MWDT's stage 0 (system reset, CPU reset or
+  interrupt) with ESP-IDF's prescaler, write-protected as in `wdt_hal`. Self-test in QEMU and on
+  the board (rate against SYSTIMER, alarm, auto-reload, watchdog fed and starved). The QEMU model
+  needed three fixes (patch 0008): its counters dropped up to one tick per read (a polled SYSTIMER
+  ran 8 % slow), DIVIDER 0 divided by zero instead of 65536, and the S3 watchdog's configuration
+  only took effect with the C3's CONF_UPDATE_EN bit.
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead
