@@ -59,6 +59,44 @@ if(RTOS_ESP_IDF)
                             ${idf}/esp_coex/lib/esp32s3)
     # After the objects, in one group: the libraries and the adapter's stubs refer to each other.
     target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core phy coexist
-                          $<TARGET_FILE:rtos_esp32s3_wifi> -Wl,--end-group)
-    target_link_options(rtos_esp32s3_wifi INTERFACE -Wl,--wrap=free)  # stubs.cpp
+                          $<TARGET_FILE:rtos_esp32s3_wifi> $<TARGET_FILE:rtos_esp32s3_wpa_supplicant> -Wl,--end-group)
+    # the heap functions of the libraries and the supplicant: the adapter's heap (stubs.cpp,
+    # supplicant_os.cpp); newlib's own allocations (printf) keep its always empty heap
+    target_link_options(rtos_esp32s3_wifi INTERFACE -Wl,--wrap=free -Wl,--wrap=malloc -Wl,--wrap=calloc
+                        -Wl,--wrap=realloc)
+
+    # ESP-IDF's WPA supplicant (BSD, components/wpa_supplicant), compiled as it is for the
+    # configuration of wifi/supplicant/compat/sdkconfig.h: station, WPA/WPA2-Personal with PMF,
+    # hostap's internal crypto. Its OS: the Wi-Fi OS table, supplicant_os.cpp, the compat headers.
+    set(wpa ${idf}/wpa_supplicant)
+    set(wpa_sources
+        port/eloop.c
+        src/common/wpa_common.c src/common/ieee802_11_common.c
+        src/utils/bitfield.c src/utils/common.c src/utils/wpabuf.c src/utils/wpa_debug.c
+        src/rsn_supp/wpa.c src/rsn_supp/wpa_ie.c src/rsn_supp/pmksa_cache.c
+        src/crypto/sha256-kdf.c src/crypto/sha256-prf.c src/crypto/sha1-prf.c src/crypto/crypto_ops.c
+        src/crypto/ccmp.c src/crypto/rc4.c src/crypto/aes-ctr.c src/crypto/aes-cbc.c src/crypto/aes-ccm.c
+        src/crypto/aes-internal-dec.c src/crypto/aes-internal-enc.c src/crypto/aes-internal.c
+        src/crypto/aes-omac1.c src/crypto/aes-unwrap.c src/crypto/aes-wrap.c src/crypto/crypto_internal.c
+        src/crypto/md5-internal.c src/crypto/md5.c src/crypto/sha1-internal.c src/crypto/sha1-pbkdf2.c
+        src/crypto/sha1.c src/crypto/sha256-internal.c src/crypto/sha256.c
+        esp_supplicant/src/esp_wpa_main.c esp_supplicant/src/esp_wpas_glue.c esp_supplicant/src/esp_common.c
+        esp_supplicant/src/esp_wpa3.c esp_supplicant/src/esp_owe.c)
+    list(TRANSFORM wpa_sources PREPEND ${wpa}/)
+    add_library(rtos_esp32s3_wpa_supplicant STATIC ${wpa_sources} wifi/src/supplicant_os.cpp)
+    target_include_directories(rtos_esp32s3_wpa_supplicant PRIVATE wifi/include
+        wifi/supplicant/compat ${wpa}/include ${wpa}/port/include ${wpa}/esp_supplicant/include ${wpa}/src
+        ${wpa}/src/utils ${wpa}/esp_supplicant/src ${wpa}/src/crypto ${wpa}/esp_supplicant/include/esp_private
+        ${idf}/esp_wifi/include ${idf}/esp_wifi/include/local ${idf}/esp_wifi/wifi_apps/roaming_app/include
+        ${idf}/esp_event/include ${idf}/esp_common/include ${idf}/esp_system/include ${idf}/esp_hw_support/include
+        ${idf}/soc/esp32s3/include ${idf}/soc/esp32s3/register ${idf}/esp_rom/include
+        ${idf}/esp_rom/esp32s3/include ${idf}/esp_rom/esp32s3/include/esp32s3 ${idf}/log/include
+        ${idf}/esp_timer/include ${idf}/esp_netif/include)
+    target_compile_definitions(rtos_esp32s3_wpa_supplicant PRIVATE ESP_PLATFORM __ets__ ESP_SUPPLICANT
+        ESPRESSIF_USE CONFIG_ECC CONFIG_IEEE80211W CONFIG_SHA256 CONFIG_NO_RADIUS CONFIG_CRYPTO_INTERNAL
+        IEEE8021X_EAPOL)
+    # third-party C as ESP-IDF builds it (C17)
+    set_source_files_properties(${wpa_sources} PROPERTIES COMPILE_OPTIONS "-std=gnu17;-Wno-strict-aliasing")
+    target_link_libraries(rtos_esp32s3_wpa_supplicant PRIVATE rtos_esp32s3)
+    add_dependencies(rtos_esp32s3_wifi rtos_esp32s3_wpa_supplicant)
 endif()

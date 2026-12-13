@@ -68,6 +68,10 @@ struct wifi_init_config_t {
 int esp_wifi_init_internal(const wifi_init_config_t* config);
 int esp_wifi_deinit_internal();
 
+/// ESP-IDF's WPA supplicant (esp_supplicant_init, esp_wpa_main.c): registers its callbacks with
+/// the libraries; after esp_wifi_init_internal, as esp_wifi_init does.
+int esp_supplicant_init();
+
 // The libraries' public API (esp_wifi.h) as far as rto5s uses it.
 int esp_wifi_set_mode(int mode);  // wifi_mode_t
 int esp_wifi_start();

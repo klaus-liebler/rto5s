@@ -9,7 +9,6 @@
 //   *_printf                      the libraries' diagnostic output (esp_wifi/src/lib_printf.c)
 //   phy_enter/exit_critical       interrupt lock around PHY register sequences (esp_phy phy_init.c)
 //   WIFI_EVENT                    the event base name (ESP_EVENT_DEFINE_BASE)
-//   hexstr2bin                    wpa_supplicant utils/common.c
 //   g_mt, mt_get_peer_info, g_espnow_user_oui    libespnow (no ESP-NOW: empty / Espressif's OUI)
 //   mesh_*, ieee80211_*mesh*      libmesh (no mesh: never called while mesh is off)
 //   coex_pti_print                libbtbb (no Bluetooth)
@@ -38,19 +37,6 @@ int lib_vprintf(const char* lib, const char* format, va_list args) noexcept {
         console::write("\n");
     }
     return n;
-}
-
-int hex_digit(char c) noexcept {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
 }
 
 }  // namespace
@@ -98,19 +84,6 @@ void phy_exit_critical(std::uint32_t state) noexcept {
 
 extern const char* const WIFI_EVENT;
 const char* const WIFI_EVENT = "WIFI_EVENT";
-
-/// wpa_supplicant: `len` bytes from 2 * len hex digits; 0 or -1.
-int hexstr2bin(const char* hex, std::uint8_t* buf, std::size_t len) noexcept {
-    for (std::size_t i = 0; i < len; ++i) {
-        const int hi = hex_digit(hex[2 * i]);
-        const int lo = hi < 0 ? -1 : hex_digit(hex[2 * i + 1]);
-        if (lo < 0) {
-            return -1;
-        }
-        buf[i] = static_cast<std::uint8_t>(hi << 4 | lo);
-    }
-    return 0;
-}
 
 // libespnow: the ESP-NOW peer table (0x3C bytes, zero = no peers) and the vendor OUI.
 alignas(4) std::uint8_t g_mt[0x3C] = {};

@@ -17,7 +17,7 @@
 // forever, pdTRUE = 1 / pdFALSE = 0, stack sizes in bytes.
 //
 // Bind it once in the application: RTOS_ESP32S3_WIFI_BIND(kernel, Config) defines the table
-// (rtos_esp32s3_wifi_osi), the Wi-Fi interrupt handler and the heap hooks of stubs.cpp.
+// (g_wifi_osi_funcs), the Wi-Fi interrupt handler and the heap hooks of stubs.cpp.
 #pragma once
 
 #include <algorithm>
@@ -752,13 +752,21 @@ private:
 }  // namespace rtos::port::esp32s3::wifi
 
 /// Binds the adapter to the application's kernel object (one translation unit): the table the
-/// libraries get (rtos_esp32s3_wifi_osi), the Wi-Fi interrupt (CPU interrupt 0) and the heap behind
-/// the libraries' direct free() calls (stubs.cpp).
+/// libraries and the supplicant use (g_wifi_osi_funcs, ESP-IDF's name), the Wi-Fi interrupt (CPU
+/// interrupt 0) and the heap behind the direct malloc/calloc/realloc/free calls (stubs.cpp,
+/// supplicant_os.cpp).
 #define RTOS_ESP32S3_WIFI_BIND(kernel_object, Config)                                                        \
     using rtos_esp32s3_wifi_adapter =                                                                    \
         ::rtos::port::esp32s3::wifi::Adapter<std::remove_cvref_t<decltype(kernel_object)>, Config>;      \
     extern "C" {                                                                                         \
-    constinit ::rtos::port::esp32s3::wifi::wifi_osi_funcs_t rtos_esp32s3_wifi_osi = rtos_esp32s3_wifi_adapter::table(); \
+    constinit ::rtos::port::esp32s3::wifi::wifi_osi_funcs_t g_wifi_osi_funcs = rtos_esp32s3_wifi_adapter::table(); \
     void rtos_xtensa_irq_0() noexcept { rtos_esp32s3_wifi_adapter::on_interrupt(); }                     \
     bool rtos_esp32s3_wifi_free(void* p) noexcept { return rtos_esp32s3_wifi_adapter::release(p); }      \
+    void* rtos_esp32s3_wifi_malloc(std::size_t n) noexcept { return rtos_esp32s3_wifi_adapter::allocate(n); } \
+    void* rtos_esp32s3_wifi_calloc(std::size_t n, std::size_t size) noexcept {                         \
+        return rtos_esp32s3_wifi_adapter::allocate_zeroed(n, size);                                      \
+    }                                                                                                    \
+    void* rtos_esp32s3_wifi_realloc(void* p, std::size_t n) noexcept {                                 \
+        return rtos_esp32s3_wifi_adapter::reallocate(p, n);                                              \
+    }                                                                                                    \
     }

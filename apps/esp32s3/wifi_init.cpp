@@ -133,7 +133,7 @@ void main_entry(void*) {
     Adapter::set_event_handler(&on_event);
 
     std::uint8_t mac[6];
-    const bool mac_ok = rtos_esp32s3_wifi_osi._read_mac(mac, 0) == 0;
+    const bool mac_ok = g_wifi_osi_funcs._read_mac(mac, 0) == 0;
     con::write("[wifi] station MAC ");
     print_mac(mac);
     con::write("\n");
@@ -141,12 +141,13 @@ void main_entry(void*) {
     report("station MAC from eFuse (programmed, unicast)", mac_ok && programmed && (mac[0] & 1) == 0);
 
     const wifi::wpa_crypto_funcs_t crypto{.size = sizeof(wifi::wpa_crypto_funcs_t), .version = wifi::crypto_version};
-    const wifi::wifi_init_config_t config = wifi::default_init_config(&rtos_esp32s3_wifi_osi, crypto);
+    const wifi::wifi_init_config_t config = wifi::default_init_config(&g_wifi_osi_funcs, crypto);
     const int result = wifi::esp_wifi_init_internal(&config);
     con::write("[wifi] esp_wifi_init_internal = ");
     con::write_dec(static_cast<std::uint32_t>(result));
     con::write("\n");
     report("esp_wifi_init_internal returns ESP_OK", result == 0);
+    report("esp_supplicant_init returns ESP_OK", wifi::esp_supplicant_init() == 0);
 
     kernel.sleep(100);  // the Wi-Fi task starts and settles
 #if RTOS_WIFI_SCAN

@@ -219,7 +219,19 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
 - `esp32s3_wifi_scan` (the same firmware with `esp_wifi_start` and a blocking scan) is for the
   board: QEMU has no radio, the calibration does not finish there.
 
-Not yet: the scan on the board, the WPA crypto table (wolfCrypt), connect, the `NetDriver`.
+- Supplicant: the libraries call the WPA supplicant through a callback table that
+  `esp_supplicant_init` registers (`esp_wifi_register_wpa_cb_internal`); without it the scan
+  faults on a NULL `g_ic->wpa_cb` (`scan_get_type`). rto5s compiles ESP-IDF's supplicant
+  (`components/wpa_supplicant`, BSD) unchanged as C17 for a station with WPA/WPA2-Personal and PMF
+  and hostap's internal crypto (`wifi/supplicant/compat/sdkconfig.h`: no SoftAP, WPS, Enterprise,
+  SAE, roaming). Its OS is the shared Wi-Fi OS table (`g_wifi_osi_funcs`, ESP-IDF's name), the
+  `FreeRTOS` names in `wifi/supplicant/compat/freertos` (types only, plus `vTaskDelay`) and
+  `supplicant_os.cpp` (time, random, sleep). `malloc`/`calloc`/`realloc`/`free` of the libraries
+  and the supplicant are wrapped at link time to the adapter's heap.
+- On the board (8 MB flash, 2026-12-13): `esp32s3_wifi_scan` passes 8/8, 12 access points on
+  channels 1-11, heap high water 38 KB of 96 KB.
+
+Not yet: connect (WPA2 4-way handshake), the WPA crypto table (wolfCrypt), the `NetDriver`.
 
 Radio note: a firmware with modified PHY/RF code is no longer the configuration Espressif's module
 certification (CE/FCC) covers; for products the original calibration stays bit-identical until a
