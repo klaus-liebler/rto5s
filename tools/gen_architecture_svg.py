@@ -27,7 +27,7 @@ ROWS = [
         "IEC 61131-3 programs|bytecode VM|verifier, debugger",
         "web app|embedded in the image|brotli",
         "display and menu|dashboard|one button"])],
-    [("Register map: one data model for every protocol, with write filter and hooks", "#fff4d6", 1, [])],
+    [("Register model: defined once, generated for every protocol (UniversalRegisterAccess)", "#fff4d6", 1, [])],
     [("Industrial protocols", "#e3f4ea", 6, [
         "OPC UA|Basic256Sha256|subscriptions",
         "Modbus|TCP and RTU|register bank",

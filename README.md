@@ -1,21 +1,20 @@
 # rto5s
 
-**The industrial real-time operating system for 32-bit microcontrollers: one register map for the
-common fieldbus and IT protocols, no heap, tested on every level.**
+**The industrial real-time operating system for 32-bit microcontrollers: define the register model
+once, and every fieldbus and IT protocol serves it. No heap, tested on every level.**
 
 rto5s is a real-time kernel with its own IP stack, TLS 1.3, USB device stack and six industrial
 protocols, written in C++26 for STM32 microcontrollers (Cortex-M3, M4, M7 and M33; ESP32-S3 in
 progress). A controller built on it speaks OPC UA, Modbus, MQTT, BACnet, EtherCAT and CANopen at the
 same time, serves an HTTPS web app with WebSocket and an SSH terminal, and runs IEC 61131-3
-programs. All of it comes out of the same register map, without `malloc`, without exceptions,
-with every buffer sized at compile time.
+programs, without `malloc` and without exceptions.
 
 The five o's stand for **o**pen, **o**bject **o**riented, **o**ptimized and **O**snabrück (Hochschule
 Osnabrück).
 
 ## Why rto5s
 
-- **One data model, many protocols.** The application keeps its values in one register map. OPC UA variables, Modbus registers, MQTT topics, BACnet objects, the EtherCAT CoE dictionary and the CANopen object dictionary are views of it, with the same write filter and the same hooks. Add a value once, and every protocol serves it.
+- **Define once, serve on every bus.** The device's registers are described once, in one register model. A generator ([UniversalRegisterAccess](https://github.com/klaus-liebler/universal_register_access)) turns it into the Modbus map, the OPC UA address space, the BACnet objects, the EtherCAT object dictionary with its ESI, the CANopen object dictionary with its EDS and the web UI's types. A new value or a new fieldbus costs no programming.
 - **Deterministic memory.** No heap at run time, no exceptions, no RTTI. Every thread stack, packet buffer, TLS pool and session table is a static object; the linker map is the memory budget.
 - **Hardware configuration checked by the compiler.** Clock trees, baud rates, dividers and prescalers are template arguments, computed at compile time and checked with `static_assert` against the reference manual's limits. Pins are configured by signal name from ST's pin database, never by number. 20 silicon errata are worked around.
 - **Fair under load.** All network services share one thread. TLS handshakes, RSA and large downloads run in bounded background steps, so a Modbus request or an OPC UA Read is answered in about a millisecond even while five downloads run (measured on the board).
