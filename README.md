@@ -40,7 +40,7 @@ place of the hardware. Details: [Architecture](docs/architecture.md).
 | **Security** | TLS 1.3 (X25519/P-256, AES-128-GCM, ChaCha20-Poly1305) with Thumb-2 assembly, X.509 with an own CA profile, PBKDF2 accounts, sessions, roles, login throttling |
 | **Web** | HTTPS server with content encoding, WebSocket (RFC 6455), an API with background steps, the web app embedded in the image |
 | **OPC UA** | binary server (opc.tcp), None and Basic256Sha256 Sign/SignAndEncrypt, sessions, browse, read, write, subscriptions, the full namespace 0 from flash |
-| **Modbus** | TCP server, RTU over UART and USB, register bank with write filter and hooks |
+| **Modbus** | TCP server, RTU over classic UART or virtual serial port (USB CDC), register bank with write filter and hooks |
 | **MQTT** | client, registers as topics, JSON parser and writer |
 | **BACnet/IP** | device with register-backed objects, priority arrays, COV, intrinsic alarms, trend logs, BBMD and foreign devices |
 | **EtherCAT** | slave stack: SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
