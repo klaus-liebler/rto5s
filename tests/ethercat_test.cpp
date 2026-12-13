@@ -4,6 +4,7 @@
 // the LAN9253 driver's SPI framing against a recording bus.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -280,6 +281,37 @@ TEST(Lan9253, CoreWriteWaitsPerByte) {
     ec::write16(lan, 0x0130, 0x0208);
     EXPECT_EQ(RecordingBus::out, (std::vector<int>{-1, 0x02, 0x41, 0x30, 0x08, 0x02, -2}));
     EXPECT_GE(RecordingBus::waited_ns, 2 * 250u + 250 + 2 * 80);
+}
+
+// enable_irq() wrote ECAT_INT_EN to 31F8h, RESET_CTL (DS00003421 6.2.3.1), instead of INT_EN at
+// 305Ch (7.3.3): bit 0 there is DIGITAL_RST. On the board the chip reset itself right after the slave
+// had set up its interrupt, and nothing showed it: the slave's EEPROM emulation served the reload
+// again, the PHY settings survive a digital reset, and the FCU firmware fell back to its 20 ms poll
+// with the IRQ line never driven (the hardware test now checks the line, 6000h:03).
+TEST(Lan9253, EnableIrqWritesIntEnAndNeverTheResetControl) {
+    RecordingBus::out.clear();
+    rtos::devices::Lan9253<RecordingBus> lan;
+    lan.enable_irq(ec::al_event::al_control);
+    std::vector<std::pair<int, std::uint32_t>> writes;  // address, the first 4 data bytes
+    for (std::size_t i = 0; i + 3 < RecordingBus::out.size(); ++i) {
+        if (RecordingBus::out[i] != -1 || RecordingBus::out[i + 1] != 0x02) continue;
+        const int address = (RecordingBus::out[i + 2] << 8 | RecordingBus::out[i + 3]) & 0x3FFF;
+        std::uint32_t value = 0;
+        for (std::size_t k = 0; k < 4 && i + 4 + k < RecordingBus::out.size() && RecordingBus::out[i + 4 + k] >= 0; ++k) {
+            value |= static_cast<std::uint32_t>(RecordingBus::out[i + 4 + k]) << (8 * k);
+        }
+        writes.emplace_back(address, value);
+    }
+    const auto at = [&](int address) {
+        return std::ranges::find_if(writes, [&](const auto& w) { return w.first == address; });
+    };
+    EXPECT_EQ(at(0x31F8), writes.end()) << "RESET_CTL written: bit 0 is DIGITAL_RST";
+    ASSERT_NE(at(0x305C), writes.end());
+    EXPECT_EQ(at(0x305C)->second & 1u, 1u);  // ECAT_INT_EN
+    ASSERT_NE(at(0x3054), writes.end());
+    EXPECT_EQ(at(0x3054)->second & 0x111u, 0x100u);  // IRQ_EN; open drain (IRQ_TYPE 0), active low
+    ASSERT_NE(at(0x0204), writes.end());  // the AL event mask
+    EXPECT_EQ(at(0x0204)->second, ec::al_event::al_control);
 }
 
 TEST(Lan9253, ProbeFindsTheDirectMappedMap) {

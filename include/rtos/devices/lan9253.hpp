@@ -38,9 +38,10 @@ concept Lan9253Bus = requires(bool on, std::uint8_t out, std::uint32_t ns) {
 enum class Lan9253Mode : std::uint8_t { none, compatible, direct_mapped };
 
 namespace lan9253 {
-/// System CSR offsets (table 5-1); in Direct Mapped mode at 3000h + offset.
-inline constexpr std::uint16_t id_rev = 0x050, irq_cfg = 0x054, int_sts = 0x058, byte_test = 0x064, hw_cfg = 0x074,
-                               int_en = 0x1F8;
+/// System CSR offsets (table 5-1, 7.3); in Direct Mapped mode at 3000h + offset. RESET_CTL (6.2.3.1) is
+/// only named: its bit 0 is DIGITAL_RST, nothing here writes it.
+inline constexpr std::uint16_t id_rev = 0x050, irq_cfg = 0x054, int_sts = 0x058, int_en = 0x05C, byte_test = 0x064,
+                               hw_cfg = 0x074, reset_ctl = 0x1F8;
 inline constexpr std::uint16_t direct_system_base = 0x3000;
 inline constexpr std::uint32_t byte_test_value = 0x8765'4321, hw_cfg_ready = 1u << 27;
 inline constexpr std::uint32_t irq_enable = 1u << 8;  ///< IRQ_CFG: output on; open drain, active low (7.3.1)
