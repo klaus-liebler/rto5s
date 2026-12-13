@@ -16,6 +16,7 @@
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
+#include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/spi.hpp"
 #include "rtos/port/esp32s3/spi_flash.hpp"
 #include "rtos/fs/flash_fs.hpp"
@@ -929,6 +930,60 @@ void spi_flash_thread(void*) {
 // The tests stay out of line: inlined, their locals (UART buffers) would all sit in this frame,
 // below the register window test's deep call chain on the runner's 1 KB stack (the kernel's stack
 // check caught exactly that).
+namespace {
+// RMT: channel 0 sends 24 WS2812-style bits (10 MHz ticks: 1 = 0.8 us high + 0.4 us low, 0 = 0.4 + 0.8)
+// on GPIO6, channel 4 records the same pad (its input path) until 10 us of idle: 24 symbols with
+// the same levels and durations (+-1 tick: the receiver samples), the last one ended by duration 0.
+namespace rmt = rtos::port::esp32s3::rmt;
+using RmtOut = rmt::Tx<{.channel = 0, .pin = {6}, .source_hz = target::clocks.apb_hz(), .resolution_hz = 10'000'000}>;
+using RmtIn = rmt::Rx<{.channel = 4, .pin = {6}, .source_hz = target::clocks.apb_hz(), .resolution_hz = 10'000'000,
+                       .idle_ticks = 100}>;
+
+[[gnu::noinline]] void test_rmt() {
+    namespace st = s3::systimer;
+    constexpr std::uint32_t data = 0xA5C30F;
+    std::array<rmt::Symbol, 24> sent{};
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+        const bool one = (data >> (23 - i) & 1) != 0;
+        sent[i] = rmt::symbol(true, one ? 8 : 4, false, one ? 4 : 8);
+    }
+    rmt::enable();
+    RmtIn::init();
+    RmtOut::init();
+    gpio_settle();
+    RmtIn::start();
+    RmtOut::send(sent);
+    const std::uint32_t t0 = st::now32();
+    while (!(RmtOut::done() && RmtIn::done()) && st::now32() - t0 < st::hz / 1000) {
+    }
+    const bool tx_done = RmtOut::done(), rx_done = RmtIn::done();
+    std::array<rmt::Symbol, rmt::block_words> got{};
+    const std::size_t n = RmtIn::read(got);
+    auto near = [](std::uint32_t a, std::uint32_t b) { return a + 1 >= b && a <= b + 1; };
+    bool same = n == sent.size();
+    for (std::size_t i = 0; same && i < n; ++i) {
+        const bool last = i + 1 == n;
+        same = rmt::level0(got[i]) && near(rmt::duration0(got[i]), rmt::duration0(sent[i])) && !rmt::level1(got[i]) &&
+               (last ? rmt::duration1(got[i]) == 0 : near(rmt::duration1(got[i]), rmt::duration1(sent[i])));
+    }
+    if (!same) {
+        namespace con = s3::console;
+        con::write("[selftest] rmt: tx_done ");
+        con::write_dec(tx_done ? 1u : 0u);
+        con::write(" rx_done ");
+        con::write_dec(rx_done ? 1u : 0u);
+        con::write(" symbols ");
+        con::write_dec(static_cast<std::uint32_t>(n));
+        for (std::size_t i = 0; i < n && i < 4; ++i) {
+            con::write(" ");
+            con::write_hex(got[i]);
+        }
+        con::write("\n");
+    }
+    selftest::report("RMT: 24 WS2812-style bits out on GPIO6 and recorded back, 10 MHz ticks", tx_done && rx_done && same);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -946,6 +1001,7 @@ void selftest::target_tests() {
     test_spi_flash();
     test_ledc();
     test_spi();
+    test_rmt();
 }
 
 extern "C" {

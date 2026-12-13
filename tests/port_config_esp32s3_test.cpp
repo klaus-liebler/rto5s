@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/i2c.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
+#include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
@@ -720,4 +721,18 @@ TEST(Esp32s3Gdma, DescriptorChain) {
         EXPECT_EQ((d->dw0 & gdma::suc_eof) != 0, d->next == nullptr);
     }
     EXPECT_EQ(lengths, (std::vector<std::uint32_t>{4092, 4092, 816}));
+}
+
+// RMT symbols as rmt_types.h packs them; the channel divider is a whole 1..256.
+TEST(Esp32s3Rmt, SymbolsAndDivider) {
+    namespace rmt = rtos::port::esp32s3::rmt;
+    static_assert(rmt::symbol(true, 8, false, 4) == (8u | 1u << 15 | 4u << 16));
+    static_assert(rmt::symbol(false, 0x7FFF, true, 1) == (0x7FFFu | 1u << 16 | 1u << 31));
+    constexpr rmt::Symbol s = rmt::symbol(true, 300, true, 12);
+    static_assert(rmt::level0(s) && rmt::duration0(s) == 300 && rmt::level1(s) && rmt::duration1(s) == 12);
+    EXPECT_EQ(rmt::channel_divider(80'000'000, 10'000'000), 8u);
+    EXPECT_EQ(rmt::channel_divider(80'000'000, 312'500), 256u);
+    EXPECT_EQ(rmt::channel_divider(80'000'000, 80'000'000), 1u);
+    EXPECT_EQ(rmt::channel_divider(80'000'000, 300'000), 0u);  // below 80 MHz / 256
+    EXPECT_EQ(rmt::channel_divider(80'000'000, 3'000'000), 0u);  // not a whole divider
 }

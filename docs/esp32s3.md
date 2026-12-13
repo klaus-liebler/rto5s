@@ -360,6 +360,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   RAM, a word-aligned receive buffer) goes through GDMA in one piece, without gaps; the rest, and
   transmit data in flash, uses the buffer. Self-test: 1000 bytes at 10 MHz, 841 us on the board
   (800 us of SCK). QEMU: patch 0012.
+- RMT (`rmt.hpp`): `Tx<{channel 0..3, pin, source_hz, resolution_hz, idle_high}>` sends up to
+  47 level/duration symbols (rmt_symbol_word_t), `Rx<{channel 4..7, pin, ..., idle_ticks,
+  filter_cycles}>` records up to 48 until the line is idle; group clock APB / 1, channel divider
+  1..256 checked at compile time; one RAM block per channel (no wrap/refill, carrier or DMA yet).
+  Self-test: 24 WS2812-style bits at 10 MHz ticks out on GPIO6 and recorded back by channel 4
+  (+-1 tick), board and QEMU (patch 0013: the RMT model replaces the unimplemented device).
 - GDMA (`gdma.hpp`): the channel a template argument, `Chain<N>` descriptors (dma_types.h layout,
   4092 bytes each) in .bss, `start_tx`/`start_rx` as gdma_ll.h does it; SPI2 uses it, AES/SHA
   still run their own block interfaces.
