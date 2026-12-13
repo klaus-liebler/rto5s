@@ -34,7 +34,7 @@ application drives from its own thread with their bus driver (LAN9253, FDCAN, bx
 | Storage | `include/rtos/storage/`, `include/rtos/fs/` | no: the SD card protocol over a host controller, the file systems over a block device or flash interface; applications use the `FileSystem` concept |
 | PLC | `include/rtos/plc/`, `src/plc/` | no |
 | Display, menu, terminal | `include/rtos/display/`, `include/rtos/ui/`, `include/rtos/terminal/` | no |
-| External chips | `include/rtos/devices/` | through the bus concepts (I2C, SPI, UART) |
+| Device drivers | `include/rtos/devices/` | through the bus concepts (I2C, SPI, UART) |
 | Cortex-M core | `port/cortex_m/` | what ARMv7-M and ARMv8-M share: SCS registers, DWT, kernel lock, initial frame, start-up code |
 | CPU ports | `port/cortex_m33/`, `port/cortex_m4/`, `port/cortex_m3/`, `port/cortex_m7/`, `port/xtensa_lx7/` | the context switch of each core (Cortex-M33 with PSPLIM, Cortex-M4 without; the Cortex-M3 and M7 use the M4's ARMv7-M switch; Xtensa LX7) |
 | STM32 drivers | `port/stm32/` | the peripheral IP several STM32 share (GPIO, USART, I2C, timers, FDCAN, bxCAN, ADC, RNG, UCPD, USB device, IWDG), parameterized by address, clock gate and IRQ |
@@ -110,7 +110,7 @@ include/rtos/display/    fonts, canvas, draw lists, colour, 3D on monochrome dis
 include/rtos/ui/         menu and dashboard behind one button
 include/rtos/terminal/   command terminal
 include/rtos/serial/     COBS frames with CRC
-include/rtos/devices/    external chips: INA226, HX711, TMC2209, LAN9253, SSD1306, ST7789, ...
+include/rtos/devices/    device drivers: INA226, HX711, TMC2209, LAN9253, SSD1306, ST7789, ...
 src/                     the compiled parts (wolfSSL glue, SSH, OPC UA, BACnet, PLC VM, auth)
 port/cortex_m/           Cortex-M core shared by the CPU ports, start-up code, rtos_add_firmware()
 port/cortex_m3/, cortex_m4/, cortex_m7/, cortex_m33/   CPU ports

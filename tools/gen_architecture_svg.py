@@ -60,7 +60,7 @@ ROWS = [
         "CPU ports|Cortex-M3, M4, M7, M33|Xtensa LX7",
         "shared STM32 drivers|GPIO, UART, I2C, SPI|timers, CAN, USB, ETH",
         "chips|STM32H743, H563, G431|F407, F103; ESP32-S3",
-        "external chips|INA226, HX711, TMC2209|LAN9253, ST7789 ...",
+        "device drivers|INA226, HX711, TMC2209|LAN9253, ST7789 ...",
         "board packages|pins, clocks|PHY, console"])],
 ]
 

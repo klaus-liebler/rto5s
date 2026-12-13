@@ -46,7 +46,7 @@ how it works, and at the end **Tests**: what checks it, on which level. All test
 | [Motion](motion.md) | stepper moves with a sigmoid ramp computed by the compiler |
 | [Display, menu and dashboard](display.md) | fonts, drawing, SSD1306 and ST7789, a menu and dashboard behind one button |
 | [Command terminal](terminal.md) | text commands from a generated catalog |
-| [External chips](devices.md) | INA226, HX711, TMC2209, VL53L0X, TOFSense, TCS34725, Feetech servos, WS2812 |
+| [Device drivers](devices.md) | INA226, HX711, TMC2209, VL53L0X, TOFSense, TCS34725, Feetech servos, WS2812 |
 
 ## Quality
 
