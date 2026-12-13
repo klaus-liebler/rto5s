@@ -335,6 +335,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   (seen on the board). Self-test: self test mode with TX and RX on GPIO6, a standard and an
   extended frame back by interrupt, the overflow; QEMU (patch 0009: the SJA1000 model ignored the
   self reception request) and the board.
+- SPI flash for data (`spi_flash.hpp`, `spi_flash::Region<offset, bytes>`, library
+  `rtos_esp32s3_spi_flash`): `storage::FlashMemory` (4 KB sectors, 4-byte program unit) for
+  FlashFs, Nvs and the PLC slots, through the ROM's `esp_rom_spiflash_*`. The one function that
+  runs with the caches suspended lies in IRAM and masks all interrupts (the code runs from the
+  same flash); data passes a 64-byte bounce buffer (it may be a constant in flash). Interrupts
+  wait for one operation: board, a 4 KB erase 36 ms, 300 bytes programmed in 0.7 ms. A region
+  over the firmware's own flash part (boot image + XIP pages, from the linker script) is refused.
+  Self-test (raw operations, a FlashFs file across a remount) in QEMU and on the board; it runs
+  in its own thread, the ROM's functions and FlashFs need more than the runner's 1 KB stack.
 - RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
   everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
   and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead

@@ -15,6 +15,9 @@
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
+#include "rtos/port/esp32s3/spi_flash.hpp"
+#include "rtos/fs/flash_fs.hpp"
+#include "rtos/storage/flash_memory.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -618,6 +621,99 @@ std::array<rtos::devices::CanFrame, 2> twai_irq_frames{};
     selftest::report("TWAI: self test over GPIO6, RX interrupt, FIFO overflow", pass);
 }
 
+// SPI flash for data, 64 KB at the 7 MB mark (inside the 8 MB of the smallest module): erase,
+// program across a 256-byte page from a constant in flash (through the bounce buffer, the caches
+// are suspended meanwhile), unaligned reads; a region over the firmware itself is refused; then
+// FlashFs on it: format, a file written, remounted, read back.
+using DataFlash = s3::spi_flash::Region<0x70'0000, 64 * 1024>;
+static_assert(rtos::storage::FlashMemory<DataFlash>);
+constexpr std::array<std::uint8_t, 300> flash_pattern = [] {
+    std::array<std::uint8_t, 300> p{};
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        p[i] = static_cast<std::uint8_t>(i * 13 + 7);
+    }
+    return p;
+}();
+DataFlash data_flash;
+rtos::fs::FlashFs<DataFlash> data_fs{data_flash};
+std::array<std::byte, 300> flash_back{}, flash_file{};
+// its own thread: the ROM's flash functions and FlashFs need more than the runner's 1 KB stack
+selftest::Kernel::Thread flash_tcb;
+alignas(16) std::array<std::byte, 4096> flash_stack;
+
+void spi_flash_thread(void*) {
+    namespace st = s3::systimer;
+    bool erased = data_flash.erase(1);
+    auto& back = flash_back;
+    erased = erased && data_flash.read(1, 0, back);
+    for (auto b : back) {
+        erased = erased && b == std::byte{0xFF};
+    }
+    // 300 bytes from offset 200: crosses the page boundary at 256
+    const std::uint32_t t0 = st::now32();
+    bool programmed = data_flash.program(1, 200, std::as_bytes(std::span(flash_pattern)));
+    const std::uint32_t program_us = (st::now32() - t0) / (st::hz / 1'000'000);
+    programmed = programmed && data_flash.read(1, 200, back);
+    for (std::size_t i = 0; i < back.size(); ++i) {
+        programmed = programmed && back[i] == static_cast<std::byte>(flash_pattern[i]);
+    }
+    std::array<std::byte, 5> odd{};
+    const bool unaligned = data_flash.read(1, 203, odd) && odd[0] == static_cast<std::byte>(flash_pattern[3]) &&
+                           odd[4] == static_cast<std::byte>(flash_pattern[7]);
+    const bool unaligned_program_refused = !data_flash.program(1, 2, std::as_bytes(std::span(flash_pattern).first(4)));
+    s3::spi_flash::Region<0, 4096> own_image;
+    const bool own_refused = !own_image.usable() && !own_image.erase(0);
+    const std::uint32_t e0 = st::now32();
+    const bool erased_again = data_flash.erase(1) && data_flash.read(1, 200, back) && back[0] == std::byte{0xFF};
+    const std::uint32_t erase_us = (st::now32() - e0) / (st::hz / 1'000'000);
+    // FlashFs on the region
+    bool fs_ok = static_cast<bool>(data_fs.format()) && static_cast<bool>(data_fs.mount());
+    if (fs_ok) {
+        auto f = data_fs.open("/hello.txt", rtos::fs::replace);
+        fs_ok = f && f->write(std::as_bytes(std::span(flash_pattern))).value_or(0) == flash_pattern.size() &&
+                static_cast<bool>(f->close());
+    }
+    fs_ok = fs_ok && static_cast<bool>(data_fs.unmount()) && static_cast<bool>(data_fs.mount());
+    auto& file = flash_file;
+    if (fs_ok) {
+        auto f = data_fs.open("/hello.txt", rtos::fs::OpenMode::read);
+        fs_ok = f && f->read(std::span(file)).value_or(0) == file.size();
+        for (std::size_t i = 0; i < file.size(); ++i) {
+            fs_ok = fs_ok && file[i] == static_cast<std::byte>(flash_pattern[i]);
+        }
+    }
+    const bool pass = erased && programmed && unaligned && unaligned_program_refused && own_refused && erased_again && fs_ok;
+    namespace con = s3::console;
+    con::write("[selftest] spi flash: program 300 B ");
+    con::write_dec(program_us);
+    con::write(" us, erase 4 KB ");
+    con::write_dec(erase_us);
+    con::write(" us");
+    if (!pass) {
+        con::write(" | erased ");
+        con::write_dec(erased ? 1u : 0u);
+        con::write(" programmed ");
+        con::write_dec(programmed ? 1u : 0u);
+        con::write(" unaligned ");
+        con::write_dec(unaligned ? 1u : 0u);
+        con::write(" refused ");
+        con::write_dec(unaligned_program_refused ? 1u : 0u);
+        con::write_dec(own_refused ? 1u : 0u);
+        con::write(" again ");
+        con::write_dec(erased_again ? 1u : 0u);
+        con::write(" fs ");
+        con::write_dec(fs_ok ? 1u : 0u);
+    }
+    con::write("\n");
+    selftest::report("SPI flash: erase, program, read; FlashFs on it", pass);
+    selftest::signal_done();
+}
+
+[[gnu::noinline]] void test_spi_flash() {
+    kernel.create_thread(flash_tcb, {.name = "flash", .entry = &spi_flash_thread, .stack = flash_stack, .priority = 10});
+    selftest::wait_done();
+}
+
 // AES accelerator: FIPS-197 appendix C.1 and C.3 (AES-128, AES-256), decryption back, and CTR
 // (NIST SP 800-38A F.5.1, two blocks: the counter carries into the next byte).
 [[gnu::noinline]] void test_aes() {
@@ -665,6 +761,7 @@ void selftest::target_tests() {
     test_rng();
     test_timer_group();
     test_twai();
+    test_spi_flash();
 }
 
 extern "C" {

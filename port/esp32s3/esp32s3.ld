@@ -33,6 +33,14 @@ PROVIDE(Cache_Disable_ICache = 0x4000186c);
 PROVIDE(Cache_Enable_ICache = 0x40001878);
 PROVIDE(Cache_Disable_DCache = 0x40001884);
 PROVIDE(Cache_Enable_DCache = 0x40001890);
+/* SPI flash for data (spi_flash.hpp, src/spi_flash.cpp) */
+PROVIDE(esp_rom_spiflash_erase_sector = 0x400009fc);
+PROVIDE(esp_rom_spiflash_write = 0x40000a14);
+PROVIDE(esp_rom_spiflash_read = 0x40000a20);
+PROVIDE(rom_Cache_Suspend_ICache = 0x4000189c);
+PROVIDE(Cache_Resume_ICache = 0x400018a8);
+PROVIDE(rom_Cache_Suspend_DCache = 0x400018b4);
+PROVIDE(Cache_Resume_DCache = 0x400018c0);
 
 
 MEMORY

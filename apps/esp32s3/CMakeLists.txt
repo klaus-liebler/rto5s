@@ -1,7 +1,7 @@
 # ESP32-S3 examples (RTOS_CHIP = esp32s3, preset esp32s3): the boot self-test of the start-up and
 # the kernel self-test on the Xtensa port.
 rtos_add_firmware(esp32s3_boot_test SOURCES boot_test.cpp LIBRARIES rtos_esp32s3)
-rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp32s3/target.cpp LIBRARIES rtos_esp32s3)
+rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp32s3/target.cpp LIBRARIES rtos_esp32s3 rtos_esp32s3_spi_flash)
 # wolfCrypt's cost on the LX7 (TLS handshake, record ciphers): for the board, cycles from CCOUNT;
 # RAM-only (esptool --no-stub load-ram)
 # I2C target (EEPROM emulation) on the board, I2C0 -> I2C1 on jumpered pads: RAM-only

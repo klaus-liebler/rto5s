@@ -32,6 +32,8 @@ using H5 = test::Nor<8192, 16, 16>;
 using Small = test::Nor<2048, 8, 16>;
 /// The STM32H7's flash words (32 bytes), with small blocks to keep the test fast.
 using H7 = test::Nor<4096, 8, 32>;
+/// The ESP32-S3's SPI flash as spi_flash::Region gives it: 4 KB sectors, 4-byte program unit.
+using Esp32s3 = test::Nor<4096, 16, 4>;
 
 constexpr FlashFsConfig small_config{.chunk_bytes = 256, .max_entries = 16, .max_chunks = 64, .max_open_files = 3};
 
@@ -71,6 +73,18 @@ std::string pattern(std::size_t n, unsigned seed) {
 Path P(const std::string& s) { return *Path::parse(s); }
 
 // ---- basics ----------------------------------------------------------------------------------------
+
+TEST(FlashFs, Esp32s3SectorsAndWords) {
+    Esp32s3 flash;
+    FlashFs<Esp32s3> fs{flash};
+    ASSERT_TRUE(fs.format());
+    ASSERT_TRUE(fs.mount());
+    const std::string text = pattern(300, 4);
+    ASSERT_TRUE(write_file(fs, "/hello.txt", text));
+    ASSERT_TRUE(fs.unmount());
+    ASSERT_TRUE(fs.mount());
+    EXPECT_EQ(read_file(fs, "/hello.txt"), std::optional<std::string>(text));
+}
 
 TEST(FlashFs, FilesAndDirectoriesAcrossRemount) {
     H5 flash;
