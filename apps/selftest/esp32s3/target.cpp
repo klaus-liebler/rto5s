@@ -200,30 +200,59 @@ constexpr unsigned gpio_cpu_int = 1;
 static_assert(xt::int_level[gpio_cpu_int] == 1);
 volatile std::uint32_t gpio_edges = 0;
 
+// The pad needs time: a pull (~45 kOhm) charges the pad and what is wired to it in microseconds,
+// the matrix's input synchronizer and the interrupt path take a few APB cycles. Reading at once
+// failed now and then on the board.
+void gpio_settle() {
+    const std::uint32_t t0 = s3::systimer::now32();
+    while (s3::systimer::now32() - t0 < 20 * (s3::systimer::hz / 1'000'000)) {
+    }
+}
+
 [[gnu::noinline]] void test_gpio() {
     constexpr auto pull_up = std::array{gpio::output(gpio_out), gpio::input(gpio_in, gpio::Pull::Up)};
     constexpr auto pull_down = std::array{gpio::input(gpio_in, gpio::Pull::Down)};
     constexpr auto edge = std::array{gpio::PinConfig{.pin = gpio_out, .mode = gpio::Mode::Output,
                                                      .interrupt = gpio::Interrupt::Rising}};
     gpio::configure<pull_up>();
+    gpio_settle();
     const bool up = gpio::read(gpio_in);
     gpio::configure<pull_down>();
+    gpio_settle();
     const bool down = gpio::read(gpio_in);
     const bool low = gpio::read(gpio_out);
     gpio::write(gpio_out, true);
+    gpio_settle();
     const bool high = gpio::read(gpio_out);
     gpio::write(gpio_out, false);
+    gpio_settle();
 
     gpio::configure<edge>();
     gpio::clear(~0ull);
     s3::intmatrix::map(s3::source::gpio) = gpio_cpu_int;
     xt::enable_interrupt(gpio_cpu_int);
     gpio::write(gpio_out, true);   // rising: one interrupt
+    gpio_settle();
     gpio::write(gpio_out, false);  // falling: none
+    gpio_settle();
     const std::uint32_t edges = gpio_edges;
     xt::disable_interrupt(gpio_cpu_int);
     s3::intmatrix::map(s3::source::gpio) = s3::intmatrix::disabled;
-    selftest::report("GPIO output, input, pulls and edge interrupt", up && !down && !low && high && edges == 1);
+    const bool pass = up && !down && !low && high && edges == 1;
+    if (!pass) {
+        s3::console::write("[selftest] gpio: up ");
+        s3::console::write_dec(up ? 1u : 0u);
+        s3::console::write(" down ");
+        s3::console::write_dec(down ? 1u : 0u);
+        s3::console::write(" low ");
+        s3::console::write_dec(low ? 1u : 0u);
+        s3::console::write(" high ");
+        s3::console::write_dec(high ? 1u : 0u);
+        s3::console::write(" edges ");
+        s3::console::write_dec(edges);
+        s3::console::write("\n");
+    }
+    selftest::report("GPIO output, input, pulls and edge interrupt", pass);
 }
 }  // namespace
 
