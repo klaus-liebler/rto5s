@@ -31,3 +31,5 @@ inline void flush() noexcept { board::flush(); }
 inline void led_toggle() noexcept { board::led_info_toggle(); }
 
 }  // namespace target
+
+#include "cortex_m_target.hpp"  // trigger, fault registers, cycle counter

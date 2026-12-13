@@ -19,18 +19,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
-CHIPS = ["arm", "arm-g431", "arm-h743", "arm-f103", "arm-f407"]
-SELFTEST = {preset: "selftest" for preset in CHIPS}
+CHIPS = ["arm", "arm-g431", "arm-h743", "arm-f103", "arm-f407", "esp32s3"]
+SELFTEST = {preset: "selftest" for preset in CHIPS}  # the kernel self-test (apps/selftest)
 NET = {"arm-h743": "net_renode"}  # the target hardware (FCU revision 3); the same test on the H563 runs with its port
 
 # package: changed paths, its test files (glob in tests/), emulator tests (preset: ctest -R)
 PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
-    "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32)/|apps/selftest/", ["kernel", "sync", "block_pool"], SELFTEST),
+    "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32|xtensa_lx7)/|apps/selftest/", ["kernel", "sync", "block_pool"], SELFTEST),
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),
     "g431": (r"port/(stm32g431|cortex_m4)/|apps/stm32g431/", ["port_config_g4"], {"arm-g431": "."}),
     "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/(stm32h743|hwtest)/", ["port_config_h7"], {"arm-h743": "."}),
     "f103": (r"port/(stm32f103|cortex_m3)/|apps/stm32f103/", ["port_config_f1"], {"arm-f103": "."}),
     "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["port_config_f4"], {"arm-f407": "."}),
+    "esp32s3": (r"port/(esp32s3|xtensa_lx7)/|apps/esp32s3/|cmake/xtensa-esp32s3|tools/esp_image\.py", [], {"esp32s3": "."}),
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
     "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",

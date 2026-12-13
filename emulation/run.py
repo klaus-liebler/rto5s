@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Run rto5s firmware in QEMU or Renode: the Factory Control Unit (STM32H563), a bare STM32G431, STM32H743 or STM32F103.
+"""Run rto5s firmware in QEMU or Renode: the Factory Control Unit (STM32H563), a bare STM32G431, STM32H743 or STM32F103,
+or an ESP32-S3 (Espressif's QEMU fork only: it boots the chip's ROM from a flash image).
 
   run.py qemu   build/arm/apps/fcu_selftest.elf            # self-test, exit code = result
   run.py renode build/arm/apps/fcu_selftest.elf --allow-unsupported "stack limit"
@@ -8,8 +9,9 @@
   run.py renode build/arm-g431/apps/stm32g431/g431_selftest.elf --platform stm32g431
   run.py qemu   build/arm-h743/apps/stm32h743/h743_selftest.elf --platform stm32h743
   run.py renode build/arm-f103/apps/stm32f103/f103_selftest.elf --platform stm32f103
+  run.py qemu   build/esp32s3/apps/esp32s3/esp32s3_boot_test.flash.bin --platform esp32s3 --exe C:/opt/qemu-esp32/qemu/bin/qemu-system-xtensa.exe
 
-The console (fcu, stm32h743: USART3; stm32g431, stm32f103: USART1) is streamed to stdout. In test mode the run ends at the line
+The console (fcu, stm32h743: USART3; stm32g431, stm32f103: USART1; esp32s3: UART0) is streamed to stdout. In test mode the run ends at the line
 "SELFTEST RESULT: ..." (or at the timeout). The test passes if the result is PASS
 and every UNSUPPORTED test is covered by --allow-unsupported (emulator features
 known to be missing, e.g. Renode does not enforce PSPLIM).
@@ -39,6 +41,7 @@ PLATFORMS = {
     "stm32f103": ("stm32f103", "stm32f103.resc", "usart1"),
     "stm32f407": ("stm32f407", "stm32f407.resc", "usart1"),  # Renode only so far (no QEMU machine)
     "fcu_rev3": ("stm32h743", "fcu_rev3.resc", "usart3"),  # Renode only: the FCU revision 3 board
+    "esp32s3": ("esp32s3", "", "uart0"),  # QEMU only (Espressif's fork); the image is a whole flash (tools/esp_image.py)
 }
 
 
@@ -46,6 +49,14 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def firmware_args(firmware: Path, platform: str) -> list[str]:
+    if platform == "esp32s3":
+        # the chip's ROM boots from the flash image; snapshot: what the firmware writes to the flash
+        # stays in the emulator
+        return ["-drive", f"file={firmware},if=mtd,format=raw,snapshot=on"]
+    return ["-kernel", str(firmware)]
 
 
 def start_qemu(exe: Path, elf: Path, platform: str) -> tuple[subprocess.Popen, object]:
@@ -57,7 +68,7 @@ def start_qemu(exe: Path, elf: Path, platform: str) -> tuple[subprocess.Popen, o
         # straight to the next timer. Otherwise the coarse Windows host timer makes SysTick
         # periods merge (lost ticks: 20 ticks took ~32 ms of CYCCNT time).
         [str(exe), "-M", PLATFORMS[platform][0], "-icount", "shift=2,sleep=off", "-display", "none", "-monitor", "none",
-         "-serial", "stdio", "-kernel", str(elf)],
+         "-serial", "stdio", *firmware_args(elf, platform)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     return proc, proc.stdout
 

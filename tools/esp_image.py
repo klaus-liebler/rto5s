@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Turns an ESP32-S3 ELF into a boot image that the chip's ROM loads directly (no second-stage
+bootloader), and optionally into a whole flash image for QEMU.
+
+  esp_image.py firmware.elf firmware.img                 boot image (write it to flash offset 0)
+  esp_image.py firmware.elf firmware.img --flash 16MB    ... padded to a 16 MB flash image (QEMU -drive)
+
+The ROM reads the image from flash offset 0, copies every segment to its load address and jumps to
+the ELF's entry point. Only RAM segments are allowed: the ROM does not map flash (that is the
+firmware's job once it runs). The ROM's own data must stay intact while it loads: the segments
+must end below 0x3FCE9700 (DRAM view) / 0x403D9700 (IRAM view) - the ROM's stacks and .bss lie
+above (ESP-IDF bootloader.ld.in, esp32s3).
+
+Format (ESP32-S3 Technical Reference Manual, "Boot Control"; esptool's image format):
+  header      0xE9, segment count, SPI mode, flash size << 4 | flash frequency, entry (LE u32)
+  ext. header WP pin 0xEE, 3 bytes SPI pin drive, chip id (u16, ESP32-S3 = 9), min. revision (u8),
+              min./max. full revision (u16 each), 4 reserved bytes, hash appended (u8)
+  segments    load address (u32), length (u32, multiple of 4), data
+  checksum    zero padding to 16-byte alignment, the last byte = 0xEF XOR every segment data byte
+  SHA-256     of everything before it (hash appended = 1)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import struct
+import sys
+from pathlib import Path
+
+CHIP_ID_ESP32S3 = 9
+ESP_CHECKSUM_MAGIC = 0xEF
+FLASH_SIZES = {"1MB": 0, "2MB": 1, "4MB": 2, "8MB": 3, "16MB": 4, "32MB": 5}
+SPI_DIO = 2
+FREQ_80M = 0xF
+
+# RAM the ROM may load into, in the CPU's views (Data bus / Instruction bus of SRAM0..2)
+RAM_RANGES = [(0x3FC88000, 0x3FCE9700), (0x40370000, 0x403D9700)]
+
+SHT_PROGBITS, SHT_NOBITS = 1, 8
+PT_LOAD = 1
+
+
+def load_segments(elf: bytes) -> tuple[int, list[tuple[int, bytes]]]:
+    """(entry, [(address, data)]) of the loadable program headers with file data."""
+    if elf[:4] != b"\x7fELF" or elf[4] != 1 or elf[5] != 1:
+        raise SystemExit("not a 32-bit little-endian ELF")
+    (e_entry, e_phoff, e_phentsize, e_phnum) = (struct.unpack_from("<I", elf, 0x18)[0],
+                                                struct.unpack_from("<I", elf, 0x1C)[0],
+                                                struct.unpack_from("<H", elf, 0x2A)[0],
+                                                struct.unpack_from("<H", elf, 0x2C)[0])
+    segments = []
+    for i in range(e_phnum):
+        p_type, p_offset, _vaddr, p_paddr, p_filesz, _memsz, _flags, _align = struct.unpack_from(
+            "<8I", elf, e_phoff + i * e_phentsize)
+        if p_type != PT_LOAD or p_filesz == 0:
+            continue
+        segments.append((p_paddr, elf[p_offset:p_offset + p_filesz]))
+    segments.sort()
+    return e_entry, segments
+
+
+def merge(segments: list[tuple[int, bytes]]) -> list[tuple[int, bytes]]:
+    """Adjacent segments become one (fewer headers, the ROM allows 16)."""
+    out: list[tuple[int, bytes]] = []
+    for addr, data in segments:
+        if out and out[-1][0] + len(out[-1][1]) == addr:
+            out[-1] = (out[-1][0], out[-1][1] + data)
+        else:
+            out.append((addr, data))
+    return out
+
+
+def build_image(entry: int, segments: list[tuple[int, bytes]], flash_size: str) -> bytes:
+    if not 0 < len(segments) <= 16:
+        raise SystemExit(f"{len(segments)} segments: the ROM loads 1 to 16")
+    for addr, data in segments:
+        end = addr + len(data)
+        if not any(lo <= addr and end <= hi for lo, hi in RAM_RANGES):
+            raise SystemExit(f"segment 0x{addr:08x}..0x{end:08x} lies outside the RAM the ROM may load into")
+    image = bytearray(struct.pack("<BBBBI", 0xE9, len(segments), SPI_DIO, FLASH_SIZES[flash_size] << 4 | FREQ_80M, entry))
+    image += struct.pack("<B3sHBHH4sB", 0xEE, b"\0\0\0", CHIP_ID_ESP32S3, 0, 0, 0xFFFF, b"\0" * 4, 1)
+    checksum = ESP_CHECKSUM_MAGIC
+    for addr, data in segments:
+        data = data + b"\0" * (-len(data) % 4)
+        image += struct.pack("<II", addr, len(data)) + data
+        for b in data:
+            checksum ^= b
+    image += b"\0" * (15 - len(image) % 16)
+    image.append(checksum)
+    image += hashlib.sha256(image).digest()
+    return bytes(image)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("elf", type=Path)
+    ap.add_argument("image", type=Path)
+    ap.add_argument("--flash", choices=list(FLASH_SIZES), help="pad to a whole flash image of this size (QEMU)")
+    args = ap.parse_args()
+    entry, segments = load_segments(args.elf.read_bytes())
+    image = build_image(entry, merge(segments), args.flash or "16MB")
+    if args.flash:
+        size = 1 << (20 + FLASH_SIZES[args.flash])
+        image += b"\xff" * (size - len(image))
+    args.image.write_bytes(image)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

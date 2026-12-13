@@ -239,6 +239,20 @@
     }
 ,
     {
+      "name": "esp32s3",
+      "inherits": "gcc16",
+      "displayName": "ESP32-S3 firmware (upstream GCC 16 for Xtensa) + tests in Espressif's QEMU",
+      "binaryDir": "${sourceDir}/build/esp32s3",
+      "toolchainFile": "${sourceDir}/cmake/xtensa-esp32s3.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "RTOS_CONTRACT_SEMANTIC": "quick_enforce",
+        "RTOS_CHIP": "esp32s3",
+        "RTOS_XTENSA_ROOT": "C:/opt/gcc16-xtensa-esp32s3",
+        "RTOS_QEMU_ESP32": "C:/opt/qemu-esp32/qemu/bin/qemu-system-xtensa.exe"
+      }
+    },
+    {
       "name": "nucleo-h563",
       "inherits": "board",
       "displayName": "STM32H563 firmware for a NUCLEO-H563ZI (FCU revision 0, LQFP144), e.g. fcu_display_demo",
@@ -332,6 +346,10 @@
     {
       "name": "arm-f407",
       "configurePreset": "arm-f407"
+    },
+    {
+      "name": "esp32s3",
+      "configurePreset": "esp32s3"
     }
   ],
   "testPresets": [
@@ -387,6 +405,13 @@
     {
       "name": "arm-f407",
       "configurePreset": "arm-f407",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "esp32s3",
+      "configurePreset": "esp32s3",
       "output": {
         "outputOnFailure": true
       }

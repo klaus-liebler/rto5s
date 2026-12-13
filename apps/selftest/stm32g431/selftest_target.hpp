@@ -37,3 +37,5 @@ void flush() noexcept;
 inline void led_toggle() noexcept {}
 
 }  // namespace target
+
+#include "cortex_m_target.hpp"  // trigger, fault registers, cycle counter

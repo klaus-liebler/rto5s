@@ -1,0 +1,19 @@
+# ESP32-S3 examples (RTOS_CHIP = esp32s3, preset esp32s3): the boot self-test of the start-up and
+# the kernel self-test on the Xtensa port.
+rtos_add_firmware(esp32s3_boot_test SOURCES boot_test.cpp LIBRARIES rtos_esp32s3)
+rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp32s3/target.cpp LIBRARIES rtos_esp32s3)
+target_include_directories(esp32s3_selftest PRIVATE ../selftest ../selftest/esp32s3)
+
+# ---- self-test in the emulator (ctest --preset esp32s3) -----------------------------------
+# QEMU only: Espressif's QEMU fork (machine esp32s3) runs the chip's ROM, which loads the image.
+# There is no Renode platform for the ESP32-S3 (docs/esp32s3.md).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(RTOS_RUNNER ${PROJECT_SOURCE_DIR}/emulation/run.py)
+if(EXISTS "${RTOS_QEMU_ESP32}")
+    add_test(NAME esp32s3_boot_test_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_boot_test>/esp32s3_boot_test.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+    add_test(NAME esp32s3_selftest_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_selftest>/esp32s3_selftest.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+endif()

@@ -25,8 +25,6 @@
 #include <cstdint>
 #include <string_view>
 
-#include "rtos/port/cortex_m/cycle_counter.hpp"
-#include "rtos/port/cortex_m/registers.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/sync/message_queue.hpp"
 #include "rtos/sync/object_pool.hpp"
@@ -37,7 +35,6 @@ selftest::Kernel kernel;
 
 namespace selftest {
 
-namespace cortex_m = rtos::port::cortex_m;
 using rtos::NotifyAction;
 
 // ---------------------------------------------------------------------------
@@ -111,7 +108,7 @@ void report_unsupported(std::string_view name) {
 }
 
 [[noreturn]] void finish() {
-    __asm volatile("cpsid i" ::: "memory");
+    target::interrupts_off();
     target::print(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
     target::print_dec(passed);
     target::print("/");
@@ -123,18 +120,13 @@ void report_unsupported(std::string_view name) {
     }
     target::print(")\n");
     target::flush();
-    for (;;) {
-        __asm volatile("wfi");
-    }
+    target::halt();
 }
 
 [[noreturn]] void fatal(std::string_view what) {
     target::print("\n[selftest] ");
     target::print(what);
-    target::print(" CFSR=");
-    target::print_hex(cortex_m::scb::CFSR::read());
-    target::print(" HFSR=");
-    target::print_hex(cortex_m::scb::HFSR::read());
+    target::print_fault_registers();
     target::print("\n");
     ++failed;
     finish();
@@ -233,11 +225,8 @@ void t4_wait(void*) {
 }
 
 void test_isr_notify() {
-    const unsigned irq = target::spare_irqs[0];  // software-triggered
     t4_target = &spawn("t4", &t4_wait, 8);
-    cortex_m::nvic::ipr(irq) = target::Port::priority(2);  // never masked by the kernel
-    cortex_m::nvic::enable(irq);
-    cortex_m::nvic::pend(irq);
+    target::trigger(0, target::IrqClass::zero_latency);  // never masked by the kernel
     wait_done();
     report("notify from zero-latency ISR", t4_value == 0xA5);
 }
@@ -289,24 +278,19 @@ void test_round_robin() {
 
 // ---------------------------------------------------------------------------
 // 8.-10. Kernel objects driven from interrupts (software-triggered IRQs)
-//   kernel-aware ISR  : priority 6 (masked by the kernel lock, may take it)
-//   zero-latency ISR  : priority 1 (never masked, lock-free services only)
+//   kernel-aware ISR  : masked by the kernel lock, may take it
+//   zero-latency ISR  : never masked, lock-free services only
+// (target::trigger: on Cortex-M NVIC priorities 6 and 1)
 // ---------------------------------------------------------------------------
 
-constexpr std::uint8_t kernel_aware_priority = target::Port::priority(6);
-constexpr std::uint8_t zero_latency_priority = target::Port::priority(1);
-
-void trigger(unsigned index, std::uint8_t priority) {
-    const unsigned n = target::spare_irqs[index];
-    cortex_m::nvic::ipr(n) = priority;
-    cortex_m::nvic::enable(n);
-    cortex_m::nvic::pend(n);
-}
+constexpr auto kernel_aware = target::IrqClass::kernel_aware;
+constexpr auto zero_latency = target::IrqClass::zero_latency;
+using target::trigger;
 
 rtos::Semaphore<Kernel> isr_semaphore{kernel, 0, 1};
 
 void test_semaphore_from_isr() {
-    trigger(1, kernel_aware_priority);  // runs at once, gives
+    trigger(1, kernel_aware);  // runs at once, gives
     const bool first = isr_semaphore.take(10);
     const bool second = isr_semaphore.take(5);  // nothing more given: timeout
     report("semaphore give_from_isr", first && !second);
@@ -315,7 +299,7 @@ void test_semaphore_from_isr() {
 rtos::MessageQueue<Kernel, std::uint32_t, 4> isr_queue{kernel};
 
 void test_queue_from_isr() {
-    trigger(2, kernel_aware_priority);  // sends 11, 22, 33
+    trigger(2, kernel_aware);  // sends 11, 22, 33
     const auto m1 = isr_queue.receive(10);
     const auto m2 = isr_queue.receive(10);
     const auto m3 = isr_queue.receive(10);
@@ -338,29 +322,30 @@ void t10_allocator(void*) {
 void test_pool_free_from_zero_latency_isr() {
     pool_block_held_by_isr = pool.try_make(1u).release();
     spawn("t10", &t10_allocator, 9);  // more urgent than the runner: blocks at once
-    trigger(3, zero_latency_priority);  // frees lock-free, defers the wake
+    trigger(3, zero_latency);  // frees lock-free, defers the wake
     wait_done();
     report("pool free from zero-latency ISR wakes allocator", t10_tag == 0xC0FFEEu && pool.available() == 1);
 }
 
 // ---------------------------------------------------------------------------
-// 11. DWT cycle counter: 20 SysTick periods = 20 ms = sysclk_hz / 50 cycles
+// 11. Cycle counter (Cortex-M: DWT_CYCCNT, Xtensa: CCOUNT): 20 tick periods = 20 ms =
+//     sysclk_hz / 50 cycles
 // ---------------------------------------------------------------------------
 
 void test_cycle_counter() {
-    if (!cortex_m::CycleCounter::enable()) {
-        report("cycle counter (DWT_CYCCNT)", false);
+    if (!target::cycle_counter_enable()) {
+        report("cycle counter", false);
         return;
     }
     kernel.sleep(1);  // align to a tick boundary
-    const std::uint32_t c0 = cortex_m::CycleCounter::now();
+    const std::uint32_t c0 = target::cycle_count();
     kernel.sleep(20);
-    const std::uint32_t cycles = cortex_m::CycleCounter::now() - c0;
+    const std::uint32_t cycles = target::cycle_count() - c0;
     constexpr std::uint32_t expected = target::sysclk_hz / 50;
     target::print("[selftest]   20 ms = ");
     target::print_dec(cycles);
     target::print(" cycles\n");
-    report("cycle counter vs. SysTick (+-10 %)", cycles > expected / 10 * 9 && cycles < expected / 10 * 11);
+    report("cycle counter vs. tick (+-10 %)", cycles > expected / 10 * 9 && cycles < expected / 10 * 11);
 }
 
 // ---------------------------------------------------------------------------
