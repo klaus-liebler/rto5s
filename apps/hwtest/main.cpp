@@ -22,6 +22,16 @@
 //   eth.link      link within 5 s (a cable to the PC is part of the test set-up), speed, duplex
 //   sd.card       identification, CSD capacity, block 0 read (read only: the card's data stays
 //                 as it is); no card answers: SKIP (the detect input's level is only reported)
+//   ecat.esc      the LAN9253 answers on its GPIO SPI in EtherCAT Direct Mapped mode (BYTE_TEST);
+//                 SO stuck high, no device: UNSUPPORTED (Renode has no LAN9253 model; the board's
+//                 runner accepts no UNSUPPORTED)
+//   ecat.ready    the ESC loaded its configuration area from the emulated EEPROM (the slave serves
+//                 the reload from the SII in RAM) within 2 s: HW_CFG READY, PDI operational
+//   ecat.phys     both internal PHYs found over the MII management interface and set up
+// Then an EtherCAT slave (rtos::ethercat::Slave) runs in its own thread next to the USB echo, for
+// the PC's EtherCAT master (tools/hwtest, EtherCatSuite.cs): a small object dictionary whose
+// TxPDO echoes the RxPDO (6000h:01 = 7000h:01), counts the slave's passes (6000h:02) and how often
+// the IRQ line was seen low with an event pending (6000h:03).
 // Nothing here writes to the internal flash or to the card.
 #include <array>
 #include <cstddef>
@@ -31,6 +41,11 @@
 
 #include "board/chip.hpp"
 #include "board/fcu.hpp"
+#include "rtos/devices/lan9253.hpp"
+#include "rtos/ethercat/object_dictionary.hpp"
+#include "rtos/ethercat/sii.hpp"
+#include "rtos/ethercat/slave.hpp"
+#include "rtos/modbus/register_bank.hpp"
 #include "rtos/net/packet.hpp"
 #include "rtos/port/cm7/cache.hpp"
 #include "rtos/port/stm32h7/gpio.hpp"
@@ -45,7 +60,7 @@
 namespace {
 
 struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 2;
+    static constexpr std::size_t max_threads = 3;
     static constexpr std::size_t notify_slots = 1;
 };
 using Kernel = rtos::Kernel<board::Port, Config>;
@@ -241,6 +256,171 @@ void check_sd_card() {
     end_case();
 }
 
+// ---- EtherCAT: the LAN9253 and a slave for the PC's master ------------------------------
+namespace ec = rtos::ethercat;
+using rtos::devices::Lan9253Mode;
+
+constexpr ec::SlaveLayout ecat_layout{.mailbox_out_start = 0x1000, .mailbox_out_size = 128, .mailbox_in_start = 0x1080,
+                                      .mailbox_in_size = 128, .outputs_start = 0x1100, .inputs_start = 0x1400};
+// product code "THW" (test hardware): not the FCU firmware's, so a master's configuration of the
+// product never matches this image
+constexpr ec::DeviceInfo ecat_device{.name = "FCU hardware test", .hardware_version = "3", .software_version = "hwtest",
+                                     .vendor_id = 0, .product_code = 0x0054'4857, .revision = 1, .serial = 0};
+constexpr ec::SiiConfig ecat_sii{
+    .pdi_control = 0x82,  // SPI, EtherCAT Direct Mapped (the straps)
+    .asic_config = 0x4000,  // the ESC drives the ERR LED (D17), as in the FCU firmware
+    .vendor_id = ecat_device.vendor_id,
+    .product_code = ecat_device.product_code,
+    .revision = ecat_device.revision,
+    .serial = ecat_device.serial,
+    .mailbox_out_start = ecat_layout.mailbox_out_start,
+    .mailbox_out_size = ecat_layout.mailbox_out_size,
+    .mailbox_in_start = ecat_layout.mailbox_in_start,
+    .mailbox_in_size = ecat_layout.mailbox_in_size,
+    .mailbox_protocols = ec::sii::mailbox_coe,
+    .coe_details = ec::sii::coe_sdo | ec::sii::coe_sdo_info | ec::sii::coe_pdo_assign,
+    .name = ecat_device.name,
+    .group = "rto5s tests",
+    .fmmus = {ec::sii::fmmu_outputs, ec::sii::fmmu_inputs, ec::sii::fmmu_sm_status},
+    .sync_managers = {{{.start = 0x1000, .length = 128, .control = 0x26, .enable = true, .type = ec::sii::sm_mailbox_out},
+                       {.start = 0x1080, .length = 128, .control = 0x22, .enable = true, .type = ec::sii::sm_mailbox_in},
+                       {.start = 0x1100, .length = 2, .control = 0x64, .enable = true, .type = ec::sii::sm_outputs},
+                       {.start = 0x1400, .length = 4, .control = 0x20, .enable = true, .type = ec::sii::sm_inputs}}},
+};
+constexpr auto ecat_image = ec::make_sii<256>(ecat_sii);
+
+// inputs 6000h: 1 = echo of 7000h:01, 2 = passes of the slave, 3 = IRQ seen; outputs 7000h:
+// 1 = value; parameters 8000h: 1 = a UDINT (holdings 1-2) for SDO download/upload; RxPDO 1600h ->
+// 7000h:01, TxPDO 1A00h -> 6000h:01, :02 (the default assignment: 2 bytes out, 4 bytes in)
+constexpr ec::StandardEntries ecat_standard = ec::standard_entries(ecat_device);
+constexpr std::array ecat_inputs{
+    ec::count_entry(3),
+    ec::OdEntry{.subindex = 1, .data_type = ec::dtype::uint16, .bits = 16, .access = ec::access::read | ec::access::txpdo,
+                .source = ec::Source::input, .address = 0, .name = "Echo"},
+    ec::OdEntry{.subindex = 2, .data_type = ec::dtype::uint16, .bits = 16, .access = ec::access::read | ec::access::txpdo,
+                .source = ec::Source::input, .address = 1, .name = "Passes"},
+    ec::OdEntry{.subindex = 3, .data_type = ec::dtype::uint16, .bits = 16, .access = ec::access::read | ec::access::txpdo,
+                .source = ec::Source::input, .address = 2, .name = "IRQ seen"}};
+constexpr std::array ecat_outputs{
+    ec::count_entry(1),
+    ec::OdEntry{.subindex = 1, .data_type = ec::dtype::uint16, .bits = 16, .access = ec::access::read_write | ec::access::rxpdo,
+                .source = ec::Source::holding, .address = 0, .name = "Value"}};
+constexpr std::array ecat_parameters{
+    ec::count_entry(1),
+    ec::OdEntry{.subindex = 1, .data_type = ec::dtype::uint32, .bits = 32, .access = ec::access::read_write,
+                .source = ec::Source::holding, .address = 1, .name = "Parameter"}};
+constexpr std::array ecat_rxpdo{ec::count_entry(1), ec::OdEntry{.subindex = 1, .data_type = ec::dtype::uint32, .bits = 32,
+                                                                .value = ec::pdo_mapping(0x7000, 1, 16), .name = "SubIndex 001"}};
+constexpr std::array ecat_txpdo{ec::count_entry(2),
+                                ec::OdEntry{.subindex = 1, .data_type = ec::dtype::uint32, .bits = 32,
+                                            .value = ec::pdo_mapping(0x6000, 1, 16), .name = "SubIndex 001"},
+                                ec::OdEntry{.subindex = 2, .data_type = ec::dtype::uint32, .bits = 32,
+                                            .value = ec::pdo_mapping(0x6000, 2, 16), .name = "SubIndex 002"}};
+constexpr std::array<ec::OdObject, 5> ecat_application{
+    ec::OdObject{.index = 0x1600, .code = ec::object_record, .name = "RxPDO outputs", .entries = ecat_rxpdo},
+    ec::OdObject{.index = 0x1A00, .code = ec::object_record, .name = "TxPDO inputs", .entries = ecat_txpdo},
+    ec::OdObject{.index = 0x6000, .code = ec::object_record, .name = "Inputs", .entries = ecat_inputs},
+    ec::OdObject{.index = 0x7000, .code = ec::object_record, .name = "Outputs", .entries = ecat_outputs},
+    ec::OdObject{.index = 0x8000, .code = ec::object_record, .name = "Parameters", .entries = ecat_parameters}};
+constexpr auto ecat_od = ec::join_objects(ec::standard_objects(ecat_standard), ecat_application);
+static_assert(ec::valid_dictionary(ecat_od));
+
+struct EcatApp {
+    void al_changed(std::uint8_t from, std::uint8_t to) noexcept {
+        board::print("ecat: AL ");
+        board::print(ec::state_name(from));
+        board::print(" -> ");
+        board::print(ec::state_name(to));
+        board::print("\n");
+    }
+    void al_refused(std::uint8_t, std::uint8_t to, std::uint16_t code) noexcept {
+        board::print("ecat: refused ");
+        board::print(ec::state_name(to));
+        board::print(", code ");
+        board::print_hex(code);
+        board::print("\n");
+    }
+    void al_error(std::uint8_t, std::uint8_t to, std::uint16_t code) noexcept {
+        board::print("ecat: error -> ");
+        board::print(ec::state_name(to));
+        board::print(", code ");
+        board::print_hex(code);
+        board::print("\n");
+    }
+    void eeprom_command(unsigned, std::uint32_t) noexcept {}
+};
+
+using Esc = rtos::devices::Lan9253<board::EthercatBus>;
+Esc esc;
+EcatApp ecat_app;
+rtos::modbus::RegisterBank<4, 4> ecat_registers;
+ec::Slave<Esc, EcatApp, 256> slave{esc, ecat_image, ecat_layout, ecat_od, ecat_registers, ecat_app};
+Kernel::Thread ecat_tcb;
+// deepest path: Slave::poll -> CoeServer (SDO information) -> print: well under 2 KB
+alignas(8) std::array<std::byte, 4096> ecat_stack;
+bool ecat_running = false;
+constexpr std::uint32_t ecat_event_mask = ec::al_event::al_control | ec::al_event::eeprom | ec::al_event::watchdog |
+                                          ec::al_event::sm(0) | ec::al_event::sm(1) | ec::al_event::sm(2) | ec::al_event::sm(3);
+
+/// The slave's loop: polled every millisecond (the IRQ line is only watched: with an event in the
+/// AL event request register the ESC must hold it low).
+void ecat_main(void*) {
+    std::uint16_t passes = 0, irq_seen = 0;
+    for (;;) {
+        if ((ec::read32(esc, ec::reg::al_event_request) & ecat_event_mask) != 0 && !h7::gpio::read(board::pins::ethercat_irq)) {
+            ++irq_seen;
+        }
+        slave.poll(true);
+        ecat_registers.set_input(0, ecat_registers.holding(0));
+        ecat_registers.set_input(1, ++passes);
+        ecat_registers.set_input(2, irq_seen);
+        kernel.sleep(1);
+    }
+}
+
+void check_ethercat() {
+    board::init_ethercat();
+    Lan9253Mode mode = Lan9253Mode::none;
+    for (int i = 0; i < 100 && (mode = esc.probe()) == Lan9253Mode::none; ++i) kernel.sleep(2);
+    if (mode == Lan9253Mode::none) {
+        report("ecat.esc", Verdict::Unsupported, "no LAN9253 answers on SPI (BYTE_TEST; SO stays high)");
+        return;
+    }
+    begin_case("ecat.esc", verdict(mode == Lan9253Mode::direct_mapped));
+    board::print(mode == Lan9253Mode::direct_mapped ? "LAN9253, EtherCAT Direct Mapped, ID_REV "
+                                                    : "LAN9253 strapped LAN9252-compatible (PDI 0x80), ID_REV ");
+    board::print_hex(esc.csr(rtos::devices::lan9253::id_rev));
+    end_case();
+    if (mode != Lan9253Mode::direct_mapped) return;
+    // before READY only the EEPROM emulation: the ESC reloads its configuration area from it
+    bool ready = false;
+    for (int i = 0; i < 2000 && !(ready = esc.ready()); ++i) {
+        slave.poll(false);
+        kernel.sleep(1);
+    }
+    std::uint16_t dl = 0;
+    if (ready) {
+        board::EthercatBus::wait_ns(1500);  // the new configuration takes effect 1.5 us after the last emulation write
+        dl = ec::read16(esc, ec::reg::dl_status);
+    }
+    const bool pdi = (dl & ec::dl_status::pdi_operational) != 0;
+    begin_case("ecat.ready", verdict(ready && pdi));
+    board::print(ready ? "HW_CFG READY, " : "HW_CFG not READY within 2 s, ");
+    board::print_dec(slave.counters().eeprom_reloads);
+    board::print(" EEPROM reloads served, DL status ");
+    board::print_hex(dl);
+    end_case();
+    if (!ready) return;
+    const std::size_t phys = esc.configure_phys();
+    begin_case("ecat.phys", verdict(phys == 2));
+    board::print_dec(static_cast<std::uint32_t>(phys));
+    board::print(" PHYs set up (autonegotiation 100FD, Auto-MDIX)");
+    end_case();
+    esc.enable_irq(ecat_event_mask);
+    kernel.create_thread(ecat_tcb, {.name = "ecat", .entry = &ecat_main, .stack = ecat_stack, .priority = 7});
+    ecat_running = true;
+}
+
 // ---- USB: CDC-ACM echo, left running for the PC ----------------------------------------
 constexpr usb::CdcAcmInfo acm_info{.interface = 0, .notify_ep = 0x81, .out_ep = 0x02, .in_ep = 0x82, .string = 4};
 // pid.codes test PID 0x0002 (0x0001 is h743_usb's): the PC finds this port by it
@@ -303,6 +483,7 @@ void test_main(void*) {
     check_rng();
     check_ethernet();
     check_sd_card();
+    check_ethercat();
 
     board::print(failed == 0 ? "HWTEST RESULT: PASS (" : "HWTEST RESULT: FAIL (");
     board::print_dec(passed);
@@ -314,6 +495,7 @@ void test_main(void*) {
     board::print_dec(unsupported);
     board::print(" unsupported)\n");
     board::flush();
+    if (ecat_running) board::print("HWTEST ECAT READY\n");
     run_usb();
 }
 

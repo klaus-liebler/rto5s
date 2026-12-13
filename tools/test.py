@@ -43,7 +43,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "mqtt": (r"include/rtos/(mqtt/|net/mqtt)", ["mqtt"], NET),
     "opcua": (r"include/rtos/opcua/|src/opcua/|tests/open62541/", ["opcua*"], NET),
     "bacnet": (r"(include/rtos|src)/bacnet/", ["bacnet*"], NET),
-    "ethercat": (r"include/rtos/ethercat/", ["ethercat", "canopen"], {}),
+    "ethercat": (r"include/rtos/ethercat/|include/rtos/devices/lan9253", ["ethercat", "canopen"], {}),
     "canopen": (r"include/rtos/canopen/", ["canopen"], {}),
     "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),

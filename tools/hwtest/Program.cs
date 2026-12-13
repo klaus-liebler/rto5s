@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 //
 // rto5s hardware end-to-end test of the Factory Control Unit revision 3 (docs/hwtest.md).
 //
@@ -7,8 +7,9 @@
 //
 // One run flashes three images one after the other and checks each:
 //   1. h743_selftest  the kernel self-test on the real core (PendSV, FPU, priorities, SysTick ...)
-//   2. fcu_hwtest     the board checks (clock, caches, RNG, PHY and link, SD card), then the USB
-//                     CDC-ACM echo against Windows' USB stack
+//   2. fcu_hwtest     the board checks (clock, caches, RNG, PHY and link, SD card, the LAN9253), then
+//                     the USB CDC-ACM echo against Windows' USB stack and, with --ethercat, the
+//                     EtherCAT slave against the PC's master (EtherCatSuite)
 //   3. fcu_net        the network firmware: every protocol end to end (NetworkSuite)
 // The PDF report is written only when every check passed; a text log is written always.
 using System.Net;
@@ -36,6 +37,7 @@ public sealed class Options
     public string Operator = Environment.UserName;
     public string? Serve;
     public bool NoBroker;
+    public string? EthercatAdapter;
 
     public string WebDir => Path.Combine(BuildDir, "web");
     public string Elf(string name) => name switch
@@ -79,6 +81,7 @@ public sealed class Options
                 case "--operator": o.Operator = Next(); break;
                 case "--serve": o.Serve = Next(); break;
                 case "--no-broker": o.NoBroker = true; break;
+                case "--ethercat": o.EthercatAdapter = Next(); break;
                 case "-v": case "--verbose": o.Verbose = true; break;
                 case "-h": case "--help": throw new ArgumentException("");
                 default: throw new ArgumentException($"unknown option {args[i]}");
@@ -96,7 +99,9 @@ public sealed class Options
         }
         if (o.Certs == "") o.Certs = Path.Combine(o.Root, "certs");
         if (o.OutDir == "") o.OutDir = Path.Combine(o.Root, "build", "hwtest-reports");
-        if (o.Only.Count == 0) o.Only = ["selftest", "board", "usb", "net"];
+        if (o.Only.Count == 0) o.Only = o.EthercatAdapter != null ? ["selftest", "board", "usb", "ecat"] : ["selftest", "board", "usb", "net"];
+        if (o.Only.Contains("ecat") && o.EthercatAdapter == null && !o.Renode)
+            throw new ArgumentException("ecat needs --ethercat ADAPTER (the PC's adapter on the FCU's EtherCAT port A)");
         if (!o.Renode && o.ConsolePort == null)
             throw new ArgumentException("--console COMx (the ST-LINK's virtual COM port) is needed for the board");
         return o;
@@ -114,7 +119,9 @@ public sealed class Options
           --out DIR          report directory (default build/hwtest-reports)
           --host-ip A        the PC's address on the test adapter (default 192.168.250.1)
           --device-ip A      the address the PC's DHCP server gives the FCU (default 192.168.250.2)
-          --only LIST        selftest,board,usb,net (default: all)
+          --only LIST        selftest,board,usb,net,ecat (default: all but ecat; with --ethercat
+                             all but net: one PC adapter is on either the LAN or the EtherCAT port)
+          --ethercat NAME    the PC's adapter on the FCU's EtherCAT port A (e.g. "Ethernet 5"; Npcap)
           --operator NAME    who ran the test (default: the Windows user)
           -v                 show the firmware's console
           --serve IMAGE      no test: run net or wsecho (fcu_net_wsecho) on the FCU and serve DHCP,
@@ -145,7 +152,7 @@ public static class Program
         {
             Facts(o, results);
             if (o.Only.Contains("selftest")) Selftest(o, results, target);
-            if (o.Only.Contains("board") || o.Only.Contains("usb")) Board(o, results, target);
+            if (o.Only.Contains("board") || o.Only.Contains("usb") || o.Only.Contains("ecat")) Board(o, results, target);
             if (o.Only.Contains("net")) await Network(o, results, target);
         }
         catch (Exception e)
@@ -260,8 +267,9 @@ public static class Program
 
     static void Board(Options o, Results r, ITarget target)
     {
-        var s = Image(o, r, "Board checks and USB", "fcu_hwtest: clocks, caches, RNG, Ethernet PHY and link, SD card (read only); " +
-                      "then a CDC-ACM echo device on USB2_OTG_FS against the PC's USB stack.", o.Elf("hwtest"));
+        var s = Image(o, r, "Board checks, USB and EtherCAT", "fcu_hwtest: clocks, caches, RNG, Ethernet PHY and link, SD card (read only), " +
+                      "the LAN9253 EtherCAT controller; then a CDC-ACM echo device on USB2_OTG_FS against the PC's USB stack and an " +
+                      "EtherCAT slave against the PC's EtherCAT master.", o.Elf("hwtest"));
         var console = target.Start(o.Elf("hwtest"), "fcu_rev3.resc", "HWTEST BEGIN");
         var result = console.WaitFor("HWTEST RESULT:", TimeSpan.FromSeconds(60));
         foreach (var line in console.Lines)
@@ -270,7 +278,9 @@ public static class Program
             if (info.Success)
                 r.Facts[info.Groups[1].Value switch { "uid" => "MCU unique ID", "mac" => "MAC address", "sysclk_hz" => "Core clock (Hz)", var k => k }] = info.Groups[2].Value;
             var m = System.Text.RegularExpressions.Regex.Match(line, @"^HWTEST CASE (\S+) (PASS|FAIL|SKIP|UNSUPPORTED) ?(.*)$");
-            if (!m.Success || !o.Only.Contains("board"))
+            // the LAN9253's cases belong to the EtherCAT part too: a run with the cable on port A
+            // records them without the board checks (eth.link needs the cable on the LAN port)
+            if (!m.Success || !(o.Only.Contains("board") || (o.Only.Contains("ecat") && m.Groups[1].Value.StartsWith("ecat."))))
                 continue;
             var verdict = m.Groups[2].Value switch
             {
@@ -278,14 +288,30 @@ public static class Program
                 "SKIP" => Verdict.Skip,
                 // Renode's core has no I-cache model (the Renode test allows exactly this); the board never
                 "UNSUPPORTED" when o.Renode && m.Groups[1].Value == "cache" => Verdict.Skip,
+                // no LAN9253 model in Renode
+                "UNSUPPORTED" when o.Renode && m.Groups[1].Value == "ecat.esc" => Verdict.Skip,
+                // the PC's adapter is on EtherCAT port A in this run, not on the LAN port
+                "FAIL" when o.EthercatAdapter != null && m.Groups[1].Value == "eth.link" => Verdict.Skip,
                 _ => Verdict.Fail,
             };
-            r.Add(m.Groups[1].Value, verdict, m.Groups[3].Value);
+            r.Add(m.Groups[1].Value, verdict, verdict == Verdict.Skip && m.Groups[2].Value == "FAIL"
+                                                  ? "not checked: the cable is on EtherCAT port A (--ethercat)" : m.Groups[3].Value);
         }
         if (o.Only.Contains("board"))
-            r.Add("board checks result", result != null && result.Contains(": PASS"), result ?? "no result within 60 s");
+        {
+            // with the cable on EtherCAT port A the firmware's eth.link fails by design: the result
+            // counts then without it
+            var failedCases = console.Lines.Where(l => l.StartsWith("HWTEST CASE ") && l.Split(' ')[3] == "FAIL").Select(l => l.Split(' ')[2]).ToList();
+            bool ok = result != null && (result.Contains(": PASS") || (o.EthercatAdapter != null && failedCases.SequenceEqual(["eth.link"])));
+            r.Add("board checks result", ok, (result ?? "no result within 60 s") + (ok && !result!.Contains(": PASS") ? " - the one failure is eth.link (cable on port A)" : ""));
+        }
         if (o.Only.Contains("usb"))
             Usb(o, r, console);
+        if (o.Only.Contains("ecat"))
+        {
+            if (o.Renode) r.Add("EtherCAT master against the slave", Verdict.Skip, "Renode: no LAN9253 model");
+            else new EtherCatSuite(o, r, console).Run();
+        }
         s.Console.AddRange(console.Lines);
         target.Stop();
     }

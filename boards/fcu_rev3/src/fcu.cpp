@@ -5,6 +5,7 @@
 #include <array>
 
 #include "rtos/port/cm7/cache.hpp"
+#include "rtos/port/cortex_m/cycle_counter.hpp"
 #include "rtos/port/stm32h7/chip.hpp"
 #include "rtos/port/stm32h7/mpu.hpp"
 #include "rtos/port/stm32h7/usart.hpp"
@@ -45,6 +46,19 @@ void init_ethernet() noexcept {
 }
 
 void init_sdcard() noexcept { h7::gpio::configure<pins::sdcard>(); }
+
+void init_ethercat() noexcept {
+    h7::gpio::configure<pins::ethercat>();  // RST# low
+    spin(sysclk_hz / 500);                  // >= 2 ms reset pulse
+    h7::gpio::write(pins::ethercat_reset, true);
+}
+
+void EthercatBus::wait_ns(std::uint32_t ns) noexcept {
+    const auto cycles = static_cast<std::uint32_t>(std::uint64_t{ns} * sysclk_hz / 1'000'000'000u) + 1;
+    const std::uint32_t start = rtos::port::cortex_m::CycleCounter::now();
+    while (rtos::port::cortex_m::CycleCounter::now() - start < cycles) {
+    }
+}
 
 void init_usb() noexcept {
     h7::gpio::configure<pins::usb>();

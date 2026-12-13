@@ -48,10 +48,11 @@ if(EXISTS "${RTOS_RENODE}")
                      --exe ${RTOS_RENODE} --result "PLCSLOTS RESULT")
     set_tests_properties(h743_plcslots_renode PROPERTIES TIMEOUT 120)
     # the hardware test firmware's board checks against the FCU revision 3 model (on the board:
-    # tools/hwtest). Renode's Cortex-M7 does not keep CCR.IC set (no I-cache model).
+    # tools/hwtest). Renode's Cortex-M7 does not keep CCR.IC set (no I-cache model), and the platform has
+    # no LAN9253 model (ecat.esc).
     add_test(NAME hwtest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_hwtest> --platform fcu_rev3
-                     --exe ${RTOS_RENODE} --result "HWTEST RESULT" --allow-unsupported cache)
+                     --exe ${RTOS_RENODE} --result "HWTEST RESULT" --allow-unsupported cache --allow-unsupported ecat.esc)
     set_tests_properties(hwtest_renode PROPERTIES TIMEOUT 120)
     add_test(NAME h743_selftest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_selftest> --platform stm32h743

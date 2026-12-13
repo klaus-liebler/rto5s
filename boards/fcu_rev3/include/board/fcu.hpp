@@ -13,6 +13,9 @@
 //              PA1 REF_CLK  PA2 MDIO  PC1 MDC  PA7 CRS_DV  PC4 RXD0  PC5 RXD1
 //              PB11 TX_EN   PB12 TXD0 PB13 TXD1           PA0 ETH_RST (GPIO, low active)
 //   SD card  SDMMC1 1-bit: D0 PC8, CK PC12, CMD PD2 (10 k pull-ups on the board), DET PC15
+//   EtherCAT LAN9253 (U13) on the QUADSPI lines, driven as plain SPI by GPIO (EthercatBus):
+//              PC11 SCS#  PB2 SCK  PE7 SI (SIO0)  PE8 SO (SIO1)  PE9/PE10 SIO2/SIO3 (held high)
+//              PC14 IRQ (open drain, active low)  PB0/PB1 SYNC0/SYNC1 (unused)  PA6 RST#
 // Pins from the revision 3 netlist (kicad-cli, 2026-11-08), functions checked against ST's pin
 // database (stm32h7/pin_functions.hpp).
 #pragma once
@@ -107,13 +110,30 @@ inline constexpr std::array sdcard{
     gpio::alternate({gpio::GpioPort::D, 2}, gpio::Signal::SDMMC1_CMD, gpio::Speed::High),
     gpio::input(sdcard_detect_pin, gpio::Pull::Up),
 };
+/// EtherCAT: the LAN9253's QUADSPI lines as plain SPI mode 0 by GPIO, as the FCU firmware drives them;
+/// RST# held low until init_ethercat(). init_ethercat()
+inline constexpr gpio::Pin ethercat_cs{gpio::GpioPort::C, 11}, ethercat_sck{gpio::GpioPort::B, 2},
+    ethercat_si{gpio::GpioPort::E, 7}, ethercat_so{gpio::GpioPort::E, 8}, ethercat_irq{gpio::GpioPort::C, 14},
+    ethercat_reset{gpio::GpioPort::A, 6};
+inline constexpr std::array ethercat{
+    gpio::output(ethercat_cs, /*high = deselected*/ true, gpio::Speed::High),
+    gpio::output(ethercat_sck, false, gpio::Speed::High),
+    gpio::output(ethercat_si, false, gpio::Speed::High),
+    gpio::input(ethercat_so, gpio::Pull::Up),
+    gpio::output({gpio::GpioPort::E, 9}, true),   // SIO2: not used in single SPI
+    gpio::output({gpio::GpioPort::E, 10}, true),  // SIO3
+    gpio::input(ethercat_irq, gpio::Pull::Up),
+    gpio::input({gpio::GpioPort::B, 0}, gpio::Pull::Down),  // SYNC0
+    gpio::input({gpio::GpioPort::B, 1}, gpio::Pull::Down),  // SYNC1
+    gpio::output(ethercat_reset, /*high = out of reset*/ false),
+};
 /// USB: USB2_OTG_FS with its embedded full-speed PHY (ST pin data: PA11 OTG_FS_DM, PA12 OTG_FS_DP,
 /// AF10). init_usb()
 inline constexpr std::array usb{
     gpio::alternate({gpio::GpioPort::A, 11}, gpio::Signal::USB_OTG_FS_DM, gpio::Speed::VeryHigh),
     gpio::alternate({gpio::GpioPort::A, 12}, gpio::Signal::USB_OTG_FS_DP, gpio::Speed::VeryHigh),
 };
-static_assert(gpio::pins_distinct(base, ethernet, sdcard, usb));
+static_assert(gpio::pins_distinct(base, ethernet, sdcard, ethercat, usb));
 }  // namespace pins
 
 /// The console UART (USART3): a product that lists its U(S)ARTs includes it.
@@ -127,6 +147,37 @@ void init_ethernet() noexcept;
 
 /// SD card slot: SDMMC1 1-bit bus and the card detect input (pulled up).
 void init_sdcard() noexcept;
+
+/// EtherCAT: the LAN9253's pins and a reset pulse (RST# low >= 1 ms); the ESC answers on SPI some
+/// milliseconds later (Lan9253::probe() repeated).
+void init_ethercat() noexcept;
+
+/// The LAN9253's SPI by GPIO (rtos::devices::Lan9253Bus): mode 0, MSB first.
+struct EthercatBus {
+    static void select(bool on) noexcept {
+        gpio::write(pins::ethercat_cs, !on);
+        pause();
+    }
+    static std::uint8_t transfer(std::uint8_t out) noexcept {
+        std::uint8_t in = 0;
+        for (int bit = 7; bit >= 0; --bit) {
+            gpio::write(pins::ethercat_si, ((out >> bit) & 1u) != 0);
+            pause();
+            gpio::write(pins::ethercat_sck, true);
+            in = static_cast<std::uint8_t>((in << 1) | (gpio::read(pins::ethercat_so) ? 1u : 0u));
+            pause();
+            gpio::write(pins::ethercat_sck, false);
+        }
+        return in;
+    }
+    /// At least `ns` nanoseconds (the DWT cycle counter: CycleCounter::enable() first).
+    static void wait_ns(std::uint32_t ns) noexcept;
+
+private:
+    static void pause() noexcept {
+        for (int i = 0; i < 6; ++i) __asm volatile("nop");
+    }
+};
 
 /// USB device (USB-C): USB2_OTG_FS on PA11 (DM) / PA12 (DP), AF10; its supply detector,
 /// HSI48 + CRS and clock (board::UsbDevice). Call before UsbDevice::start().
