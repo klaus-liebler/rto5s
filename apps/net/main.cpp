@@ -128,7 +128,7 @@ constexpr unsigned char opcua_private_key[] = {
 constexpr unsigned char ca_certificate[] = {
 #embed "ca.der"
 };
-constexpr unsigned char opcua_chain[] = {  // the CA, or the RSA CA of OPC UA (RTOS_OPCUA_RSA_CA)
+constexpr unsigned char opcua_chain[] = {  // the OPC UA CA (RTOS_OPCUA_CA_CERT)
 #embed "opcua_chain.der"
 };
 constexpr unsigned char ssh_host_key[] = {

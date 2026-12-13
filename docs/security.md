@@ -9,20 +9,22 @@ A device needs:
 | `server.der`, `server.key.der` | HTTPS server certificate, SAN = DNS name and IP of the device | ECDSA P-256 |
 | `opcua.der`, `opcua.key.der` | OPC UA application certificate, SAN = ApplicationUri, DNS name, IP | RSA-2048 (Basic256Sha256 requires RSA) |
 | `ca.der` | the CA that OPC UA client certificates must chain to | |
+| `opcua_chain.der` | sent after the OPC UA certificate: the OPC UA CA (`opcua_ca.der`) | |
 
 The firmware embeds them with `#embed` from a directory given by `--embed-dir`. RSA exists only for OPC UA: wolfSSL is built with RSA, but TLS never offers it.
 
-### Project CA
+### Project CAs
 
-[tools/make_ca.py](../tools/make_ca.py) creates a CA once:
+[tools/make_ca.py](../tools/make_ca.py) creates the two CAs once:
 
 ```
-python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory> --name rtoosCA
+python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory>           # rtoosCA
+python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory> --rsa     # rtoosOpcUaCA
 ```
 
-Its profile:
+Their profile:
 
-- **Key:** ECDSA P-256 with SHA-256, the curve that the device and TLS use anyway, so the TLS chain needs no RSA. The OPC UA RSA-2048 certificate is signed by the same CA.
+- **Key:** rtoosCA has ECDSA P-256 with SHA-256, the curve that the device and TLS use anyway, so the TLS chain needs no RSA. It signs the HTTPS certificates and the OPC UA client certificates. rtoosOpcUaCA has RSA-2048 with sha256WithRSAEncryption and signs only the OPC UA application certificates: the OPC Foundation's .NET stack rejects an RSA certificate with an ECDSA signature for Basic256Sha256 (BadCertificatePolicyCheckFailed), and `pathlen:0` leaves no room for an RSA intermediate under rtoosCA. An OPC UA client trusts both: rtoosOpcUaCA for the server, rtoosCA for its own certificate.
 - **Extensions per RFC 5280:** `basicConstraints` critical with `CA:TRUE, pathlen:0`, `keyUsage` critical (keyCertSign, cRLSign), and a Subject Key Identifier. Strict verifiers such as OpenSSL `-x509_strict` and Python 3.13+ accept it.
 - **Name constraints (critical):** the CA signs only names under `.local` and private IPv4 networks (10/8, 172.16/12, 192.168/16). Even with the key, nobody can forge a certificate for a public name.
 
@@ -40,7 +42,7 @@ rtos_certificates(my_certs DIR ${CMAKE_SOURCE_DIR}/certs
 target_link_libraries(my_firmware PRIVATE my_certs)   # adds --embed-dir
 ```
 
-At every configure step it checks the certificates strictly against the CA (`-x509_strict`, host name, IP, ApplicationUri, at least 30 days left) and issues them again only when needed: 397 days validity. The CA comes from `RTOS_CA_CERT` and `RTOS_CA_KEY` (CMake cache or environment). Without them, a local test CA with the same profile is created in the certificate directory. It also issues `opcua_client.*` for the tests.
+At every configure step it checks the certificates strictly against their CA (`-x509_strict`, host name, IP, ApplicationUri, at least 30 days left) and issues them again only when needed: 397 days validity. The CAs come from `RTOS_CA_CERT`/`RTOS_CA_KEY` and `RTOS_OPCUA_CA_CERT`/`RTOS_OPCUA_CA_KEY` (CMake cache or environment; the presets look in `%USERPROFILE%\OneDrive - HSOS\certificates`). Without them, local test CAs with the same profiles are created in the certificate directory. It also issues `opcua_client.*` for the tests.
 
 Certificate directories contain unencrypted development keys: keep them out of version control.
 

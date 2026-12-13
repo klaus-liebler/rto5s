@@ -7,8 +7,10 @@
       "generator": "Ninja",
       "cacheVariables": {
         "RTOS_GCC_ROOT": "C:/opt/msys64/ucrt64",
-        "RTOS_CA_CERT": "C:/Users/klaus/OneDrive - HSOS/certificates/rtoosCA.pem.crt",
-        "RTOS_CA_KEY": "C:/Users/klaus/OneDrive - HSOS/certificates/rtoosCA.pem.key"
+        "RTOS_CA_CERT": "$penv{USERPROFILE}/OneDrive - HSOS/certificates/rtoosCA.pem.crt",
+        "RTOS_CA_KEY": "$penv{USERPROFILE}/OneDrive - HSOS/certificates/rtoosCA.pem.key",
+        "RTOS_OPCUA_CA_CERT": "$penv{USERPROFILE}/OneDrive - HSOS/certificates/rtoosOpcUaCA.pem.crt",
+        "RTOS_OPCUA_CA_KEY": "$penv{USERPROFILE}/OneDrive - HSOS/certificates/rtoosOpcUaCA.pem.key"
       },
       "environment": {
         "PATH": "C:/opt/msys64/ucrt64/bin;$penv{PATH}"

@@ -3,13 +3,16 @@
 """Server certificate for the FCU web server, signed by a CA (tools/make_ca.py).
 
   make_certs.py <openssl executable> <output directory> --ca-cert <crt> --ca-key <key>
-  make_certs.py <openssl executable> <output directory>      # local test CA
-                [--host fcu.local] [--ip 192.168.77.2] [--opcua-uri urn:...] [--opcua-rsa-ca]
+                [--opcua-ca-cert <crt> --opcua-ca-key <key>]
+  make_certs.py <openssl executable> <output directory>      # local test CAs
+                [--host fcu.local] [--ip 192.168.77.2] [--opcua-uri urn:...]
 
 with --ca-cert/--ca-key  sign with that CA; the key is only read by openssl, never
                          copied. The CA should follow tools/make_ca.py's profile.
 without                  create (once) a local test CA with the same profile in the
                          output directory; import ca.crt into the trust store to use it.
+--opcua-ca-cert/-key     the OPC UA CA (make_ca.py --rsa) that signs opcua.der; without, a local
+                         test OPC UA CA with its profile in the output directory.
 
 Output:
   ca.crt / ca.der              the signing CA's certificate (public)
@@ -19,16 +22,15 @@ Output:
   opcua.der / opcua.key.der    OPC UA application instance certificate (RSA-2048: the
                                Basic256Sha256 security policy needs RSA), SAN URI = the
                                server's ApplicationUri (<opcua-uri>), DNS <host>, IP <ip>
-  opcua_chain.der              what the server sends after its OPC UA certificate: the CA, or
-                               with --opcua-rsa-ca opcua_ca.der
-  opcua_ca.crt/.der/.key.pem   with --opcua-rsa-ca: an RSA-2048 root CA of its own for OPC UA
-                               (pathlen 0, the CA's name constraints) that signs opcua.der with
-                               sha256WithRSAEncryption. The OPC Foundation's .NET stack rejects an
+  opcua_chain.der              what the server sends after its OPC UA certificate: opcua_ca.der
+  opcua_ca.crt/.der            the OPC UA CA (RSA-2048, make_ca.py --rsa) that signs opcua.der with
+                               sha256WithRSAEncryption: the OPC Foundation's .NET stack rejects an
                                RSA application certificate with an ECDSA signature for
                                Basic256Sha256 (BadCertificatePolicyCheckFailed, "minimum signature
-                               algorithm length"). An intermediate under the CA is not possible:
-                               make_ca.py's profile is pathlen 0. Client certificates stay under
-                               the CA, the TLS chain stays ECDSA.
+                               algorithm length"), and an intermediate under the CA is not possible
+                               (make_ca.py's profile is pathlen 0). Client certificates stay under
+                               the CA, the TLS chain stays ECDSA. opcua_ca.key: the local test OPC
+                               UA CA's key (without --opcua-ca-cert)
   opcua_client.der/.key.der    OPC UA client certificate signed by the CA (tests, asyncua;
   opcua_client.crt/.key.pem    import into UAExpert & Co.), SAN URI urn:rto5s:test-client
   opcua_rogue.der/.key.der     self-signed OPC UA client certificate: must be rejected
@@ -158,8 +160,8 @@ def main() -> None:
     ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA)")
     ap.add_argument("--ip", default=DEFAULT_IP, help="IPv4 address in the certificates (private range for rtoosCA)")
     ap.add_argument("--opcua-uri", default=DEFAULT_OPCUA_URI, help="OPC UA ApplicationUri of the server")
-    ap.add_argument("--opcua-rsa-ca", action="store_true",
-                    help="sign the OPC UA certificate by an RSA root CA of its own (opcua_ca)")
+    ap.add_argument("--opcua-ca-cert", type=pathlib.Path, help="the OPC UA CA (make_ca.py --rsa)")
+    ap.add_argument("--opcua-ca-key", type=pathlib.Path)
     args = ap.parse_args()
     openssl, out = args.openssl, args.out
     host, ip = args.host, args.ip
@@ -185,31 +187,36 @@ def main() -> None:
             (out / "testCA.pem.key").replace(ca_key)
             run(openssl, "x509", "-in", str(ca_crt), "-outform", "DER", "-out", str(out / "ca.der"))
 
+    # the OPC UA CA: the given one (its key only read by openssl), else a local test CA once
     opcua_ca = out / "opcua_ca.crt"
-    if args.opcua_rsa_ca:
-        if not (opcua_ca.exists() and (out / "opcua_ca.key.pem").exists() and
-                ok(openssl, "verify", "-x509_strict", "-CAfile", str(opcua_ca), str(opcua_ca)) and
-                ok(openssl, "x509", "-in", str(opcua_ca), "-noout", "-checkend", str(60 * 24 * 3600))):
-            issue_rsa(openssl, out, "opcua_ca", "rto5s OPC UA RSA CA", "", "", None, None,
-                      profile="basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n"
-                              "nameConstraints=critical,permitted;DNS:local,permitted;IP:10.0.0.0/255.0.0.0,"
-                              "permitted;IP:172.16.0.0/255.240.0.0,permitted;IP:192.168.0.0/255.255.0.0\n")
-            (out / "opcua.crt").unlink(missing_ok=True)  # re-issue under the new OPC UA CA
-            print("make_certs: issued the OPC UA RSA root CA")
-        if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
-            issue_rsa(openssl, out, "opcua", f"{host} OPC UA", opcua_san, "serverAuth,clientAuth", opcua_ca,
-                      out / "opcua_ca.key.pem")
-            print(f"make_certs: issued OPC UA certificate for {opcua_san} under the OPC UA RSA CA")
-            if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
-                raise SystemExit("make_certs: the OPC UA certificate does not verify against its RSA CA")
-        chain = (out / "opcua_ca.der").read_bytes()
-    else:
-        for f in ("opcua_ca.crt", "opcua_ca.der", "opcua_ca.key.pem", "opcua_ca.key.der"):
+    if args.opcua_ca_cert is not None:
+        opcua_ca_key = args.opcua_ca_key
+        if opcua_ca_key is None or not opcua_ca_key.exists() or not args.opcua_ca_cert.exists():
+            raise SystemExit(f"make_certs: {args.opcua_ca_cert} / {opcua_ca_key} not found")
+        if not opcua_ca.exists() or opcua_ca.read_bytes() != args.opcua_ca_cert.read_bytes():
+            shutil.copyfile(args.opcua_ca_cert, opcua_ca)
+            run(openssl, "x509", "-in", str(opcua_ca), "-outform", "DER", "-out", str(out / "opcua_ca.der"))
+            (out / "opcua.crt").unlink(missing_ok=True)  # re-issue under this CA
+        for f in ("opcua_ca.key", "opcua_ca.key.pem", "opcua_ca.key.der"):  # a former local test CA
             (out / f).unlink(missing_ok=True)
-        if not opcua_valid(openssl, out, ca_crt, "opcua", host, ip, args.opcua_uri):
-            issue_rsa(openssl, out, "opcua", f"{host} OPC UA", opcua_san, "serverAuth,clientAuth", ca_crt, ca_key)
-            print(f"make_certs: issued OPC UA certificate for {opcua_san}")
-        chain = (out / "ca.der").read_bytes()
+    else:
+        opcua_ca_key = out / "opcua_ca.key"
+        if not opcua_ca_key.exists():
+            subprocess.run([sys.executable, "-I", str(pathlib.Path(__file__).with_name("make_ca.py")), openssl,
+                            str(out), "--rsa", "--name", "testOpcUaCA"], check=True, stdout=subprocess.DEVNULL)
+            (out / "testOpcUaCA.pem.crt").replace(opcua_ca)
+            (out / "testOpcUaCA.pem.key").replace(opcua_ca_key)
+            run(openssl, "x509", "-in", str(opcua_ca), "-outform", "DER", "-out", str(out / "opcua_ca.der"))
+            (out / "opcua.crt").unlink(missing_ok=True)
+            for f in ("opcua_ca.key.pem", "opcua_ca.key.der"):  # the former --opcua-rsa-ca layout
+                (out / f).unlink(missing_ok=True)
+            print("make_certs: created a local test OPC UA CA")
+    if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
+        issue_rsa(openssl, out, "opcua", f"{host} OPC UA", opcua_san, "serverAuth,clientAuth", opcua_ca, opcua_ca_key)
+        print(f"make_certs: issued OPC UA certificate for {opcua_san} under the OPC UA CA")
+        if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
+            raise SystemExit("make_certs: the OPC UA certificate does not verify strictly against the OPC UA CA")
+    chain = (out / "opcua_ca.der").read_bytes()
     if not (out / "opcua_chain.der").exists() or (out / "opcua_chain.der").read_bytes() != chain:
         (out / "opcua_chain.der").write_bytes(chain)
     if not opcua_valid(openssl, out, ca_crt, "opcua_client"):

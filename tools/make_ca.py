@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Create the project's development root CA (once).
+"""Create the project's development root CAs (once).
 
   make_ca.py <openssl executable> <directory> [--name rtoosCA]
+  make_ca.py <openssl executable> <directory> --rsa [--name rtoosOpcUaCA]
 
 Writes <name>.pem.crt and <name>.pem.key into <directory>; refuses to overwrite.
 
@@ -15,6 +16,11 @@ Profile (chosen for this project; RFC 5280 compliant, passes strict verifiers):
   nameConstraints  critical, permitted: DNS *.local, IPv4 10/8, 172.16/12, 192.168/16
                  - even a leaked key cannot vouch for public names or addresses
   validity       10 years
+--rsa: the OPC UA CA - the same profile with an RSA-2048 key and sha256WithRSAEncryption, CN
+"rto5s FCU OPC UA CA". It signs only the OPC UA application instance certificates: the OPC
+Foundation's .NET stack rejects an RSA certificate with an ECDSA signature for Basic256Sha256
+(BadCertificatePolicyCheckFailed), and pathlen 0 leaves no room for an RSA intermediate under the
+ECDSA CA. OPC UA clients trust it next to the ECDSA CA; client certificates stay under that one.
 The key is stored unencrypted (the build signs server certificates unattended);
 keep the directory private.
 """
@@ -31,7 +37,7 @@ x509_extensions = v3_ca
 
 [dn]
 O = Klaus Liebler personal
-CN = rto5s FCU development CA
+CN = {cn}
 
 [v3_ca]
 basicConstraints = critical, CA:TRUE, pathlen:0
@@ -45,17 +51,20 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("openssl")
     ap.add_argument("directory", type=pathlib.Path)
-    ap.add_argument("--name", default="rtoosCA")
+    ap.add_argument("--name", help="file name stem (default rtoosCA, with --rsa rtoosOpcUaCA)")
+    ap.add_argument("--rsa", action="store_true", help="the OPC UA CA: RSA-2048, sha256WithRSAEncryption")
     args = ap.parse_args()
+    args.name = args.name or ("rtoosOpcUaCA" if args.rsa else "rtoosCA")
+    cn = "rto5s FCU OPC UA CA" if args.rsa else "rto5s FCU development CA"
+    key_args = ["-newkey", "rsa:2048"] if args.rsa else ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
     crt = args.directory / f"{args.name}.pem.crt"
     key = args.directory / f"{args.name}.pem.key"
     if crt.exists() or key.exists():
         raise SystemExit(f"make_ca: {crt} or {key} exists - not overwriting")
     with tempfile.TemporaryDirectory() as tmp:
         cnf = pathlib.Path(tmp) / "ca.cnf"
-        cnf.write_text(CONFIG)
-        subprocess.run([args.openssl, "req", "-x509", "-new", "-config", str(cnf),
-                        "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-noenc",
+        cnf.write_text(CONFIG.format(cn=cn))
+        subprocess.run([args.openssl, "req", "-x509", "-new", "-config", str(cnf), *key_args, "-noenc",
                         "-keyout", str(key), "-out", str(crt), "-days", "3650", "-sha256"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     print(f"make_ca: created {crt} and {key}")

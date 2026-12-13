@@ -74,11 +74,12 @@ set(RTOS_CA_KEY "$ENV{RTOS_CA_KEY}" CACHE FILEPATH "CA private key (PEM); only r
 find_program(RTOS_OPENSSL openssl PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(RTOS_TOOLS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools)
-# OFF: rtoosCA signs the OPC UA certificate (ECDSA signature). ON: an RSA root CA of its own does
-# (sha256WithRSAEncryption), which the OPC Foundation's .NET stack requires for Basic256Sha256;
-# an intermediate under rtoosCA is impossible (pathlen 0). tools/make_certs.py. Use its own
-# RTOS_CERT_DIR: the host tests expect OFF.
-option(RTOS_OPCUA_RSA_CA "Sign the OPC UA certificate by an RSA root CA of its own" OFF)
+# RTOS_OPCUA_CA_CERT / RTOS_OPCUA_CA_KEY: the OPC UA CA (tools/make_ca.py --rsa, RSA-2048) that signs
+# the OPC UA application certificates with sha256WithRSAEncryption - the OPC Foundation's .NET stack
+# requires that for Basic256Sha256, and rtoosCA (pathlen 0) can have no RSA intermediate. Empty or
+# missing: a local test OPC UA CA in the certificate directory.
+set(RTOS_OPCUA_CA_CERT "$ENV{RTOS_OPCUA_CA_CERT}" CACHE FILEPATH "OPC UA CA certificate (PEM, RSA)")
+set(RTOS_OPCUA_CA_KEY "$ENV{RTOS_OPCUA_CA_KEY}" CACHE FILEPATH "OPC UA CA private key (PEM); only read by openssl")
 
 # rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [OPCUA_URI <uri>])
 # Creates/refreshes the HTTPS (ECDSA P-256) and OPC UA (RSA-2048) certificates of a device in
@@ -102,8 +103,10 @@ function(rtos_certificates target)
     if(C_OPCUA_URI)
         list(APPEND args --opcua-uri ${C_OPCUA_URI})
     endif()
-    if(RTOS_OPCUA_RSA_CA)
-        list(APPEND args --opcua-rsa-ca)
+    if(RTOS_OPCUA_CA_CERT AND EXISTS "${RTOS_OPCUA_CA_CERT}" AND EXISTS "${RTOS_OPCUA_CA_KEY}")
+        list(APPEND args --opcua-ca-cert "${RTOS_OPCUA_CA_CERT}" --opcua-ca-key "${RTOS_OPCUA_CA_KEY}")
+    elseif(RTOS_OPCUA_CA_CERT)
+        message(WARNING "RTOS_OPCUA_CA_CERT/RTOS_OPCUA_CA_KEY not found: using a local test OPC UA CA in ${C_DIR}")
     endif()
     execute_process(COMMAND ${Python3_EXECUTABLE} -I ${RTOS_TOOLS_DIR}/make_certs.py ${RTOS_OPENSSL} ${C_DIR} ${args}
                     COMMAND_ERROR_IS_FATAL ANY)
