@@ -98,6 +98,22 @@ def flash_part(segments: list[tuple[int, bytes]]) -> bytes:
     return bytes(part)
 
 
+# SRAM0/SRAM1 through the instruction bus are the same memory as through the data bus, 0x6F0000 lower
+IRAM = (0x40370000, 0x403E0000)
+IRAM_TO_DRAM = 0x6F0000
+
+
+def check_sram_overlap(segments: list[tuple[int, bytes]]) -> None:
+    """RAM segments must not share bytes, also not through the two buses' views of one SRAM: a
+    section the linker script does not place (an orphan, e.g. libstdc++'s .gcc_except_table) lands
+    behind the code, on the bytes of .data (esp32s3_ram.ld; the kernel's data was overwritten)."""
+    spans = sorted((addr - IRAM_TO_DRAM if IRAM[0] <= addr < IRAM[1] else addr, len(data), addr) for addr, data in segments)
+    for (a, n, orig_a), (b, _, orig_b) in zip(spans, spans[1:]):
+        if a + n > b:
+            raise SystemExit(f"RAM segments 0x{orig_a:08x} (+{n}) and 0x{orig_b:08x} overlap in SRAM "
+                             "(seen through the instruction and the data bus): a section the linker script does not place?")
+
+
 def merge(segments: list[tuple[int, bytes]]) -> list[tuple[int, bytes]]:
     """Adjacent segments become one (fewer headers, the ROM allows 16)."""
     out: list[tuple[int, bytes]] = []
@@ -140,6 +156,7 @@ def main() -> int:
     entry, segments = load_segments(elf)
     ram = [seg for seg in segments if flash_bus(seg[0]) is None]
     xip = sorted((seg for seg in segments if flash_bus(seg[0]) is not None), key=lambda seg: seg[0] - flash_bus(seg[0]))
+    check_sram_overlap(ram)
     image = build_image(entry, merge(ram), args.flash or "16MB")
     if xip:
         xip_offset = symbol(elf, "_rtos_xip_flash_offset")

@@ -55,6 +55,9 @@ SECTIONS
         *(.dram1 .dram1.*)
         *(.data .data.* .gnu.linkonce.d.* .sdata .sdata.*)
         *(.rodata .rodata.* .gnu.linkonce.r.*)
+        /* libstdc++'s exception tables (unused without exceptions): here rather than as orphans
+         * behind the code, where they would overlap .data (the same SRAM seen twice) */
+        *(.gcc_except_table .gcc_except_table.*)
         *(.rodata_wlog_error .rodata_wlog_error.* .rodata_wlog_warning .rodata_wlog_warning.*)
         *(.rodata_wlog_info .rodata_wlog_info.* .rodata_wlog_debug .rodata_wlog_debug.*)
         *(.rodata_wlog_verbose .rodata_wlog_verbose.*)

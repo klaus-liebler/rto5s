@@ -27,6 +27,10 @@ function(rtos_add_firmware name)
     add_executable(${name} ${FW_SOURCES} $<TARGET_OBJECTS:rtos_esp32s3_startup> $<TARGET_OBJECTS:rtos_xtensa_lx7_vectors>)
     target_link_libraries(${name} PRIVATE rtos_esp32s3 ${FW_LIBRARIES})
     target_link_options(${name} PRIVATE -T${FW_LINKER_SCRIPT})
+    # program headers exactly at their sections: with ld's default 4 KB page alignment a segment
+    # may start up to a page before its first section, and the ROM loads those bytes too - in SRAM1
+    # that seen through the other bus is the end of the code (tools/esp_image.py checks for overlap)
+    target_link_options(${name} PRIVATE -Wl,-z,max-page-size=16 -Wl,-z,common-page-size=16)
     set_property(TARGET ${name} APPEND PROPERTY LINK_DEPENDS ${FW_LINKER_SCRIPT})
     target_link_options(${name} PRIVATE -Wl,-Map=$<TARGET_FILE_DIR:${name}>/${name}.map)
     set_target_properties(${name} PROPERTIES SUFFIX .elf)
