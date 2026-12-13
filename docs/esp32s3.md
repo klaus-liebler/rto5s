@@ -275,6 +275,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   board (2026-12-13): sensor at 0x76 after every reset (10/10), about 19-21 degC, 41-47 %RH,
   1009.8 hPa, no I2C errors over the run.
 
+- USB-Serial-JTAG stays usable while the radio runs: the PHY's initialization switches the USB PHY
+  off unless `phy_bbpll_en_usb(true)` comes first (ESP-IDF's default on the ESP32-S3,
+  `CONFIG_ESP_PHY_ENABLE_USB`); the adapter calls it, `WifiConfig::keep_usb_phy = false` turns the
+  USB PHY off for the best radio performance.
+
 Not yet: the WPA crypto table (wolfCrypt or hardware), the libraries' power-save setting (pings
 40-120 ms), the hardware ECC/SHA accelerators for TLS.
 

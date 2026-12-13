@@ -98,6 +98,7 @@ struct esp_phy_calibration_data_t {
 };
 int register_chipv7_phy(const std::uint8_t* init_data, esp_phy_calibration_data_t* cal_data, int cal_mode);
 void phy_wakeup_init();
+void phy_bbpll_en_usb(bool en);
 void phy_close_rf();
 void phy_xpd_tsens();
 void phy_wifi_enable_set(std::uint8_t enable);
@@ -645,6 +646,16 @@ private:
             static esp_phy_calibration_data_t cal_data;  // the PHY keeps its own copy
             cal_data = {};
             (void)read_mac(cal_data.mac, 0);
+            // Without this the PHY's initialization switches the USB PHY off (it can lower the
+            // Wi-Fi performance): the USB-Serial-JTAG (debugger, console) disappears from the host
+            // as soon as the radio starts. ESP-IDF keeps it on by default on the ESP32-S3
+            // (CONFIG_ESP_PHY_ENABLE_USB, esp_phy/src/phy_init.c); Cfg::keep_usb_phy = false turns
+            // it off.
+            if constexpr (requires { Cfg::keep_usb_phy; }) {
+                phy_bbpll_en_usb(Cfg::keep_usb_phy);
+            } else {
+                phy_bbpll_en_usb(true);
+            }
             (void)register_chipv7_phy(init_data.data(), &cal_data, phy_rf_cal_full);
             phy_calibrated_ = true;
         } else {
