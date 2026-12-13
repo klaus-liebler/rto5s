@@ -104,12 +104,29 @@ void print_fault_registers() noexcept {
 // caller window relative to that a1. The thread later returned to that caller with a0..a3 read
 // from below its real stack pointer: garbage (crash, or a wrong sum).
 namespace {
-void test_register_windows() {
+// The chain runs in a thread of its own with a stack sized for it: 14 frames with their spilled
+// windows plus the interrupt frames are close to the runner's 1 KB (the kernel's stack check
+// stopped the runner there once the code layout changed).
+selftest::Kernel::Thread window_thread;
+alignas(16) std::array<std::byte, 4096> window_stack;
+volatile bool window_done = false;
+volatile bool window_ok = false;
+
+void window_main(void*) {
     const std::uint32_t expected = chain(14, 1, 2, false);
     window_test = true;
     const std::uint32_t got = chain(14, 1, 2, true);
     window_test = false;
-    selftest::report("register windows survive interrupts at levels 1-3", got == expected && isr_sink != 0);
+    window_ok = got == expected && isr_sink != 0;
+    window_done = true;
+}
+
+[[gnu::noinline]] void test_register_windows() {
+    ::kernel.create_thread(window_thread, {.name = "windows", .entry = &window_main, .stack = window_stack, .priority = 19});
+    for (unsigned i = 0; i < 1000 && !window_done; ++i) {
+        ::kernel.sleep(1);
+    }
+    selftest::report("register windows survive interrupts at levels 1-3", window_done && window_ok);
 }
 
 /// CCOUNT cycles while SYSTIMER (16 MHz from the crystal, independent of the CPU clock) counts 1 ms.
@@ -123,7 +140,7 @@ std::uint32_t cycles_per_ms() noexcept {
 
 // The clock tree took effect: the SYSTEM registers hold the configuration's values, and CCOUNT
 // counts the configured CPU clock against the crystal-derived SYSTIMER (+-2 %).
-void test_clock_tree() {
+[[gnu::noinline]] void test_clock_tree() {
     namespace clk = rtos::port::esp32s3::clock;
     constexpr clk::ClockRegisters regs = clk::clock_registers(target::clocks);
     const std::uint32_t per_conf = *reinterpret_cast<volatile std::uint32_t*>(clk::system_reg::cpu_per_conf);
@@ -145,7 +162,7 @@ void test_clock_tree() {
 // CCOUNT continuous. The combination: CCOUNT is derived from the time since reset times the core
 // clock, and a rate change without re-basing made it jump (backwards when slowing down), which
 // stalls a CCOMPARE tick until CCOUNT wraps.
-void test_clock_switch() {
+[[gnu::noinline]] void test_clock_switch() {
     namespace clk = rtos::port::esp32s3::clock;
     const std::uint32_t ps = xt::read_ps();
     target::interrupts_off();
@@ -172,7 +189,7 @@ constexpr unsigned gpio_cpu_int = 1;
 static_assert(xt::int_level[gpio_cpu_int] == 1);
 volatile std::uint32_t gpio_edges = 0;
 
-void test_gpio() {
+[[gnu::noinline]] void test_gpio() {
     constexpr auto pull_up = std::array{gpio::output(gpio_out), gpio::input(gpio_in, gpio::Pull::Up)};
     constexpr auto pull_down = std::array{gpio::input(gpio_in, gpio::Pull::Down)};
     constexpr auto edge = std::array{gpio::PinConfig{.pin = gpio_out, .mode = gpio::Mode::Output,
@@ -227,7 +244,7 @@ bool send_and_compare(Tx& tx, Rx& rx, std::span<const std::byte> sent) {
     return same;
 }
 
-void test_uart() {
+[[gnu::noinline]] void test_uart() {
     uart1.start();
     s3::intmatrix::map(decltype(uart1)::source) = uart_cpu_int;
     xt::enable_interrupt(uart_cpu_int);
@@ -255,7 +272,7 @@ void test_uart() {
 // Peripheral signals through the GPIO matrix, by name: UART1 TX drives GPIO6, which UART2 RX reads;
 // UART2 TX drives GPIO7, which UART1 RX reads. No wires: a pad's input sees what the pad drives
 // (IO_MUX FUN_IE), so the test runs on a bare module as well.
-void test_uart_pins() {
+[[gnu::noinline]] void test_uart_pins() {
     namespace gpio = rtos::port::esp32s3::gpio;
     using gpio::InSignal;
     using gpio::OutSignal;
@@ -291,7 +308,43 @@ void test_uart_pins() {
 }
 }  // namespace
 
+namespace {
+// Execute in place: this code runs from the instruction bus (0x42000000..), its constant table is
+// read through the data bus (0x3C000000..), both mapped by the start-up to the flash part behind
+// the boot image (esp32s3.ld, xip.hpp).
+constexpr std::array<std::uint32_t, 8> xip_table{0x01234567, 0x89ABCDEF, 0xDEADBEEF, 0xFEEDF00D,
+                                                 0x0BADCAFE, 0x13579BDF, 0x2468ACE0, 0x55AA55AA};
+[[gnu::noinline]] std::uint32_t xip_sum(const std::uint32_t* p) noexcept {
+    std::uint32_t sum = 0;
+    for (std::size_t i = 0; i < xip_table.size(); ++i) {
+        sum = sum * 31 + p[i];
+    }
+    return sum;
+}
+
+[[gnu::noinline]] void test_xip() {
+    static constexpr std::array<std::uint32_t, 8> table = xip_table;  // static: in .flash.rodata
+    const volatile std::uint32_t* const volatile tp = table.data();
+    const auto code = reinterpret_cast<std::uintptr_t>(&xip_sum);
+    const auto data = reinterpret_cast<std::uintptr_t>(const_cast<const std::uint32_t*>(tp));
+    constexpr std::uint32_t expected = [] {
+        std::uint32_t sum = 0;
+        for (const std::uint32_t v : xip_table) {
+            sum = sum * 31 + v;
+        }
+        return sum;
+    }();
+    selftest::report("code and constants execute in place from flash",
+                     code >= 0x4200'0000 && code < 0x4400'0000 && data >= 0x3C00'0000 && data < 0x3E00'0000 &&
+                         xip_sum(const_cast<const std::uint32_t*>(tp)) == expected);
+}
+}  // namespace
+
+// The tests stay out of line: inlined, their locals (UART buffers) would all sit in this frame,
+// below the register window test's deep call chain on the runner's 1 KB stack (the kernel's stack
+// check caught exactly that).
 void selftest::target_tests() {
+    test_xip();
     test_register_windows();
     test_clock_tree();
     test_clock_switch();

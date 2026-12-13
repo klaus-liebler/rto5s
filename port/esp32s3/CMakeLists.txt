@@ -1,5 +1,5 @@
 # Chip support ESP32-S3: headers, start-up, linker script, rtos_add_firmware() with the ROM boot image.
-set(RTOS_ESP32S3_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/esp32s3_ram.ld" CACHE FILEPATH
+set(RTOS_ESP32S3_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/esp32s3.ld" CACHE FILEPATH
     "linker script of the ESP32-S3 image")
 add_library(rtos_esp32s3 INTERFACE)
 target_include_directories(rtos_esp32s3 INTERFACE include)

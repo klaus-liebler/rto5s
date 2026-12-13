@@ -3,14 +3,17 @@
 """Turns an ESP32-S3 ELF into a boot image that the chip's ROM loads directly (no second-stage
 bootloader), and optionally into a whole flash image for QEMU.
 
-  esp_image.py firmware.elf firmware.img                 boot image (write it to flash offset 0)
+  esp_image.py firmware.elf firmware.img                 flash contents from offset 0 (write it there)
   esp_image.py firmware.elf firmware.img --flash 16MB    ... padded to a 16 MB flash image (QEMU -drive)
 
-The ROM reads the image from flash offset 0, copies every segment to its load address and jumps to
-the ELF's entry point. Only RAM segments are allowed: the ROM does not map flash (that is the
-firmware's job once it runs). The ROM's own data must stay intact while it loads: the segments
-must end below 0x3FCE9700 (DRAM view) / 0x403D9700 (IRAM view) - the ROM's stacks and .bss lie
-above (ESP-IDF bootloader.ld.in, esp32s3).
+The image has two parts (port/esp32s3/esp32s3.ld):
+  boot image  at flash offset 0: the RAM segments. The ROM reads it, copies every segment to its
+              load address and jumps to the ELF's entry point. The ROM's own data must stay intact
+              while it loads: the segments must end below 0x3FCE9700 (DRAM view) / 0x403D9700 (IRAM
+              view) - the ROM's stacks and .bss lie above (ESP-IDF bootloader.ld.in, esp32s3).
+  flash part  at the ELF symbol _rtos_xip_flash_offset: the segments on the instruction bus
+              (0x42000000..) and the data bus (0x3C000000..), each at offset + (address - bus base).
+              The ROM does not map flash; the firmware's start-up does (rtos/port/esp32s3/xip.hpp).
 
 Format (ESP32-S3 Technical Reference Manual, "Boot Control"; esptool's image format):
   header      0xE9, segment count, SPI mode, flash size << 4 | flash frequency, entry (LE u32)
@@ -36,6 +39,9 @@ FREQ_80M = 0xF
 
 # RAM the ROM may load into, in the CPU's views (Data bus / Instruction bus of SRAM0..2)
 RAM_RANGES = [(0x3FC88000, 0x3FCE9700), (0x40370000, 0x403D9700)]
+# flash through the caches: instruction bus and data bus (soc.h SOC_IROM_LOW, SOC_DROM_LOW), 32 MB each
+FLASH_BUSES = [0x42000000, 0x3C000000]
+BUS_SIZE = 0x02000000
 
 SHT_PROGBITS, SHT_NOBITS = 1, 8
 PT_LOAD = 1
@@ -58,6 +64,38 @@ def load_segments(elf: bytes) -> tuple[int, list[tuple[int, bytes]]]:
         segments.append((p_paddr, elf[p_offset:p_offset + p_filesz]))
     segments.sort()
     return e_entry, segments
+
+
+def symbol(elf: bytes, name: str) -> int | None:
+    """Value of a symbol in the ELF's .symtab."""
+    e_shoff, = struct.unpack_from("<I", elf, 0x20)
+    e_shentsize, e_shnum = struct.unpack_from("<HH", elf, 0x2E)
+    sections = [struct.unpack_from("<10I", elf, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    for sh in sections:
+        if sh[1] != 2:  # SHT_SYMTAB
+            continue
+        strtab = sections[sh[6]]
+        for off in range(sh[4], sh[4] + sh[5], 16):
+            st_name, st_value = struct.unpack_from("<II", elf, off)
+            end = elf.index(b"\0", strtab[4] + st_name)
+            if elf[strtab[4] + st_name:end] == name.encode():
+                return st_value
+    return None
+
+
+def flash_bus(addr: int) -> int | None:
+    return next((base for base in FLASH_BUSES if base <= addr < base + BUS_SIZE), None)
+
+
+def flash_part(segments: list[tuple[int, bytes]]) -> bytes:
+    """The XIP segments laid out from page 0 of the buses (the offset into the flash part)."""
+    part = bytearray()
+    for addr, data in segments:
+        offset = addr - flash_bus(addr)
+        if offset < len(part):
+            raise SystemExit(f"flash segment 0x{addr:08x} overlaps another one in the shared MMU pages")
+        part += b"\xff" * (offset - len(part)) + data
+    return bytes(part)
 
 
 def merge(segments: list[tuple[int, bytes]]) -> list[tuple[int, bytes]]:
@@ -98,8 +136,18 @@ def main() -> int:
     ap.add_argument("image", type=Path)
     ap.add_argument("--flash", choices=list(FLASH_SIZES), help="pad to a whole flash image of this size (QEMU)")
     args = ap.parse_args()
-    entry, segments = load_segments(args.elf.read_bytes())
-    image = build_image(entry, merge(segments), args.flash or "16MB")
+    elf = args.elf.read_bytes()
+    entry, segments = load_segments(elf)
+    ram = [seg for seg in segments if flash_bus(seg[0]) is None]
+    xip = sorted((seg for seg in segments if flash_bus(seg[0]) is not None), key=lambda seg: seg[0] - flash_bus(seg[0]))
+    image = build_image(entry, merge(ram), args.flash or "16MB")
+    if xip:
+        xip_offset = symbol(elf, "_rtos_xip_flash_offset")
+        if xip_offset is None or xip_offset % 0x10000:
+            raise SystemExit("flash segments need _rtos_xip_flash_offset (a multiple of 64 KB) in the ELF")
+        if len(image) > xip_offset:
+            raise SystemExit(f"boot image ({len(image)} bytes) runs into the flash part at 0x{xip_offset:x}")
+        image += b"\xff" * (xip_offset - len(image)) + flash_part(xip)
     if args.flash:
         size = 1 << (20 + FLASH_SIZES[args.flash])
         image += b"\xff" * (size - len(image))

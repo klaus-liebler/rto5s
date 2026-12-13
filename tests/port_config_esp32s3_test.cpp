@@ -10,6 +10,7 @@
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
+#include "rtos/port/esp32s3/xip.hpp"
 
 namespace {
 
@@ -210,6 +211,21 @@ TEST(Esp32s3Uart, FractionalDividerError) {
     EXPECT_EQ(s3::uart_registers({.baud = 3'000'000}).div16, 213u);
     EXPECT_EQ(s3::uart_baud_error({.baud = 3'000'000}), 15u);
     EXPECT_EQ(s3::uart_baud_error({.baud = 5'000'000}), 0u);  // 40 MHz / 8: exact
+}
+
+TEST(Esp32s3Xip, MmuEntriesAndPages) {
+    namespace x = s3::xip;
+    // ext_mem_defs.h: entry = flash page [13:0], SOC_MMU_ACCESS_FLASH = 0, SOC_MMU_INVALID = bit 14
+    EXPECT_EQ(x::mmu_flash_entry(16), 16u);  // flash offset 1 MB
+    EXPECT_EQ(x::field::mmu_invalid, 1u << 14);
+    // one entry serves both buses: 0x42010000 and 0x3C010000 are page 1
+    EXPECT_EQ(x::mmu_index(0x4201'0000), 1u);
+    EXPECT_EQ(x::mmu_index(0x3C01'0000), 1u);
+    EXPECT_EQ(x::mmu_index(0x43FF'FFFF), 511u);
+    EXPECT_EQ(x::pages_for(0), 0u);
+    EXPECT_EQ(x::pages_for(1), 1u);
+    EXPECT_EQ(x::pages_for(0x10000), 1u);
+    EXPECT_EQ(x::pages_for(0x10001), 2u);
 }
 
 }  // namespace

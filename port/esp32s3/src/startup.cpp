@@ -2,10 +2,13 @@
 //
 // ESP32-S3 start-up without a second-stage bootloader (docs/esp32s3.md, stage 1).
 //
-// The ROM has copied the image's segments (code, .rodata, .data) into SRAM and calls
+// The ROM has copied the image's RAM segments (vectors, start-up, IRAM code, .data) into SRAM and calls
 // rtos_esp32s3_entry on the PRO CPU, on its own boot stack (0x3FCE9710..0x3FCEB710), windowed
 // ABI, interrupts off (INTENABLE = 0), the APP CPU held in reset. What it does not do: .bss, the
-// constructors, the vector table, the coprocessors - and it left watchdogs running.
+// constructors, the vector table, the coprocessors, the flash mapping for the code and constant
+// data that execute in place (esp32s3.ld, xip.hpp) - and it left watchdogs running.
+//
+// This file is linked into the RAM part: the flash mapping runs first and touches nothing in flash.
 //
 // Contract violations: -fcontract-evaluation-semantic=quick_enforce traps (ILL instruction ->
 // IllegalInstruction exception -> rtos_xtensa_fatal).
@@ -14,6 +17,7 @@
 #include <cstdint>
 
 #include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/xip.hpp"
 #include "rtos/port/xtensa/core.hpp"
 
 namespace esp32s3 = rtos::port::esp32s3;
@@ -24,13 +28,58 @@ extern std::uint32_t _sbss, _ebss;
 extern void (*__init_array_start[])();
 extern void (*__init_array_end[])();
 extern char rtos_vector_table[];
+extern char _rtos_xip_flash_offset[], _rtos_xip_pages[];  // linker script values (their addresses)
 int main();
+
+// ROM (esp32s3.rom.ld, rom/cache.h)
+void ROM_Boot_Cache_Init();
+void rom_config_instruction_cache_mode(std::uint32_t size, std::uint8_t ways, std::uint8_t line);
+void rom_config_data_cache_mode(std::uint32_t size, std::uint8_t ways, std::uint8_t line);
+std::uint32_t Cache_Disable_ICache();
+std::uint32_t Cache_Disable_DCache();
+void Cache_Enable_ICache(std::uint32_t autoload);
+void Cache_Enable_DCache(std::uint32_t autoload);
+void Cache_Invalidate_ICache_All();
+void Cache_Invalidate_DCache_All();
 
 /// Board hook for pin-level fixes that cannot wait for main(): runs before .bss is zeroed and the
 /// constructors run. Peripheral register writes only. Default: nothing.
 [[gnu::weak]] void board_early_init() noexcept {}
 
+/// Maps the flash part (bootloader_utility.c set_cache_and_start_app): caches off, every MMU entry
+/// invalid, pages 0..n-1 of both buses to the flash pages behind the boot image, core 0's buses on,
+/// caches invalidated and on (no autoload). Volatile accesses and ROM calls only: nothing here may
+/// live in flash. The APP CPU's buses stay shut until it is started.
+[[gnu::always_inline]] inline void map_flash() noexcept {
+    namespace x = esp32s3::xip;
+    const auto reg = [](std::uintptr_t a) -> volatile std::uint32_t& { return *reinterpret_cast<volatile std::uint32_t*>(a); };
+    const auto first_page = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_flash_offset)) / x::page_size;
+    const auto pages = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_pages));
+    // A direct boot is a "RAM app" to the ROM: it has not initialised the cache, its owners and the
+    // MMU (esp_rom_caps.h ESP_ROM_RAM_APP_NEEDS_MMU_INIT; mmu_hal_init calls this). QEMU does not
+    // need it, the chip does.
+    ROM_Boot_Cache_Init();
+    // Cache geometry as ESP-IDF's call_start_cpu0 sets it (Kconfig defaults): instruction cache
+    // 16 KB in SRAM0 below the IRAM, data cache 32 KB in the upper half of SRAM2 (neither is
+    // memory of this image), 8 ways, 32-byte lines. Without it the instruction cache of a direct
+    // boot has no memory: fetches from the instruction bus fault while data bus reads work.
+    rom_config_instruction_cache_mode(0x4000, 8, 32);
+    rom_config_data_cache_mode(0x8000, 8, 32);
+    Cache_Disable_ICache();
+    Cache_Disable_DCache();
+    for (unsigned i = 0; i < x::mmu_entries; ++i) {
+        reg(x::reg::mmu_table + 4 * i) = i < pages ? x::mmu_flash_entry(first_page + i) : x::field::mmu_invalid;
+    }
+    reg(x::reg::icache_ctrl1) = reg(x::reg::icache_ctrl1) & ~x::field::icache_shut_core0_bus;
+    reg(x::reg::dcache_ctrl1) = reg(x::reg::dcache_ctrl1) & ~x::field::dcache_shut_core1_bus;
+    Cache_Invalidate_ICache_All();
+    Cache_Invalidate_DCache_All();
+    Cache_Enable_ICache(0);
+    Cache_Enable_DCache(0);
+}
+
 [[noreturn, gnu::used]] void rtos_esp32s3_entry() noexcept {
+    map_flash();
     esp32s3::watchdogs_off();
     board_early_init();
     xtensa::write_intenable(0);
@@ -79,7 +128,9 @@ int main();
 }
 
 [[noreturn]] void abort() noexcept {
-    esp32s3::console::write("\n*** abort\n");
+    esp32s3::console::write("\n*** abort from ");
+    esp32s3::console::write_hex(reinterpret_cast<std::uint32_t>(__builtin_return_address(0)));
+    esp32s3::console::write(" (a contract violation: std::terminate)\n");
     esp32s3::console::flush();
     for (;;) {
         __asm volatile("waiti 15");

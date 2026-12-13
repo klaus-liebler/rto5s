@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * ESP32-S3 image: a small RAM part that the ROM loads, and the rest executed in place from flash
+ * (docs/esp32s3.md, stage 1 / XIP; rtos/port/esp32s3/xip.hpp).
+ *
+ * RAM part (the ROM copies it into SRAM1 and jumps to rtos_esp32s3_entry): the vectors, the
+ * start-up (it maps the flash before anything else runs), the CPU port's interrupt and context
+ * switch code, code marked for IRAM (.iram1*), then .data and .bss. SRAM1 is one memory seen twice:
+ * the instruction bus at 0x40378000 and the data bus at 0x3FC88000 (0x6F0000 apart); the data
+ * follows behind the code. Upper end: the ROM's stacks and its own .bss/.data lie at
+ * 0x3FCE9710..0x3FCF0000 (ESP-IDF bootloader.ld.in, esp32s3) and must survive the loading; the PRO
+ * CPU's boot stack (0x3FCE9710..0x3FCEB710) stays the stack of main() and later the interrupt
+ * stack. SRAM0 (0x40370000..0x40377FFF) is left to the instruction cache.
+ *
+ * Flash part, behind the boot image at flash offset _rtos_xip_flash_offset: .flash.text from page 0
+ * of the instruction bus (0x42000000), .flash.rodata from the first page after it on the data bus
+ * (0x3C000000 + that page). tools/esp_image.py writes both at _rtos_xip_flash_offset + (address -
+ * bus base); the start-up maps pages 0.._rtos_xip_pages-1.
+ */
+ENTRY(rtos_esp32s3_entry)
+
+/* ROM functions the port calls (ESP-IDF components/esp_rom/esp32s3/ld/esp32s3.rom.ld): the analog
+ * configuration bus (clock_init.hpp), the ROM's CPU tick rate, the caches (start-up) */
+PROVIDE(rom_i2c_writeReg = 0x40005d60);
+PROVIDE(rom_i2c_writeReg_Mask = 0x40005d6c);
+PROVIDE(ets_update_cpu_frequency = 0x40001a4c);
+PROVIDE(ROM_Boot_Cache_Init = 0x40001668);
+PROVIDE(rom_config_instruction_cache_mode = 0x40001a1c);
+PROVIDE(rom_config_data_cache_mode = 0x40001a28);
+PROVIDE(Cache_Invalidate_ICache_All = 0x400016d4);
+PROVIDE(Cache_Invalidate_DCache_All = 0x400016e0);
+PROVIDE(Cache_Disable_ICache = 0x4000186c);
+PROVIDE(Cache_Enable_ICache = 0x40001878);
+PROVIDE(Cache_Disable_DCache = 0x40001884);
+PROVIDE(Cache_Enable_DCache = 0x40001890);
+
+/* 1 MB: the boot image (RAM part) must end below it; the flash part starts here */
+_rtos_xip_flash_offset = 0x100000;
+
+MEMORY
+{
+    iram (RX) : ORIGIN = 0x40378000, LENGTH = 0x403D9700 - 0x40378000
+    dram (RW) : ORIGIN = 0x3FC88000, LENGTH = 0x3FCE9700 - 0x3FC88000
+    irom (RX) : ORIGIN = 0x42000000, LENGTH = 0x02000000
+    drom (R)  : ORIGIN = 0x3C000000, LENGTH = 0x02000000
+}
+
+SECTIONS
+{
+    .vectors ORIGIN(iram) :
+    {
+        KEEP(*(.vectors))
+    } > iram
+
+    /* what runs before the flash is mapped, and what must not wait for a cache miss */
+    .iram.text :
+    {
+        *startup.cpp.obj(.literal .text .literal.* .text.*)
+        *vectors.S.obj(.literal .text .literal.* .text.*)
+        *interrupts.S.obj(.literal .text .literal.* .text.*)
+        *(.iram1 .iram1.*)
+        . = ALIGN(16);
+        _iram_end = ABSOLUTE(.);
+    } > iram
+
+    /* the data starts behind the bytes the code occupies, in the data bus's view */
+    .data ORIGIN(dram) + (_iram_end - ORIGIN(iram)) :
+    {
+        . = ALIGN(16);
+        /* constant data of the RAM code: the start-up and the fatal handler run before or without
+         * the flash */
+        *startup.cpp.obj(.rodata .rodata.*)
+        *(.dram1 .dram1.*)
+        *(.data .data.* .gnu.linkonce.d.* .sdata .sdata.*)
+        . = ALIGN(4);
+    } > dram
+
+    .bss (NOLOAD) :
+    {
+        . = ALIGN(4);
+        _sbss = .;
+        *(.bss .bss.* .sbss .sbss.* COMMON)
+        . = ALIGN(4);
+        _ebss = .;
+    } > dram
+
+    .flash.text ORIGIN(irom) :
+    {
+        *(.literal .text .literal.* .text.* .stub .gnu.linkonce.literal.* .gnu.linkonce.t.*.literal .gnu.linkonce.t.*)
+        . = ALIGN(4);
+        _flash_text_end = ABSOLUTE(.);
+    } > irom
+
+    .flash.rodata ORIGIN(drom) + ALIGN(_flash_text_end - ORIGIN(irom), 0x10000) :
+    {
+        *(.rodata .rodata.* .gnu.linkonce.r.*)
+        . = ALIGN(4);
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array .ctors))
+        __init_array_end = .;
+        . = ALIGN(4);
+        _flash_rodata_end = ABSOLUTE(.);
+    } > drom
+
+    _rtos_xip_pages = (_flash_rodata_end - ORIGIN(drom) + 0xFFFF) / 0x10000;
+
+    .xtensa.info 0 : { *(.xtensa.info) }
+    .xt.prop 0 : { KEEP(*(.xt.prop .xt.prop.* .gnu.linkonce.prop.*)) }
+    .xt.lit 0 : { KEEP(*(.xt.lit .xt.lit.* .gnu.linkonce.p.*)) }
+    /DISCARD/ : { *(.eh_frame .eh_frame_hdr .note.GNU-stack) }
+}

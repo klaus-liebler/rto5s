@@ -1,7 +1,7 @@
 # ESP32-S3 port
 
 Status: stages 0-2 done (upstream GCC 16.2 toolchain, ROM direct boot, CPU port), stage 3 started
-with the clock tree (240 MHz from the BBPLL), GPIO and UART: boot test 7/7 and self-test 17/17 in
+with the clock tree (240 MHz from the BBPLL), GPIO and UART: boot test 7/7 and self-test 18/18 in
 QEMU, `ctest --preset esp32s3`. This page is the plan; each stage ends
 with tests that run in the emulator (QEMU) and, where the emulator cannot help (radio), on a board.
 
@@ -63,8 +63,24 @@ handlers), FPU on, `.bss` zeroed, constructors; the console is UART0 as the ROM 
 CPU keeps the clock the ROM boots with until the firmware applies its clock tree (stage 3).
 Test: `esp32s3_boot_test` in QEMU (`ctest --preset esp32s3`).
 
-Later in this stage: code in flash (XIP). The firmware maps flash pages into the instruction and
-data buses itself (MMU tables in EXTMEM), the ROM only loads the small RAM part with the start-up.
+Code in flash (XIP, `port/esp32s3/esp32s3.ld`, `xip.hpp`): the ROM loads only the small RAM part
+(vectors, start-up, the CPU port's interrupt entries, `.iram1*`, `.data`); code (`.flash.text`,
+instruction bus 0x42000000) and constant data (`.flash.rodata`, data bus 0x3C000000) stay in flash
+behind the boot image at 1 MB. One MMU entry maps a page of both buses, so the linker lays them out
+in one linear page range (code from page 0, constants from the next free page); the start-up maps
+those pages before anything else runs: first what ESP-IDF's bootloader and call_start_cpu0 do
+for a ROM that booted a "RAM app" (`ROM_Boot_Cache_Init`, then the cache geometry with
+`rom_config_instruction_cache_mode`/`rom_config_data_cache_mode`: 16 KB instruction cache, 32 KB
+data cache, 8 ways, 32-byte lines - without it the chip reads the data bus correctly but every
+fetch from the instruction bus faults; QEMU does not model this), then the mapping (caches off,
+MMU cleared and filled, core 0's buses on, caches invalidated and on; the cache functions are the
+ROM's).
+`tools/esp_image.py` writes the boot image and the flash part into one flash file. Self-test: a
+function and its constant table run from 0x42.../0x3C... . Not yet: code that must run while the
+cache is off (flash writes), the APP CPU's buses, and the SPI0 set-up of ESP-IDF's
+bootloader_init_spi_flash (the cache reads flash in the DIO mode the ROM configured).
+On a board (ESP32-S3 rev 0.2, 8 MB flash, 2 MB PSRAM, ROM direct boot, `esptool write-flash 0x0`
+of the `.flash.bin`): self-test 18/18, three runs in a row.
 
 ## Stage 2: CPU port Xtensa LX7
 
@@ -170,4 +186,6 @@ measurement says otherwise.
 
 - Reference hardware (Klaus, 2026-12-13): 16 MB flash, 2 MB PSRAM (a quad-SPI PSRAM, as in the
   N16R2 modules; octal is not needed). Flash images are built for 16 MB.
+  The first board on the bench has 8 MB (N8R2); the images boot there unchanged, the header's
+  flash size is not used by a direct boot and the firmware stays far below 8 MB.
 - Second core: parked for now, kept in mind in every design (see stage 2).
