@@ -51,7 +51,7 @@ place of the hardware. Details: [Architecture](docs/architecture.md).
 | **Control** | IEC 61131-3 bytecode VM (ST, FBD, SFC compiled in the browser) with verifier and debugger; stepper moves with a sigmoid ramp computed by the compiler |
 | **Device drivers** | INA226, HX711, TMC2209, VL53L0X, TOFSense-F, TCS34725, Feetech servos, WS2812, SSD1306, ST7789, LAN9253, CH224Q |
 
-## Supported hardware
+## Supported Microcontrollers
 
 | Chip | Core | Status | Emulators |
 |---|---|---|---|
