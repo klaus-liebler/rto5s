@@ -231,7 +231,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
 - On the board (8 MB flash, 2026-12-13): `esp32s3_wifi_scan` passes 8/8, 12 access points on
   channels 1-11, heap high water 38 KB of 96 KB.
 
-Not yet: connect (WPA2 4-way handshake), the WPA crypto table (wolfCrypt), the `NetDriver`.
+- `esp32s3_wifi_connect` (built only when the build tree has `RTOS_WIFI_SSID`/`RTOS_WIFI_PASSWORD`
+  as cache variables: the bench network never goes into the repository) joins that access point
+  with WPA2-Personal. On the board: 12/12, connected (authmode 3, WPA2-PSK) 727 ms after
+  `esp_wifi_connect`, still connected 5 s later.
+
+Not yet: the WPA crypto table (wolfCrypt or hardware), the `NetDriver` (data frames, DHCP).
 
 Radio note: a firmware with modified PHY/RF code is no longer the configuration Espressif's module
 certification (CE/FCC) covers; for products the original calibration stays bit-identical until a

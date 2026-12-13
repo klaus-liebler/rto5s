@@ -82,6 +82,49 @@ int esp_wifi_scan_get_ap_record(void* record);  // wifi_ap_record_t*: pops the s
 }
 
 inline constexpr int wifi_mode_sta = 1;  // WIFI_MODE_STA
+inline constexpr int wifi_if_sta = 0;    // WIFI_IF_STA
+
+extern "C" {
+int esp_wifi_set_config(int interface, void* config);  // wifi_interface_t, wifi_config_t*
+int esp_wifi_connect();                                // supplicant_os.cpp (ESP-IDF: wifi_init.c)
+int esp_wifi_disconnect_internal();
+}
+
+/// wifi_config_t (esp_wifi_types_generic.h): a union of the AP, station and NAN configurations,
+/// 184 bytes on the ESP32-S3 (sizeof checked by a C compile against the v6.0 headers). Zero is
+/// ESP-IDF's default for every station member rto5s does not set: fast scan, RSSI sort, threshold
+/// WPA2 when the password has 8 characters or more, PMF capable.
+struct alignas(4) StaConfig {
+    std::uint8_t ssid[32];
+    std::uint8_t password[64];
+    std::uint8_t rest[184 - 96];
+};
+static_assert(sizeof(StaConfig) == 184);
+
+/// WIFI_EVENT ids (wifi_event_t) and the payloads rto5s reads.
+enum WifiEvent : std::int32_t {
+    wifi_event_sta_start = 2,
+    wifi_event_sta_connected = 4,
+    wifi_event_sta_disconnected = 5,
+};
+/// wifi_event_sta_disconnected_t: reason at offset 39 (wifi_err_reason_t, low byte).
+struct StaDisconnected {
+    std::uint8_t ssid[32];
+    std::uint8_t ssid_len;
+    std::uint8_t bssid[6];
+    std::uint8_t reason;
+    std::int8_t rssi;
+};
+static_assert(offsetof(StaDisconnected, reason) == 39 && sizeof(StaDisconnected) == 41);
+/// wifi_event_sta_connected_t: ssid[32], ssid_len, bssid[6], channel, authmode (48 bytes).
+struct StaConnectedHead {
+    std::uint8_t ssid[32];
+    std::uint8_t ssid_len;
+    std::uint8_t bssid[6];
+    std::uint8_t channel;
+    std::int32_t authmode;
+};
+static_assert(offsetof(StaConnectedHead, authmode) == 40);
 
 /// The leading members of wifi_ap_record_t (esp_wifi_types_generic.h); the record is larger.
 struct ApRecordHead {

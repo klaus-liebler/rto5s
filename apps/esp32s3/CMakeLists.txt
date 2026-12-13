@@ -26,6 +26,17 @@ if(TARGET rtos_esp32s3_wifi)
     rtos_add_firmware(esp32s3_wifi_scan SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_wifi_scan PRIVATE RTOS_WIFI_SCAN=1)
+    # ... and a WPA2 connection to an access point of the bench: only with the network given as
+    # cache variables of the build tree (never in the repository)
+    set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
+    set(RTOS_WIFI_PASSWORD "" CACHE STRING "ESP32-S3 board test: WPA2 passphrase")
+    if(RTOS_WIFI_SSID)
+        rtos_add_firmware(esp32s3_wifi_connect SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+        target_compile_definitions(esp32s3_wifi_connect PRIVATE RTOS_WIFI_SCAN=1
+                                   "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
+                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+    endif()
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin

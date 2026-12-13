@@ -37,6 +37,10 @@ void os_sleep(long sec, long usec) {
     vTaskDelay(static_cast<std::uint32_t>(sec * 1000 + (usec + 999) / 1000));  // 1 ms ticks
 }
 
+// ESP-IDF's wifi_init.c (not built): without the roaming app, esp_wifi_connect is the libraries'.
+int esp_wifi_connect_internal();
+int esp_wifi_connect() { return esp_wifi_connect_internal(); }
+
 // WPS (esp_wps.c, not built): no WPS state machine to notify on a deauthentication.
 void* wps_get_wps_sm_cb() { return nullptr; }
 

@@ -78,12 +78,30 @@ void print_mac(const std::uint8_t* m) {
 }
 
 unsigned events = 0;
-void on_event(const char* base, std::int32_t id, const void*, std::size_t) {
+volatile bool connected = false;
+volatile unsigned disconnects = 0;
+void on_event(const char* base, std::int32_t id, const void* data, std::size_t) {
     ++events;
     con::write("[wifi] event ");
     con::write(base);
     con::write(" ");
     con::write_dec(static_cast<std::uint32_t>(id));
+    if (id == wifi::wifi_event_sta_connected) {
+        const auto* e = static_cast<const wifi::StaConnectedHead*>(data);
+        con::write(" connected to ");
+        print_mac(e->bssid);
+        con::write(" ch ");
+        con::write_dec(e->channel);
+        con::write(" authmode ");
+        con::write_dec(static_cast<std::uint32_t>(e->authmode));
+        connected = true;
+    } else if (id == wifi::wifi_event_sta_disconnected) {
+        const auto* e = static_cast<const wifi::StaDisconnected*>(data);
+        con::write(" disconnected, reason ");
+        con::write_dec(e->reason);
+        connected = false;
+        disconnects = disconnects + 1;
+    }
     con::write("\n");
 }
 
@@ -125,6 +143,33 @@ void on_event(const char* base, std::int32_t id, const void*, std::size_t) {
     report("at least one access point in range", count > 0);
 }
 
+#if defined(RTOS_WIFI_SSID)
+/// esp32s3_wifi_connect (the board): join the access point RTOS_WIFI_SSID with WPA2-Personal.
+/// SSID and passphrase are build-tree cache variables (RTOS_WIFI_SSID/RTOS_WIFI_PASSWORD), never
+/// in the repository.
+void connect() {
+    wifi::StaConfig config{};
+    constexpr std::string_view ssid = RTOS_WIFI_SSID;
+    constexpr std::string_view password = RTOS_WIFI_PASSWORD;
+    static_assert(ssid.size() <= sizeof(config.ssid) && password.size() < sizeof(config.password));
+    ssid.copy(reinterpret_cast<char*>(config.ssid), ssid.size());
+    password.copy(reinterpret_cast<char*>(config.password), password.size());
+    report("esp_wifi_set_config(STA)", wifi::esp_wifi_set_config(wifi::wifi_if_sta, &config) == 0);
+    const std::uint32_t t0 = rtos::port::esp32s3::systimer::now32();
+    report("esp_wifi_connect", wifi::esp_wifi_connect() == 0);
+    for (int i = 0; i < 200 && !connected; ++i) {
+        kernel.sleep(100);
+    }
+    const std::uint32_t ms = (rtos::port::esp32s3::systimer::now32() - t0) / 16'000;
+    con::write("[wifi] connect took ");
+    con::write_dec(ms);
+    con::write(" ms\n");
+    report("associated and 4-way handshake done (STA_CONNECTED)", connected);
+    kernel.sleep(5000);  // the connection holds (group key handshake, beacons)
+    report("still connected after 5 s", connected && disconnects == 0);
+}
+#endif
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
@@ -152,6 +197,9 @@ void main_entry(void*) {
     kernel.sleep(100);  // the Wi-Fi task starts and settles
 #if RTOS_WIFI_SCAN
     scan();
+#endif
+#if defined(RTOS_WIFI_SSID)
+    connect();
 #endif
     const auto heap = Adapter::heap_stats();
     con::write("[wifi] heap: ");
