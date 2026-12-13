@@ -2,8 +2,14 @@
 //
 // Self-test, the ESP32-S3 part: kernel binding, spare interrupts through the interrupt matrix,
 // fault registers.
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
+#include "rtos/port/esp32s3/clock_init.hpp"
+#include "rtos/port/esp32s3/gpio.hpp"
+#include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "selftest.hpp"
@@ -66,6 +72,11 @@ void spare_sources(unsigned cpu_int) noexcept {
 
 namespace target {
 
+void init() noexcept {
+    rtos::port::esp32s3::clock::configure<clocks>();
+    s3::systimer::enable();
+}
+
 void trigger(unsigned index, IrqClass irq_class) noexcept {
     const unsigned cpu_int = irq_class == IrqClass::zero_latency ? zero_latency_int : kernel_aware_int;
     s3::intmatrix::map(spare_irqs[index]) = cpu_int;
@@ -92,15 +103,154 @@ void print_fault_registers() noexcept {
 // before the older windows were spilled, and the handlers' own calls then overflowed the thread's
 // caller window relative to that a1. The thread later returned to that caller with a0..a3 read
 // from below its real stack pointer: garbage (crash, or a wrong sum).
-void selftest::target_tests() {
+namespace {
+void test_register_windows() {
     const std::uint32_t expected = chain(14, 1, 2, false);
     window_test = true;
     const std::uint32_t got = chain(14, 1, 2, true);
     window_test = false;
-    report("register windows survive interrupts at levels 1-3", got == expected && isr_sink != 0);
+    selftest::report("register windows survive interrupts at levels 1-3", got == expected && isr_sink != 0);
+}
+
+/// CCOUNT cycles while SYSTIMER (16 MHz from the crystal, independent of the CPU clock) counts 1 ms.
+std::uint32_t cycles_per_ms() noexcept {
+    const std::uint32_t t0 = s3::systimer::now32();
+    const std::uint32_t c0 = xt::read_ccount();
+    while (s3::systimer::now32() - t0 < s3::systimer::hz / 1000) {
+    }
+    return xt::read_ccount() - c0;
+}
+
+// The clock tree took effect: the SYSTEM registers hold the configuration's values, and CCOUNT
+// counts the configured CPU clock against the crystal-derived SYSTIMER (+-2 %).
+void test_clock_tree() {
+    namespace clk = rtos::port::esp32s3::clock;
+    constexpr clk::ClockRegisters regs = clk::clock_registers(target::clocks);
+    const std::uint32_t per_conf = *reinterpret_cast<volatile std::uint32_t*>(clk::system_reg::cpu_per_conf);
+    const std::uint32_t sysclk = *reinterpret_cast<volatile std::uint32_t*>(clk::system_reg::sysclk_conf);
+    const bool registers_ok = (per_conf & clk::system_reg::cpuperiod_sel_mask) == regs.cpuperiod_sel &&
+                              ((per_conf & clk::system_reg::pll_freq_sel) != 0) == regs.pll_480 &&
+                              ((sysclk & clk::system_reg::soc_clk_sel_mask) >> clk::system_reg::soc_clk_sel_shift) ==
+                                  regs.soc_clk_sel;
+    const std::uint32_t cycles = cycles_per_ms();
+    constexpr std::uint32_t expected = target::sysclk_hz / 1000;
+    target::print("[selftest]   1 ms of SYSTIMER = ");
+    target::print_dec(cycles);
+    target::print(" CPU cycles\n");
+    selftest::report("CPU clock from the clock tree (CCOUNT vs. SYSTIMER +-2 %)",
+           registers_ok && cycles > expected / 100 * 98 && cycles < expected / 100 * 102);
+}
+
+// Regression test for the CPU clock switch in the emulator: switching XTAL -> PLL and back keeps
+// CCOUNT continuous. The combination: CCOUNT is derived from the time since reset times the core
+// clock, and a rate change without re-basing made it jump (backwards when slowing down), which
+// stalls a CCOMPARE tick until CCOUNT wraps.
+void test_clock_switch() {
+    namespace clk = rtos::port::esp32s3::clock;
+    const std::uint32_t ps = xt::read_ps();
+    target::interrupts_off();
+    const std::uint32_t c0 = xt::read_ccount();
+    clk::configure<clk::ClockTree{.source = clk::Source::Xtal, .cpu_mhz = 40}>();
+    const std::uint32_t c1 = xt::read_ccount();
+    clk::configure<target::clocks>();
+    const std::uint32_t c2 = xt::read_ccount();
+    xt::write_ps(ps);
+    const std::uint32_t after = cycles_per_ms();
+    selftest::report("CPU clock switch keeps CCOUNT continuous", c1 - c0 < 1'000'000 && c2 - c1 < 1'000'000 &&
+                                                         after > target::sysclk_hz / 1000 / 100 * 98);
+}
+}  // namespace
+
+namespace {
+// GPIO through the matrix: an output reads back through its own input path (IO_MUX FUN_IE), the
+// pulls set the level of an undriven input, and a rising edge raises the pad interrupt (source
+// GPIO_INTR -> CPU interrupt 1, level 1) once, a falling edge not.
+namespace gpio = rtos::port::esp32s3::gpio;
+constexpr gpio::Pin gpio_out{4};
+constexpr gpio::Pin gpio_in{5};
+constexpr unsigned gpio_cpu_int = 1;
+static_assert(xt::int_level[gpio_cpu_int] == 1);
+volatile std::uint32_t gpio_edges = 0;
+
+void test_gpio() {
+    constexpr auto pull_up = std::array{gpio::output(gpio_out), gpio::input(gpio_in, gpio::Pull::Up)};
+    constexpr auto pull_down = std::array{gpio::input(gpio_in, gpio::Pull::Down)};
+    constexpr auto edge = std::array{gpio::PinConfig{.pin = gpio_out, .mode = gpio::Mode::Output,
+                                                     .interrupt = gpio::Interrupt::Rising}};
+    gpio::configure<pull_up>();
+    const bool up = gpio::read(gpio_in);
+    gpio::configure<pull_down>();
+    const bool down = gpio::read(gpio_in);
+    const bool low = gpio::read(gpio_out);
+    gpio::write(gpio_out, true);
+    const bool high = gpio::read(gpio_out);
+    gpio::write(gpio_out, false);
+
+    gpio::configure<edge>();
+    gpio::clear(~0ull);
+    s3::intmatrix::map(s3::source::gpio) = gpio_cpu_int;
+    xt::enable_interrupt(gpio_cpu_int);
+    gpio::write(gpio_out, true);   // rising: one interrupt
+    gpio::write(gpio_out, false);  // falling: none
+    const std::uint32_t edges = gpio_edges;
+    xt::disable_interrupt(gpio_cpu_int);
+    s3::intmatrix::map(s3::source::gpio) = s3::intmatrix::disabled;
+    selftest::report("GPIO output, input, pulls and edge interrupt", up && !down && !low && high && edges == 1);
+}
+}  // namespace
+
+namespace {
+// UART1 in loopback, interrupt-driven: a message longer than the TX FIFO's refill threshold and
+// not a multiple of the RX threshold comes back whole (TXFIFO_EMPTY refills, RXFIFO_FULL and the
+// RX timeout drain), without errors.
+constexpr unsigned uart_cpu_int = 2;
+static_assert(xt::int_level[uart_cpu_int] == 1);
+rtos::port::esp32s3::BufferedUart<rtos::port::esp32s3::uart1_hw, rtos::port::esp32s3::UartConfig{.loopback = true}> uart1;
+
+void test_uart() {
+    uart1.start();
+    s3::intmatrix::map(decltype(uart1)::source) = uart_cpu_int;
+    xt::enable_interrupt(uart_cpu_int);
+    std::array<std::byte, 200> sent{};
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+        sent[i] = static_cast<std::byte>(i * 7 + 3);
+    }
+    const std::size_t queued = uart1.write(sent);
+    std::array<std::byte, 256> got{};
+    std::size_t n = 0;
+    const std::uint32_t t0 = s3::systimer::now32();
+    while (n < sent.size() && s3::systimer::now32() - t0 < s3::systimer::hz / 10) {  // 200 bytes: 17 ms at 115200
+        n += uart1.read(std::span(got).subspan(n));
+    }
+    xt::disable_interrupt(uart_cpu_int);
+    s3::intmatrix::map(decltype(uart1)::source) = s3::intmatrix::disabled;
+    bool same = n == sent.size();
+    for (std::size_t i = 0; same && i < n; ++i) {
+        same = got[i] == sent[i];
+    }
+    const auto& st = uart1.stats();
+    selftest::report("UART interrupt-driven loopback (200 bytes)", queued == sent.size() && same && st.overruns == 0 &&
+                                                                     st.frame_errors == 0 && st.rx_dropped == 0);
+}
+}  // namespace
+
+void selftest::target_tests() {
+    test_register_windows();
+    test_clock_tree();
+    test_clock_switch();
+    test_gpio();
+    test_uart();
 }
 
 extern "C" {
 void rtos_xtensa_irq_19() noexcept { spare_sources(target::kernel_aware_int); }
 void rtos_xtensa_irq_23() noexcept { spare_sources(target::zero_latency_int); }
+void rtos_xtensa_irq_2() noexcept { uart1.on_irq(); }
+void rtos_xtensa_irq_1() noexcept {
+    const std::uint64_t pads = gpio::pending();
+    gpio::clear(pads);
+    if ((pads >> gpio_out.number) & 1u) {
+        gpio_edges = gpio_edges + 1;
+    }
+}
 }

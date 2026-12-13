@@ -1,0 +1,48 @@
+ESP32-S3 UART: loopback, FIFO resets, INT_CLR on the raw flags.
+
+- UART_CONF0.LOOPBACK: bytes written to the FIFO go to the own receive FIFO (with RXFIFO_OVF when
+  it is full) instead of the serial backend: drivers can be tested without a second port.
+- UART_CONF0.RXFIFO_RST / TXFIFO_RST empty the FIFOs.
+- UART_INT_CLR clears the raw interrupt flags as on the chip (the model recomputes the level
+  conditions; before, an event flag stayed raw forever).
+
+--- a/hw/char/esp32s3_uart.c
++++ b/hw/char/esp32s3_uart.c
+@@ -60,6 +60,37 @@
+             autobaud = FIELD_EX32(value, ESP32S3_UART_CONF0, AUTOBAUD_EN) ? 1 : 0;
+             class->parent_uart_write(opaque, ESP32_UART_AUTOBAUD, autobaud, sizeof(uint32_t));
+             class->parent_uart_write(opaque, addr, value, size);
++            /* RXFIFO_RST / TXFIFO_RST empty the FIFOs (uart_ll_rxfifo_rst / uart_ll_txfifo_rst) */
++            if (FIELD_EX32(value, ESP32S3_UART_CONF0, RXFIFO_RST)) {
++                fifo8_reset(&s->parent.rx_fifo);
++            }
++            if (FIELD_EX32(value, ESP32S3_UART_CONF0, TXFIFO_RST)) {
++                fifo8_reset(&s->parent.tx_fifo);
++            }
++            esp32_uart_update_irq(&s->parent);
++            break;
++
++        case A_UART_INT_CLR:
++            /* INT_CLR clears the raw flags too; the level conditions (FIFO thresholds) the model
++             * recomputes, the event flags (RXFIFO_OVF from the loopback) stay cleared */
++            class->parent_uart_write(opaque, addr, value, size);
++            s->parent.reg[R_UART_INT_RAW] &= ~(uint32_t)value;
++            esp32_uart_update_irq(&s->parent);
++            break;
++
++        case A_UART_FIFO:
++            /* LOOPBACK: the transmitter's output feeds the receiver inside the chip */
++            if (FIELD_EX32(s->parent.reg[A_ESP32S3_UART_CONF0 / 4], ESP32S3_UART_CONF0, LOOPBACK)) {
++                if (fifo8_num_free(&s->parent.rx_fifo) > 0) {
++                    fifo8_push(&s->parent.rx_fifo, (uint8_t)value);
++                } else {
++                    s->parent.reg[R_UART_INT_RAW] |= R_UART_INT_RAW_RXFIFO_OVF_MASK;
++                }
++                esp32_uart_set_rx_timeout(&s->parent);
++                esp32_uart_update_irq(&s->parent);
++            } else {
++                class->parent_uart_write(opaque, addr, value, size);
++            }
+             break;
+ 
+         case A_ESP32S3_UART_MEM_CONF:

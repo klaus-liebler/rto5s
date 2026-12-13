@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Self-test target: bare ESP32-S3 (Xtensa LX7, PRO CPU only), no board package. The console is
-// UART0 as the ROM left it (115200 baud). The CPU clock is the one the ROM boots with (the 40 MHz
-// crystal); the clock tree driver comes with the drivers (docs/esp32s3.md, stage 3).
+// UART0 as the ROM left it (115200 baud). The CPU runs at 240 MHz from the 480 MHz BBPLL
+// (clock_init.hpp), set up first thing in init().
 // Spare interrupts: the software sources FROM_CPU_INTR0..3, routed through the interrupt matrix to
 // CPU interrupt 19 (level 2, kernel-aware) or 23 (level 3, zero-latency).
 #pragma once
@@ -12,18 +12,21 @@
 #include <string_view>
 
 #include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/xtensa/port.hpp"
 
 namespace target {
 
 using Port = rtos::port::xtensa::XtensaPort;
-inline constexpr std::uint32_t sysclk_hz = 40'000'000;
+inline constexpr rtos::port::esp32s3::clock::ClockTree clocks{};  // PLL 480 MHz, CPU 240 MHz, APB 80 MHz
+inline constexpr std::uint32_t sysclk_hz = clocks.cpu_hz();
 inline constexpr std::string_view name = "ESP32-S3 (bare chip, PRO CPU)";
 
 /// The software interrupt sources FROM_CPU_INTR0..3.
 inline constexpr std::array<unsigned, 4> spare_irqs{79, 80, 81, 82};
 
-inline void init() noexcept {}
+/// The clock tree (target.cpp).
+void init() noexcept;
 inline void print(std::string_view text) noexcept { rtos::port::esp32s3::console::write(text); }
 inline void print_dec(std::uint32_t value) noexcept { rtos::port::esp32s3::console::write_dec(value); }
 inline void print_hex(std::uint32_t value) noexcept { rtos::port::esp32s3::console::write_hex(value); }

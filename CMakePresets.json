@@ -249,7 +249,7 @@
         "RTOS_CONTRACT_SEMANTIC": "quick_enforce",
         "RTOS_CHIP": "esp32s3",
         "RTOS_XTENSA_ROOT": "C:/opt/gcc16-xtensa-esp32s3",
-        "RTOS_QEMU_ESP32": "C:/opt/qemu-esp32/qemu/bin/qemu-system-xtensa.exe"
+        "RTOS_QEMU_ESP32": "C:/opt/qemu-esp32-rto5s/qemu-system-xtensa.exe"
       }
     },
     {

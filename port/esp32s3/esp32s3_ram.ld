@@ -12,6 +12,12 @@
  */
 ENTRY(rtos_esp32s3_entry)
 
+/* ROM functions the port calls (ESP-IDF components/esp_rom/esp32s3/ld/esp32s3.rom.ld): the analog
+ * configuration bus (clock_init.hpp) and the ROM's CPU tick rate */
+PROVIDE(rom_i2c_writeReg = 0x40005d60);
+PROVIDE(rom_i2c_writeReg_Mask = 0x40005d6c);
+PROVIDE(ets_update_cpu_frequency = 0x40001a4c);
+
 MEMORY
 {
     iram (RX) : ORIGIN = 0x40378000, LENGTH = 0x403D9700 - 0x40378000

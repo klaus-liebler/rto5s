@@ -9,7 +9,7 @@ or an ESP32-S3 (Espressif's QEMU fork only: it boots the chip's ROM from a flash
   run.py renode build/arm-g431/apps/stm32g431/g431_selftest.elf --platform stm32g431
   run.py qemu   build/arm-h743/apps/stm32h743/h743_selftest.elf --platform stm32h743
   run.py renode build/arm-f103/apps/stm32f103/f103_selftest.elf --platform stm32f103
-  run.py qemu   build/esp32s3/apps/esp32s3/esp32s3_boot_test.flash.bin --platform esp32s3 --exe C:/opt/qemu-esp32/qemu/bin/qemu-system-xtensa.exe
+  run.py qemu   build/esp32s3/apps/esp32s3/esp32s3_boot_test.flash.bin --platform esp32s3 --exe C:/opt/qemu-esp32-rto5s/qemu-system-xtensa.exe
 
 The console (fcu, stm32h743: USART3; stm32g431, stm32f103: USART1; esp32s3: UART0) is streamed to stdout. In test mode the run ends at the line
 "SELFTEST RESULT: ..." (or at the timeout). The test passes if the result is PASS

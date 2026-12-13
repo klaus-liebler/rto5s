@@ -1,0 +1,308 @@
+ESP32-S3: the CPU clock follows the clock tree the firmware configures, and the analog
+configuration bus (regi2c) the BBPLL and LDO settings go through.
+
+- esp32s3_clk: SYSTEM_CPU_PER_CONF and SYSTEM_SYSCLK_CONF are writable; CPU_CLK (XTAL or RC_FAST
+  / (PRE_DIV_CNT + 1), PLL 80/160/240 MHz) drives the cores' clock input. PLL_FREQ_SEL is 1 for
+  480 MHz (ESP-IDF clk_ll_bbpll_set_freq_mhz; the register's reset value).
+- target/xtensa: a core clock change keeps CCOUNT continuous and re-arms the pending CCOMPARE
+  timers (before, CCOUNT jumped to time-since-reset times the new rate).
+- esp32s3: the regi2c master at 0x6000E000 (transfers complete at once, slave registers stored)
+  and the BBPLL calibration-done flag in I2C_MST_ANA_CONF0.
+
+--- a/include/hw/xtensa/esp32s3_clk.h
++++ b/include/hw/xtensa/esp32s3_clk.h
+@@ -12,6 +12,7 @@
+ #include "hw/hw.h"
+ #include "hw/sysbus.h"
+ #include "hw/registerfields.h"
++#include "hw/clock.h"
+ 
+ #define TYPE_ESP32S3_CLOCK "esp32s3.soc.clk"
+ #define ESP32S3_CLOCK(obj) OBJECT_CHECK(ESP32S3ClockState, (obj), TYPE_ESP32S3_CLOCK)
+@@ -29,16 +30,20 @@
+ #define ESP32S3_CLK_SEL_RCFAST  2
+ 
+ /**
+- * Values for SYSTEM_PLL_FREQ_SEL
++ * Values for SYSTEM_PLL_FREQ_SEL (ESP-IDF clk_ll_bbpll_set_freq_mhz: 1 = 480 MHz, the reset value)
+  */
+-#define ESP32S3_FREQ_SEL_PLL_480    0
+-#define ESP32S3_FREQ_SEL_PLL_320    1
++#define ESP32S3_FREQ_SEL_PLL_480    1
++#define ESP32S3_FREQ_SEL_PLL_320    0
+ 
+ /**
+  * Values for SYSTEM_CPUPERIOD_SEL
+ */
+ #define ESP32S3_PERIOD_SEL_80       0
+ #define ESP32S3_PERIOD_SEL_160      1
++#define ESP32S3_PERIOD_SEL_240      2
++
++#define ESP32S3_XTAL_FREQ_HZ        40000000
++#define ESP32S3_RC_FAST_FREQ_HZ     17500000
+ 
+ 
+ typedef struct ESP32S3ClockState {
+@@ -49,6 +54,8 @@
+     uint32_t cpuperconf;
+     uint32_t sysclk;
+ 
++    /* CPU_CLK, derived from the two registers above; drives the cores' CCOUNT */
++    Clock *cpu_clk;
+ 
+     /* IRQs for crosscore interrupts */
+     qemu_irq irqs[ESP32S3_SYSTEM_CPU_INTR_COUNT];
+--- a/hw/xtensa/esp32s3_clk.c
++++ b/hw/xtensa/esp32s3_clk.c
+@@ -17,6 +17,7 @@
+ #include "hw/sysbus.h"
+ #include "hw/irq.h"
+ #include "hw/qdev-properties.h"
++#include "hw/qdev-clock.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+ #include "hw/xtensa/esp32s3_clk_defs.h"
+ 
+@@ -41,6 +42,49 @@
+     }
+ }
+ 
++/*
++ * CPU_CLK from SYSCLK_CONF and CPU_PER_CONF (ESP32-S3 TRM, Reset and Clock; ESP-IDF clk_tree_ll.h):
++ * XTAL or RC_FAST divided by PRE_DIV_CNT + 1, or the PLL path at 80/160/240 MHz, where 240 MHz
++ * exists only with the 480 MHz PLL. Returns 0 for a combination the chip does not support.
++ */
++static uint32_t esp32s3_clock_cpu_hz(const ESP32S3ClockState *s)
++{
++    const uint32_t div = FIELD_EX32(s->sysclk, SYSTEM_SYSCLK_CONF, PRE_DIV_CNT) + 1;
++    const uint32_t period = FIELD_EX32(s->cpuperconf, SYSTEM_CPU_PER_CONF, CPUPERIOD_SEL);
++    const bool pll_480 = FIELD_EX32(s->cpuperconf, SYSTEM_CPU_PER_CONF, PLL_FREQ_SEL) == ESP32S3_FREQ_SEL_PLL_480;
++
++    switch (FIELD_EX32(s->sysclk, SYSTEM_SYSCLK_CONF, SOC_CLK_SEL)) {
++    case ESP32S3_CLK_SEL_XTAL:
++        return ESP32S3_XTAL_FREQ_HZ / div;
++    case ESP32S3_CLK_SEL_RCFAST:
++        return ESP32S3_RC_FAST_FREQ_HZ / div;
++    case ESP32S3_CLK_SEL_PLL:
++        if (period == ESP32S3_PERIOD_SEL_80) {
++            return 80000000;
++        }
++        if (period == ESP32S3_PERIOD_SEL_160) {
++            return 160000000;
++        }
++        if (period == ESP32S3_PERIOD_SEL_240 && pll_480) {
++            return 240000000;
++        }
++        return 0;
++    default:
++        return 0;
++    }
++}
++
++static void esp32s3_clock_update_cpu(ESP32S3ClockState *s)
++{
++    const uint32_t hz = esp32s3_clock_cpu_hz(s);
++    if (hz == 0) {
++        qemu_log_mask(LOG_GUEST_ERROR, "[CLOCK] unsupported CPU clock: SYSCLK_CONF %08x CPU_PER_CONF %08x"
++                      " (CPU clock unchanged)\n", s->sysclk, s->cpuperconf);
++        return;
++    }
++    clock_update_hz(s->cpu_clk, hz);
++}
++
+ static uint32_t esp32s3_clock_get_ext_dev_enc_dec_ctrl(ESP32S3ClockState *s)
+ {
+     return s->sys_ext_dev_enc_dec_ctrl;
+@@ -88,6 +132,16 @@
+         case A_SYSTEM_CORE_1_CONTROL_1_REG:
+                 s->app_cpu_addr = (uint32_t)value;
+             break;
++        case A_SYSTEM_CPU_PER_CONF:
++            /* CPU_WAITI_DELAY_NUM, CPU_WAIT_MODE_FORCE_ON, PLL_FREQ_SEL, CPUPERIOD_SEL: R/W */
++            s->cpuperconf = (uint32_t)value & 0xFF;
++            esp32s3_clock_update_cpu(s);
++            break;
++        case A_SYSTEM_SYSCLK_CONF:
++            /* SOC_CLK_SEL and PRE_DIV_CNT are R/W, CLK_XTAL_FREQ and CLK_DIV_EN read-only */
++            s->sysclk = (s->sysclk & ~0xFFFu) | ((uint32_t)value & 0xFFFu);
++            esp32s3_clock_update_cpu(s);
++            break;
+         case A_SYSTEM_CPU_INTR_FROM_CPU_0:
+         case A_SYSTEM_CPU_INTR_FROM_CPU_1:
+         case A_SYSTEM_CPU_INTR_FROM_CPU_2:
+@@ -124,6 +178,8 @@
+     s->cpuperconf = (ESP32S3_PERIOD_SEL_80 << R_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_SHIFT) |
+                     (ESP32S3_FREQ_SEL_PLL_480 << R_SYSTEM_CPU_PER_CONF_PLL_FREQ_SEL_SHIFT);
+ 
++    esp32s3_clock_update_cpu(s);
++
+     /* Initialize the IRQs */
+     s->levels = 0;
+     for (int i = 0 ; i < ESP32S3_SYSTEM_CPU_INTR_COUNT; i++) {
+@@ -146,6 +202,10 @@
+                           TYPE_ESP32S3_CLOCK, A_SYSTEM_COMB_PVT_ERR_HVT_SITE3 + sizeof(uint32_t));
+     sysbus_init_mmio(sbd, &s->iomem);
+ 
++    /* The cores' clock; its rate before the first reset is the reset configuration's (80 MHz) */
++    s->cpu_clk = qdev_init_clock_out(DEVICE(obj), "cpu-clk");
++    clock_set_hz(s->cpu_clk, 80000000);
++
+     /* Initialize the output IRQ lines used to manually trigger interrupts */
+     for (uint64_t i = 0; i < ESP32S3_SYSTEM_CPU_INTR_COUNT; i++) {
+         sysbus_init_irq(sbd, &s->irqs[i]);
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -113,6 +113,25 @@
+ 
+ #define ESP32S3_IO_WARNING  0
+ 
++/*
++ * The analog configuration bus' master (ESP-IDF regi2c_defs.h; the ROM's write transfer behind
++ * rom_i2c_writeReg, at 0x40035818, uses it this way): a host writes
++ * slave id [7:0] | register [15:8] | data [23:16] | WR_CNTL [24] to its register, polls BUSY [25]
++ * and reads the data back from [23:16]. The model completes a transfer at once (BUSY stays 0).
++ * I2C_MST_ANA_CONF0 reports the BBPLL calibration done [24] while calibration runs
++ * (BBPLL_STOP_FORCE_LOW [3] set, BBPLL_STOP_FORCE_HIGH [2] clear: rtc_clk.c rtc_clk_bbpll_cali_start).
++ */
++#define ESP32S3_ANA_I2C_BASE        0x6000E000
++#define ESP32S3_ANA_I2C_SIZE        0x100
++#define ESP32S3_ANA_I2C_HOST0       0x00
++#define ESP32S3_ANA_I2C_HOST1       0x04
++#define ESP32S3_ANA_I2C_WR_CNTL     BIT(24)
++#define ESP32S3_ANA_I2C_BUSY        BIT(25)
++#define ESP32S3_ANA_CONF0           0x40
++#define ESP32S3_ANA_BBPLL_STOP_HIGH BIT(2)
++#define ESP32S3_ANA_BBPLL_STOP_LOW  BIT(3)
++#define ESP32S3_ANA_BBPLL_CAL_DONE  BIT(24)
++
+ typedef struct Esp32s3SocState {
+     /*< private >*/
+     DeviceState parent_obj;
+@@ -155,6 +174,11 @@
+     SsiPsramState *psram;
+ 
+     uint32_t requested_reset;
++
++    /* Analog configuration bus ("regi2c", 0x6000E000): its masters' registers and the slaves'
++     * 8-bit registers (BBPLL, digital LDOs, ...), addressed by block id and register */
++    uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
++    uint8_t ana_slave[256][256];
+ } Esp32s3SocState;
+ 
+ 
+@@ -438,6 +462,15 @@
+ 
+ static uint64_t esp32s3_io_read(void *opaque, hwaddr addr, unsigned int size)
+ {
++    Esp32s3SocState *s = opaque;
++    const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
++    if (ana < ESP32S3_ANA_I2C_SIZE) {
++        uint32_t r = s->ana_i2c_regs[ana / 4];
++        if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
++            r |= ESP32S3_ANA_BBPLL_CAL_DONE;
++        }
++        return r;
++    }
+ #if ESP32S3_IO_WARNING
+     warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
+ #endif
+@@ -447,6 +480,20 @@
+ 
+ static void esp32s3_io_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
+ {
++    Esp32s3SocState *s = opaque;
++    const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
++    if (ana < ESP32S3_ANA_I2C_SIZE) {
++        uint32_t v = (uint32_t)value;
++        if (ana == ESP32S3_ANA_I2C_HOST0 || ana == ESP32S3_ANA_I2C_HOST1) {
++            uint8_t *slave_reg = &s->ana_slave[v & 0xFF][(v >> 8) & 0xFF];
++            if (v & ESP32S3_ANA_I2C_WR_CNTL) {
++                *slave_reg = (v >> 16) & 0xFF;
++            }
++            v = (v & ~(0xFFu << 16 | ESP32S3_ANA_I2C_BUSY)) | (uint32_t)*slave_reg << 16;
++        }
++        s->ana_i2c_regs[ana / 4] = v;
++        return;
++    }
+ #if ESP32S3_IO_WARNING
+         warn_report("[ESP32-S3] Unsupported write $%08lx = %08lx\n", ESP32S3_IO_START_ADDR + addr, value);
+ #endif
+@@ -602,7 +649,7 @@
+ 
+ 
+     memory_region_init_io(&ss->iomem, OBJECT(&ss->cpu[0]), &esp32s3_io_ops,
+-                          NULL, "esp32s3.iomem", 0xd1000);
++                          ss, "esp32s3.iomem", 0xd1000);
+     memory_region_add_subregion(sys_mem, ESP32S3_IO_START_ADDR, &ss->iomem);
+ 
+     // qdev_prop_set_chr(DEVICE(ss), "serial0", serial_hd(0));
+@@ -619,6 +666,10 @@
+     object_initialize_child(OBJECT(ss), "rng", &ss->rng, TYPE_ESP32S3_RNG);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
++    /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
++    for (int i = 0; i < machine->smp.cpus; ++i) {
++        clock_set_source(ss->cpu[i].clock, ss->clock.cpu_clk);
++    }
+ 
+     object_initialize_child(OBJECT(ss), "gdma", &ss->gdma, TYPE_ESP32S3_GDMA);
+     object_initialize_child(OBJECT(ss), "sha", &ss->sha, TYPE_ESP32S3_SHA);
+--- a/target/xtensa/cpu.c
++++ b/target/xtensa/cpu.c
+@@ -35,6 +35,7 @@
+ #include "qemu/module.h"
+ #include "migration/vmstate.h"
+ #include "hw/qdev-clock.h"
++#include "qemu/timer.h"
+ #ifndef CONFIG_USER_ONLY
+ #include "exec/memory.h"
+ #endif
+@@ -180,6 +181,39 @@
+     xcc->parent_realize(dev, errp);
+ }
+ 
++#ifndef CONFIG_USER_ONLY
++/*
++ * A change of the core clock (a SoC switching its CPU between XTAL and PLL) keeps CCOUNT
++ * continuous: CCOUNT counts at the old rate up to now and at the new rate from now on, and
++ * the pending CCOMPARE timers are re-armed for the new rate. Without this, CCOUNT (computed from the
++ * time since time_base) jumps to the value it would have had at the new rate since reset.
++ */
++static void xtensa_cpu_clock_update(void *opaque, ClockEvent event)
++{
++    XtensaCPU *cpu = opaque;
++    CPUXtensaState *env = &cpu->env;
++    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (event == ClockPreUpdate) {
++        env->sregs[CCOUNT] = env->ccount_base +
++            (uint32_t)clock_ns_to_ticks(cpu->clock, now - env->time_base);
++        env->ccount_base = env->sregs[CCOUNT];
++        env->time_base = now;
++        env->ccount_time = now;
++        return;
++    }
++    if (clock_get(cpu->clock) == 0) {
++        return;
++    }
++    for (unsigned i = 0; i < env->config->nccompare; ++i) {
++        if (env->ccompare[i].timer && timer_pending(env->ccompare[i].timer)) {
++            uint64_t dcc = (uint64_t)(env->sregs[CCOMPARE + i] - env->sregs[CCOUNT] - 1) + 1;
++            timer_mod(env->ccompare[i].timer, now + clock_ticks_to_ns(cpu->clock, dcc));
++        }
++    }
++}
++#endif
++
+ static void xtensa_cpu_initfn(Object *obj)
+ {
+     XtensaCPU *cpu = XTENSA_CPU(obj);
+@@ -195,7 +229,8 @@
+                           UINT64_C(0x100000000));
+     address_space_init(env->address_space_er, env->system_er, "ER");
+ 
+-    cpu->clock = qdev_init_clock_in(DEVICE(obj), "clk-in", NULL, cpu, 0);
++    cpu->clock = qdev_init_clock_in(DEVICE(obj), "clk-in", xtensa_cpu_clock_update,
++                                    cpu, ClockPreUpdate | ClockUpdate);
+     clock_set_hz(cpu->clock, env->config->clock_freq_khz * 1000);
+ #endif
+ }

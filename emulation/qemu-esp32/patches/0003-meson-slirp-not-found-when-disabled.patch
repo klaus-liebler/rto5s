@@ -1,0 +1,24 @@
+meson.build: slirp stays "not found" when the feature is off or libslirp is missing.
+
+The fork wraps the slirp dependency in declare_dependency() unconditionally; a declared
+dependency is always "found", so net/slirp.c was compiled without libslirp (configure
+--without-default-features). Enabling slirp instead links libslirp statically (static: true),
+which drags in the static GLib next to the DLL's: multiple definitions on MinGW.
+
+--- a/meson.build
++++ b/meson.build
+@@ -1227,9 +1227,11 @@
+     slirp_cflags += ['-DLIBSLIRP_STATIC'] 
+   endif
+ 
+-  slirp = declare_dependency(dependencies: [slirp_dep],
+-                          compile_args: slirp_cflags,
+-                          version: slirp_dep.version())
++  if slirp_dep.found()
++    slirp = declare_dependency(dependencies: [slirp_dep],
++                            compile_args: slirp_cflags,
++                            version: slirp_dep.version())
++  endif
+ 
+   # slirp < 4.7 is incompatible with CFI support in QEMU.  This is because
+   # it passes function pointers within libslirp as callbacks for timers.

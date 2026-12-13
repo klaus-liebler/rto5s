@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+//
+// Compile-time configuration of the ESP32-S3 chip drivers: the register fields and analog values
+// the drivers write are computed here exactly as on the target (they are constexpr). Expected
+// values: ESP-IDF v6.0 (system_reg.h, clk_tree_ll.h clk_ll_bbpll_set_config, rtc_clk.c
+// rtc_clk_cpu_freq_to_pll_mhz, rtc_init.c rtc_set_stored_dbias); the core-voltage vectors come
+// from a literal transcription of rtc_init.c's C code (unsigned arithmetic included).
+#include <gtest/gtest.h>
+
+#include "rtos/port/esp32s3/clock.hpp"
+#include "rtos/port/esp32s3/gpio.hpp"
+#include "rtos/port/esp32s3/uart.hpp"
+
+namespace {
+
+namespace clk = rtos::port::esp32s3::clock;
+
+TEST(Esp32s3Clock, Pll480To240MHz) {
+    constexpr clk::ClockTree t{};
+    static_assert(t.valid());
+    EXPECT_EQ(t.cpu_hz(), 240'000'000u);
+    EXPECT_EQ(t.apb_hz(), 80'000'000u);
+    constexpr auto r = clk::checked_clock_registers<t>();
+    EXPECT_EQ(r.soc_clk_sel, 1u);    // PLL
+    EXPECT_EQ(r.cpuperiod_sel, 2u);  // 240 MHz
+    EXPECT_TRUE(r.pll_480);
+    EXPECT_EQ(r.pre_div_cnt, 0u);
+    EXPECT_EQ(r.ldo_slave_pd, 0u);  // DEFAULT_LDO_SLAVE 0x7 >> 3: all six LDO slaves on
+}
+
+TEST(Esp32s3Clock, PllSpeedsAndLdoSlaves) {
+    constexpr clk::ClockTree t80{.pll_mhz = 320, .cpu_mhz = 80};
+    constexpr clk::ClockTree t160{.cpu_mhz = 160};
+    static_assert(t80.valid() && t160.valid());
+    EXPECT_EQ(clk::clock_registers(t80).cpuperiod_sel, 0u);
+    EXPECT_FALSE(clk::clock_registers(t80).pll_480);
+    EXPECT_EQ(clk::clock_registers(t80).ldo_slave_pd, 0x7u >> 1);
+    EXPECT_EQ(clk::clock_registers(t160).cpuperiod_sel, 1u);
+    EXPECT_EQ(clk::clock_registers(t160).ldo_slave_pd, 0x7u >> 2);
+    EXPECT_EQ(t80.apb_hz(), 80'000'000u);
+}
+
+TEST(Esp32s3Clock, InvalidTreesAreRejected) {
+    EXPECT_FALSE((clk::ClockTree{.pll_mhz = 320, .cpu_mhz = 240}.valid()));  // 240 needs the 480 MHz PLL
+    EXPECT_FALSE((clk::ClockTree{.cpu_mhz = 120}.valid()));
+    EXPECT_FALSE((clk::ClockTree{.pll_mhz = 400, .cpu_mhz = 80}.valid()));
+    EXPECT_FALSE((clk::ClockTree{.source = clk::Source::Xtal, .cpu_mhz = 30}.valid()));  // 40 / 30
+}
+
+TEST(Esp32s3Clock, XtalDivider) {
+    constexpr clk::ClockTree t{.source = clk::Source::Xtal, .cpu_mhz = 10};
+    static_assert(t.valid());
+    EXPECT_EQ(clk::clock_registers(t).soc_clk_sel, 0u);
+    EXPECT_EQ(clk::clock_registers(t).pre_div_cnt, 3u);  // divider 4
+    EXPECT_EQ(t.apb_hz(), 10'000'000u);                  // APB = CPU without the PLL
+}
+
+TEST(Esp32s3Clock, BbpllAnalogSettings) {
+    constexpr auto f480 = clk::bbpll_config(480);
+    EXPECT_EQ(f480.mode_hf, 0x6B);
+    EXPECT_EQ(f480.ref_div, 5u << 4);  // dchgp 5, div_ref 0
+    EXPECT_EQ(f480.div_7_0, 8);
+    EXPECT_EQ(f480.dcur, 1u << 6 | 3u << 4 | 3u);
+    EXPECT_EQ(f480.vco_dbias, 3);
+    constexpr auto f320 = clk::bbpll_config(320);
+    EXPECT_EQ(f320.mode_hf, 0x69);
+    EXPECT_EQ(f320.div_7_0, 4);
+}
+
+TEST(Esp32s3Clock, CoreVoltageWithoutCalibration) {
+    // block version 1.0 has no PVT scheme; DIG_DBIAS_HVT 0 means "not burnt"
+    EXPECT_EQ(clk::core_voltage({.blk_version_major = 1, .blk_version_minor = 0, .dig_dbias_hvt = 27}),
+              clk::default_core_voltage);
+    EXPECT_EQ(clk::core_voltage({.blk_version_major = 1, .blk_version_minor = 2, .dig_dbias_hvt = 0}),
+              clk::default_core_voltage);
+    EXPECT_EQ(clk::default_core_voltage, (clk::CoreVoltage{28, 28, 27, 27}));
+}
+
+TEST(Esp32s3Clock, CoreVoltageFromPvtFuses) {
+    // negative slopes/offsets (sign-magnitude), the 1.3 V limit and the RTC search clipping at 31
+    EXPECT_EQ(clk::core_voltage({.blk_version_major = 1, .blk_version_minor = 2, .k_rtc_ldo = 0x45, .k_dig_ldo = 0x03,
+                                 .v_rtc_dbias20 = 0x85, .v_dig_dbias20 = 0x0A, .dig_dbias_hvt = 25}),
+              (clk::CoreVoltage{28, 31, 27, 31}));
+    EXPECT_EQ(clk::core_voltage({.blk_version_major = 1, .blk_version_minor = 3, .k_rtc_ldo = 0x10, .k_dig_ldo = 0x50,
+                                 .v_rtc_dbias20 = 0x20, .v_dig_dbias20 = 0x90, .dig_dbias_hvt = 20}),
+              (clk::CoreVoltage{23, 21, 22, 20}));
+    // block version 1.1 counts as PVT scheme 1 too
+    EXPECT_EQ(clk::core_voltage({.blk_version_major = 1, .blk_version_minor = 1, .dig_dbias_hvt = 27}),
+              (clk::CoreVoltage{30, 31, 29, 31}));
+}
+
+TEST(Esp32s3Clock, PvtFuseFieldsFromRegisters) {
+    // every field at a distinct value, V_RTC_DBIAS20 split across SYS_4 [31:27] (low 5) and SYS_5 [2:0] (high 3)
+    constexpr std::uint32_t sys3 = 5u << 24 | 0x00FF'FFFFu;
+    constexpr std::uint32_t sys4 = 0x15u << 27 | 0x2Au << 20 | 0x55u << 13 | 0x1FFFu;
+    constexpr std::uint32_t sys5 = 0x7u << 11 | 0x9Cu << 3 | 0x6u | 0xFFFF'0000u;
+    constexpr auto f = clk::decode_pvt_fuses(sys3, sys4, sys5, 0xFFFF'FFFEu);
+    EXPECT_EQ(f.blk_version_major, 2u);
+    EXPECT_EQ(f.blk_version_minor, 5u);
+    EXPECT_EQ(f.k_rtc_ldo, 0x55u);
+    EXPECT_EQ(f.k_dig_ldo, 0x2Au);
+    EXPECT_EQ(f.v_rtc_dbias20, 0x6u << 5 | 0x15u);
+    EXPECT_EQ(f.v_dig_dbias20, 0x9Cu);
+    EXPECT_EQ(f.dig_dbias_hvt, 0x7u);
+}
+
+namespace gpio = rtos::port::esp32s3::gpio;
+
+TEST(Esp32s3Gpio, PadsThatExist) {
+    EXPECT_TRUE(gpio::exists({0}));
+    EXPECT_TRUE(gpio::exists({21}));
+    EXPECT_FALSE(gpio::exists({22}));  // GPIO22..25 are not bonded out
+    EXPECT_FALSE(gpio::exists({25}));
+    EXPECT_TRUE(gpio::exists({26}));
+    EXPECT_TRUE(gpio::exists({48}));
+    EXPECT_FALSE(gpio::exists({49}));
+    EXPECT_FALSE(gpio::usable({26}));  // flash/PSRAM of the reference module
+    EXPECT_FALSE(gpio::usable({32}));
+    EXPECT_TRUE(gpio::usable({33}));
+}
+
+TEST(Esp32s3Gpio, RegisterValues) {
+    // IO_MUX: MCU_SEL [14:12] = 1 (GPIO), FUN_DRV [11:10], FUN_IE [9], FUN_PU [8], FUN_PD [7]
+    EXPECT_EQ(gpio::io_mux_value(gpio::output({4})), 1u << 12 | 2u << 10 | 1u << 9);
+    EXPECT_EQ(gpio::io_mux_value(gpio::input({5}, gpio::Pull::Up)), 1u << 12 | 2u << 10 | 1u << 9 | 1u << 8);
+    EXPECT_EQ(gpio::io_mux_value(gpio::input({5}, gpio::Pull::Down)), 1u << 12 | 2u << 10 | 1u << 9 | 1u << 7);
+    EXPECT_EQ(gpio::io_mux_value(gpio::output({4}, false, gpio::Drive::mA40)), 1u << 12 | 3u << 10 | 1u << 9);
+    // GPIO_PINn: PAD_DRIVER [2], INT_TYPE [9:7], INT_ENA [17:13] bit 0
+    EXPECT_EQ(gpio::pin_value(gpio::output({4}, false, gpio::Drive::mA20, true)), 1u << 2);
+    EXPECT_EQ(gpio::pin_value(gpio::input({5}, gpio::Pull::None, gpio::Interrupt::Falling)), 2u << 7 | 1u << 13);
+    EXPECT_EQ(gpio::pin_value(gpio::input({5})), 0u);
+}
+
+TEST(Esp32s3Gpio, ListChecks) {
+    EXPECT_TRUE(gpio::valid(std::array{gpio::output({4}), gpio::input({5})}));
+    EXPECT_FALSE(gpio::valid(std::array{gpio::output({4}), gpio::input({4})}));  // twice
+    EXPECT_FALSE(gpio::valid(std::array{gpio::output({23})}));                   // no such pad
+    EXPECT_FALSE(gpio::valid(std::array{gpio::output({30})}));                   // flash
+    EXPECT_FALSE(gpio::valid(std::array{gpio::PinConfig{.pin = {5}, .open_drain = true}}));  // input
+}
+
+namespace s3 = rtos::port::esp32s3;
+
+TEST(Esp32s3Uart, DividersFromTheCrystal) {
+    // uart_ll_set_baudrate with sclk 40 MHz: 115200 -> SCLK_DIV_NUM 0, divider 5555/16 = 347 + 3/16
+    constexpr auto r = s3::checked_uart_registers<s3::UartConfig{}>();
+    EXPECT_EQ(r.sclk_div, 1u);
+    EXPECT_EQ(r.clkdiv, 347u | 3u << 20);
+    EXPECT_EQ(r.clk_conf, 3u << 20 | 1u << 22 | 1u << 24 | 1u << 25);  // XTAL, SCLK/TX/RX clocks on, DIV_NUM 0
+    EXPECT_LE(s3::uart_baud_error(s3::UartConfig{}), 1u);              // 115211 baud: 0.01 %
+    // 300 baud needs the source divider: ceil(40e6 / (4095 * 300)) = 33
+    constexpr auto slow = s3::checked_uart_registers<s3::UartConfig{.baud = 300}>();
+    EXPECT_EQ(slow.sclk_div, 33u);
+    EXPECT_EQ(slow.clk_conf >> 12 & 0xFF, 32u);
+    EXPECT_EQ(slow.clkdiv & 0xFFF, 64646u >> 4);
+    EXPECT_EQ(slow.clkdiv >> 20, 64646u & 0xF);
+}
+
+TEST(Esp32s3Uart, FrameFormat) {
+    // CONF0: MEM_CLK_EN [28], BIT_NUM [3:2] = 3 (8 bits), STOP_BIT_NUM [5:4] 1 or 3, PARITY_EN [1], PARITY [0] odd
+    EXPECT_EQ(s3::uart_registers({}).conf0, 1u << 28 | 3u << 2 | 1u << 4);
+    EXPECT_EQ(s3::uart_registers({.parity = s3::Parity::Odd, .two_stop_bits = true}).conf0,
+              1u << 28 | 3u << 2 | 3u << 4 | 1u << 1 | 1u);
+    EXPECT_EQ(s3::uart_registers({.parity = s3::Parity::Even}).conf0 & 3u, 1u << 1);
+    EXPECT_EQ(s3::uart_registers({.loopback = true}).conf0 & (1u << 14), 1u << 14);
+}
+
+TEST(Esp32s3Uart, FractionalDividerError) {
+    // 3 Mbaud: 640e6 / 3e6 = 213.33 -> 213/16, 3004694 baud: 0.15 %
+    EXPECT_EQ(s3::uart_registers({.baud = 3'000'000}).div16, 213u);
+    EXPECT_EQ(s3::uart_baud_error({.baud = 3'000'000}), 15u);
+    EXPECT_EQ(s3::uart_baud_error({.baud = 5'000'000}), 0u);  // 40 MHz / 8: exact
+}
+
+}  // namespace

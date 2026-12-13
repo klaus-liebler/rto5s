@@ -1,0 +1,390 @@
+ESP32-S3: GPIO matrix and IO_MUX as a model instead of the strap-only stub.
+
+- esp32_gpio: chip models can supply the register read/write (class hooks); without one the
+  device behaves as before (GPIO_STRAP only).
+- esp32s3_gpio: GPIO_OUT/ENABLE/IN/STATUS (both banks), GPIO_PINn interrupt types and the CPU
+  interrupt enable, FUNCn_OUT_SEL_CFG (plain GPIO output, inversion), FUNCn_IN_SEL_CFG (stored),
+  and the IO_MUX at 0x60009000: function select, pull-up/-down, input enable. Pads can be driven
+  from outside ("pad-in") and report what they drive ("pad-out").
+- esp32s3: IO_MUX mapped to the model (was an unimplemented-device region), the GPIO interrupt
+  wired to the interrupt matrix (source 16).
+
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -24,4 +24,7 @@
+ 
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
++    /* A chip's register model; without one, only GPIO_STRAP reads (as before) */
++    uint64_t (*read)(Esp32GpioState *s, hwaddr addr, unsigned int size);
++    void (*write)(Esp32GpioState *s, hwaddr addr, uint64_t value, unsigned int size);
+ } Esp32GpioClass;
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -24,7 +24,11 @@
+ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32GpioState *s = ESP32_GPIO(opaque);
++    Esp32GpioClass *klass = ESP32_GPIO_GET_CLASS(s);
+     uint64_t r = 0;
++    if (klass->read) {
++        return klass->read(s, addr, size);
++    }
+     switch (addr) {
+     case A_GPIO_STRAP:
+         r = s->strap_mode;
+@@ -39,6 +43,11 @@
+ static void esp32_gpio_write(void *opaque, hwaddr addr,
+                        uint64_t value, unsigned int size)
+ {
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++    Esp32GpioClass *klass = ESP32_GPIO_GET_CLASS(s);
++    if (klass->write) {
++        klass->write(s, addr, value, size);
++    }
+ }
+ 
+ static const MemoryRegionOps uart_ops = {
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -13,8 +13,33 @@
+ /* Bootstrap options for ESP32-S3 (4-bit) */
+ #define ESP32S3_STRAP_MODE_FLASH_BOOT 0x4   /* SPI Boot */
+ 
++/* Pads GPIO0..GPIO48 (22..25 do not exist on the chip), peripheral input signals of the matrix */
++#define ESP32S3_GPIO_PADS           49
++#define ESP32S3_GPIO_IN_SIGNALS     256
++
++/* Named GPIO lines: "pad-in" drives a pad from outside (level), "pad-out" follows what the pad
++ * drives (the level, or nothing: low) */
++#define ESP32S3_GPIO_PAD_IN         "pad-in"
++#define ESP32S3_GPIO_PAD_OUT        "pad-out"
++
+ typedef struct ESP32S3State {
+     Esp32GpioState parent;
++
++    MemoryRegion iomux_mem;     /* IO_MUX at 0x60009000: the pads' function, pulls, input enable */
++
++    uint64_t out;               /* GPIO_OUT / GPIO_OUT1 */
++    uint64_t enable;            /* GPIO_ENABLE / GPIO_ENABLE1 */
++    uint64_t status;            /* GPIO_STATUS / GPIO_STATUS1 */
++    uint64_t in;                /* the input levels the matrix sees (GPIO_IN / GPIO_IN1) */
++    uint64_t ext_driven;        /* pads driven from outside */
++    uint64_t ext_level;
++    uint32_t pin[ESP32S3_GPIO_PADS];           /* GPIO_PINn: interrupt type and enables */
++    uint32_t func_out[ESP32S3_GPIO_PADS];      /* GPIO_FUNCn_OUT_SEL_CFG */
++    uint32_t func_in[ESP32S3_GPIO_IN_SIGNALS]; /* GPIO_FUNCn_IN_SEL_CFG */
++    uint32_t iomux[ESP32S3_GPIO_PADS];         /* IO_MUX_GPIOn */
++    uint32_t iomux_pin_ctrl;
++
++    qemu_irq pad_out[ESP32S3_GPIO_PADS];
+ } ESP32S3GPIOState;
+ 
+ typedef struct ESP32S3GPIOClass {
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -1,13 +1,24 @@
+ /*
+- * ESP32-S3 GPIO emulation
++ * ESP32-S3 GPIO emulation: GPIO matrix and IO_MUX
+  *
+  * Copyright (c) 2023 Espressif Systems (Shanghai) Co. Ltd.
++ * The register model below: rto5s (emulation/qemu-esp32/patches).
++ *
++ * The registers of GPIO (0x60004000) and IO_MUX (0x60009000) as ESP-IDF v6.0 describes them
++ * (components/soc/esp32s3/register/soc/gpio_reg.h, io_mux_reg.h; hal/gpio_ll.h). Modelled: the
++ * pads' output through the matrix as a plain GPIO (FUNCn_OUT_SEL = 256, output enable from
++ * GPIO_ENABLE), the IO_MUX function select (a pad drives only with MCU_SEL = 1, the GPIO
++ * function), pull-up/pull-down and the input enable (FUN_IE: without it the matrix reads 0),
++ * external drive through the "pad-in" lines, and the pad interrupts (GPIO_PINn: INT_TYPE
++ * rising/falling/any/low/high level, INT_ENA bit 0 = this CPU) on the source GPIO_INTR.
++ * Not modelled: peripheral signals through the matrix (FUNCn_IN_SEL_CFG is stored only),
++ * drive strength, the glitch filter, sleep modes. Registers keep 0 after reset except
++ * FUNCn_OUT_SEL_CFG (256, as in gpio_reg.h); IO_MUX's per-pad reset values are not reproduced.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 or
+  * (at your option) any later version.
+  */
+-
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
+ #include "qemu/error-report.h"
+@@ -19,17 +30,253 @@
+ #include "hw/qdev-properties.h"
+ #include "hw/gpio/esp32s3_gpio.h"
+ 
++/* gpio_reg.h */
++#define A_GPIO_OUT              0x004
++#define A_GPIO_OUT_W1TS         0x008
++#define A_GPIO_OUT_W1TC         0x00C
++#define A_GPIO_OUT1             0x010
++#define A_GPIO_OUT1_W1TS        0x014
++#define A_GPIO_OUT1_W1TC        0x018
++#define A_GPIO_ENABLE           0x020
++#define A_GPIO_ENABLE_W1TS      0x024
++#define A_GPIO_ENABLE_W1TC      0x028
++#define A_GPIO_ENABLE1          0x02C
++#define A_GPIO_ENABLE1_W1TS     0x030
++#define A_GPIO_ENABLE1_W1TC     0x034
++#define A_GPIO_STRAP_S3         0x038
++#define A_GPIO_IN               0x03C
++#define A_GPIO_IN1              0x040
++#define A_GPIO_STATUS           0x044
++#define A_GPIO_STATUS_W1TS      0x048
++#define A_GPIO_STATUS_W1TC      0x04C
++#define A_GPIO_STATUS1          0x050
++#define A_GPIO_STATUS1_W1TS     0x054
++#define A_GPIO_STATUS1_W1TC     0x058
++#define A_GPIO_PCPU_INT         0x05C
++#define A_GPIO_PCPU_INT1        0x068
++#define A_GPIO_PIN0             0x074
++#define A_GPIO_FUNC0_IN_SEL     0x154
++#define A_GPIO_FUNC0_OUT_SEL    0x554
++
++#define GPIO_PIN_INT_TYPE_S     7       /* [9:7] */
++#define GPIO_PIN_INT_ENA_S      13      /* [17:13]; bit 0 of the field: interrupt to the CPU */
++#define GPIO_FUNC_OUT_SEL_M     0x1FF   /* [8:0]; 256 = the GPIO_OUT bit */
++#define GPIO_FUNC_OUT_INV       BIT(9)
++#define GPIO_FUNC_OUT_SIMPLE    0x100
++
++/* io_mux_reg.h */
++#define IOMUX_FUN_PD            BIT(7)
++#define IOMUX_FUN_PU            BIT(8)
++#define IOMUX_FUN_IE            BIT(9)
++#define IOMUX_MCU_SEL_S         12      /* [14:12]; 1 = PIN_FUNC_GPIO */
++#define IOMUX_PIN_FUNC_GPIO     1
++
++#define PADS_MASK               ((1ULL << ESP32S3_GPIO_PADS) - 1)
++#define PADS1_MASK              ((1u << (ESP32S3_GPIO_PADS - 32)) - 1)  /* GPIO32..48 in the "1" registers */
++
++static bool esp32s3_gpio_pad_drives(const ESP32S3GPIOState *s, unsigned n)
++{
++    return ((s->iomux[n] >> IOMUX_MCU_SEL_S) & 7) == IOMUX_PIN_FUNC_GPIO && (s->enable >> n & 1);
++}
++
++static bool esp32s3_gpio_pad_level(const ESP32S3GPIOState *s, unsigned n)
++{
++    if (esp32s3_gpio_pad_drives(s, n)) {
++        const uint32_t cfg = s->func_out[n];
++        bool level = (cfg & GPIO_FUNC_OUT_SEL_M) == GPIO_FUNC_OUT_SIMPLE ? (s->out >> n & 1) : false;
++        return (cfg & GPIO_FUNC_OUT_INV) ? !level : level;
++    }
++    if (s->ext_driven >> n & 1) {
++        return s->ext_level >> n & 1;
++    }
++    return (s->iomux[n] & IOMUX_FUN_PU) && !(s->iomux[n] & IOMUX_FUN_PD);
++}
++
++/* New pad and input levels: pad outputs, edge/level interrupts, the interrupt line */
++static void esp32s3_gpio_update(ESP32S3GPIOState *s)
++{
++    uint64_t in = 0;
++    uint64_t cpu_ena = 0;
++    for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
++        const bool pad = esp32s3_gpio_pad_level(s, n);
++        qemu_set_irq(s->pad_out[n], esp32s3_gpio_pad_drives(s, n) && pad);
++        const bool level = pad && (s->iomux[n] & IOMUX_FUN_IE);
++        const bool old = s->in >> n & 1;
++        in |= (uint64_t)level << n;
++
++        bool hit = false;
++        switch ((s->pin[n] >> GPIO_PIN_INT_TYPE_S) & 7) {
++        case 1: hit = !old && level; break;
++        case 2: hit = old && !level; break;
++        case 3: hit = old != level; break;
++        case 4: hit = !level; break;
++        case 5: hit = level; break;
++        default: break;
++        }
++        if (hit) {
++            s->status |= 1ULL << n;
++        }
++        if ((s->pin[n] >> GPIO_PIN_INT_ENA_S) & 1) {
++            cpu_ena |= 1ULL << n;
++        }
++    }
++    s->in = in;
++    qemu_set_irq(s->parent.irq, (s->status & cpu_ena) != 0);
++}
++
++static uint64_t esp32s3_gpio_cpu_int(const ESP32S3GPIOState *s)
++{
++    uint64_t ena = 0;
++    for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
++        ena |= (uint64_t)((s->pin[n] >> GPIO_PIN_INT_ENA_S) & 1) << n;
++    }
++    return s->status & ena;
++}
++
++static uint64_t esp32s3_gpio_read(Esp32GpioState *parent, hwaddr addr, unsigned int size)
++{
++    ESP32S3GPIOState *s = ESP32S3_GPIO(parent);
++
++    if (addr >= A_GPIO_PIN0 && addr < A_GPIO_PIN0 + 4 * ESP32S3_GPIO_PADS) {
++        return s->pin[(addr - A_GPIO_PIN0) / 4];
++    }
++    if (addr >= A_GPIO_FUNC0_IN_SEL && addr < A_GPIO_FUNC0_IN_SEL + 4 * ESP32S3_GPIO_IN_SIGNALS) {
++        return s->func_in[(addr - A_GPIO_FUNC0_IN_SEL) / 4];
++    }
++    if (addr >= A_GPIO_FUNC0_OUT_SEL && addr < A_GPIO_FUNC0_OUT_SEL + 4 * ESP32S3_GPIO_PADS) {
++        return s->func_out[(addr - A_GPIO_FUNC0_OUT_SEL) / 4];
++    }
++    switch (addr) {
++    case A_GPIO_OUT:        return (uint32_t)s->out;
++    case A_GPIO_OUT1:       return (uint32_t)(s->out >> 32);
++    case A_GPIO_ENABLE:     return (uint32_t)s->enable;
++    case A_GPIO_ENABLE1:    return (uint32_t)(s->enable >> 32);
++    case A_GPIO_STRAP_S3:   return parent->strap_mode;
++    case A_GPIO_IN:         return (uint32_t)s->in;
++    case A_GPIO_IN1:        return (uint32_t)(s->in >> 32);
++    case A_GPIO_STATUS:     return (uint32_t)s->status;
++    case A_GPIO_STATUS1:    return (uint32_t)(s->status >> 32);
++    case A_GPIO_PCPU_INT:   return (uint32_t)esp32s3_gpio_cpu_int(s);
++    case A_GPIO_PCPU_INT1:  return (uint32_t)(esp32s3_gpio_cpu_int(s) >> 32);
++    default:                return 0;
++    }
++}
++
++static void esp32s3_gpio_write(Esp32GpioState *parent, hwaddr addr, uint64_t value, unsigned int size)
++{
++    ESP32S3GPIOState *s = ESP32S3_GPIO(parent);
++    const uint64_t lo = (uint32_t)value;
++    const uint64_t hi = ((uint64_t)((uint32_t)value & PADS1_MASK)) << 32;
++
++    if (addr >= A_GPIO_PIN0 && addr < A_GPIO_PIN0 + 4 * ESP32S3_GPIO_PADS) {
++        s->pin[(addr - A_GPIO_PIN0) / 4] = (uint32_t)value;
++    } else if (addr >= A_GPIO_FUNC0_IN_SEL && addr < A_GPIO_FUNC0_IN_SEL + 4 * ESP32S3_GPIO_IN_SIGNALS) {
++        s->func_in[(addr - A_GPIO_FUNC0_IN_SEL) / 4] = (uint32_t)value & 0xFF;
++    } else if (addr >= A_GPIO_FUNC0_OUT_SEL && addr < A_GPIO_FUNC0_OUT_SEL + 4 * ESP32S3_GPIO_PADS) {
++        s->func_out[(addr - A_GPIO_FUNC0_OUT_SEL) / 4] = (uint32_t)value & 0xFFF;
++    } else {
++        switch (addr) {
++        case A_GPIO_OUT:            s->out = (s->out & ~0xFFFFFFFFULL) | lo; break;
++        case A_GPIO_OUT_W1TS:       s->out |= lo; break;
++        case A_GPIO_OUT_W1TC:       s->out &= ~lo; break;
++        case A_GPIO_OUT1:           s->out = (s->out & 0xFFFFFFFFULL) | hi; break;
++        case A_GPIO_OUT1_W1TS:      s->out |= hi; break;
++        case A_GPIO_OUT1_W1TC:      s->out &= ~hi; break;
++        case A_GPIO_ENABLE:         s->enable = (s->enable & ~0xFFFFFFFFULL) | lo; break;
++        case A_GPIO_ENABLE_W1TS:    s->enable |= lo; break;
++        case A_GPIO_ENABLE_W1TC:    s->enable &= ~lo; break;
++        case A_GPIO_ENABLE1:        s->enable = (s->enable & 0xFFFFFFFFULL) | hi; break;
++        case A_GPIO_ENABLE1_W1TS:   s->enable |= hi; break;
++        case A_GPIO_ENABLE1_W1TC:   s->enable &= ~hi; break;
++        case A_GPIO_STATUS:         s->status = (s->status & ~0xFFFFFFFFULL) | lo; break;
++        case A_GPIO_STATUS_W1TS:    s->status |= lo; break;
++        case A_GPIO_STATUS_W1TC:    s->status &= ~lo; break;
++        case A_GPIO_STATUS1:        s->status = (s->status & 0xFFFFFFFFULL) | hi; break;
++        case A_GPIO_STATUS1_W1TS:   s->status |= hi; break;
++        case A_GPIO_STATUS1_W1TC:   s->status &= ~hi; break;
++        default:
++            qemu_log_mask(LOG_UNIMP, "esp32s3.gpio: write 0x%08" PRIx64 " to 0x%03" HWADDR_PRIx "\n",
++                          value, addr);
++            return;
++        }
++    }
++    s->out &= PADS_MASK;
++    s->enable &= PADS_MASK;
++    s->status &= PADS_MASK;
++    esp32s3_gpio_update(s);
++}
++
++static uint64_t esp32s3_iomux_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    ESP32S3GPIOState *s = opaque;
++    if (addr == 0) {
++        return s->iomux_pin_ctrl;
++    }
++    if (addr >= 4 && addr < 4 + 4 * ESP32S3_GPIO_PADS) {
++        return s->iomux[(addr - 4) / 4];
++    }
++    return 0;
++}
++
++static void esp32s3_iomux_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    ESP32S3GPIOState *s = opaque;
++    if (addr == 0) {
++        s->iomux_pin_ctrl = (uint32_t)value;
++    } else if (addr >= 4 && addr < 4 + 4 * ESP32S3_GPIO_PADS) {
++        s->iomux[(addr - 4) / 4] = (uint32_t)value & 0xFFFF;
++        esp32s3_gpio_update(s);
++    }
++}
++
++static const MemoryRegionOps esp32s3_iomux_ops = {
++    .read = esp32s3_iomux_read,
++    .write = esp32s3_iomux_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void esp32s3_gpio_pad_in(void *opaque, int n, int level)
++{
++    ESP32S3GPIOState *s = opaque;
++    s->ext_driven |= 1ULL << n;
++    s->ext_level = (s->ext_level & ~(1ULL << n)) | ((uint64_t)(level != 0) << n);
++    esp32s3_gpio_update(s);
++}
++
++static void esp32s3_gpio_reset_hold(Object *obj, ResetType type)
++{
++    ESP32S3GPIOState *s = ESP32S3_GPIO(obj);
++    s->out = s->enable = s->status = s->in = 0;
++    memset(s->pin, 0, sizeof(s->pin));
++    memset(s->func_in, 0, sizeof(s->func_in));
++    memset(s->iomux, 0, sizeof(s->iomux));
++    s->iomux_pin_ctrl = 0;
++    for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
++        s->func_out[n] = GPIO_FUNC_OUT_SIMPLE;
++    }
++    esp32s3_gpio_update(s);
++}
+ 
+ static void esp32s3_gpio_init(Object *obj)
+ {
++    ESP32S3GPIOState *s = ESP32S3_GPIO(obj);
+     /* Set the default value for the property */
+     object_property_set_int(obj, "strap_mode", ESP32S3_STRAP_MODE_FLASH_BOOT, &error_fatal);
++
++    memory_region_init_io(&s->iomux_mem, obj, &esp32s3_iomux_ops, s, "esp32s3.iomux", 0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomux_mem);
++    qdev_init_gpio_in_named(DEVICE(obj), esp32s3_gpio_pad_in, ESP32S3_GPIO_PAD_IN, ESP32S3_GPIO_PADS);
++    qdev_init_gpio_out_named(DEVICE(obj), s->pad_out, ESP32S3_GPIO_PAD_OUT, ESP32S3_GPIO_PADS);
+ }
+ 
+-/* If we need to override any function from the parent (reset, realize, ...), it shall be done
+- * in this class_init function */
+ static void esp32s3_gpio_class_init(ObjectClass *klass, void *data)
+ {
++    Esp32GpioClass *gpio = ESP32_GPIO_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    gpio->read = esp32s3_gpio_read;
++    gpio->write = esp32s3_gpio_write;
++    rc->phases.hold = esp32s3_gpio_reset_hold;
+ }
+ 
+ static const TypeInfo esp32s3_gpio_info = {
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -800,6 +800,11 @@
+         sysbus_realize(SYS_BUS_DEVICE(&ss->gpio), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
++        /* the IO_MUX belongs to the pads' model */
++        mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 1);
++        memory_region_add_subregion_overlap(sys_mem, DR_REG_IO_MUX_BASE, mr, 0);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->gpio), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_GPIO_INTR_SOURCE));
+     }
+ 
+     {
+@@ -897,7 +902,6 @@
+     }
+ 
+     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+-    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.iomux", DR_REG_IO_MUX_BASE, 0x2000);
+ 
+     /* Need MMU initialized prior to ELF loading,
+      * so that ELF gets loaded into virtual addresses

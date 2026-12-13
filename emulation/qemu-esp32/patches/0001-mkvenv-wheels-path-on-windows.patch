@@ -1,0 +1,15 @@
+mkvenv: pass the vendored wheels directory to pip as a plain path. "file://C:/..." (the form a
+Windows path takes here) is not a valid URL, pip ignores it and the build stops without pycotap.
+Upstream QEMU (11.x) passes the plain path too.
+
+--- a/python/scripts/mkvenv.py
++++ b/python/scripts/mkvenv.py
+@@ -671,7 +671,7 @@
+     if not online:
+         full_args += ["--no-index"]
+     if wheels_dir:
+-        full_args += ["--find-links", f"file://{str(wheels_dir)}"]
++        full_args += ["--find-links", str(wheels_dir)]
+     full_args += list(args)
+     subprocess.run(
+         full_args,

@@ -1,7 +1,8 @@
 # ESP32-S3 port
 
-Status: stages 0-2 done (upstream GCC 16.2 toolchain, ROM direct boot, CPU port: boot test 7/7 and
-the kernel self-test 12/12 in QEMU, `ctest --preset esp32s3`). This page is the plan; each stage ends
+Status: stages 0-2 done (upstream GCC 16.2 toolchain, ROM direct boot, CPU port), stage 3 started
+with the clock tree (240 MHz from the BBPLL), GPIO and UART: boot test 7/7 and self-test 16/16 in
+QEMU, `ctest --preset esp32s3`. This page is the plan; each stage ends
 with tests that run in the emulator (QEMU) and, where the emulator cannot help (radio), on a board.
 
 ## Goals and constraints
@@ -31,11 +32,21 @@ Upstream GCC knows Xtensa, but each Xtensa core is configured: the core overlay 
 
 `tools/xtensa/build-toolchain.sh` builds it in MSYS2 (UCRT64) into `C:\opt\gcc16-xtensa-esp32s3`.
 
-Emulator: Espressif's QEMU fork 9.2.2 (`esp_develop_9.2.2_20250817`, machine `esp32s3`, the chip's
-real ROM) in `C:\opt\qemu-esp32`. Its esp32s3 machine models the CPU, interrupt matrix, IO MUX/GPIO,
-UART, SYSTIMER, timer groups, RTC_CNTL, eFuse, SPI flash with cache/MMU, GDMA, RMT, TWAI, RNG,
-SHA/AES/RSA/HMAC/DS/XTS-AES - not the radio, I2C or LEDC (missing models are added to the fork like
-the STM32 models in `emulation/qemu`).
+Emulator: Espressif's QEMU fork 9.2.2 (`esp-develop-9.2.2-20250817`, machine `esp32s3`, the chip's
+real ROM), built from source with the project's patches: `emulation/qemu-esp32/build-qemu-esp32.sh`
+(MSYS2 UCRT64, the release archive pinned by SHA-256, `patches/*.patch` applied) installs to
+`C:\opt\qemu-esp32-rto5s`. The machine models the CPU, interrupt matrix, UART, SYSTIMER, timer
+groups, RTC_CNTL, eFuse, SPI flash with cache/MMU, GDMA, RMT, TWAI, RNG, SHA/AES/RSA/HMAC/DS/XTS-AES -
+not the radio, I2C or LEDC, and GPIO only as the strapping register. Gaps are closed in the fork's
+models like the STM32 models in `emulation/qemu`:
+
+| Patch | What |
+|---|---|
+| 0001, 0002 | Windows build: pip's wheel path, the install tree copied instead of symlinked |
+| 0003 | `meson.build`: slirp stays off with `--without-default-features` |
+| 0004 | Clock tree: `SYSTEM_CPU_PER_CONF`/`SYSCLK_CONF` writable, CPU_CLK drives CCOUNT (the core config's fixed 40 MHz before); a clock change keeps CCOUNT continuous; the analog configuration bus (regi2c master at 0x6000E000) and the BBPLL calibration flag |
+| 0005 | GPIO matrix and IO_MUX instead of the strap-only stub: OUT/ENABLE/IN/STATUS, pad interrupts (source 16), plain-GPIO output selection, IO_MUX function/pulls/input enable; pads drivable from outside (`pad-in`) |
+| 0006 | UART: `CONF0.LOOPBACK`, FIFO resets, `INT_CLR` clears the raw flags |
 
 ## Stage 1: boot without a second-stage bootloader
 
@@ -48,7 +59,7 @@ ROM's stacks and data at 0x3FCE9700.
 Start-up (`port/esp32s3`): watchdogs (RTC WDT, super WDT, TIMG0/1 MWDT that the ROM armed) off,
 own vector table (VECBASE, `port/xtensa_lx7/src/vectors.S` with the window overflow/underflow
 handlers), FPU on, `.bss` zeroed, constructors; the console is UART0 as the ROM configured it. The
-CPU keeps the clock the ROM boots with until the clock tree driver exists (stage 3).
+CPU keeps the clock the ROM boots with until the firmware applies its clock tree (stage 3).
 Test: `esp32s3_boot_test` in QEMU (`ctest --preset esp32s3`).
 
 Later in this stage: code in flash (XIP). The firmware maps flash pages into the instruction and
@@ -86,10 +97,31 @@ counter through the target) and runs on the ESP32-S3 in QEMU.
 
 ## Stage 3: drivers
 
-In this order, each with a compile-time config, host tests of the `constexpr` calculations and a QEMU
-test where QEMU models it: clock tree (PLL, CPU 80/160/240 MHz, APB 80 MHz), interrupt matrix, GPIO
-matrix and IO MUX (pins by signal name from Espressif's pin table, like ST's pin database),
-UART, SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C, SPI master (GDMA), LEDC, RMT,
+Done:
+
+- **Clock tree** (`clock.hpp`, `clock_init.hpp`): `ClockTree{source, pll_mhz, cpu_mhz}` is a template
+  argument; the SYSTEM register fields, the BBPLL's analog settings and the LDO slaves are computed
+  and checked at compile time (`tests/port_config_esp32s3_test.cpp`), the core voltage comes from the
+  chip's calibration fuses (eFuse block 1, ESP-IDF's PVT scheme 1, same arithmetic). The run-time
+  sequence is ESP-IDF's (rtc_clk_init / rtc_clk_cpu_freq_set_config): CPU to XTAL, core voltage,
+  analog bus, BBPLL power/frequency/configuration/calibration, 240 MHz voltage, LDO slaves, switch.
+  The analog registers go through the ROM's `rom_i2c_writeReg(_Mask)`. Self-tests: CCOUNT against
+  SYSTIMER (16 MHz from the crystal, independent of the CPU clock) at 240 MHz, and an XTAL/PLL round
+  trip that must keep CCOUNT continuous. The kernel tick stays on CCOMPARE0 (CPU port); SYSTIMER
+  becomes the tick when the second core or clock scaling needs a CPU-independent time base.
+- **GPIO** (`gpio.hpp`): pads as plain GPIOs through the matrix, `configure<std::array{...}>()` with
+  pull, drive strength, open drain, initial level and pad interrupt; the list is checked at compile
+  time (pads that exist, GPIO26..32 refused: flash and PSRAM of the reference module, no pin twice).
+  Self-test: output read back, pulls, one interrupt for a rising edge and none for the falling one.
+- **UART** (`uart.hpp`): `BufferedUart<uart1_hw, UartConfig{...}>`, clocked from the crystal
+  (independent of the CPU clock), dividers as ESP-IDF computes them and checked at compile time
+  (error <= 2 %), RX by threshold and idle timeout, TX refilled from the FIFO-empty interrupt.
+  Self-test: 200 bytes through UART1 in loopback. Peripheral signals through the matrix (UART pins
+  other than the ROM's) come with the pin table.
+
+Next, in this order, each with a compile-time config, host tests of the `constexpr` calculations and
+a QEMU test where QEMU models it: peripheral signals through the GPIO matrix (pins by signal name
+from Espressif's pin table, like ST's pin database), SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C, SPI master (GDMA), LEDC, RMT,
 USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, so `port/stm32`'s USB device
 driver is the starting point), RNG, SHA/AES (wolfCrypt hardware hooks), the second core.
 
