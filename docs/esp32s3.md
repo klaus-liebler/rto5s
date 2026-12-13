@@ -374,6 +374,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   ESP-IDF's virtual IO). Self-test 30: rising edges on GPIO10 up/down by GPIO11's level, the
   threshold event, pause, clear, the counter back to 0 at the high limit - board and QEMU (patch
   0015: the PCNT model; the GPIO model reports input changes to it).
+- Temperature sensor (`temperature.hpp`): `TemperatureSensor<{min_c, max_c}>` picks the most
+  accurate of the five DAC ranges at compile time (as ESP-IDF's choose_best_range), `tenths_c()`
+  converts as temperature_sensor_ll.h and subtracts the eFuse calibration. Self-test 31: board
+  35.0 C at room temperature, QEMU 25.1 C (patch 0016: TSENS_CTRL answers 25 C in the selected
+  range).
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

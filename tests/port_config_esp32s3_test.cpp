@@ -26,6 +26,7 @@
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/spi.hpp"
+#include "rtos/port/esp32s3/temperature.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -752,4 +753,24 @@ TEST(Esp32s3Pcnt, FilterAndConf0) {
     const pcnt::Channel quad{.rising = pcnt::Edge::decrease, .falling = pcnt::Edge::increase, .high = pcnt::Level::hold,
                              .low = pcnt::Level::keep};
     EXPECT_EQ(pcnt::conf0({}, quad, 0, 80), 0x2900'0000u | 1u << 10 | 80u);
+}
+
+// Temperature sensor: the most accurate range that holds the wanted one
+// (temperature_sensor_choose_best_range), the eFuse calibration's sign bit, and the conversion
+// 0.4386 raw - 27.88 offset - 20.52 (temperature_sensor_ll.h)
+TEST(Esp32s3Temperature, RangeCalibrationConversion) {
+    namespace ts = rtos::port::esp32s3::tsens;
+    EXPECT_EQ(ts::best_range(-10, 80), 2);    // offset 0, within 1 C
+    EXPECT_EQ(ts::best_range(20, 100), 1);    // offset -1
+    EXPECT_EQ(ts::best_range(50, 125), 0);
+    EXPECT_EQ(ts::best_range(-40, 20), 4);
+    EXPECT_EQ(ts::best_range(-30, 50), 3);    // -30 is outside -10..80: offset 1
+    EXPECT_EQ(ts::best_range(-40, 125), -1);
+    EXPECT_EQ(ts::calibration_tenths(0x0000'0050u), 0);          // block version 0: not calibrated
+    EXPECT_EQ(ts::calibration_tenths(5u << 4 | 1u), 5);
+    EXPECT_EQ(ts::calibration_tenths((0x100u | 7u) << 4 | 1u), -7);
+    EXPECT_EQ(ts::tenths_c(104, 0, 0), 251);                    // 0.4386 * 104 - 20.52 = 25.09
+    EXPECT_EQ(ts::tenths_c(104, 0, 5), 246);
+    EXPECT_EQ(ts::tenths_c(0, 0, 0), -205);
+    EXPECT_EQ(ts::tenths_c(200, -2, 0), 1230);                  // 87.72 + 55.76 - 20.52 = 122.96
 }

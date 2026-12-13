@@ -1,0 +1,61 @@
+ESP32-S3: the temperature sensor's reading.
+
+SENS SAR_TSENS_CTRL (0x60008850) in the SoC's catch-all I/O region: a reading started by
+TSENS_DUMP_OUT is READY at once with the raw value of 25 C in the range that the analog bus'
+TSENS_DAC (block 0x69, register 6) selects.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -126,6 +126,16 @@
+  * I2C_MST_ANA_CONF0 reports the BBPLL calibration done [24] while calibration runs
+  * (BBPLL_STOP_FORCE_LOW [3] set, BBPLL_STOP_FORCE_HIGH [2] clear: rtc_clk.c rtc_clk_bbpll_cali_start).
+  */
++/*
++ * The temperature sensor (SENS SAR_TSENS_CTRL at 0x60008850, ESP-IDF temperature_sensor_ll.h): a
++ * reading started by TSENS_DUMP_OUT [24] is READY [8] at once with TSENS_OUT [7:0] for 25 C in the
++ * range the analog bus' TSENS_DAC (block I2C_SAR_ADC 0x69, register 6, bits 3..0) selects
++ * (temperature_sensor_periph.c offsets): raw = (25 + 20.52 + 27.88 offset) / 0.4386.
++ */
++#define ESP32S3_SENS_TSENS_CTRL     0x60008850
++#define ESP32S3_TSENS_DUMP_OUT      BIT(24)
++#define ESP32S3_TSENS_READY         BIT(8)
++
+ #define ESP32S3_ANA_I2C_BASE        0x6000E000
+ #define ESP32S3_ANA_I2C_SIZE        0x100
+ #define ESP32S3_ANA_I2C_HOST0       0x00
+@@ -190,6 +200,7 @@
+      * 8-bit registers (BBPLL, digital LDOs, ...), addressed by block id and register */
+     uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
+     uint8_t ana_slave[256][256];
++    uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
+ } Esp32s3SocState;
+ 
+ 
+@@ -587,6 +598,16 @@
+         }
+         return r;
+     }
++    if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TSENS_CTRL) {
++        uint32_t r = s->tsens_ctrl & ~(ESP32S3_TSENS_READY | 0xFFu);
++        if (r & ESP32S3_TSENS_DUMP_OUT) {
++            static const int offset_of_dac[16] = { [5] = -2, [7] = -1, [15] = 0, [11] = 1, [10] = 2 };
++            const int offset = offset_of_dac[s->ana_slave[0x69][6] & 0xF];
++            const int raw = (250000 + 205200 + 278800 * offset + 2193) / 4386;
++            r |= ESP32S3_TSENS_READY | (uint32_t)(raw & 0xFF);
++        }
++        return r;
++    }
+ #if ESP32S3_IO_WARNING
+     warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
+ #endif
+@@ -610,6 +631,10 @@
+         s->ana_i2c_regs[ana / 4] = v;
+         return;
+     }
++    if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TSENS_CTRL) {
++        s->tsens_ctrl = (uint32_t)value;
++        return;
++    }
+ #if ESP32S3_IO_WARNING
+         warn_report("[ESP32-S3] Unsupported write $%08lx = %08lx\n", ESP32S3_IO_START_ADDR + addr, value);
+ #endif

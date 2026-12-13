@@ -18,6 +18,7 @@
 #include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
+#include "rtos/port/esp32s3/temperature.hpp"
 #include "rtos/port/esp32s3/spi.hpp"
 #include "rtos/port/esp32s3/spi_flash.hpp"
 #include "rtos/fs/flash_fs.hpp"
@@ -1052,6 +1053,25 @@ void pcnt_pulses(unsigned n) {
 }
 }  // namespace
 
+namespace {
+// Temperature sensor: the range -10..80 C (DAC offset 0, within 1 C), a reading in it, and a
+// second one within 3 C of the first (QEMU's model reports 25 C).
+using Die = s3::TemperatureSensor<{.min_c = -10, .max_c = 80}>;
+static_assert(Die::range.offset == 0 && Die::range.dac == 15);
+
+[[gnu::noinline]] void test_temperature() {
+    Die::enable();
+    const auto a = Die::tenths_c();
+    const auto b = Die::tenths_c();
+    const bool ok = a && b && *a > -100 && *a < 800 && *b - *a < 30 && *a - *b < 30;
+    namespace con = s3::console;
+    con::write("[selftest] die temperature (tenths of a degree C): ");
+    con::write_dec(a ? static_cast<std::uint32_t>(*a) : 0xFFFF'FFFFu);
+    con::write("\n");
+    selftest::report("Temperature sensor: a reading in -10..80 C, stable", ok);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1071,6 +1091,7 @@ void selftest::target_tests() {
     test_spi();
     test_rmt();
     test_pcnt();
+    test_temperature();
 }
 
 extern "C" {
