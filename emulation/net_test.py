@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """End-to-end network test of the FCU firmware in Renode (TAP network).
 
   net_test.py <firmware.elf> <web dir with index.html.br + blob.bin> <ca.crt> [renode.exe]

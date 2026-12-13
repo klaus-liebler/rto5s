@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The DWT cycle counter of the Cortex-M core (cortex_m::CycleCounter) as cm33::CycleCounter.
 #pragma once

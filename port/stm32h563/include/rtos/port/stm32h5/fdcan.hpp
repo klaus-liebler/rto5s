@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 FDCAN1 in classic CAN mode: the shared STM32 driver (stm32/fdcan.hpp) with the H563's
 // FDCAN1 at 0x4000A400, message RAM SRAMCAN at 0x4000AC00 (FDCAN1 first), IRQs 39/40 (RM0481

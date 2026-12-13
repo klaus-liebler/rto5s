@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Cost of a login check: PBKDF2-HMAC-SHA256 (rtos/auth/pbkdf2.hpp) on the target, to choose the
 // iteration count of the stored password records (docs/security.md "Login cost"): cycles per

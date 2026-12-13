@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // EtherCAT slave controller (ESC) access for the slave stack (rtos::ethercat): the ESC registers
 // as the PDI (the host side) sees them, and the EscPort concept a driver satisfies.

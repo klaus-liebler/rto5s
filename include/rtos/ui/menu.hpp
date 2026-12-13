@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A settings menu for one button (rtos/ui/button.hpp): in a list a short press moves to the next line, a
 // long press opens a folder, starts editing a value or runs an action; while editing a short press changes

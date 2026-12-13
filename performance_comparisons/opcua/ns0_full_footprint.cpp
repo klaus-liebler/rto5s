@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The full OPC UA namespace 0 (Opc.Ua.NodeSet2.xml: 5477 nodes) in the rto5s address space, as
 // the server uses it: compact constexpr tables in flash (rtos/opcua/ns0_full.hpp), the live

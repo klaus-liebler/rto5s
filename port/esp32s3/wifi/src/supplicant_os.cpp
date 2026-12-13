@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The operating system of ESP-IDF's WPA supplicant (components/wpa_supplicant, built as C by
 // port/esp32s3/CMakeLists.txt) beyond the Wi-Fi OS table it shares with the libraries: what

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // mDNS responder (RFC 6762) for one host name on every interface of the stack:
 // answers A queries for "<hostname>.local" with the address of the interface the

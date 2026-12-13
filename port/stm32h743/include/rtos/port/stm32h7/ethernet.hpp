@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 Ethernet MAC with an RMII PHY (LAN8742A): the shared STM32 driver
 // (stm32/ethernet.hpp; the H7's MAC/MTL/DMA registers match the H5's, at the same address)

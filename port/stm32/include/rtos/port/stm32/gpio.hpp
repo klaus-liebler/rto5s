@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 GPIO, the port IP of the STM32H5 and STM32G4 (RM0481/RM0440 chapter GPIO; the register
 // layout MODER, OTYPER, OSPEEDR, PUPDR, IDR, ODR, BSRR, AFRL/AFRH is the same, the SVDs differ

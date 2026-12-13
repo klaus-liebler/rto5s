@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Solomon Systech SSD1306 OLED controller (128 x 64 / 128 x 32) on I2C (datasheet Rev 1.1 with the
 // application note Rev 0.4). The picture lives in a MonoFramebuffer in the MCU; flush() sends only the

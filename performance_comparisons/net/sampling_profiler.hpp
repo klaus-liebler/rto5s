@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Statistical profiler for the on-the-wire images (no kernel there, SysTick is free): SysTick
 // samples the interrupted PC at `rate_hz` from `start_ms` after boot for `samples` samples, then

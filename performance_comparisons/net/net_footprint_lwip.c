@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * IP stack footprint, lwIP (NO_SYS, raw API): the application of net_footprint_rto5s.cpp - one
  * Ethernet interface whose driver drops every frame, DHCP client, DNS query, mDNS responder,

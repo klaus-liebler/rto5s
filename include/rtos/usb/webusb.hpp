@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // WebUSB function: a vendor interface with one bulk endpoint pair that a browser opens
 // directly (navigator.usb, Chromium) and that Windows binds to WinUSB without a driver.

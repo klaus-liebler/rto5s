@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Host tests for the bounded heap of foreign code (include/rtos/foreign/heap.hpp).
 #include <gtest/gtest.h>

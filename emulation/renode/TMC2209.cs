@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Trinamic (ADI) TMC2209 stepper drivers on one single-wire UART (datasheet rev. 1.09), with the
 // axes they move, for Renode. One instance is the line with its drivers (nodes); compiled at run

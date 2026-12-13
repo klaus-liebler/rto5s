@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H5 SDMMC (SDMMC v2, RM0481) with an SD memory card, for Renode. Compiled at run time:
 //   include @emulation/renode/STM32H5_SDMMC.cs

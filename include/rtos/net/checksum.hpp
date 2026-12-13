@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Internet checksum (RFC 1071). Accumulates 16-bit big-endian words into a 32-bit
 // sum (carries are folded once at the end), so the loop has no branch per word.

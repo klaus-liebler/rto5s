@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  * STM32H743xI (e.g. VIT6): 2 MB flash in two banks, RAM in separate blocks (stm32h743xx.h):
  *   DTCM      128 KB  0x20000000  CPU only (no DMA1/DMA2 access), not cached: the main stack
  *   AXI SRAM  512 KB  0x24000000  D1, every bus master: the first 32 KB .sdmmc_buffer (SDMMC1's

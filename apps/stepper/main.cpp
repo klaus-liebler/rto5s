@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Stepper firmware for the Factory Control Unit: sigmoid moves on one axis, generated in
 // hardware (rtos/motion/timer_stepper.hpp).

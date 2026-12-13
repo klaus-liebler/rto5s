@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743xI (Cortex-M7, 2 MB flash, 1 MB RAM) for Renode, as a bare chip.
 // Addresses and IRQ numbers: ST SVD STM32H743 v2.4 / ST's stm32h743xx.h / RM0433.

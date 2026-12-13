@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // AFL++ harness: BACnet - the B/IP framing (rtos/bacnet/bvll.hpp), the NPDU (npdu.hpp) and the
 // device's application layer (rtos/bacnet/device.hpp) behind it. Input: one datagram; if it is
 // not a well-formed BVLC message, the whole input is taken as an APDU. After every APDU the

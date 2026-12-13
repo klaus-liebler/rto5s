@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // usb::Device: enumeration and the standard requests of USB 2.0 chapter 9, control
 // transfer stages (cases from TinyUSB's test_usbd.c: zero-length packet on a packet

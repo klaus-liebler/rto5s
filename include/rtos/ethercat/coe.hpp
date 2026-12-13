@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // CANopen over EtherCAT (CoE, ETG.1000.6 5.6): the SDO server and the SDO information service over an
 // object dictionary (object_dictionary.hpp). Pure: a request in (the CoE part of one mailbox, after the

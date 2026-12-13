@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // BACnet (ANSI/ASHRAE 135-2020) enumerations and primitive value types used by the
 // rto5s BACnet stack. Only the values this stack encodes, decodes or checks are named;

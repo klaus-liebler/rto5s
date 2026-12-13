@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 I2C controller: the first-generation driver (stm32/i2c_v1.hpp, RM0008 rev 21 chapter
 // 26) with the F103's instances, its FREQ limit (36 MHz) and its GPIO for the bus recovery

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Colours of the dashboard and the menu on a colour canvas (rtos/display/color.hpp). On a monochrome
 // canvas nothing here has an effect: the same drawing calls with the same Ink, only the pen changes.

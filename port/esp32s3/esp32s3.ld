@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * ESP32-S3 image: a small RAM part that the ROM loads, and the rest executed in place from flash
  * (docs/esp32s3.md, stage 1 / XIP; rtos/port/esp32s3/xip.hpp).

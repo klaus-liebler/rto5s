@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Writes tests/json_suite.tsv from checkouts of two test suites for JSON parsers.
 
   git clone https://github.com/nst/JSONTestSuite.git       (test_parsing, test_transform)

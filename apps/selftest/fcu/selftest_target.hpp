@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Self-test target: Factory Control Unit (STM32H563, Cortex-M33). Console: board (USART3).
 // Spare interrupts: TIM2..TIM5 (software-triggered; the timers themselves stay off).

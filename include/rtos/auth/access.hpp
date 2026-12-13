@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Roles, permissions and the physical-presence rule, independent of the protocol: the web UI's
 // WebSocket messages use it today; OPC UA user tokens and SSH logins map their users to the same

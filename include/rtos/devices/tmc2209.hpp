@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Trinamic (ADI) TMC2209 stepper driver over its single-wire UART (datasheet rev. 1.09, 4.1):
 // write datagrams of 8 bytes, read requests of 4 bytes answered by 8 bytes, CRC-8 (x^8+x^2+x+1).

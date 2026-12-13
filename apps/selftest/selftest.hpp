@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The on-target self-test, split into the kernel tests every chip runs (main.cpp) and the
 // target's part (<target>/target.cpp: console, spare interrupts, fault handlers, the tests of

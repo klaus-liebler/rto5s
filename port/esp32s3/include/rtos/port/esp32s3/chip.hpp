@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ESP32-S3 chip package: memory map, the start-up hooks, the watchdogs the ROM leaves armed and
 // the boot console (UART0, which the ROM has configured: 115200 8N1 from the 40 MHz crystal).

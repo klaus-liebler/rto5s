@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // Forward declaration of rtos::Kernel (the default configuration lives here only).
 #pragma once
 

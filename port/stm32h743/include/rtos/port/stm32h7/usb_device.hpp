@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 USB2_OTG_FS in device mode (full speed, embedded PHY on PA11 = DM, PA12 = DP, AF10):
 // the shared OTG driver (stm32/usb_otg_device.hpp) on the H743's registers. Addresses, IRQ, bits:

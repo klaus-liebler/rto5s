@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // WebSocket messages from other threads. The HTTPS server belongs to the network thread
 // (service.hpp: no locks); a control loop, a sensor thread or a log mirror that wants to

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // AFL++ harness: the HTTP request parser (rtos/net/http.hpp) over a TCP byte stream.
 // Input: byte 0 picks the segment sizes (1..64 bytes), the rest is the stream - pipelined
 // requests included.

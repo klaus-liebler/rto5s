@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 reset and clock control: oscillators (HSI, HSE), the PLL, peripheral clock gates
 // (RM0008 rev 21 chapter 7 "Connectivity line devices" excluded: 7.3 RCC registers of the

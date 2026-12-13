@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 DMA1/DMA2, the eight streams of one controller (RM0433 chapter DMA; registers and bits:
 // SVD STM32H743 v2.4; IRQ numbers: stm32h743xx.h), for Renode. Compiled at run time by

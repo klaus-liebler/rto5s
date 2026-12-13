@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 #
 # AFL++ campaign for the harnesses of tests/fuzz (docs/fuzzing.md). In the container, rto5s at /src:
 #

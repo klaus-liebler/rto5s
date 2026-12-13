@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // HttpsServer + NetRuntime end to end on the host: real wolfSSL clients over simulated
 // TCP peers (a minimal client-side TCP in this file) download a 100 KB resource while

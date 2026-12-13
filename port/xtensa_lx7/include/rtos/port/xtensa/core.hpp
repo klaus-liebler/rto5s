@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Xtensa LX7 core (ESP32-S3 configuration, core overlay xtensa_esp32s3): special registers and
 // the facts of the core configuration the port depends on. The values come from the overlay's

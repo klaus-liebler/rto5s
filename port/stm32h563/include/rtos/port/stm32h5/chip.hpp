@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 chip constants. Addresses and bit positions: ST SVD STM32H563 v1.8,
 // cross-checked against RM0481.

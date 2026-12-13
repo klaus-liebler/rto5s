@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Host mock of the CPU port. Records instead of acting:
 //   * lock()/unlock()          -> nesting depth (tests assert it is balanced)

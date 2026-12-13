@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A/B program slots for the PLC in the MCU's own flash (docs/plc.md "Program store"): the image
 // and a small device configuration survive a power loss at any moment - after it, the old or the

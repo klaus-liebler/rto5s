@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // CDC-NCM over the simulated host: NTB parameters (divisor 4 for Windows), link and
 // notifications (alternate setting 1: speed change, then network connection; USBX's

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Compile check of the STM32F103 chip drivers: instantiates every driver template with a 72 MHz
 // clock tree (HSE 12 MHz from an oscillator, the sensactUp board's), so the compile-time

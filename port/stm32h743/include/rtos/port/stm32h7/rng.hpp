@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 true random number generator: the shared STM32 driver (stm32/rng.hpp) with the
 // H743's RNG at 0x4802'1800 (SVD v2.4: CR, SR, DR only - the H5's configuration fields do not

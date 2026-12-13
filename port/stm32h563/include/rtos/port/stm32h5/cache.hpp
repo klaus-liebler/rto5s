@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H5 cache control (RM0481: ICACHE and DCACHE chapters).
 //

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Cortex-M7 measurement without caches (RTOS_PERFCMP_CACHES_OFF): board::init() turns I- and
 // D-cache on; this turns both off again before the benchmark starts. Every kernel image of

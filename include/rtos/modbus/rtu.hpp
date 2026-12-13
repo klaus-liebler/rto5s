@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Modbus RTU server framing (Modbus over Serial Line V1.02): address + PDU + CRC-16,
 // over any byte stream - a UART or a USB CDC-ACM channel. No I/O here: the caller

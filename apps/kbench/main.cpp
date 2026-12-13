@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Kernel benchmark: latencies of the kernel services, each min/avg/max over `runs` runs,
 // measured with DWT_CYCCNT (real core cycles on the hardware, instructions in the emulators:

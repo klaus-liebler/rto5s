@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """The rto5s CANopen slave against an independent master: python-canopen (MIT, PyPI `canopen`).
 
   python_canopen_interop.py --iut-exe build/host/tests/canopen_iut.exe [-k sdo] [-v]

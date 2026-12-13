@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Recursive mutex for foreign code that brings its own locking (the ESP32-S3 Wi-Fi blobs).
 //

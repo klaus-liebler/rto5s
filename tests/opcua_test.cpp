@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // OPC UA server (rtos::net::OpcUaServer + the FCU's opcua_native library) over the stack,
 // against a client written here: Hello/Acknowledge, SecureChannel with SecurityPolicy None

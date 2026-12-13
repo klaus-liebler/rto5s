@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Freestanding start-up for the Cortex-M chips (STM32H5, STM32G4, STM32H7, STM32F1): Reset_Handler
 // and abort().

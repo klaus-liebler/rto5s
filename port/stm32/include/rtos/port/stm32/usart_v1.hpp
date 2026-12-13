@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // USART of the first generation (STM32F1: RM0008 rev 21 chapter 27, STM32F4: RM0090 chapter 30):
 // no FIFO and the older register layout (SR, DR, BRR, CR1-3); errors clear by reading SR, then

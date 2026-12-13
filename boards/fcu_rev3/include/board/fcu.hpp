@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Board support: Factory Control Unit revision 3 (factory_in_a_box/pcb_factory_control_unit,
 // MCU U17), the same interface as the revision 1/2 package (boards/fcu, STM32H563).

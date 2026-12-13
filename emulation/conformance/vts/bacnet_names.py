@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 #
 # BACnet enumeration names as VTS uses them (generated from the string tables of VTS 3.5.5,
 # Sniffer/StringTables.cpp, public domain - https://sourceforge.net/projects/vts/).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Thread-Metric porting layer for FreeRTOS (ARM_CM4F on the STM32H743, ARM_CM33_NTZ on the STM32H563),
 // configuration

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Change of value reporting of rtos::bacnet::Device (ANSI/ASHRAE 135-2020 13.1, 13.14,
 // 13.15): SubscribeCOV and SubscribeCOVProperty with UnconfirmedCOVNotification.

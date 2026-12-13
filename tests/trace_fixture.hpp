@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A sink (rtos/trace.hpp) that keeps every operation with copies of its texts.
 #pragma once

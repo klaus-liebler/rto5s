@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 USB OTG core (Synopsys DWC2) in device mode, full speed, slave mode, for Renode - together
 // with a scripted USB host on its bus. Compiled at run time:

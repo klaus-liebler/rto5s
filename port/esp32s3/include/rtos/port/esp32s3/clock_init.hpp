@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ESP32-S3 clock tree at run time: applies a ClockTree (clock.hpp) the way ESP-IDF v6.0 does
 // (esp_hw_support/port/esp32s3: rtc_clk_init.c rtc_clk_init, rtc_init.c LDO set-up, rtc_clk.c

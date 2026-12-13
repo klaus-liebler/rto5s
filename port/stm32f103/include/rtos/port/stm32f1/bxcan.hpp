@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 bxCAN: the shared driver (stm32/bxcan.hpp, RM0008 rev 21 chapter 24) on the F103's
 // CAN1 (14 filter banks; shares 512 bytes of SRAM with the USB device):

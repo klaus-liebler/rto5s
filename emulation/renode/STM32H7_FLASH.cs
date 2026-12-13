@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 flash interface (RM0433 chapter "Embedded flash memory"), the parts rto5s uses, for
 // Renode. Compiled at run time by stm32h743.resc / fcu_rev3.resc:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // On-target self-test of the core scheduler. Runs on the targets (Factory Control Unit,
 // STM32G431) and in the emulators (QEMU machines "fcu" and "stm32g431", Renode platforms

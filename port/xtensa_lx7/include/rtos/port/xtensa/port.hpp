@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Xtensa LX7 (ESP32-S3 core configuration) implementation of rtos::CpuPort.
 //

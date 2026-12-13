@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 UCPD1 as USB Power Delivery sink PHY: the shared STM32 driver (stm32/ucpd.hpp) with
 // the H563's UCPD1 at 0x4000DC00, IRQ 76 (RM0481 chapter UCPD, SVD v1.8), its messages moved by

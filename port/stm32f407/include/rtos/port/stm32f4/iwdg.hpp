@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407 independent watchdog: the shared driver (stm32/iwdg.hpp, RM0090 Rev 22 chapter 21)
 // with the F407's LSI bounds (DS8626 Table 35: 17..47 kHz):

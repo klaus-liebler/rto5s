@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The PLC bytecode VM (docs/plc.md). No heap, no static state: the application provides the data
 // segment and one execution context per task. The image is verified completely by load(); the

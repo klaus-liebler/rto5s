@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // MQTT 3.1.1 client over TCP: a network-thread service (service.hpp) that keeps one connection to a
 // broker.

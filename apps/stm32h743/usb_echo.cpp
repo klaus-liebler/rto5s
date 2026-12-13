@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // USB check for the Factory Control Unit revision 3 (STM32H743 USB2_OTG_FS): a CDC-ACM device that
 // echoes every byte the host sends. emulation/renode/STM32_OTG_FS.cs (Mode "echo") plays the

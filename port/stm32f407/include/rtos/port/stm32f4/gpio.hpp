@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407 GPIO: the shared STM32 GPIO engine (stm32/gpio.hpp) with the F407's ports at
 // 0x4002'0000, 0x400 apart (RM0090 Rev 22 chapter 8, SVD STM32F407.svd; clocks:

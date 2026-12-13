@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 digital temperature sensor DTS (RM0481 chapter DTS; registers, bits: SVD v1.8).
 //

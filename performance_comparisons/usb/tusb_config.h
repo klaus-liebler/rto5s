@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  * TinyUSB configuration of the USB comparison: a CDC-ACM device on the board's full-speed
  * controller - STM32H743 USB2_OTG_FS (TinyUSB's dwc2 driver, root port 1) or STM32H563 USB_DRD_FS
  * (stm32_fsdev, port 0), chosen by CMake - no OS, 512-byte receive and transmit FIFOs like

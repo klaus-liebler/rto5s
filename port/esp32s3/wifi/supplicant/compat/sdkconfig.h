@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * The ESP-IDF configuration the Wi-Fi headers and the WPA supplicant (ESP-IDF's
  * components/wpa_supplicant, compiled by port/esp32s3/CMakeLists.txt) are built with on rto5s:

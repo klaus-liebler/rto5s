@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32G431 ADC1/ADC2, one regular channel: the shared STM32 driver (stm32/adc.hpp) with the
 // G431's ADCs at 0x50000000/0x50000100, common registers at 0x50000300, IRQ ADC1_2 = 18 (RM0440

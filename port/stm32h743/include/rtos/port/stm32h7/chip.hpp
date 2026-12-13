@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743xI chip constants. Addresses and bit positions: ST SVD STM32H743 v2.4 (from
 // STM32CubeProgrammer); memory map, interrupt numbers and core configuration: ST's

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Self-test, the ESP32-S3 part: kernel binding, spare interrupts through the interrupt matrix,
 // fault registers.

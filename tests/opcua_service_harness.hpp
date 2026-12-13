@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Calls the OPC UA service handlers directly (no TCP, no SecureChannel), like open62541's
 // service tests call Service_*(): encode a request body, run the handler, decode the response.

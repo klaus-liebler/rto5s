@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // View service set (Browse, BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes,
 // UnregisterNodes), ported from open62541 tests/server/check_services_view.c. The tests that

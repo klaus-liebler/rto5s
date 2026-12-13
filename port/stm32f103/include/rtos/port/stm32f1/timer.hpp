@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 timers TIM1-4: the shared STM32 driver (stm32/timer.hpp) with the F103's instances
 // (RM0008 rev 21 chapters 14/15; addresses, clock gates, IRQ numbers: ST's stm32f103xb.h).

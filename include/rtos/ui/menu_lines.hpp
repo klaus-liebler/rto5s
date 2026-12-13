@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The menu's line backend for a colour TFT with hardware scrolling (ST7789): the menu says which line
 // changed (Menu::render, MenuLineWriter), the backend renders just that line and sends it into its

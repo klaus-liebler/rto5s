@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Demo for the Factory Control Unit: three threads exercising the core scheduler.
 //

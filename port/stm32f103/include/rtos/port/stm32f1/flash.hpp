@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 flash interface: access control (wait states, prefetch). RM0008 rev 21, 3.3.3
 // "Embedded flash memory" and FLASH_ACR (PM0075).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """BACnet encoding for the VTS interpreter: tags (Clause 20.2), primitive values, BVLC (Annex J)
 and the NPDU header (Clause 6.2). Only what a test device needs."""
 from __future__ import annotations

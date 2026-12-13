@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Compile check of the STM32F407 chip drivers: instantiates every driver template with a 168 MHz
 // clock tree (HSE 8 MHz crystal, as on the sensact HS08 board), so the compile-time configuration

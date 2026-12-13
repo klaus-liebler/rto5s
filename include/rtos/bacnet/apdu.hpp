@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // BACnet application layer PDUs (ANSI/ASHRAE 135-2020 Clause 20.1): the fixed headers of
 // the eight APDU types and the max-APDU encoding. The device does not segment: a segmented

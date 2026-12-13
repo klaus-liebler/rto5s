@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // DHCP server: end to end against our DHCP client over a back-to-back link between
 // two stacks (the shape of a USB CDC-NCM link), and the server's rules with

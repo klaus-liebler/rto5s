@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Independent watchdog of the STM32F1 and STM32F4 (RM0008 rev 21 chapter 19, RM0090 chapter 21;
 // same registers KR, PR, RLR, SR at the same address 0x4000'3000): once started it cannot be

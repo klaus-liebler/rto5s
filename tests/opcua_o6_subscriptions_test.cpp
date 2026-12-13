@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Subscription service set (Subscriptions, MonitoredItems, Publish), ported from open62541
 // tests/server/check_services_subscriptions.c, check_services_subscriptions_modify.c,

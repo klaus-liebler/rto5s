@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The CANopen slave (include/rtos/canopen/slave.hpp) against a scripted client: NMT, heartbeat and the
 // SDO server (expedited, segmented, block) over the EtherCAT test dictionary's application objects.

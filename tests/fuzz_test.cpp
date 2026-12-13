@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Mutation fuzzing of everything that parses network input (idea: lwIP test/fuzz,
 // FreeRTOS-Plus-TCP CBMC parser proofs). GCC has no libFuzzer and MinGW no

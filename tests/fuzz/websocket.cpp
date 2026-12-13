@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // AFL++ harness: the WebSocket frame decoder (rtos/net/websocket.hpp, RFC 6455) over a byte stream.
 // Input: byte 0 picks the segment sizes (1..32 bytes), the rest is the stream of frames.
 #include <algorithm>

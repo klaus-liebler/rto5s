@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * rto5s has no FreeRTOS. ESP-IDF's Wi-Fi headers and the WPA supplicant name a few of its types
  * and constants; the supplicant reaches the OS only through the Wi-Fi OS table (os.h) and

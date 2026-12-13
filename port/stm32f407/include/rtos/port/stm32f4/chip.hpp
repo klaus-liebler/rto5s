@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407xE/xG chip constants. Addresses and IRQ numbers: ST's SVD (STM32F407.svd from
 // STM32CubeProgrammer), memory map and flash organization: RM0090 Rev 22 (Table 5, chapter 2),

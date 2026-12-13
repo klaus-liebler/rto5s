@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A device of 512-byte blocks: an SD card (SdCard), internal flash (FlashDisk), a RAM disk. The
 // file systems (rtos::fs::Fat) run on any of them.

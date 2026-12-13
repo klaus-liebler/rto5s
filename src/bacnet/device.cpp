@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // rtos::bacnet::Device: construction, APDU dispatch, the device management services
 // (Who-Is, Who-Has, DeviceCommunicationControl, ReinitializeDevice, time synchronisation) and

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ARM Cortex-M33 (ARMv8-M Mainline, FPv5-SP) implementation of rtos::CpuPort.
 //

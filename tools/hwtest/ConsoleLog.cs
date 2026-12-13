@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The firmware's console as a list of lines that checks wait for: from the ST-LINK virtual COM
 // port (the board) or from Renode's socket terminal (the emulator).

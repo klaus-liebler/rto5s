@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * lwIP configuration of the IP stack comparison (performance_comparisons/net): the feature set
  * of net_footprint_rto5s.cpp - one Ethernet interface, ARP, IPv4, ICMP, UDP, TCP (4 connections,

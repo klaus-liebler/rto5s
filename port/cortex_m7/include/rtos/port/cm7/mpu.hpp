@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ARMv7-M PMSA (MPU) of the Cortex-M7: regions of a power-of-two size at a size-aligned base,
 // with memory type (TEX/C/B), shareability, access permission and execute-never. Registers and

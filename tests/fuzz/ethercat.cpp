@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // AFL++ harness: the EtherCAT slave (rtos/ethercat: AL state machine and its checks, SII EEPROM
 // emulation, the mailbox, CoE SDO + SDO information, PDO assignment, process data, watchdog) against
 // the simulated ESC of the host tests, driven by a hostile master. The master can write anything

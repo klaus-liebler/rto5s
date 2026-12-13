@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  * STM32F103xB (e.g. CBT6): 128 KB flash in 1 KB pages, 20 KB SRAM (stm32f103xb.h, DS5319).
  * No cache: DMA works on any SRAM.
  */

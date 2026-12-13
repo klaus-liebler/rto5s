@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H5 true random number generator: the shared STM32 driver (stm32/rng.hpp) with the H563's
 // RNG at 0x420C0800 (ST SVD STM32H563 v1.8). Kernel clock: HSI48 (RCC_CCIPR5.RNGSEL reset value 00).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  * STM32H563xI (e.g. VIT6, ZIT6): 2 MB flash, 640 KB contiguous SRAM (SRAM1 256K + SRAM2 64K + SRAM3 320K).
  * The top 64 KB of SRAM3 are reserved for DMA buffers (MPU: Normal Non-cacheable).
  */

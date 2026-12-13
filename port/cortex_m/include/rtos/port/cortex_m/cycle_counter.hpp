@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // CPU cycle counter (DWT_CYCCNT, ARMv7-M and ARMv8-M): 32 bit, counts core clock cycles,
 // wraps after 2^32 cycles (17 s at 250 MHz, 25 s at 170 MHz). Differences of two now() values

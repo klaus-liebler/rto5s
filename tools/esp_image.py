@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Turns an ESP32-S3 ELF into a boot image that the chip's ROM loads directly (no second-stage
 bootloader), and optionally into a whole flash image for QEMU.
 

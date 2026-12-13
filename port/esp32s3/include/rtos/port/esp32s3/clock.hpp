@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ESP32-S3 clock tree: XTAL (40 MHz) -> BBPLL (480 or 320 MHz) -> CPU_CLK (80/160/240 MHz) and
 // APB_CLK (80 MHz from the PLL, otherwise = CPU_CLK). The configuration is a template argument

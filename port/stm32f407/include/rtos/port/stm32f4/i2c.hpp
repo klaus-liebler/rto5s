@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407 I2C controller: the first-generation driver (stm32/i2c_v1.hpp, RM0090 Rev 22 chapter
 // 27) with the F407's instances (addresses, IRQs: SVD STM32F407.svd), its FREQ limit (50 MHz,

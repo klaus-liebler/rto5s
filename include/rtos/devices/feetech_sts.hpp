@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Feetech STS/SCS serial bus servos (e.g. ST3215 in the Waveshare RoArm-M3): packets
 // FF FF <id> <length> <instruction> <parameters> <checksum = ~(id + length + instruction +

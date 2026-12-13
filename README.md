@@ -127,16 +127,14 @@ Rules for contributors (compiler, language standard, workarounds, tests) are in 
 
 ## License
 
-rto5s is licensed under the [European Union Public Licence v. 1.2](LICENSE)
-(`SPDX-License-Identifier: EUPL-1.2`), a copyleft licence: whoever passes on a modified rto5s,
-also as a network service, publishes the modifications under the EUPL. The EUPL is compatible with
-the GPLv2 and GPLv3, among others (its Appendix). For other licensing terms, contact the author.
+rto5s is licensed under the [MIT License](LICENSE) (`SPDX-License-Identifier: MIT`): rto5s itself
+can go into commercial and closed products without publishing their sources.
 
 Exceptions, each marked in its files: the USB Power Delivery sink (`include/rtos/usb_pd`) is ported
-from Manuel Bleichenbacher's library and stays MIT; the QEMU machine models (`emulation/qemu`,
-`emulation/qemu-esp32`) are GPL-2.0-or-later, as QEMU requires; the ESP32-S3 Wi-Fi tables taken
-from ESP-IDF and Espressif's Wi-Fi libraries (linked, not in the repository) are Apache-2.0; the fonts and symbols in `fonts/`,
-the imported JSON test suites and the BACnet VTS scripts (`third_party/vts`, public domain) keep
-their own licences, stated next to them. wolfSSL and wolfSSH (TLS, crypto, SSH) are licensed under
-GPLv3 or under a commercial license from wolfSSL Inc.; a closed product needs the commercial
-license.
+from Manuel Bleichenbacher's library (MIT, with his copyright notice); the QEMU machine models
+(`emulation/qemu`, `emulation/qemu-esp32`, used only for testing) are GPL-2.0-or-later, as QEMU
+requires; the ESP32-S3 Wi-Fi tables taken from ESP-IDF and Espressif's Wi-Fi libraries (linked,
+not in the repository) are Apache-2.0; the fonts and symbols in `fonts/`, the imported JSON test
+suites and the BACnet VTS scripts (`third_party/vts`, public domain) keep their own licences, stated
+next to them. wolfSSL and wolfSSH (TLS, crypto, SSH) are licensed under GPLv3 or under a commercial
+license from wolfSSL Inc.; a closed product that uses TLS or SSH needs the commercial license.

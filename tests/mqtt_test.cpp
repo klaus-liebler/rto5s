@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // MQTT: the packet codec, the client against a scripted broker (the peer of the stack fixture), and
 // registers as topics.

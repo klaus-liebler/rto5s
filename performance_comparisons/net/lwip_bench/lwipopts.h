@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * lwIP configuration of the on-the-wire comparison (net/net_bench_lwip.cpp): the counterpart of
  * net_bench_rto5s.cpp - IPv4, ARP, ICMP, UDP, TCP with the windows of rto5s' defaults (4

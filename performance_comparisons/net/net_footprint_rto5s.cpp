@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // IP stack footprint, rto5s: the feature set of net_footprint_lwip.c on the same chip and
 // compiler. One Ethernet interface (a driver that drops every frame: no MAC driver in either

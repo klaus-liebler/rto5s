@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // TCP (RFC 793/1122/6298): passive open on listening ports (listen()), active open for
 // clients (connect()).

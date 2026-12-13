@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // OPC UA server (Binary, opc.tcp) on TcpServer: the protocol is the FCU's own
 // opcua_native library (rtos/opcua/: Hello, SecureChannel, Session, Read/Write/Browse/

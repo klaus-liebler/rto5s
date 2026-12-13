@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Circular, doubly linked intrusive list. The nodes live inside the objects they
 // link (e.g. the TCB), so no operation allocates and insert/remove are O(1).

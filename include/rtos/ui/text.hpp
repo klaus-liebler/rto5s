@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A fixed-size text buffer for what the UI shows (labels, values with units), without printf and heap:
 //   Text<24> t;  t << "U " << fixed(12345, 3) << " V";   // "U 12.345 V"

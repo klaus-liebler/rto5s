@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A minimal EtherCAT master over raw Ethernet (EtherType 0x88A4) through Npcap's wpcap.dll: what a
 // master does on the wire, datagram by datagram (ETG.1000.4), enough to test one slave - station

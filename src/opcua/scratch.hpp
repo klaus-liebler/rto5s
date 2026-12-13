@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // One static work area for the OPC UA steps of the network thread that never overlap, instead
 // of ~11 KB of stack: the network thread runs every OPC UA connection, one message at a time,

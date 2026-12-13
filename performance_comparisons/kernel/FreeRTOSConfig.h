@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * FreeRTOS configuration of the kernel comparison (performance_comparisons/kernel).
  * Chosen to match apps/kbench (rto5s) and to be the fastest sensible FreeRTOS setup:

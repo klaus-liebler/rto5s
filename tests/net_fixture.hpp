@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Host test fixture for the network stack: a mock driver and a "peer" that builds
 // and parses frames, so tests can talk to the stack like a remote host.

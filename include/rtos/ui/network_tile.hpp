@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Dashboard tile with the addresses the device is reachable at: the IPv4 address of every interface of
 // the stack (or why there is none yet) and the mDNS name.

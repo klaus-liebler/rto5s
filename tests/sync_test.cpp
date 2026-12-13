@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Host unit tests for the blocking kernel objects (fixture: kernel_fixture.hpp).
 // Two-phase pattern: *_begin() as the current thread, run_pendsv() to switch,

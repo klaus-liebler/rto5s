@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32G431 I2C master: the shared STM32 driver (stm32/i2c.hpp) with the G431's instances
 // (RM0440 chapter I2C; addresses, clock gates: SVD v1.8; IRQ numbers: ST's stm32g431xx.h).

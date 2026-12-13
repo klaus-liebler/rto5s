@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // TcpServer (tcp_server.hpp) with a minimal line protocol, the way a Modbus TCP or
 // OPC UA server would plug in: accept, pump on data, eviction of idle sessions,

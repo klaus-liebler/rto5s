@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Absolute, normalized paths of at most max_path bytes (UTF-8), for every rtos::fs file system.
 //

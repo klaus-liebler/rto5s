@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // WCH CH224Q USB Power Delivery sink controller over I2C (datasheet CH224DS1-EN V2.0, 5.2.3): the
 // protocol handshake status, the maximum current of the PD contract, the voltage request and the

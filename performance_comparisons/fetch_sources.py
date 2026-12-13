@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Fetch the comparison projects at the commits the measurements used, into build/perfcmp_src
 (not versioned), and generate the open62541 amalgamations.
 

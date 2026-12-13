@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Self-test, the STM32F407 part: kernel binding, clock and console, interrupt vectors, fault
 // handlers. The drivers are covered by the host tests and drivers_check.

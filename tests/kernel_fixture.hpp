@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Test fixture for kernel-level tests. The test acts as the "hardware":
 //   * Calls made "as the current thread" are plain kernel calls.

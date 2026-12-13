@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Self-test target: bare ESP32-S3 (Xtensa LX7, PRO CPU only), no board package. The console is
 // UART0 as the ROM left it (115200 baud). The CPU runs at 240 MHz from the 480 MHz BBPLL

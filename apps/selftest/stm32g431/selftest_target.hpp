@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Self-test target: bare STM32G431 (Cortex-M4), no board package - the self-test sets up what it
 // needs itself: SYSCLK 170 MHz from HSI16 (no HSE needed), console USART1 on PC4 (TX) / PB7 (RX)

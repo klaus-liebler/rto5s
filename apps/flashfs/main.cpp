@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // rtos::fs::FlashFs in the MCU's own flash, on the Factory Control Unit: the last 256 KB of bank 2
 // (32 sectors, the FCU's mission store) carry the volume. The firmware mounts it (formats it the

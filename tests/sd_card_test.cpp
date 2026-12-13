@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The SD protocol against a simulated card: the card answers the commands as the SD Physical
 // Layer Simplified Specification describes and checks that the protocol uses them correctly

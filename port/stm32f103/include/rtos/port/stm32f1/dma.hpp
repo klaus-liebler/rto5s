@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103 DMA1: single transfers between memory and a peripheral, paced by the peripheral's
 // request (RM0008 rev 21 chapter 13; registers as on the G4's DMA - ISR, IFCR, per channel CCR,

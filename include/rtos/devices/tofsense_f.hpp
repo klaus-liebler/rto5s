@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Nooploop TOFSense-F/F2 single-point laser rangefinders in I2C mode (protocol NLink_TOFSense_IIC_Frame0,
 // TOFSense-F User Manual V2.0, 7.3.4). Waveshare sells the TOFSense-F2 Mini as "TOF Laser Range Sensor

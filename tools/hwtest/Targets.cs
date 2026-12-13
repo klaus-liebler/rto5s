@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Where a firmware image runs: the FCU over the ST-LINK (STM32CubeProgrammer's CLI writes,
 // verifies and resets; the console is the ST-LINK's virtual COM port), or Renode (the board model

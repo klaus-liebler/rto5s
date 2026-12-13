@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The part of the self-test target that every Cortex-M chip shares: software-triggered spare
 // interrupts through the NVIC, the fault status registers, the DWT cycle counter. Included at the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // TimerStepper against a tick-exact simulation of an STM32 timer (up-counting, ARR preload,
 // one-pulse mode, toggle output on CCR, update DMA request) and a GPDMA channel. The interrupt

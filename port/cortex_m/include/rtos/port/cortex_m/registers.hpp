@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Minimal, type-safe access to the System Control Space registers that ARMv7-M (Cortex-M4) and
 // ARMv8-M Mainline (Cortex-M33) share: same addresses, same bits (ARMv7-M and ARMv8-M

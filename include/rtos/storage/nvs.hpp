@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Settings in the MCU's flash: "namespace.name" = value, after the NVS library of the ESP-IDF, with
 // the type and the default in the key:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 FDCAN in classic CAN mode, the FDCAN of the STM32H5 and STM32G4 (RM0481/RM0440 chapter
 // FDCAN; registers, bits: SVD v1.8 of both chips, identical; message RAM layout, the same on

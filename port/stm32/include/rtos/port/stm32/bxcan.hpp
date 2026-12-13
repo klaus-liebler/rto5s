@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // bxCAN of the STM32F1 and STM32F4 (RM0008 rev 21 chapter 24, RM0090 chapter 32) in classic CAN
 // mode. Same frame and status types and the same calls as the FDCAN driver of the newer chips

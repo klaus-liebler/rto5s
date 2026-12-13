@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Generates the PHY init parameters of the ESP32-S3 as a constexpr function of the maximum TX power.
 
   python tools/gen_esp32s3_phy_init_data.py <esp-idf> > port/esp32s3/wifi/include/rtos/port/esp32s3/wifi/phy_init_data.hpp

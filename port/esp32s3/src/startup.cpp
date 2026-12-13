@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ESP32-S3 start-up without a second-stage bootloader (docs/esp32s3.md, stage 1).
 //

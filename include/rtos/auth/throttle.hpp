@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Login throttling against password guessing, without ever blocking the server: a refused
 // attempt is answered at once ("429, try again in n s"), nothing waits.

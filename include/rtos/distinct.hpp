@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Compile-time resource checks: no pin, EXTI line, peripheral instance, DMA channel or bus address
 // is used twice. The drivers name what they occupy - the peripheral's base address (Timer::base,

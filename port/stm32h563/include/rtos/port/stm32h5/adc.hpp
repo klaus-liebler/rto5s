@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 ADC1/ADC2, one regular channel: the shared STM32 driver (stm32/adc.hpp) with the
 // H563's ADCs (RM0481 chapter ADC; addresses, clock gate, IRQ numbers: SVD v1.8).

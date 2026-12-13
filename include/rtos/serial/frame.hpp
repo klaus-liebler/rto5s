@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 #pragma once
 // Message frames on a byte stream (a UART): a UART has no message boundaries and loses or garbles
 // bytes, so each message travels as

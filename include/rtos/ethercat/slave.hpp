@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // EtherCAT slave: the PDI side of an ESC (EscPort) - what the application does so that a master
 // (TwinCAT, SOEM, ...) finds, configures and runs the device.

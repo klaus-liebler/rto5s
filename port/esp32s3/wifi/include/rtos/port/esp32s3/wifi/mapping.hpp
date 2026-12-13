@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The value mappings of the Wi-Fi adapter (adapter.hpp) that need no hardware: computed at
 // compile time where possible, tested on the host (tests/port_config_esp32s3_test.cpp).

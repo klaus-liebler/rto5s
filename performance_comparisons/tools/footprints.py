@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Flash and RAM of rto5s and of the reference projects, from the link maps of a perfcmp build.
 
     python performance_comparisons/tools/footprints.py [--build build/perfcmp-h743] [--product build/arm-h743]

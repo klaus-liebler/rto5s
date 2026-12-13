@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 ADC block: one or two ADCs and their common registers (ADC1/ADC2 + ADC12_Common at
 // 0x40022000, ADC3 + ADC3_Common at 0x58026000; RM0433 chapter ADC; registers and bits: SVD

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563xI (Cortex-M33, 2 MB flash, 640 KB SRAM) for Renode.
 // Addresses and IRQ numbers: ST SVD STM32H563 v1.8 / RM0481.

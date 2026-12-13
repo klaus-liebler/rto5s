@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  * lwIP compiler/platform glue of the comparison: GCC, little endian, no printf. */
 #ifndef LWIP_ARCH_CC_H
 #define LWIP_ARCH_CC_H

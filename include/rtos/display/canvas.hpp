@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Drawing on a monochrome display: a frame buffer in the controller's page layout (SSD1306/SH1106:
 // bands of 8 rows, one byte per column, bit 0 on top) and a Canvas that draws in the reader's

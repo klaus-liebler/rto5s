@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 EXTI: GPIO edge interrupts, lines 0-15 (RM0433 chapters EXTI, SYSCFG; registers,
 // bits: SVD v2.4; IRQ numbers: ST's stm32h743xx.h). The hardware watches the pin and latches

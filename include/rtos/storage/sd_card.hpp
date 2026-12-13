@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // SD memory card protocol (SD Physical Layer Simplified Specification): initialisation,
 // capacity, block reads and writes - over any host controller that satisfies SdHost.

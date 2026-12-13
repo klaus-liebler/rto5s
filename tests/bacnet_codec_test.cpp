@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // BACnet encoding (rtos/bacnet/codec.hpp, npdu.hpp, apdu.hpp, bvll.hpp, types.hpp).
 // The byte vectors are the encoding examples of ANSI/ASHRAE 135-2020 Clause 20.2 and the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407 general-purpose timers TIM2-5: the shared STM32 driver (stm32/timer.hpp) with the
 // F407's instances (RM0090 Rev 22 chapter 18; addresses, clock gates, IRQ numbers: SVD

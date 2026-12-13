@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The BACnet object definitions of a device: constexpr tables (Flash), usually generated from
 // the register map schema (register_map_bacnet.hpp), and the run-time state the device keeps

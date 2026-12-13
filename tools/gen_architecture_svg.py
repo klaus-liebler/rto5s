@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Writes docs/images/architecture.svg, the architecture picture of README.md and docs/architecture.md.
 
   python tools/gen_architecture_svg.py

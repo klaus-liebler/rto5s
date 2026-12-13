@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 GPDMA1: linear single-block transfers between memory and a peripheral, paced by
 // the peripheral's hardware request (RM0481 chapter GPDMA; registers, bits, IRQs: SVD v1.8;

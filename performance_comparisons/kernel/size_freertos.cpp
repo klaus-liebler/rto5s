@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Kernel footprint, FreeRTOS: the application of size_rto5s.cpp (four tasks, task
 // notifications also from an ISR, a semaphore, two queues, delay), static allocation only

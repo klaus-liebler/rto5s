@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Writes the seed corpus of the AFL++ harnesses (tests/fuzz/corpus/<harness>/), docs/fuzzing.md.
 
   python tests/fuzz/make_corpus.py

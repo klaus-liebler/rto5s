@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 flash programming: sector erase and flash-word programming of the main flash
 // (RM0433 chapter "Embedded flash memory"; registers, bits: SVD v2.4; keys, sector and flash-word

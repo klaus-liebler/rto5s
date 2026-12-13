@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Benchmark: cost of the copies in the TLS record path (wolfSSL's record buffer
 // <-> TCP segments). It decided against an own zero-copy record layer (docs/decisions.md:

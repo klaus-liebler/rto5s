@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """rtos::fs::Fat against a PC's FAT: dosfstools (mkfs.fat, fsck.fat) and mtools on Linux - in the
 rto5s-fuzz Docker image (tools/fuzz/Dockerfile), ctest -R fat_compat in the linux-asan preset.
 

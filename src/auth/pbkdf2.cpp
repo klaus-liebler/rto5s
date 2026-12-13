@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 #include "rtos/auth/pbkdf2.hpp"
 
 #include <wolfssl/wolfcrypt/settings.h>

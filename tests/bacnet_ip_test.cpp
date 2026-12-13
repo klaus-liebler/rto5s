@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // BACnet/IP (rtos/net/bacnet_ip.hpp) through the network stack: BVLC framing, broadcasts on
 // the subnet, BBMD (Annex J.4: BDT, FDT, forwarding) and foreign device registration (J.5).

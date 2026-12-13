@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Bounded heap for foreign code that calls malloc/free (the ESP32-S3 Wi-Fi blobs).
 //

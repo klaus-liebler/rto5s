@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 timers TIM1-8, TIM12-17: the shared STM32 driver (stm32/timer.hpp) with the H743's
 // instances (RM0433 chapters TIM; addresses, clock gates: SVD v2.4; IRQ numbers: ST's

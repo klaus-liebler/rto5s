@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // DNS stub resolver (RFC 1035) for IPv4 addresses (A records).
 //

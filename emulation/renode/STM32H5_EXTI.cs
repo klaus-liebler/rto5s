@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H5 EXTI, the GPIO lines 0-15 (RM0481 chapter EXTI; registers and bits: SVD STM32H563
 // v1.8), for Renode. Compiled at run time by fcu.resc:

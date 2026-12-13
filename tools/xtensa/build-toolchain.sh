@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 #
 # Builds the ESP32-S3 cross toolchain from upstream sources: binutils, GCC 16 (C, C++) and newlib
 # for the target xtensa-esp32s3-elf (Xtensa LX7, windowed ABI, single-precision FPU).

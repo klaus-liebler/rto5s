@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 general-purpose and advanced timers, the timer IP of the STM32H5, STM32G4, STM32H7 and
 // STM32F1 (RM0481/RM0440/RM0433/RM0008 chapters TIM; the registers the driver uses are the same in

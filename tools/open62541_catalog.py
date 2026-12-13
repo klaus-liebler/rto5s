@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Catalog of open62541's test suite against the rto5s OPC UA server.
 
   open62541_catalog.py <open62541/tests> [--check] [--allow-open]

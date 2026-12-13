@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Sigmoid stepper ramp, measured on the STEP pin in Renode.
 
   stepper_test.py build/arm/apps/fcu_stepper.elf [--exe C:/opt/renode/renode.exe]

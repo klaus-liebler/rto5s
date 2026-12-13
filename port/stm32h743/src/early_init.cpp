@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 start-up hook (port/cortex_m/src/startup.cpp): the clocks of the D2 SRAMs.
 //

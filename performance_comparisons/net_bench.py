@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Measure an IP stack on the wire from the PC (net/net_bench_rto5s.cpp, net/net_bench_lwip.cpp).
 
     python performance_comparisons/net_bench.py [--host 192.168.250.2] [--seconds 5]

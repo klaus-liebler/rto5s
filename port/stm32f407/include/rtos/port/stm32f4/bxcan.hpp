@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F407 bxCAN: the shared driver (stm32/bxcan.hpp, RM0090 Rev 22 chapter 32) on CAN1, which
 // owns the filter banks (CAN2 shares them and is not supported):

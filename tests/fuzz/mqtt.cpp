@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // AFL++ harness: what a broker sends (rtos/mqtt/packet.hpp, MqttClient, MqttRegisters). Input: byte
 // 0 = the segment size; the rest = the byte stream behind the CONNACK. The client sits on a stub of
 // the stack: a connection that takes everything.

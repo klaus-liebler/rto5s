@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The EtherCAT test slave: SII, layout, a small object dictionary over 8 + 8 registers and an
 // application that records the AL events. ethercat_test.cpp and the AFL++ harness

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32G431 ADC1 + ADC2 in dual regular simultaneous mode, paced by a hardware trigger, results
 // by DMA (RM0440 chapter ADC, "Dual ADC modes", "Regular simultaneous mode", "DMA requests in

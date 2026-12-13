@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Command terminal: a line of text in, lines of text out, independent of the transport (the
 // FCU's browser terminal carries it over a WebSocket; a UART or SSH session could do the same).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // USB PD sink against a simulated source: the test plays the source's protocol layer
 // (GoodCRC, message IDs) and policy (capabilities, Accept, PS_RDY), the PHY and the

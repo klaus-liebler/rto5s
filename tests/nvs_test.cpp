@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Settings in flash (rtos/storage/nvs.hpp): types and defaults, areas that fill up, and power loss at
 // every flash operation - afterwards the old or the new value is there. Program units of

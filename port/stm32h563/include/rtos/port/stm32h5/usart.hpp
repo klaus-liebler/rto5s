@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 USART/UART: the shared STM32 driver (stm32/usart.hpp) with the H563's instances
 // (RM0481 chapter USART; addresses, clock gates, IRQ numbers: SVD v1.8).

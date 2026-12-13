@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Application nodes in compact form (address_space.hpp: CompactAppNode, CompactNodes) and
 // references by node index (IndexedReference, IndexReferences): an address space of the base

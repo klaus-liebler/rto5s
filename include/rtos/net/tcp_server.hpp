@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // TcpServer: the connection handling every TCP-based server needs (HTTPS today,
 // Modbus TCP and OPC UA later), so a protocol only implements its Session type.

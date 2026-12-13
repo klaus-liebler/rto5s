@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // External chip drivers (rtos/devices/) against simulated buses: INA226, VL53L0X, TOFSense, TCS34725 on
 // a register-file I2C bus; HX711 bit decoding; TMC2209 and Feetech protocol frames and a

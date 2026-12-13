@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Deterministic mutation fuzzing support (fuzz_test.cpp, usb_fuzz_test.cpp): a
 // seeded mutator and the iteration/seed overrides from the environment

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // open62541 on the board (STM32H743 or STM32H563, GCC 16, -Os): flash and heap of an OPC UA server with
 // the address space of the FCU firmware (apps/net: Objects/FCU with six variables read through

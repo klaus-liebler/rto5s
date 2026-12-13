@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Kernel footprint, baseline: the board start-up (clocks, console) without any kernel.
 // size_rto5s.cpp and size_freertos.cpp run the same application on top of it; their image

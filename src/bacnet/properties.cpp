@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Property lists of every object type of rtos::bacnet::Device, and the Device (12.11),
 // Notification Class (12.21) and Network Port (12.56) objects. ANSI/ASHRAE 135-2020.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Host unit tests for mDNS and SNTP on top of the stack (fixture: net_fixture.hpp).
 #include <gtest/gtest.h>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The clock tree as one compile-time value. Every frequency a driver needs (CPU, HCLK, PCLK1-4,
 // timer clocks, PLL1 Q) is derived from it at compile time, every limit is checked there

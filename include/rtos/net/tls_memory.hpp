@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // High-water marks of wolfSSL's static memory pool (WOLFSSL_STATIC_MEMORY): wolfSSL tracks
 // no peaks itself, so a callback (WOLFSSL_STATIC_MEMORY_DEBUG_CALLBACK) counts every bucket

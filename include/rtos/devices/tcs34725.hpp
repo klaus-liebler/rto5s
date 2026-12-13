@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ams TCS34725 colour sensor (datasheet DS000390): clear/red/green/blue counts. Integration
 // time and gain are compile-time values; the oscillator needs 2.4 ms between power_on() and

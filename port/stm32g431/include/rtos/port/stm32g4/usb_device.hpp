@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32G431 USB full-speed device: the shared STM32 driver (stm32/usb_device.hpp) on the G431's
 // registers (USB at 0x40005C00, 16-bit registers; PMA 1 KB at 0x40006000 in 16-bit half-words,

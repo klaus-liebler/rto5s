@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 true random number generator (RM0433 chapter "True random number generator": CR, SR, DR;
 // the H5's and G4's RNG has the same three registers, rtos/port/stm32/rng.hpp) for Renode, used

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // WS2812 LEDs on a PWM timer channel: one timer period per bit at 800 kHz, the compare value
 // sets the high time (0: ~0.35 of the period, 1: ~0.7, WS2812B datasheet T0H/T1H), a DMA

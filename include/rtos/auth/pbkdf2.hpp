@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // PBKDF2-HMAC-SHA256 (RFC 8018 5.2) with one output block (32 bytes), in steps: a login check
 // costs 100-300 ms of CPU by design, so it must not run as one call in the network thread

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 SDMMC host controller for rtos::storage::SdCard, the SDMMC IP of the STM32H5 and STM32H7
 // (RM0481/RM0433 chapter SDMMC; the registers and bits the driver uses are the same in the SVDs,

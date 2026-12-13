@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // MQTT 3.1.1 control packets (OASIS standard), as a client sends and receives them. Pure functions:
 // the encoders write one packet into a buffer and return its size (0: it does not fit), the parsers

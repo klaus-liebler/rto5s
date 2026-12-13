@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Lock-free single-producer / single-consumer ring of N elements (N a power of two).
 // One context pushes (e.g. an interrupt handler), one other context pops (e.g. the

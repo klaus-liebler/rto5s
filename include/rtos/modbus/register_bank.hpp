@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // RegisterBank: register storage for Modbus (and OPC UA, which maps the same
 // registers): Holding holding registers, Input input registers, shared by the

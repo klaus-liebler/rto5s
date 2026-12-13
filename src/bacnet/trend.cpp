@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Trend Log objects of rtos::bacnet::Device (ANSI/ASHRAE 135-2020 12.25) and ReadRange (15.8).
 //

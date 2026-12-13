@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 EXTI, the GPIO lines 0-15, together with SYSCFG (which selects the port of each line)
 // (RM0433 chapters EXTI and SYSCFG; registers and bits: SVD STM32H743 v2.4; IRQ numbers:

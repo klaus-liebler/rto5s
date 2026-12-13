@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Avia Semiconductor HX711, 24-bit ADC for load cells, for Renode (datasheet "HX711 24-Bit
 // Analog-to-Digital Converter (ADC) for Weigh Scales"). Compiled at run time by fcu.resc:

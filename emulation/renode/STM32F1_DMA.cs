@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F1 DMA1 (RM0008 rev 21 chapter 13), seven channels, for Renode. Compiled at run time by
 // stm32f103.resc:

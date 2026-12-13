@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32 full-speed USB device controller: the rtos::usb::DeviceController for the USB stack.
 // One driver for the STM32H5 USB_DRD_FS (device mode) and the STM32G4 USB device - the same IP

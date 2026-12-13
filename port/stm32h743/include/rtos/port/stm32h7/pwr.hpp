@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H743 power control: the supply configuration and the core voltage scaling (RM0433 "PWR",
 // SVD STM32H743 v2.4; sequence and encodings: ST's stm32h7xx_hal_pwr_ex.c HAL_PWREx_ConfigSupply,

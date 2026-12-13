@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // rtos::net::Stack - single-threaded IPv4 stack for one or more interfaces:
 // Ethernet, ARP, IPv4, ICMP echo, UDP and TCP (tcp.hpp).

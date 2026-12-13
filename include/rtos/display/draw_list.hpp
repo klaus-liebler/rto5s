@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // A colour TFT without a frame buffer: the screen is a list of elements (rectangles, text, polygons,
 // lines), rendered band by band into two small strips while the DMA sends the other one.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: EUPL-1.2
+/* SPDX-License-Identifier: MIT
  *
  * wolfSSL configuration for rto5s: TLS 1.3 server, no heap, no file system.
  * Based on wolfSSL's examples/configs/user_settings_tls13.h and

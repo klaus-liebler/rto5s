@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The ARMv8-M System Control Space: the registers all Cortex-M cores share (cortex_m/registers.hpp,
 // reachable here as cm33::scb, cm33::nvic, ...) and what ARMv8-M adds - the stack limit fault

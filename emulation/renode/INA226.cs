@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // TI INA226 current/power monitor (datasheet SBOS547A) as an I2C device for Renode. Compiled
 // at run time by fcu.resc:

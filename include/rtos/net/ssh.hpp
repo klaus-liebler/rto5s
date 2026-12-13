@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // SSH server sessions on wolfSSH (the log terminal, log_terminal.hpp), the counterpart of
 // tls.hpp: SshServerContext holds the host key, the authorized client keys and a static memory

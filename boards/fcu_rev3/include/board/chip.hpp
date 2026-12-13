@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // What a product needs of the board's chip without naming it (FCU revision 3: STM32H743,
 // Cortex-M7). The revision 1/2 package (boards/fcu) has the same header for the STM32H563,

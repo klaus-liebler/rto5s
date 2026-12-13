@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // What the STM32 reset and clock controllers have in common: every peripheral has one bit in a
 // clock enable register (RCC_xxxENR) and the same bit in a reset register (RCC_xxxRSTR), and

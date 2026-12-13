@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Display demo for a NUCLEO-H743ZI(2) (preset nucleo-h743, h743_display_demo) or a NUCLEO-H563ZI
 // (preset nucleo-h563, fcu_display_demo): an SSD1306 OLED (128 x 64, I2C) or, when none answers, an

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 USB_DRD_FS in device mode: the shared STM32 driver (stm32/usb_device.hpp) on the
 // H563's registers (USB_DRD_FS at 0x40016000, PMA 2 KB at 0x40016400 in 32-bit words, IRQ 74;

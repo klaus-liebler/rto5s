@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32F103x8/xB (medium density) chip constants. Addresses, bit positions and IRQ numbers:
 // RM0008 rev 21 and ST's CMSIS device header stm32f103xb.h; memory sizes: datasheet DS5319.

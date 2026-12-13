@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Wrap-around safe comparisons of 32-bit points in time (kernel ticks, milliseconds): correct
 // while the two are less than 2^31 apart (24.8 days in ms). Never compare such times with < or

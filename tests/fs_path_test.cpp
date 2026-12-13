@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // rtos::fs::Path and the FAT on-disk helpers (fat_layout.hpp): normalization, the name rules,
 // compile-time checked literals, the format plan per size, short names (exact 8.3 with the NT case

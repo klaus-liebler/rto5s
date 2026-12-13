@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Flash an image with the sampling profiler (net/sampling_profiler.hpp), drive TCP traffic to it,
 collect its "PROF <pc>" lines and list the functions the samples fall into.
 

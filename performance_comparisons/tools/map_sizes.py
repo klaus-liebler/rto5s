@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """Flash and RAM of a linked image per input file, from the GNU ld map file.
 
     map_sizes.py <map> [--group NAME=REGEX ...] [--files]

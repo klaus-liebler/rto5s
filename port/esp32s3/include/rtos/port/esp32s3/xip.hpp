@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // ESP32-S3 execute-in-place: code (.flash.text, instruction bus 0x42000000) and constant data
 // (.flash.rodata, data bus 0x3C000000) stay in the SPI flash and are read through the caches. The

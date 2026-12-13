@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // The STM32H5 USB_DRD_FS device driver against a simulated controller with the hardware's
 // register semantics (RM0481 / ST's stm32h5xx_ll_usb.h):

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 // The PLC bytecode VM (docs/plc.md): loader, verifier, interpreter, standard natives.
 #include "rtos/plc/vm.hpp"
 

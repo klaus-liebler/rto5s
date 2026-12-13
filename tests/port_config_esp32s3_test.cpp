@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // Compile-time configuration of the ESP32-S3 chip drivers: the register fields and analog values
 // the drivers write are computed here exactly as on the target (they are constexpr). Expected

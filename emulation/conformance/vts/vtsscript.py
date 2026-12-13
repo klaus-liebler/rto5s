@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: MIT
 """The script language of the BACnet Visual Test Shell (VTS 3), parsed without the program.
 
 VTS (https://sourceforge.net/projects/vts/, public domain) runs .vts scripts: SETUP variables,

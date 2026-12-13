@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: MIT
 //
 // STM32H563 power control: core voltage scaling (RM0481 "PWR", SVD STM32H563 v1.8).
 #pragma once
