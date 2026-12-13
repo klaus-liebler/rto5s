@@ -756,7 +756,9 @@ struct AppTasks {
         board::print_dec(server.stale_handshakes());
         board::print(", handshake failures ");
         board::print_dec(server.handshake_failures());
-        board::print(", tls failures ");
+        board::print(" (last -");
+        board::print_dec(static_cast<std::uint32_t>(-server.last_handshake_error()));
+        board::print("), tls failures ");
         board::print_dec(server.tls_failures());
         board::print(" (last wolfSSL error -");
         board::print_dec(static_cast<std::uint32_t>(-server.last_tls_error()));

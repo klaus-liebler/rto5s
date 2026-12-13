@@ -228,6 +228,7 @@ public:
     /// Open sessions reset because TLS failed (and the wolfSSL error of the last one).
     [[nodiscard]] std::uint32_t tls_failures() const noexcept { return tls_failures_; }
     [[nodiscard]] int last_tls_error() const noexcept { return last_tls_error_; }
+    [[nodiscard]] int last_handshake_error() const noexcept { return last_handshake_error_; }
     /// Cycle counter value when the TLS read that delivered the current message
     /// started (valid inside the message handler).
     [[nodiscard]] std::uint32_t read_cycle_stamp(SessionId id) const noexcept {
@@ -515,6 +516,7 @@ private:
                 case TlsStatus::Failed:
                 case TlsStatus::Closed:
                     ++owner_->handshake_failures_;
+                    owner_->last_handshake_error_ = tls_.last_error();
                     end_handshake_turn();
                     close_failed();
                     break;
@@ -992,6 +994,7 @@ private:
     std::uint32_t dead_websockets_ = 0;
     std::uint32_t tls_failures_ = 0;
     int last_tls_error_ = 0;
+    int last_handshake_error_ = 0;
     std::uint8_t handshakes_ = 0;  ///< handshakes running (max_handshakes)
     std::uint32_t stale_handshakes_ = 0;  ///< handshakes dropped for holding a turn too long
 };

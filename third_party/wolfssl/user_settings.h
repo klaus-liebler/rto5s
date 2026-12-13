@@ -58,6 +58,10 @@ extern int rtos_tls_seed(unsigned char* output, unsigned int size);
 #define WOLFSSL_NO_TLS12
 #define NO_OLD_TLS
 #define HAVE_TLS_EXTENSIONS
+/* A fatal alert before every close on error (RFC 8446 6.2: "MUST send"); without it wolfSSL closes
+   silently on decrypt/decode errors in received records (tlsfuzzer: empty_alert, zero_length_data,
+   multiple_ccs_messages and others ended in "Unexpected closure from peer", 13.12.2026). */
+#define WOLFSSL_EXTRA_ALERTS
 #define HAVE_SUPPORTED_CURVES
 #define HAVE_HKDF
 #define WOLFSSL_NO_TLS13_EARLY_DATA

@@ -54,7 +54,7 @@ configure_file(fcu_net_config.hpp.in ${CMAKE_BINARY_DIR}/generated/fcu_net_confi
 target_include_directories(fcu_net PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # fcu_net_wsecho: fcu_net whose WebSocket sends every message back unchanged, the server
-# under test of the Autobahn|Testsuite (emulation/conformance.py, docs/conformance.md)
+# under test of the Autobahn|Testsuite (docs/conformance.md)
 rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
 target_compile_definitions(fcu_net_wsecho PRIVATE FCU_NET_WS_ECHO)
 target_include_directories(fcu_net_wsecho PRIVATE ${CMAKE_BINARY_DIR}/generated)
