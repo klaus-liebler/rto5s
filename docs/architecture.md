@@ -40,7 +40,7 @@ application drives from its own thread with their bus driver (LAN9253, FDCAN, bx
 | Chips | `port/stm32h563/`, `port/stm32h743/`, `port/stm32g431/`, `port/stm32f407/`, `port/stm32f103/`, `port/esp32s3/` | clocks, RCC, the shared drivers bound to the chip's instances, the chip's own drivers (H5: ETH, SDMMC, GPDMA, SPI, caches; G4: DMA/DMAMUX, SPI; H7: RCC with PLL1, LDO and voltage scaling, ETH, SDMMC, USB OTG; F1: first-generation GPIO/AFIO, DMA), pin database, vectors, linker script |
 | Board | `boards/fcu/`, `boards/fcu_rev3/` | the pins, clock and PHY of a board (here the Factory Control Unit: revisions 1/2 with the STM32H563, revision 3 with the STM32H743); `board/chip.hpp` names the chip's CPU port, Ethernet and RNG for code that runs on every revision |
 
-Everything above the ports is the same code on the host and on the target. The host tests instantiate the kernel with a `MockPort`, connect the IP stack to simulated wires and drive the USB stack from a simulated host. On the target the same templates are instantiated with the chip's CPU port, its Ethernet driver and its USB controller driver.
+Everything above the ports is the same code on every target processor. Even for the host tests on the PC only the port is exchanged: they instantiate the kernel with a `MockPort`, connect the IP stack to simulated wires and drive the USB stack from a simulated host. On the target the same templates are instantiated with the chip's CPU port, its Ethernet driver and its USB controller driver.
 
 ## Threads and interrupts
 

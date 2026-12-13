@@ -27,9 +27,9 @@ Osnabrück).
 
 ![rto5s architecture: application, register map, protocols, network core, USB, storage, kernel, ports](docs/images/architecture.svg)
 
-Everything above the ports is the same code on the PC and on the microcontroller: the host tests
-run the kernel on a mock CPU, the IP stack over simulated links and the USB stack against a
-simulated host. Details: [Architecture](docs/architecture.md).
+Everything above the ports is the same code on every target processor. Even for the host tests on
+the PC only the port is exchanged: a mock CPU, simulated links and a simulated USB host take the
+place of the hardware. Details: [Architecture](docs/architecture.md).
 
 ## What is in it
 

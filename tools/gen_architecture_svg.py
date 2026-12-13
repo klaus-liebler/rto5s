@@ -97,7 +97,7 @@ def main() -> None:
                     bx += bw + GAP
             x += gw + GAP
         y += h + ROW_GAP
-    note = "Everything above the ports runs unchanged on the PC: the host tests use a mock CPU, simulated links and a simulated USB host."
+    note = "Everything above the ports is the same code on every target processor. Even for the host tests on the PC only the port is exchanged."
     parts.append(text(W / 2, y + 4, note, 12, fill="#4a5468"))
     height = y + 20
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" '
