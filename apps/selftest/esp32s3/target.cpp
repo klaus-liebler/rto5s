@@ -16,6 +16,7 @@
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
+#include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/spi.hpp"
 #include "rtos/port/esp32s3/spi_flash.hpp"
@@ -984,6 +985,73 @@ using RmtIn = rmt::Rx<{.channel = 4, .pin = {6}, .source_hz = target::clocks.apb
 }
 }  // namespace
 
+namespace {
+// PCNT: unit 1, channel 0 counts rising edges on GPIO10 up while GPIO11 (control) is high and down
+// while it is low (Level::inverse); both pads are GPIO outputs the test toggles (the input path
+// of the same pad). 8 up, 3 down = 5, the threshold0 event latched at 5; paused, 2 edges change
+// nothing; cleared to 0; then 12 up with high_limit 10: the counter went back to 0 at 10, so 2.
+namespace pcnt = rtos::port::esp32s3::pcnt;
+using Counter = s3::Pcnt<{.unit = 1,
+                          .ch0 = {.pulse = 10, .control = 11, .rising = pcnt::Edge::increase,
+                                  .low = pcnt::Level::inverse},
+                          .high_limit = 10, .low_limit = -10, .threshold0 = 5, .events = pcnt::event_threshold0,
+                          .apb_hz = target::clocks.apb_hz()}>;
+constexpr gpio::Pin pcnt_pulse{10}, pcnt_control{11};
+
+void pcnt_pulses(unsigned n) {
+    for (unsigned i = 0; i < n; ++i) {
+        gpio::write(pcnt_pulse, true);
+        gpio_settle();
+        gpio::write(pcnt_pulse, false);
+        gpio_settle();
+    }
+}
+
+[[gnu::noinline]] void test_pcnt() {
+    pcnt::enable();
+    Counter::init();
+    constexpr auto pins = std::array{gpio::output(pcnt_pulse), gpio::output(pcnt_control)};
+    gpio::configure<pins>();
+    gpio::write(pcnt_control, true);
+    gpio_settle();
+    Counter::start();
+    pcnt_pulses(8);
+    gpio::write(pcnt_control, false);
+    gpio_settle();
+    pcnt_pulses(3);
+    const std::int16_t updown = Counter::count();
+    const bool event = Counter::event() && (Counter::status() & pcnt::status_threshold0) != 0;
+    Counter::clear_event();
+    Counter::stop();
+    pcnt_pulses(2);
+    const std::int16_t paused = Counter::count();
+    Counter::clear();
+    const std::int16_t cleared = Counter::count();
+    gpio::write(pcnt_control, true);
+    gpio_settle();
+    Counter::start();
+    pcnt_pulses(12);
+    const std::int16_t wrapped = Counter::count();
+    Counter::stop();
+    const bool ok = updown == 5 && event && paused == 5 && cleared == 0 && wrapped == 2;
+    if (!ok) {
+        namespace con = s3::console;
+        con::write("[selftest] pcnt: up/down ");
+        con::write_dec(static_cast<std::uint32_t>(updown));
+        con::write(" event ");
+        con::write_dec(event ? 1u : 0u);
+        con::write(" paused ");
+        con::write_dec(static_cast<std::uint32_t>(paused));
+        con::write(" cleared ");
+        con::write_dec(static_cast<std::uint32_t>(cleared));
+        con::write(" wrapped ");
+        con::write_dec(static_cast<std::uint32_t>(wrapped));
+        con::write("\n");
+    }
+    selftest::report("PCNT: edges up and down by the control level, threshold event, pause, clear, high limit", ok);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1002,6 +1070,7 @@ void selftest::target_tests() {
     test_ledc();
     test_spi();
     test_rmt();
+    test_pcnt();
 }
 
 extern "C" {

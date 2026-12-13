@@ -368,6 +368,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   1..256 checked at compile time; one RAM block per channel (no wrap/refill, carrier or DMA yet).
   Self-test: 24 WS2812-style bits at 10 MHz ticks out on GPIO6 and recorded back by channel 4
   (+-1 tick), board and QEMU (patch 0013: the RMT model replaces the unimplemented device).
+- PCNT (`pcnt.hpp`): `Pcnt<{unit 0..3, ch0/ch1 {pulse, control, rising, falling, high, low},
+  limits, thresholds, events, glitch_ns}>`; limits (high > 0 > low), the glitch filter in APB
+  cycles (1..1023) and the pins are checked at compile time, unused inputs are constant low (as
+  ESP-IDF's virtual IO). Self-test 30: rising edges on GPIO10 up/down by GPIO11's level, the
+  threshold event, pause, clear, the counter back to 0 at the high limit - board and QEMU (patch
+  0015: the PCNT model; the GPIO model reports input changes to it).
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

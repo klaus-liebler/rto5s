@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/i2c.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
+#include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
@@ -735,4 +736,20 @@ TEST(Esp32s3Rmt, SymbolsAndDivider) {
     EXPECT_EQ(rmt::channel_divider(80'000'000, 80'000'000), 1u);
     EXPECT_EQ(rmt::channel_divider(80'000'000, 300'000), 0u);  // below 80 MHz / 256
     EXPECT_EQ(rmt::channel_divider(80'000'000, 3'000'000), 0u);  // not a whole divider
+}
+
+// PCNT: the glitch filter counts APB cycles (pulse_cnt.c: apb_hz / 1e6 * ns / 1000, at most
+// 1023), CONF0 packs NEG/POS/HCTRL/LCTRL per channel at 16 and 24 (pcnt_struct.h)
+TEST(Esp32s3Pcnt, FilterAndConf0) {
+    namespace pcnt = rtos::port::esp32s3::pcnt;
+    EXPECT_EQ(pcnt::filter_threshold(80'000'000, 0), 0u);
+    EXPECT_EQ(pcnt::filter_threshold(80'000'000, 1000), 80u);
+    EXPECT_EQ(pcnt::filter_threshold(80'000'000, 12'787), 1022u);
+    EXPECT_EQ(pcnt::filter_threshold(80'000'000, 20'000), ~0u);
+    EXPECT_EQ(pcnt::filter_threshold(80'000'000, 10), ~0u);  // shorter than one APB cycle
+    const pcnt::Channel up_or_down{.pulse = 10, .control = 11, .rising = pcnt::Edge::increase, .low = pcnt::Level::inverse};
+    EXPECT_EQ(pcnt::conf0(up_or_down, {}, pcnt::event_threshold0, 0), 0x0044'4000u);
+    const pcnt::Channel quad{.rising = pcnt::Edge::decrease, .falling = pcnt::Edge::increase, .high = pcnt::Level::hold,
+                             .low = pcnt::Level::keep};
+    EXPECT_EQ(pcnt::conf0({}, quad, 0, 80), 0x2900'0000u | 1u << 10 | 80u);
 }
