@@ -288,7 +288,20 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   AES, SHA, MPI/RSA, HMAC, DS: `soc_caps.h`). The web device therefore accepts only P-256
   (`TlsKeyExchange::P256Only`): a browser's X25519 key share gets a HelloRetryRequest, the TLS
   handshake dropped from about 0.5 s to 0.1 s (curl from the PC, including the extra round trip).
-  Next: X25519 on the MPI unit (constant time in hardware), then the SHA and AES accelerators.
+- RSA accelerator (`mpi.hpp`): modular multiplication with the modulus as a template argument,
+  its Montgomery constants (M', R^2 mod M) computed at compile time (host test); self-test in
+  QEMU and on the board. One 256-bit multiplication costs 1130 cycles: about 600 for the
+  operation, the rest for the 32 register accesses. X25519 on it (RFC 7748 ladder, results equal
+  to wolfSSL's) took 19 ms per operation, and a well-scheduled software multiplication (product
+  scanning, MULL/MULUH, 1260 cycles) 17 ms: still not below P-256 (keygen 8.5 ms + ECDH 21.6
+  ms), so TLS stays P-256-only and the X25519 code was not kept. The unit is for RSA (modexp up
+  to 4096 bits), should OPC UA come to the ESP32-S3.
+- RAM-only images for driver tests (`rtos_add_firmware(<name> RAM ...)`, `esp32s3_ram.ld`):
+  everything in SRAM1, no flash part. `tools/esp32s3_ramrun.py COM11 <name>.img` has the ROM load
+  and start it (esptool `--no-stub load-ram`, 921600 baud) and shows the console: about 3 s instead
+  of flashing. `esp32s3_crypto_bench` is one.
+- The kernel self-test's GPIO test drives GPIO4/5: on a board with the BME280 on them (external
+  pull-ups) its pull-down step fails; it is meant for QEMU and a bare module.
 
 - JTAG on the board over the native USB socket (USB-Serial-JTAG, interface 2): ESP-IDF's OpenOCD
   (`openocd -c "set ESP_ONLYCPU 1" -f board/esp32s3-builtin.cfg`, core 1 is held in reset) halts

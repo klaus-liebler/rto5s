@@ -1,6 +1,8 @@
 # Chip support ESP32-S3: headers, start-up, linker script, rtos_add_firmware() with the ROM boot image.
 set(RTOS_ESP32S3_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/esp32s3.ld" CACHE FILEPATH
     "linker script of the ESP32-S3 image")
+set(RTOS_ESP32S3_RAM_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/esp32s3_ram.ld" CACHE FILEPATH
+    "linker script of a RAM-only ESP32-S3 image (esptool load-ram)")
 add_library(rtos_esp32s3 INTERFACE)
 target_include_directories(rtos_esp32s3 INTERFACE include)
 target_link_libraries(rtos_esp32s3 INTERFACE rtos_port_xtensa_lx7)
@@ -9,13 +11,17 @@ target_link_libraries(rtos_esp32s3 INTERFACE rtos_port_xtensa_lx7)
 add_library(rtos_esp32s3_startup OBJECT src/startup.cpp)
 target_link_libraries(rtos_esp32s3_startup PRIVATE rtos_esp32s3)
 
-# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [LINKER_SCRIPT <file>])
+# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [RAM] [LINKER_SCRIPT <file>])
 # LINKER_SCRIPT: default RTOS_ESP32S3_LINKER_SCRIPT; Wi-Fi firmware: RTOS_ESP32S3_WIFI_LINKER_SCRIPT.
+# RAM: everything in SRAM (RTOS_ESP32S3_RAM_LINKER_SCRIPT); <name>.img then runs without flashing,
+# `esptool --no-stub load-ram <name>.img` (and from flash like any other image).
 # Builds <name>.elf, its linker map, the boot image <name>.img (tools/esp_image.py: the ROM loads it
 # from flash offset 0) and <name>.flash.bin, a whole 16 MB flash with it for QEMU (the reference module: 16 MB flash, 2 MB PSRAM).
 function(rtos_add_firmware name)
-    cmake_parse_arguments(FW "" "LINKER_SCRIPT" "SOURCES;LIBRARIES" ${ARGN})
-    if(NOT FW_LINKER_SCRIPT)
+    cmake_parse_arguments(FW "RAM" "LINKER_SCRIPT" "SOURCES;LIBRARIES" ${ARGN})
+    if(FW_RAM)
+        set(FW_LINKER_SCRIPT ${RTOS_ESP32S3_RAM_LINKER_SCRIPT})
+    elseif(NOT FW_LINKER_SCRIPT)
         set(FW_LINKER_SCRIPT ${RTOS_ESP32S3_LINKER_SCRIPT})
     endif()
     add_executable(${name} ${FW_SOURCES} $<TARGET_OBJECTS:rtos_esp32s3_startup> $<TARGET_OBJECTS:rtos_xtensa_lx7_vectors>)

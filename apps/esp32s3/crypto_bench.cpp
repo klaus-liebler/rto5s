@@ -24,6 +24,7 @@
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
+#include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/xtensa/core.hpp"
 
 namespace con = rtos::port::esp32s3::console;
@@ -145,6 +146,18 @@ int main() {
                word32 n = secret.size();
                check(wc_curve25519_shared_secret(&x, &xp, secret.data(), &n));
            }));
+
+    // ---- the MPI unit: one 256-bit modular multiplication (mod 2^255 - 19) ----------------
+    // An X25519 on it (2815 of them) took 19 ms: the unit needs 600 cycles per operation plus 500
+    // for its 32 register accesses; a software multiplication 1260 (docs/esp32s3.md)
+    s3::mpi::enable();
+    {
+        using Mul = s3::mpi::ModMul<s3::mpi::montgomery(std::array<std::uint32_t, 8>{
+            0xFFFF'FFEDu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0x7FFF'FFFFu})>;
+        std::array<std::uint32_t, 8> a{1, 2, 3, 4, 5, 6, 7, 8}, b{9, 9, 9, 9, 9, 9, 9, 0x1234}, r{};
+        Mul::load();
+        report("MPI 256-bit mod-mult", best(8, [&] { Mul::mul(r, a, b); }));
+    }
 
     // ---- hashes and record ciphers, per KB --------------------------------------------------
     report("SHA-256 1 KB", best(8, [&] {

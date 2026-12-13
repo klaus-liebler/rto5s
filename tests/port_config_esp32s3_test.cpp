@@ -13,6 +13,7 @@
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/i2c.hpp"
+#include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -426,4 +427,26 @@ TEST(Esp32s3WifiStation, TransmitFollowsLinkAndRetriesOnlyOnNoMem) {
     EXPECT_EQ(fake_sent[0].size(), 3u);
     station.on_event(3);  // STA_STOP
     EXPECT_FALSE(station.link_up());
+}
+
+// The MPI's Montgomery constants at compile time: for p = 2^255 - 19 with R = 2^256, R^2 mod p =
+// 38^2 = 1444 (2^256 = 38 mod p) and M' = -p^-1 mod 2^32; a 64-bit modulus against __int128.
+TEST(Esp32s3Mpi, MontgomeryConstants) {
+    namespace mpi = rtos::port::esp32s3::mpi;
+    constexpr auto p = mpi::montgomery(std::array<std::uint32_t, 8>{0xFFFF'FFEDu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu,
+                                                                     0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0x7FFF'FFFFu});
+    EXPECT_EQ(p.r2, (std::array<std::uint32_t, 8>{1444}));
+    EXPECT_EQ(static_cast<std::uint32_t>(p.m_prime * p.m[0]), 0xFFFF'FFFFu);
+    constexpr std::uint64_t m = 0xC000'0000'0000'0061ull;
+    constexpr auto q = mpi::montgomery(std::array<std::uint32_t, 2>{static_cast<std::uint32_t>(m), static_cast<std::uint32_t>(m >> 32)});
+    std::uint64_t r_mod = 1;  // R = 2^64: R^2 = 2^128 mod m, by doubling with the carry bit
+    for (int i = 0; i < 128; ++i) {
+        const bool carry = (r_mod >> 63) != 0;
+        r_mod <<= 1;
+        if (carry || r_mod >= m) {
+            r_mod -= m;
+        }
+    }
+    EXPECT_EQ((std::uint64_t{q.r2[1]} << 32) | q.r2[0], r_mod);
+    EXPECT_EQ(static_cast<std::uint32_t>(q.m_prime * q.m[0]), 0xFFFF'FFFFu);
 }

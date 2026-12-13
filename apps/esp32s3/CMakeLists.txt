@@ -2,8 +2,9 @@
 # the kernel self-test on the Xtensa port.
 rtos_add_firmware(esp32s3_boot_test SOURCES boot_test.cpp LIBRARIES rtos_esp32s3)
 rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp32s3/target.cpp LIBRARIES rtos_esp32s3)
-# wolfCrypt's cost on the LX7 (TLS handshake, record ciphers): for the board, cycles from CCOUNT
-rtos_add_firmware(esp32s3_crypto_bench SOURCES crypto_bench.cpp LIBRARIES rtos_esp32s3 rtos_tls)
+# wolfCrypt's cost on the LX7 (TLS handshake, record ciphers): for the board, cycles from CCOUNT;
+# RAM-only (esptool --no-stub load-ram)
+rtos_add_firmware(esp32s3_crypto_bench RAM SOURCES crypto_bench.cpp LIBRARIES rtos_esp32s3 rtos_tls)
 # wolfSSL's settings.h warns (#warning) on Xtensa that it falls back to its small, constant-time
 # Curve25519/Ed25519 code; that is what the benchmark measures
 target_compile_options(esp32s3_crypto_bench PRIVATE -Wno-cpp)

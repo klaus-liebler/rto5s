@@ -9,6 +9,7 @@
 
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
+#include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/registers.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -340,6 +341,44 @@ constexpr std::array<std::uint32_t, 8> xip_table{0x01234567, 0x89ABCDEF, 0xDEADB
 }
 }  // namespace
 
+namespace {
+// The RSA accelerator's modular multiplication: mod 2^255 - 19 ((p-1)^2 = 1, 2^128 * 2^128 = 2^256
+// = 38) and mod a 64-bit number against a product computed at compile time.
+[[gnu::noinline]] void test_mpi() {
+    namespace mpi = rtos::port::esp32s3::mpi;
+    using P = mpi::ModMul<mpi::montgomery(std::array<std::uint32_t, 8>{0xFFFF'FFEDu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu,
+                                                                     0xFFFF'FFFFu, 0xFFFF'FFFFu, 0xFFFF'FFFFu, 0x7FFF'FFFFu})>;
+    constexpr std::uint64_t m = 0xC000'0000'0000'0061ull, a = 0x8765'4321'0FED'CBA9ull, b = 0x1234'5678'9ABC'DEF0ull;
+    constexpr std::uint64_t expected = [] {  // a * b mod m by shift-and-add
+        std::uint64_t r = 0, x = a % m;
+        for (std::uint64_t y = b; y != 0; y >>= 1) {
+            const auto add = [](std::uint64_t u, std::uint64_t v) { return u >= m - v ? u - (m - v) : u + v; };
+            if ((y & 1u) != 0) {
+                r = add(r, x);
+            }
+            x = add(x, x);
+        }
+        return r;
+    }();
+    using Q = mpi::ModMul<mpi::montgomery(std::array<std::uint32_t, 2>{static_cast<std::uint32_t>(m), static_cast<std::uint32_t>(m >> 32)})>;
+    mpi::enable();
+    P::load();
+    std::array<std::uint32_t, 8> pm1 = P::modulus();
+    pm1[0] -= 1;
+    std::array<std::uint32_t, 8> r{}, h{0, 0, 0, 0, 1, 0, 0, 0};
+    P::mul(r, pm1, pm1);
+    const bool one = r == std::array<std::uint32_t, 8>{1};
+    P::mul(r, h, h);
+    const bool t38 = r == std::array<std::uint32_t, 8>{38};
+    Q::load();
+    std::array<std::uint32_t, 2> q{};
+    Q::mul(q, {static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(a >> 32)},
+           {static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(b >> 32)});
+    selftest::report("RSA accelerator: modular multiplication (256 and 64 bit)",
+                     one && t38 && ((std::uint64_t{q[1]} << 32) | q[0]) == expected);
+}
+}  // namespace
+
 // The tests stay out of line: inlined, their locals (UART buffers) would all sit in this frame,
 // below the register window test's deep call chain on the runner's 1 KB stack (the kernel's stack
 // check caught exactly that).
@@ -351,6 +390,7 @@ void selftest::target_tests() {
     test_gpio();
     test_uart();
     test_uart_pins();
+    test_mpi();
 }
 
 extern "C" {

@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * ESP32-S3 RAM-only image (rtos_add_firmware(... RAM)): everything the ROM loads into SRAM1, no flash
+ * part. For driver tests on the board without flashing: `esptool --no-stub load-ram <name>.img`
+ * (ROM download mode) loads and starts it in about a second (docs/esp32s3.md). Same layout as
+ * esp32s3.ld, with the code of .flash.text in .iram.text and the constants of .flash.rodata in
+ * .data; the start-up maps no flash page (_rtos_xip_pages = 0). Room: SRAM1 up to the ROM's
+ * stacks, about 390 KB for code, data and .bss together.
+ */
+ENTRY(rtos_esp32s3_entry)
+
+/* ROM functions the port calls (ESP-IDF components/esp_rom/esp32s3/ld/esp32s3.rom.ld): the analog
+ * configuration bus (clock_init.hpp), the ROM's CPU tick rate, the caches (start-up) */
+PROVIDE(rom_i2c_writeReg = 0x40005d60);
+PROVIDE(rom_i2c_writeReg_Mask = 0x40005d6c);
+PROVIDE(ets_update_cpu_frequency = 0x40001a4c);
+PROVIDE(ROM_Boot_Cache_Init = 0x40001668);
+PROVIDE(rom_config_instruction_cache_mode = 0x40001a1c);
+PROVIDE(rom_config_data_cache_mode = 0x40001a28);
+PROVIDE(Cache_Invalidate_ICache_All = 0x400016d4);
+PROVIDE(Cache_Invalidate_DCache_All = 0x400016e0);
+PROVIDE(Cache_Disable_ICache = 0x4000186c);
+PROVIDE(Cache_Enable_ICache = 0x40001878);
+PROVIDE(Cache_Disable_DCache = 0x40001884);
+PROVIDE(Cache_Enable_DCache = 0x40001890);
+
+
+MEMORY
+{
+    iram (RX) : ORIGIN = 0x40378000, LENGTH = 0x403D9700 - 0x40378000
+    dram (RW) : ORIGIN = 0x3FC88000, LENGTH = 0x3FCE9700 - 0x3FC88000
+}
+
+SECTIONS
+{
+    .vectors ORIGIN(iram) :
+    {
+        KEEP(*(.vectors))
+    } > iram
+
+    .iram.text :
+    {
+        *(.iram1 .iram1.*)
+        *(.literal .text .literal.* .text.* .stub .gnu.linkonce.literal.* .gnu.linkonce.t.*.literal .gnu.linkonce.t.*)
+        *(.wifi0iram .wifi0iram.* .wifirxiram .wifirxiram.* .wifislpiram .wifislpiram.*)
+        *(.wifislprxiram .wifislprxiram.* .wifiorslpiram .wifiorslpiram.* .wifiextrairam .wifiextrairam.*)
+        . = ALIGN(16);
+        _iram_end = ABSOLUTE(.);
+    } > iram
+
+    /* the data starts behind the bytes the code occupies, in the data bus's view */
+    .data ORIGIN(dram) + (_iram_end - ORIGIN(iram)) :
+    {
+        . = ALIGN(16);
+        *(.dram1 .dram1.*)
+        *(.data .data.* .gnu.linkonce.d.* .sdata .sdata.*)
+        *(.rodata .rodata.* .gnu.linkonce.r.*)
+        *(.rodata_wlog_error .rodata_wlog_error.* .rodata_wlog_warning .rodata_wlog_warning.*)
+        *(.rodata_wlog_info .rodata_wlog_info.* .rodata_wlog_debug .rodata_wlog_debug.*)
+        *(.rodata_wlog_verbose .rodata_wlog_verbose.*)
+        . = ALIGN(4);
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array .ctors))
+        __init_array_end = .;
+        . = ALIGN(4);
+    } > dram
+
+    .bss (NOLOAD) :
+    {
+        . = ALIGN(4);
+        _sbss = .;
+        *(.bss .bss.* .sbss .sbss.* COMMON)
+        . = ALIGN(4);
+        _ebss = .;
+    } > dram
+
+    /* no flash part */
+    _rtos_xip_pages = 0;
+    _rtos_xip_flash_offset = 0x10000;
+
+    .xtensa.info 0 : { *(.xtensa.info) }
+    .xt.prop 0 : { KEEP(*(.xt.prop .xt.prop.* .gnu.linkonce.prop.*)) }
+    .xt.lit 0 : { KEEP(*(.xt.lit .xt.lit.* .gnu.linkonce.p.*)) }
+    /DISCARD/ : { *(.eh_frame .eh_frame_hdr .note.GNU-stack) }
+}
