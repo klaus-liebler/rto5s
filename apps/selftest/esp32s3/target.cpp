@@ -16,6 +16,7 @@
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
+#include "rtos/port/esp32s3/spi.hpp"
 #include "rtos/port/esp32s3/spi_flash.hpp"
 #include "rtos/fs/flash_fs.hpp"
 #include "rtos/storage/flash_memory.hpp"
@@ -692,6 +693,53 @@ PwmSample sample_pwm(std::uint32_t us) {
     selftest::report("LEDC: 1 kHz PWM on GPIO6, duty 25 % / 75 %, stop to idle", q && t && idle && duty_r == 768 && counts);
 }
 
+// SPI master (GPSPI2) at 10 MHz, MOSI and MISO on one pad (GPIO6, the master reads what it
+// drives), SCK on GPIO7: 100 bytes full duplex (two chunks of the 64-byte buffer) come back as
+// sent; read() sends the fill byte and gets it back; 100 bytes take about 80 us of SCK. Then
+// MISO from GPIO15 (open, pulled up): the bytes received are 0xFF, so the buffer does hold what
+// came in, not what was written.
+using OpenSpi = s3::SpiMaster<{.apb_hz = target::clocks.apb_hz(), .max_bus_hz = 10'000'000, .sck = {7}, .mosi = {6}, .miso = {15}}>;
+using LoopSpi = s3::SpiMaster<{.apb_hz = target::clocks.apb_hz(), .max_bus_hz = 10'000'000, .sck = {7}, .mosi = {6}, .miso = {6}}>;
+static_assert(LoopSpi::bus_hz == 10'000'000);
+
+[[gnu::noinline]] void test_spi() {
+    namespace st = s3::systimer;
+    LoopSpi::init();
+    std::array<std::byte, 100> tx{}, rx{};
+    for (std::size_t i = 0; i < tx.size(); ++i) {
+        tx[i] = static_cast<std::byte>(i * 7 + 3);
+    }
+    const std::uint32_t t0 = st::now32();
+    const bool ok = LoopSpi::transfer(tx, rx);
+    const std::uint32_t us = (st::now32() - t0) / (st::hz / 1'000'000);
+    const bool same = ok && rx == tx;
+    std::array<std::byte, 5> fill{};
+    const bool read = LoopSpi::read(fill, std::byte{0x5A}) &&
+                      std::ranges::all_of(fill, [](std::byte b) { return b == std::byte{0x5A}; });
+    OpenSpi::init();
+    std::array<std::byte, 8> open{};
+    const bool high = OpenSpi::transfer(std::span(tx).first(8), open) &&
+                      std::ranges::all_of(open, [](std::byte b) { return b == std::byte{0xFF}; });
+    namespace con = s3::console;
+    con::write("[selftest] spi: 100 bytes at 10 MHz in ");
+    con::write_dec(us);
+    con::write(" us");
+    if (!same) {
+        con::write(", rx[0..3] ");
+        for (std::size_t i = 0; i < 4; ++i) {
+            con::write_dec(static_cast<unsigned>(rx[i]));
+            con::write(" ");
+        }
+    }
+    con::write("\n");
+    if (!high) {
+        con::write("[selftest] spi: open MISO read ");
+        con::write_dec(static_cast<unsigned>(open[0]));
+        con::write("\n");
+    }
+    selftest::report("SPI master: 100 bytes full duplex over a looped pad (GPIO6), 10 MHz", same && read && high && us >= 80);
+}
+
 // SPI flash for data, 64 KB at the 7 MB mark (inside the 8 MB of the smallest module): erase,
 // program across a 256-byte page from a constant in flash (through the bounce buffer, the caches
 // are suspended meanwhile), unaligned reads; a region over the firmware itself is refused; then
@@ -834,6 +882,7 @@ void selftest::target_tests() {
     test_twai();
     test_spi_flash();
     test_ledc();
+    test_spi();
 }
 
 extern "C" {

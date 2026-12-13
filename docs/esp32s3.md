@@ -350,6 +350,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   period; 100 % duty except at 14 bits (the erratum ESP-IDF names). No hardware fade yet.
   Self-test: 1 kHz, 10 bits on GPIO6, sampled through the pad (25 %, 75 %, 20 periods, idle after
   stop), in QEMU (LEDC model in patch 0010) and on the board.
+- SPI master on GPSPI2 (`spi.hpp`, `SpiMaster<{apb_hz, max_bus_hz, sck, mosi, miso, mode,
+  lsb_first}>`): the calls of the STM32 SPI masters (`transfer`, `write`, `read`); the divider
+  (APB / (pre 1..16 * n 2..64), never above max_bus_hz) computed and checked at compile time;
+  pins through the GPIO matrix (at most 40 MHz), software chip select; transfers in chunks of
+  the 64-byte buffer, polled. Self-test: 100 bytes at 10 MHz over one looped pad (GPIO6) come
+  back, an open MISO (GPIO15, pull-up) reads 0xFF; board: 114 us. QEMU model in patch 0011.
+  GDMA for long transfers is next.
 - QEMU's APP CPU: on the chip core 1 stays in reset with its clock off until the firmware starts it
   (SYSTEM_CORE_1_CONTROL_0). Espressif's model let it run the ROM from power-on, and under
   `-icount` its instructions took ~88 % of the virtual time, so the firmware ran in bursts of

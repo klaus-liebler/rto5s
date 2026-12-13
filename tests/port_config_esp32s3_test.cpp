@@ -22,6 +22,7 @@
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
+#include "rtos/port/esp32s3/spi.hpp"
 #include "rtos/port/esp32s3/uart.hpp"
 #include "rtos/port/esp32s3/wifi/mapping.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
@@ -678,4 +679,25 @@ TEST(Esp32s3Ledc, DividerAsEspIdfComputesIt) {
     // 100 % duty except at 14 bits (the erratum)
     EXPECT_EQ(l::max_duty(10), 1024u);
     EXPECT_EQ(l::max_duty(14), 16'383u);
+}
+
+// ---- SPI master -----------------------------------------------------------------------------------
+
+TEST(Esp32s3Spi, ClockDivider) {
+    namespace s = rtos::port::esp32s3;
+    // 10 MHz from 80: 8 = pre 1 * n 8; the larger n among equal ones (pre 1, n 8 vs pre 2, n 4)
+    EXPECT_EQ(s::spi_clock(80'000'000, 10'000'000).pre, 1u);
+    EXPECT_EQ(s::spi_clock(80'000'000, 10'000'000).n, 8u);
+    // 40 MHz: n 2
+    EXPECT_EQ(s::spi_clock(80'000'000, 40'000'000).hz(80'000'000), 40'000'000u);
+    // never faster than asked: 3 MHz -> 80 / 27 = 2.96 MHz (n 27) or pre 2 * n 14 = 2.857: 2.96
+    EXPECT_EQ(s::spi_clock(80'000'000, 3'000'000).hz(80'000'000), 2'962'962u);
+    // 1 MHz: 80 = pre 2 * n 40 (n 64 needs pre 1.25)
+    EXPECT_EQ(s::spi_clock(80'000'000, 1'000'000).pre, 2u);
+    EXPECT_EQ(s::spi_clock(80'000'000, 1'000'000).n, 40u);
+    // slowest: 80 MHz / (16 * 64) = 78125 Hz; below that none
+    EXPECT_EQ(s::spi_clock(80'000'000, 78'125).hz(80'000'000), 78'125u);
+    EXPECT_EQ(s::spi_clock(80'000'000, 78'000).n, 0u);
+    // register: n 8 -> L 7, H 3 (50 %), N 7, PRE 0
+    EXPECT_EQ(s::spi_clock_reg({1, 8}), 7u | 3u << 6 | 7u << 12 | 0u << 18);
 }
