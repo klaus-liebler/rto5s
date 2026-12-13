@@ -78,18 +78,6 @@ nvs.erase_namespace("mqtt");
 
 Use `FlashFs` for files, `Nvs` for single values.
 
-## Tests
-
-- **Host** ([nvs_test.cpp](../tests/nvs_test.cpp)): every type across a restart, areas that fill up, a power loss at every flash operation.
-
-- **Host** ([sd_card_test.cpp](../tests/sd_card_test.cpp)): the protocol against a simulated card. It covers SDHC, SDSC v2 and v1, a missing card, a card that never gets ready, programming polls after a write, multi-block transfers with CMD12, rejected ranges and CSD capacity.
-- **Host** ([fat_test.cpp](../tests/fat_test.cpp), [fs_path_test.cpp](../tests/fs_path_test.cpp)): 
-tos::fs::Fat on a RAM disk, every case for FAT12, FAT16 and FAT32: files across a remount, long and short names (8.3 with the NT lower-case bits, `~n` tails for many similar names), directories beyond one cluster, rename and move (also of directories), append/seek/truncate, large aligned and unaligned files with multi-block transfers, a full volume, open-file rules, handles after a remount, a full fixed root directory, MBR and label, a pulled card, an unformatted disk, and 200 rounds of random corruption (every operation fails cleanly). Paths, the format plan per size, the name rules and DOS time are checked at compile time (`static_assert`).
-- **Host** ([flash_disk_test.cpp](../tests/flash_disk_test.cpp)): `FlashDisk` on a simulated NOR flash, and FAT on it (sync reaches the flash, no unit programmed twice).
-- **Renode** ([sdcard_test.py](../emulation/sdcard_test.py)): driver, protocol and file system against the SDMMC + card model with real image files ([Testing](testing.md#sd-card-test-renode)).
-- **Host** ([flash_fs_test.cpp](../tests/flash_fs_test.cpp)): `FlashFs` on simulated NOR flash with the H5's and the H7's rules (erase to 0xFF, each program unit programmed once). It checks files and directories across a remount, every error, seek/truncate/append against a model, that changes appear only at the commit, rename-replace, wear levelling (every block erased within one of the others), a full volume, and a power loss after every single flash operation during rewrites, renames, removes and cleaning, also several in a row; then random operations with power losses against a model on small volumes. Afterwards the volume always mounts, every file is as committed last, and the free space adds up.
-- **Renode** (`ctest -R flashfs_renode`): [`fcu_flashfs`](../apps/flashfs/main.cpp) formats `FlashFs` in the last 256 KB of bank 2, writes a mission file and 200 counter rewrites (the ring goes round, sectors are cleaned and erased), remounts, reads back, and finds a block header in every sector of the flash.
-
 ## File system: rtos::fs::Fat (FAT12/16/32 with long names)
 
 [include/rtos/fs/fat.hpp](../include/rtos/fs/fat.hpp) is the project's own FAT, header only, on any `BlockDevice` ([block_device.hpp](../include/rtos/storage/block_device.hpp): an `SdCard`, a `FlashDisk`, a RAM disk). A PC reads and writes its cards and it reads theirs:
@@ -113,3 +101,15 @@ for (auto d = fs.open_directory("/LOGS"); d;) {
 - **Time stamps:** a `Clock` (`static DateTime now()`) as template argument; `from_unix_seconds()` converts UTC (SNTP).
 - **One thread per volume**, no locks, no heap. FAT has no journal: a power loss can lose what was not synced; write a new file and `rename()` it over the old one (rename replaces), then `sync()`.
 - **No exFAT:** SDXC cards (over 32 GB, exFAT from the factory) must be formatted as FAT32.
+
+## Tests
+
+- **Host** ([nvs_test.cpp](../tests/nvs_test.cpp)): every type across a restart, areas that fill up, a power loss at every flash operation.
+
+- **Host** ([sd_card_test.cpp](../tests/sd_card_test.cpp)): the protocol against a simulated card. It covers SDHC, SDSC v2 and v1, a missing card, a card that never gets ready, programming polls after a write, multi-block transfers with CMD12, rejected ranges and CSD capacity.
+- **Host** ([fat_test.cpp](../tests/fat_test.cpp), [fs_path_test.cpp](../tests/fs_path_test.cpp)): 
+tos::fs::Fat on a RAM disk, every case for FAT12, FAT16 and FAT32: files across a remount, long and short names (8.3 with the NT lower-case bits, `~n` tails for many similar names), directories beyond one cluster, rename and move (also of directories), append/seek/truncate, large aligned and unaligned files with multi-block transfers, a full volume, open-file rules, handles after a remount, a full fixed root directory, MBR and label, a pulled card, an unformatted disk, and 200 rounds of random corruption (every operation fails cleanly). Paths, the format plan per size, the name rules and DOS time are checked at compile time (`static_assert`).
+- **Host** ([flash_disk_test.cpp](../tests/flash_disk_test.cpp)): `FlashDisk` on a simulated NOR flash, and FAT on it (sync reaches the flash, no unit programmed twice).
+- **Renode** ([sdcard_test.py](../emulation/sdcard_test.py)): driver, protocol and file system against the SDMMC + card model with real image files ([Testing](testing.md#sd-card-test-renode)).
+- **Host** ([flash_fs_test.cpp](../tests/flash_fs_test.cpp)): `FlashFs` on simulated NOR flash with the H5's and the H7's rules (erase to 0xFF, each program unit programmed once). It checks files and directories across a remount, every error, seek/truncate/append against a model, that changes appear only at the commit, rename-replace, wear levelling (every block erased within one of the others), a full volume, and a power loss after every single flash operation during rewrites, renames, removes and cleaning, also several in a row; then random operations with power losses against a model on small volumes. Afterwards the volume always mounts, every file is as committed last, and the free space adds up.
+- **Renode** (`ctest -R flashfs_renode`): [`fcu_flashfs`](../apps/flashfs/main.cpp) formats `FlashFs` in the last 256 KB of bank 2, writes a mission file and 200 counter rewrites (the ring goes round, sectors are cleaned and erased), remounts, reads back, and finds a block header in every sector of the flash.

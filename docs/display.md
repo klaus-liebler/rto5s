@@ -170,3 +170,13 @@ reports the display found and every button event.
 
 For the NUCLEO-H563ZI: preset `nucleo-h563`, target `fcu_display_demo`, image
 `build/nucleo-h563/apps/fcu_display_demo.elf`.
+
+## Tests
+
+- [display_test.cpp](../tests/display_test.cpp) (27 cases): text on the baseline, UTF-8, kerning,
+  replacement glyphs, every mounting, clipping and alignment, changed columns per page; SSD1306 and
+  ST7789 against recording buses (init sequences with the datasheet's waits, only changed columns,
+  bands and rectangles go out, the scrolled list in the frame memory ring), RGB565 dirty rectangles,
+  4-bit fonts, the 3D renderer, draw lists against a frame buffer.
+- [ui_test.cpp](../tests/ui_test.cpp) (13 cases): the button (short, long, glitches), the menu with
+  one button, editors and confirmations, the dashboard pages, the TFT line backend.

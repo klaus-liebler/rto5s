@@ -79,7 +79,6 @@ The building blocks live in `include/rtos/auth/` and know nothing of a protocol;
 
 Login cost (`apps/authbench`, PBKDF2 with the target's SHA-256): **7000 instructions per iteration** in QEMU and Renode (250 MIPS, CPI 1: 28 µs per iteration as an emulator estimate, not a hardware measurement). The FCU uses 6000 iterations: about 42 M instructions, about 170 ms at 250 MIPS. On the hardware, flash wait states make it slower (to be measured with `fcu_authbench` on the board). The firmware runs 32 iterations per background step (about 0.9 ms).
 
-Tests: `tests/auth_test.cpp` (RFC 7914/Python reference values, steps = one call, sessions with timeouts, wrap-around and fixation, throttle, roles and presence, credential store with power loss at every flash operation), `Http.*Body*` in `http_ws_test.cpp`, `HttpsApi.*` in `https_fairness_test.cpp` (background steps, Set-Cookie, CSRF, 405, upgrade consent after the Origin check). End to end and as an attacker: the FCU's `tools/test-auth-renode.py` and the login group of `tools/pentest-renode.py`.
 
 ## OPC UA trust
 
@@ -102,3 +101,14 @@ Every parser that sees network or USB input is fuzzed (see [Testing](testing.md#
 A PLC image cannot switch off the runaway watchdog: its tasks' instruction budgets must stay within the VM's `max_budget` (default 2^24), or `load()` refuses the image.
 
 EtherCAT has no authentication by design (ETG): whoever is the master on the segment may write every output and configuration object through CoE and the process data, exactly as Modbus TCP and the web UI may on the IP side. The slave's own memory stays safe against any SyncManager configuration: the mailbox and process data buffers have the sizes of the application's layout, not the master's.
+
+## Tests
+
+- **Authentication**: `tests/auth_test.cpp` (RFC 7914/Python reference values, steps = one call, sessions with timeouts, wrap-around and fixation, throttle, roles and presence, credential store with power loss at every flash operation), `Http.*Body*` in `http_ws_test.cpp`, `HttpsApi.*` in `https_fairness_test.cpp` (background steps, Set-Cookie, CSRF, 405, upgrade consent after the Origin check). End to end and as an attacker: the FCU's `tools/test-auth-renode.py` and the login group of `tools/pentest-renode.py`.
+- **TLS, certificates**: [tls_test.cpp](../tests/tls_test.cpp) (chain and host name with a real
+  wolfSSL client), the network test in Renode and on the board (`VERIFY_X509_STRICT`, RFC 5280),
+  tlsfuzzer and testssl.sh against the board ([conformance](conformance.md)).
+- **OPC UA trust**: rejected foreign and self-signed certificates, tampered signatures
+  ([OPC UA](opcua.md#tests)).
+- **ARP hardening**: the spoofing cases of [net_test.cpp](../tests/net_test.cpp).
+- **Robustness**: the fuzzers named under [Robustness](#robustness), details in [fuzzing](fuzzing.md).

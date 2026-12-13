@@ -1,84 +1,132 @@
 # rto5s
 
-**rto5s** is an efficient real-time operating system for STM32 microcontrollers - the STM32H743 (Cortex-M7), STM32H563 (Cortex-M33), STM32G431 and STM32F407 (Cortex-M4) and STM32F103 (Cortex-M3) - with its own IP stack and its own USB device stack. It is written in C++26. It uses no heap, no exceptions and no RTTI. The five o's stand for **o**pen, **o**bject **o**riented, **o**ptimized and **O**snabrück (Hochschule Osnabrück, where it drives the Factory-in-a-Box learning factory).
+**The industrial real-time operating system for 32-bit microcontrollers: one register map for the
+common fieldbus and IT protocols, no heap, tested on every level.**
 
-Every layer is covered by a test pyramid:
+rto5s is a real-time kernel with its own IP stack, TLS 1.3, USB device stack and six industrial
+protocols, written in C++26 for STM32 microcontrollers (Cortex-M3, M4, M7 and M33; ESP32-S3 in
+progress). A controller built on it speaks OPC UA, Modbus, MQTT, BACnet, EtherCAT and CANopen at the
+same time, serves an HTTPS web app with WebSocket and an SSH terminal, and runs IEC 61131-3
+programs. All of it comes out of the same register map, without `malloc`, without exceptions,
+with every buffer sized at compile time.
 
-1. **host-based unit tests** for all of the logic,
-2. **QEMU** for the kernel on the emulated CPU,
-3. **Renode** for everything that also involves the CPU's peripherals, such as networking over the emulated Ethernet controller,
-4. **real hardware**: the FCU revision 3 end to end ([Hardware end-to-end test](docs/hwtest.md): kernel self-test, board checks, USB, every network protocol, PDF report), and the NUCLEO-H743ZI for performance: every figure in [Performance](docs/performance.md) and [performance_comparisons](performance_comparisons/README.md) is measured on the board, against FreeRTOS, open62541, lwIP and TinyUSB.
+The five o's stand for **o**pen, **o**bject **o**riented, **o**ptimized and **O**snabrück (Hochschule
+Osnabrück).
 
-Built in:
+## Why rto5s
 
-- **Kernel:** preemptive scheduler with preemption threshold, task notifications, semaphores, message queues, object and block pools, a non-blocking log journal. Interrupts above the kernel mask have zero latency.
-- **IP stack:** IPv4, ARP, ICMP, UDP, TCP, DHCP client and server, DNS, mDNS, SNTP. Supports several interfaces and uses zero-copy packet buffers.
-- **HTTPS** with TLS 1.3 (wolfSSL), including **WebSocket**
-- **SSH log terminal** (wolfSSH): `ssh log@device` shows the log journal live, public-key login
-- **Modbus TCP**
-- **MQTT** client: registers as topics, with a JSON parser and writer
-- **OPC UA** (binary, opc.tcp): Basic256Sha256 (Sign, SignAndEncrypt), sessions, browse, subscriptions
-- **USB device stack** with CDC-ACM (virtual serial port), CDC-NCM (Ethernet over USB) and a **Modbus RTU server** over the CDC serial port
-- **USB Power Delivery sink** on the UCPD: asks a USB-C supply for the voltage the board needs
+- **One data model, many protocols.** The application keeps its values in one register map. OPC UA variables, Modbus registers, MQTT topics, BACnet objects, the EtherCAT CoE dictionary and the CANopen object dictionary are views of it, with the same write filter and the same hooks. Add a value once, and every protocol serves it.
+- **Deterministic memory.** No heap at run time, no exceptions, no RTTI. Every thread stack, packet buffer, TLS pool and session table is a static object; the linker map is the memory budget.
+- **Hardware configuration checked by the compiler.** Clock trees, baud rates, dividers and prescalers are template arguments, computed at compile time and checked with `static_assert` against the reference manual's limits. Pins are configured by signal name from ST's pin database, never by number. 20 silicon errata are worked around.
+- **Fair under load.** All network services share one thread. TLS handshakes, RSA and large downloads run in bounded background steps, so a Modbus request or an OPC UA Read is answered in about a millisecond even while five downloads run (measured on the board).
+- **Secure by default.** TLS 1.3 only (testssl.sh grade A+), OPC UA Basic256Sha256 with Sign and SignAndEncrypt, SSH with public keys only, an own certificate authority profile, PBKDF2 logins in background steps, ARP hardening. Every parser that sees network or USB input is fuzzed.
+- **Verified against others.** 1272 host test cases, 23 emulator tests, 83 checks on the real board, and 15 independent references: test suites of open62541 and the BACnet VTS, python-canopen and lely-core as CANopen masters, the OPC Foundation's .NET stack, tlsfuzzer, Autobahn, the Eclipse Paho test broker. See the [test overview](docs/test-overview.md).
+- **Measured, not estimated.** Every performance figure is measured on real hardware against FreeRTOS, lwIP, open62541 and TinyUSB on the same chip, compiler and flags ([Performance](docs/performance.md)).
+- **Modern C++ without legacy.** Exactly one compiler (GCC 16) and one standard (C++26 with contracts): concepts, `std::inplace_vector`, `#embed`, `constexpr` everywhere. No compatibility layers.
 
-All network services share one thread. Expensive work (TLS handshakes, large downloads, RSA) runs in bounded background steps, so short requests are not kept waiting.
+## Architecture
 
-## Test pyramid
+![rto5s architecture: application, register map, protocols, network core, USB, storage, kernel, ports](docs/images/architecture.svg)
 
-| Level | Where | Covers |
-|---|---|---|
-| 1: host unit tests | GoogleTest on the PC; the kernel runs on a mock CPU port, the IP stack over simulated links, the USB stack against a simulated host | all of the logic: kernel, IP stack, TLS, HTTPS, WebSocket, Modbus, OPC UA, USB classes. Also deterministic mutation fuzzers and test cases ported from lwIP, FreeRTOS-Plus-TCP, TinyUSB, USBX and open62541. Fast, runs in seconds. |
-| 2: QEMU | own QEMU machine `fcu` | the kernel on the real CPU mechanisms: PendSV context switches, lazy FPU stacking, interrupt priorities and BASEPRI masking, SysTick, PSPLIM stack limit (on-target self-test) |
-| 3: Renode | Renode platform of the FCU, connected to the PC through a TAP adapter | everything that involves the CPU's peripherals: the same self-test, plus an end-to-end network test of the real firmware over the emulated Ethernet controller (DHCP, DNS, mDNS, SNTP, HTTPS, WebSocket, Modbus TCP, OPC UA with asyncua, the SSH log terminal with OpenSSH, behaviour under load) |
+Everything above the ports is the same code on the PC and on the microcontroller: the host tests
+run the kernel on a mock CPU, the IP stack over simulated links and the USB stack against a
+simulated host. Details: [Architecture](docs/architecture.md).
 
-The target board is the **Factory Control Unit (FCU)**: revision 3 with the STM32H743VIT6 (Cortex-M7, 400 MHz, `boards/fcu_rev3`), revisions 1 and 2 with the STM32H563VIT6 (`boards/fcu`), each with a LAN8742A PHY. The **STM32G431**, **STM32F407** and **STM32F103** are supported as chips (CPU port, drivers, emulators); their boards come with the products. The chips share the drivers for their common peripheral IP (`port/stm32`, namespace `rtos::port::stm32`).
+## What is in it
+
+| Area | Contents |
+|---|---|
+| **Kernel** | preemptive scheduler with preemption threshold and round robin, task notifications, semaphores, message queues, object and block pools, timer wheel; interrupts above the kernel mask have zero latency; non-blocking log journal and trace |
+| **IP stack** | IPv4, ARP (hardened), ICMP, UDP, TCP (RFC 5961, zero-window probes, SYN flood handling), DHCP client and server, DNS, mDNS, SNTP; several interfaces, zero-copy packet buffers |
+| **Security** | TLS 1.3 (X25519/P-256, AES-128-GCM, ChaCha20-Poly1305) with Thumb-2 assembly, X.509 with an own CA profile, PBKDF2 accounts, sessions, roles, login throttling |
+| **Web** | HTTPS server with content encoding, WebSocket (RFC 6455), an API with background steps, the web app embedded in the image |
+| **OPC UA** | binary server (opc.tcp), None and Basic256Sha256 Sign/SignAndEncrypt, sessions, browse, read, write, subscriptions, the full namespace 0 from flash |
+| **Modbus** | TCP server, RTU over UART and USB, register bank with write filter and hooks |
+| **MQTT** | client, registers as topics, JSON parser and writer |
+| **BACnet/IP** | device with register-backed objects, priority arrays, COV, intrinsic alarms, trend logs, BBMD and foreign devices |
+| **EtherCAT** | slave stack: SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
+| **CANopen** | slave (CiA 301): NMT, heartbeat producer and consumer, SDO server (expedited, segmented, block), PDOs, SYNC, EMCY, store/restore |
+| **USB** | device stack, CDC-ACM, CDC-NCM (Ethernet over USB), WebUSB, Modbus RTU over USB; USB Power Delivery sink (fixed and PPS) |
+| **Storage** | SD cards (SDMMC with DMA), FAT12/16/32 with long names, a power-fail-safe flash file system, typed settings in flash |
+| **Control** | IEC 61131-3 bytecode VM (ST, FBD, SFC compiled in the browser) with verifier and debugger; stepper moves with a sigmoid ramp computed by the compiler |
+| **Devices** | INA226, HX711, TMC2209, VL53L0X, TOFSense-F, TCS34725, Feetech servos, WS2812, SSD1306, ST7789, LAN9253, CH224Q |
+
+## Supported hardware
+
+| Chip | Core | Status | Emulators |
+|---|---|---|---|
+| STM32H743 | Cortex-M7, 400 MHz | full: networking, USB, SD card, EtherCAT, CAN; on the board | QEMU, Renode (with Ethernet, SD card, USB) |
+| STM32H563 | Cortex-M33, 250 MHz | full: networking, USB, SD card, USB PD | QEMU, Renode (with Ethernet, SD card, SPI, I2C, timers) |
+| STM32G431 | Cortex-M4, 170 MHz | kernel, drivers | QEMU, Renode |
+| STM32F407 | Cortex-M4, 168 MHz | kernel, drivers | Renode |
+| STM32F103 | Cortex-M3, up to 72 MHz | kernel, drivers | QEMU, Renode |
+| ESP32-S3 | Xtensa LX7, 240 MHz | in progress: boot, CPU port, clocks, GPIO, UART ([plan](docs/esp32s3.md)) | QEMU |
+
+The chips share one driver per peripheral IP (`port/stm32`); a board package names the pins, clocks
+and PHY.
+
+## Footprint
+
+The complete network example `fcu_net` on the STM32H743 (HTTPS with WebSocket and a web app, SSH,
+Modbus TCP, MQTT, OPC UA with Basic256Sha256, BACnet/IP, DHCP, DNS, mDNS, SNTP): 787 KB flash, of
+which 100 KB is a throughput test blob, and 427 KB static RAM, of which 57 KB is DMA memory. Each
+service is a separate object: a product links only what it uses.
+
+## Quality
+
+| Level | What runs |
+|---|---|
+| Host | 1272 GoogleTest cases: kernel on a mock CPU, network over simulated links, USB against a simulated host, peripherals against register simulations; power loss at every flash operation |
+| Fuzzing | mutation fuzzers in every run; 11 AFL++ harnesses and all host tests under AddressSanitizer and UBSan on Linux |
+| Emulators | 23 tests on six chips in QEMU and Renode, with own peripheral models that keep bus time; the real firmware on a real IP network over a TAP adapter |
+| Board | 83 end-to-end checks on the real hardware, driven from a PC, with a PDF report |
+| Independent references | open62541 (309 ported cases), BACnet VTS (284 scripts pass), python-canopen, lely-core, OPC Foundation .NET stack, asyncua, tlsfuzzer, testssl.sh (A+), Autobahn (240 of 247), Eclipse Paho |
+
+`python tools/test.py` runs what a change needs. The rules: a non-obvious fix gets a regression test
+that fails without it, and a test is never weakened. All of it: [Test overview](docs/test-overview.md).
 
 ## Quick start
 
-Requirements: GCC 16 (host and arm-none-eabi), CMake ≥ 3.28, Ninja, Python 3. Levels 2 and 3 also need QEMU with the `fcu` machine and Renode (see [Testing](docs/testing.md)).
+Requirements: GCC 16 (host and arm-none-eabi), CMake ≥ 3.28, Ninja, Python 3; for the emulator
+tests QEMU and Renode ([Testing](docs/testing.md)).
 
 ```
-cmake --preset host  && cmake --build --preset host  && ctest --preset host
-cmake --preset arm   && cmake --build --preset arm   && ctest --preset arm
-cmake --preset board && cmake --build --preset board
-cmake --preset arm-g431 && cmake --build --preset arm-g431 && ctest --preset arm-g431
+cmake --preset host     && cmake --build --preset host     && ctest --preset host
+cmake --preset arm      && cmake --build --preset arm      && ctest --preset arm
 cmake --preset arm-h743 && cmake --build --preset arm-h743 && ctest --preset arm-h743
-cmake --preset arm-f103 && cmake --build --preset arm-f103 && ctest --preset arm-f103
 ```
 
-`arm` builds the firmware for the emulators, `board` builds it for the real board, `arm-g431` builds the STM32G431 firmware and runs its self-test in both emulators, `arm-h743` the same for the STM32H743, `arm-f103` for the STM32F103 (Cortex-M3).
+`host` builds and runs the host tests, `arm` the STM32H563 firmware with its emulator tests,
+`arm-h743` the same for the STM32H743; `arm-g431`, `arm-f103`, `arm-f407` and `esp32s3` the other
+chips. Your own product: [Your own project and board](docs/integration.md), the examples step by
+step: [Examples](docs/examples.md).
+
+## Application example: Factory-in-a-Box
+
+rto5s drives the **Factory Control Unit (FCU)** of Hochschule Osnabrück's Factory-in-a-Box, a
+learning factory for automation engineering. The FCU controls a conveyor, sensors, steppers and
+frequency converters; students program it in IEC 61131-3 in the browser, watch it over OPC UA,
+Modbus, MQTT and BACnet, and connect it to fieldbus masters over EtherCAT and CANopen.
+
+- **Board:** FCU revision 3 with STM32H743VIT6, LAN8742A Ethernet, LAN9253 EtherCAT with two ports, CAN, USB-C, SD card, ST7789 display (`boards/fcu_rev3`); revisions 1 and 2 with the STM32H563 (`boards/fcu`)
+- **Firmware:** the FCU's own repository, with rto5s as a submodule: web UI, PLC compiler, generated register maps, EDS and ESI files
+- **Tested:** the [hardware end-to-end test](docs/hwtest.md) and the [conformance suites](docs/conformance.md) run against this board
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [Architecture](docs/architecture.md) | layers, threads and interrupts, memory model, source tree |
-| [Examples](docs/examples.md) | the apps in `apps/`, explained step by step |
-| [Your own project and board](docs/integration.md) | rto5s as the base of a product: CMake, board package, putting the services together |
-| [Kernel](docs/kernel.md) | threads, synchronisation, execution contexts, rules |
-| [Logging](docs/logging.md) | non-blocking log journal with independent readers (console, network) |
-| [Motion](docs/motion.md) | stepper moves with a sigmoid speed ramp computed by the compiler |
-| [Storage](docs/storage.md) | SD cards (protocol, STM32H5 SDMMC driver), own FAT12/16/32 with long names and a power-fail-safe flash file system (rtos::fs), typed settings (NVS) in the internal flash |
-| [External chips](docs/devices.md) | INA226, VL53L0X, TOFSense-F/F2, TCS34725, HX711, TMC2209, Feetech servos, WS2812 |
-| [Networking](docs/networking.md) | IP stack, interfaces, services, HTTPS and WebSocket, SSH log terminal, fairness |
-| [Modbus](docs/modbus.md) | Modbus TCP and RTU, register bank |
-| [MQTT](docs/mqtt.md) | MQTT client, registers as topics, JSON |
-| [EtherCAT](docs/ethercat.md) | slave stack: ESC access, SII, AL state machine, mailbox, CoE (SDO, SDO information, PDO assignment), process data with watchdog; LAN9253 driver |
-| [CANopen](docs/canopen.md) | slave over the EtherCAT object dictionary: NMT, heartbeat producer and consumer, SDO server (expedited, segmented, block), PDO, SYNC, EMCY |
-| [Command terminal](docs/terminal.md) | text commands from a generated catalog: handlers, compile-time completeness check, helpers |
-| [OPC UA](docs/opcua.md) | server, security, address space, subscriptions, tests ported from open62541 |
-| [BACnet](docs/bacnet.md) | BACnet/IP device: register-backed objects, priority arrays, COV, alarms, trend logs, BBMD/foreign device |
-| [PLC](docs/plc.md) | bytecode VM for IEC 61131-3 programs: instruction set, image format, verifier |
-| [USB](docs/usb.md) | device stack, CDC-ACM, CDC-NCM, Modbus RTU over USB, USB Power Delivery sink |
-| [Security](docs/security.md) | certificates and CA, TLS, OPC UA trust, ARP hardening |
-| [Testing](docs/testing.md) | host tests, fuzzing, QEMU, Renode, network test |
-| [Test overview](docs/test-overview.md) | every test on one page: key figures, protocols by level, independent references |
-| [Hardware end-to-end test](docs/hwtest.md) | the FCU revision 3 on the bench: test firmware, C# runner (tools/hwtest), PDF report |
-| [Design decisions](docs/decisions.md) | decisions backed by measurements (zero-copy TLS, memory pool) |
-| [Performance](docs/performance.md) | rto5s against FreeRTOS, open62541, lwIP, TinyUSB on real hardware: where the cycles go, TCP interfaces, Ethernet throughput, STM32H743 pitfalls |
+Start with the [documentation index](docs/README.md). The most important pages:
 
-Rules for contributors (compiler, language standard, workarounds) are in [CLAUDE.md](CLAUDE.md).
+| Getting started | Reference | Quality |
+|---|---|---|
+| [Architecture](docs/architecture.md) | [Kernel](docs/kernel.md) | [Test overview](docs/test-overview.md) |
+| [Examples](docs/examples.md) | [Networking](docs/networking.md) | [Testing](docs/testing.md) |
+| [Your own project and board](docs/integration.md) | [OPC UA](docs/opcua.md), [Modbus](docs/modbus.md), [MQTT](docs/mqtt.md), [BACnet](docs/bacnet.md) | [Hardware end-to-end test](docs/hwtest.md) |
+| [Security](docs/security.md) | [EtherCAT](docs/ethercat.md), [CANopen](docs/canopen.md), [USB](docs/usb.md) | [Performance](docs/performance.md) |
+
+Rules for contributors (compiler, language standard, workarounds, tests) are in [CLAUDE.md](CLAUDE.md).
 
 ## License
 
-The rto5s sources are marked `SPDX-License-Identifier: MIT`. wolfSSL (TLS and crypto) is licensed under GPLv3 or under a commercial license from wolfSSL Inc.
+The rto5s sources are MIT licensed (`SPDX-License-Identifier: MIT`). wolfSSL and wolfSSH (TLS,
+crypto, SSH) are licensed under GPLv3 or under a commercial license from wolfSSL Inc.; a closed
+product needs the commercial license.

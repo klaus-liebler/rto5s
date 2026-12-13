@@ -100,26 +100,6 @@ const r = await dev.transferIn(ep('in'), 64);                    // exactly one 
 
 Pages need a secure context (https or localhost); the user picks the device once, after that `navigator.usb.getDevices()` opens it without asking.
 
-## Tests
-
-The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](../tests/usb_fixture.hpp)) drives the real stack through a mock controller.
-
-- **Core** ([usb_device_test.cpp](../tests/usb_device_test.cpp)): enumeration, standard requests, ZLP and overrun cases from TinyUSB's `test_usbd.c`.
-- **CDC-ACM** ([usb_cdc_test.cpp](../tests/usb_cdc_test.cpp)): line coding, DTR reset on bus reset, flow control, Modbus RTU over the port.
-- **WebUSB** ([usb_webusb_test.cpp](../tests/usb_webusb_test.cpp)): BOS and Microsoft OS 2.0 descriptor set byte by byte (also before configuration, and the composite form), stalls for other device requests, packet boundaries and zero-length packets, flow control in both directions.
-- **CDC-NCM** ([usb_ncm_test.cpp](../tests/usb_ncm_test.cpp)): a table of malformed NTBs, the host's NTB size, and the full path with the IP stack: ARP, ping, a DHCP lease over USB.
-- **Fuzzer** ([usb_fuzz_test.cpp](../tests/usb_fuzz_test.cpp)): SETUP packets against an NCM+ACM composite device, and mutated NTBs.
-- **Controller** ([usb_drd_fs_test.cpp](../tests/usb_drd_fs_test.cpp)): the driver against a simulated USB_DRD_FS with the hardware's register semantics (toggle and clear-on-0 bits, NAK and toggle after each transaction, packet memory with buffer descriptors), driven by a simulated host at token level. It covers bus reset, SETUP, IN with a zero-length packet, OUT ending with a short packet or a full buffer, data toggles, STALL and CLEAR_FEATURE, early EP0 OUT data, packet memory allocation, and a full enumeration with bulk echo through `usb::Device`.
-
-- **Controller, STM32H743** ([usb_otg_fs_test.cpp](../tests/usb_otg_fs_test.cpp)): the USB2_OTG_FS driver against a simulated DWC2 core: core start, bus reset, SETUP and IN with a zero-length packet (the erratum sequence of ES0392 2.25.7), bulk OUT, data toggles, STALL, SET_ADDRESS before the status stage, an enumeration with echo.
-- **Serial framing** ([serial_frame_test.cpp](../tests/serial_frame_test.cpp)): the COBS frames with CRC-16 ([frame.hpp](../include/rtos/serial/frame.hpp)): all lengths around the block size, garbled and overlong frames, resynchronisation.
-- **Emulator** (`usb_renode`, [usb_test.py](../emulation/usb_test.py)): the H743 firmware `h743_usb` against the own USB2_OTG_FS model with a scripted host ([STM32_OTG_FS.cs](../emulation/renode/STM32_OTG_FS.cs)): enumeration, SET_ADDRESS, SET_CONFIGURATION, a CDC-ACM echo and a Modbus RTU request.
-- **Hardware** (`tools/hwtest`, part `usb`, [hwtest](hwtest.md)): the board enumerated by Windows' own USB stack, the CDC-ACM port (VID 1209, PID 0002) and an echo across the packet boundaries 63/64/65 and 4 KB; 13.12.2026: passed.
-
-Host test cases (13.12.2026): core 22, CDC-ACM 12, WebUSB 16, CDC-NCM 13, fuzzer 2, USB_DRD_FS 15, USB2_OTG_FS 12, Power Delivery 15. Levels as in the [test overview](test-overview.md).
-
-Bugs these tests found and that are fixed: standard requests with the wrong direction or a forbidden data stage; IN requests with `wLength 0`; NDP loops that delivered datagrams several times.
-
 ## USB Power Delivery sink
 
 [include/rtos/usb_pd](../include/rtos/usb_pd) makes the board a USB PD sink: it asks a USB-C power supply for a voltage (fixed or PPS) and keeps the contract. It is ported from Manuel Bleichenbacher's [USB Power Delivery for Arduino](https://github.com/manuelbl/usb-pd-arduino) (MIT License), without heap, `std::function`, busy waits or a global instance.
@@ -152,4 +132,22 @@ const auto s = sink.status();    // attached, connected, active_mv, active_ma, c
 
 The UCPD and timer interrupts must have the same priority: the protocol runs in both and they must not preempt each other. Application calls run under the `Guard` (`Kernel::Lock` masks kernel-aware interrupts). The CC pins (PB13, PB14) go into the board's pin list as analog pins.
 
-**Tests** ([usb_pd_test.cpp](../tests/usb_pd_test.cpp)): the sink against a simulated source that plays its protocol layer and policy: negotiation, 5 V fallback, retries without GoodCRC, repeated message IDs, Reject, Wait, Get_Source_Cap with Hard Reset escalation, a request deferred while the transmitter is busy, PPS refresh, Soft Reset, a lost GoodCRC, detach. The UCPD dividers are checked in [port_config_test.cpp](../tests/port_config_test.cpp). Neither emulator models the UCPD, so the PHY has not run outside the board yet.
+## Tests
+
+The tests follow the USBX regression tests: a simulated host ([usb_fixture.hpp](../tests/usb_fixture.hpp)) drives the real stack through a mock controller.
+
+- **Core** ([usb_device_test.cpp](../tests/usb_device_test.cpp)): enumeration, standard requests, ZLP and overrun cases from TinyUSB's `test_usbd.c`.
+- **CDC-ACM** ([usb_cdc_test.cpp](../tests/usb_cdc_test.cpp)): line coding, DTR reset on bus reset, flow control, Modbus RTU over the port.
+- **WebUSB** ([usb_webusb_test.cpp](../tests/usb_webusb_test.cpp)): BOS and Microsoft OS 2.0 descriptor set byte by byte (also before configuration, and the composite form), stalls for other device requests, packet boundaries and zero-length packets, flow control in both directions.
+- **CDC-NCM** ([usb_ncm_test.cpp](../tests/usb_ncm_test.cpp)): a table of malformed NTBs, the host's NTB size, and the full path with the IP stack: ARP, ping, a DHCP lease over USB.
+- **Fuzzer** ([usb_fuzz_test.cpp](../tests/usb_fuzz_test.cpp)): SETUP packets against an NCM+ACM composite device, and mutated NTBs.
+- **Controller** ([usb_drd_fs_test.cpp](../tests/usb_drd_fs_test.cpp)): the driver against a simulated USB_DRD_FS with the hardware's register semantics (toggle and clear-on-0 bits, NAK and toggle after each transaction, packet memory with buffer descriptors), driven by a simulated host at token level. It covers bus reset, SETUP, IN with a zero-length packet, OUT ending with a short packet or a full buffer, data toggles, STALL and CLEAR_FEATURE, early EP0 OUT data, packet memory allocation, and a full enumeration with bulk echo through `usb::Device`.
+- **Controller, STM32H743** ([usb_otg_fs_test.cpp](../tests/usb_otg_fs_test.cpp)): the USB2_OTG_FS driver against a simulated DWC2 core: core start, bus reset, SETUP and IN with a zero-length packet (the erratum sequence of ES0392 2.25.7), bulk OUT, data toggles, STALL, SET_ADDRESS before the status stage, an enumeration with echo.
+- **Serial framing** ([serial_frame_test.cpp](../tests/serial_frame_test.cpp)): the COBS frames with CRC-16 ([frame.hpp](../include/rtos/serial/frame.hpp)): all lengths around the block size, garbled and overlong frames, resynchronisation.
+- **Emulator** (`usb_renode`, [usb_test.py](../emulation/usb_test.py)): the H743 firmware `h743_usb` against the own USB2_OTG_FS model with a scripted host ([STM32_OTG_FS.cs](../emulation/renode/STM32_OTG_FS.cs)): enumeration, SET_ADDRESS, SET_CONFIGURATION, a CDC-ACM echo and a Modbus RTU request.
+- **Hardware** (`tools/hwtest`, part `usb`, [hwtest](hwtest.md)): the board enumerated by Windows' own USB stack, the CDC-ACM port (VID 1209, PID 0002) and an echo across the packet boundaries 63/64/65 and 4 KB; 13.12.2026: passed.
+- **USB Power Delivery** ([usb_pd_test.cpp](../tests/usb_pd_test.cpp)): the sink against a simulated source that plays its protocol layer and policy: negotiation, 5 V fallback, retries without GoodCRC, repeated message IDs, Reject, Wait, Get_Source_Cap with Hard Reset escalation, a request deferred while the transmitter is busy, PPS refresh, Soft Reset, a lost GoodCRC, detach. The UCPD dividers are checked in [port_config_test.cpp](../tests/port_config_test.cpp). Neither emulator models the UCPD, so the PHY has not run outside the board yet.
+
+Host test cases (13.12.2026): core 22, CDC-ACM 12, WebUSB 16, CDC-NCM 13, fuzzer 2, USB_DRD_FS 15, USB2_OTG_FS 12, Power Delivery 15. Levels as in the [test overview](test-overview.md).
+
+Bugs these tests found and that are fixed: standard requests with the wrong direction or a forbidden data stage; IN requests with `wLength 0`; NDP loops that delivered datagrams several times.

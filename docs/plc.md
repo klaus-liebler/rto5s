@@ -11,7 +11,7 @@ is the contract between the compiler and the VM.
 | Instruction set | [tools/plc_isa.py](../tools/plc_isa.py) - the single source: generates [isa.hpp](../include/rtos/plc/isa.hpp), the TypeScript `isa.ts` of the compiler and the tables below |
 | VM | [vm.hpp](../include/rtos/plc/vm.hpp), [vm.cpp](../src/plc/vm.cpp) (library `rtos_plc`) |
 | Image | [image.hpp](../include/rtos/plc/image.hpp): format, loader, verifier |
-| Tests | [plc_vm_test.cpp](../tests/plc_vm_test.cpp) (host), differential tests against the TypeScript VM ([§ Differential tests](#differential-tests)) |
+| Tests | [plc_vm_test.cpp](../tests/plc_vm_test.cpp) (host), differential tests against the TypeScript VM ([Tests](#tests)) |
 
 ## Machine model
 
@@ -386,7 +386,22 @@ ISA version 1, hash `0xE6361F83`, 155 opcodes.
 | 24 | `ATAN_F64` | F64 | F64 | arc tangent |
 <!-- plc_isa:end -->
 
-## Differential tests
+## Tests
+
+- **Host** ([plc_vm_test.cpp](../tests/plc_vm_test.cpp), 35 cases): the interpreter (integer
+  wrap and narrow types, division by zero with the PC, shifts, comparisons, canonical NaN, rounding
+  of single precision and conversions, range checks, loads and stores of every width, calls, function
+  block instances, recursion and frame overflow, the budget and the VM's limit, natives), the verifier
+  (intact images only, bad code, jump targets, globals, memory layout, statement table) and the
+  debugger (breakpoints, step into/over/out, abandon).
+- **Host** ([plc_slot_store_test.cpp](../tests/plc_slot_store_test.cpp)): the program store in flash
+  with power losses; **Renode** `plcslots_renode`, `h743_plcslots_renode`: the same against the
+  flash interface models.
+- **Fuzzing**: AFL++ harness `plc` (the verifier and the interpreter with the debugger,
+  [fuzzing](fuzzing.md)).
+- **Differential** (below): the C++ VM against the TypeScript VM.
+
+### Differential tests
 
 The firmware repository's corpus (`web_packages/plc/src/corpus/*.st`) is compiled by the TypeScript compiler
 and run in the TypeScript VM; `npm run plc:corpus` writes each image and the trace of its variables per
