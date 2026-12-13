@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // printf-style formatting of a std::string_view (log records, terminal output): "%.*s" takes an
 // int length and a pointer, RTOS_SV(x) passes both -

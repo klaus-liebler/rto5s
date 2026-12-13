@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // BACnet tag encoding (ANSI/ASHRAE 135-2020 Clause 20.2): application tags, context tags,
 // opening/closing tags and the primitive values.

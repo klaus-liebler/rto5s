@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // CDC-ACM function (virtual serial port, CDC 1.2 / PSTN 1.2): for the debug console
 // and Modbus RTU over USB.

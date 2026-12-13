@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // rtos::bacnet::Device against a register bank and a recording link: the services, the
 // priority array, COV, intrinsic reporting, trend logs, DCC and ReinitializeDevice.

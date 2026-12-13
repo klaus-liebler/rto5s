@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Registers as MQTT topics: the variables of a modbus::RegisterMap behind an MqttClient. One service
 // for the network thread, the client included (docs/mqtt.md has the topics with examples).

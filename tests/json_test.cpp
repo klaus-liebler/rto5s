@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // JSON: the grammar of RFC 8259, numbers, strings, walking over values, the writer; JSONTestSuite and
 // cases of RapidJSON from json_suite.tsv (tools/import_json_suites.py).

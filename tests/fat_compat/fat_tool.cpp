@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // rtos::fs::Fat on a disk image file, for the PC compatibility test (tools/fat_compat.py: dosfstools
 // and mtools on Linux check what this writes, this reads what they write):

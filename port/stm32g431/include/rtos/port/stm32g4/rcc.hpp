@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 reset and clock control: oscillators (HSI16, HSE, HSI48), the main PLL, peripheral
 // clock gates and kernel clock selections (RM0440 "RCC"; registers, bits: SVD STM32G431 v1.8;

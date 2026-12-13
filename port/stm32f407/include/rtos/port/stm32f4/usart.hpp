@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F407 USART: the first-generation driver (stm32/usart_v1.hpp, RM0090 Rev 22 chapter 30)
 // with the F407's USART instances (addresses, IRQs: SVD STM32F407.svd):

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // What the device drivers (rtos/devices/) need from an I2C bus: a static write_read() whose
 // result has an Ok value - stm32h5::I2cMaster<Id, Config> on the target, a simulated bus in

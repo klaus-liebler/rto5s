@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ARMv8-M PMSA (MPU) helper and the STM32H563 default memory map.
 //

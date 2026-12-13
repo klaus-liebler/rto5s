@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 I2C master: the shared STM32 driver (stm32/i2c.hpp) with the H563's instances
 // (RM0481 chapter I2C; addresses, clock gates, IRQ numbers: SVD v1.8).

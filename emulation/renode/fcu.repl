@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Factory Control Unit (factory_in_a_box/pcb_factory_control_unit) for Renode.
 //   Console  USART3 (PD8/PD9 -> ST-LINK VCP)

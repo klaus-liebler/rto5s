@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Kernel footprint, rto5s: four threads that use task notifications (also from an ISR), a
 // semaphore, two message queues and sleep. size_freertos.cpp is the same application on

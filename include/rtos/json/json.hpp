@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // JSON (RFC 8259) without memory of its own: parse() checks a whole text once, the Values it
 // returns are views into that text. No nodes, no heap, no recursion; a lookup scans the text, which

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 flash interface: read latency and programming delay
 // (RM0481 "FLASH", SVD STM32H563 v1.8).

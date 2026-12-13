@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The board start-up and console for the lwIP image (net_footprint_lwip.c is C).
 #include <cstring>

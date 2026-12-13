@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // DHCP client (RFC 2131, options RFC 2132) for one interface of the stack.
 //

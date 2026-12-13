@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // BACnet network layer (ANSI/ASHRAE 135-2020 Clause 6) for a non-routing device: the NPDU
 // header, BACnet addresses and the network layer messages a device answers.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The slave information interface (SII, ETG.2010): the EEPROM content a master reads first - the
 // ESC configuration area, identity, mailbox layout and the categories (strings, general, FMMU,

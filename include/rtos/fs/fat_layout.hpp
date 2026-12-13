@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The on-disk format of FAT12/16/32 (Microsoft "FAT32 File System Specification" 1.03, the VFAT
 // long-name extension), as constexpr functions over 512-byte sectors: boot sector parsing with

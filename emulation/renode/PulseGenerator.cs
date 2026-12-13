@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // A signal source for Renode tests: periodic pulses on a GPIO, e.g. an object passing a light
 // barrier. Compiled at run time by fcu.resc:

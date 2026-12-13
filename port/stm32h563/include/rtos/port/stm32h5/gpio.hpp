@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H563 GPIO: the shared STM32 GPIO engine (stm32/gpio.hpp) with the H563's ports A..I at
 // 0x42020000 (RM0481, SVD v1.8; clocks: RCC_AHB2ENR.GPIOxEN = bit x) and the pin database of the

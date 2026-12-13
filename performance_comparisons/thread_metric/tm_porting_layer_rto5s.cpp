@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Thread-Metric porting layer for rto5s (the board's CPU port: STM32H743 or STM32H563).
 //

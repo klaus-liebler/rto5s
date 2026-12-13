@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Avia HX711 24-bit load cell ADC, clocked through an SPI master without its SCK pin: MOSI
 // drives the HX711's PD_SCK, MISO samples DOUT. Every byte 0x55 (01010101) gives four clock

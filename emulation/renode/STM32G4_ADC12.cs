@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 ADC1 + ADC2 with their common registers (0x50000000, ADC2 at +0x100, ADC12_COMMON at
 // +0x300; RM0440 chapter ADC; registers and bits: SVD STM32G431 v1.8 and ST's stm32g431xx.h;

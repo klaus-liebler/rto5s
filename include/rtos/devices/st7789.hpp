@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Sitronix ST7789V TFT controller (240 x 320 frame memory, panels such as 240 x 240) on the 4-line
 // serial interface: SCL, SDA, D/CX, optionally CSX and RESX (datasheet V1.6, 2017/09). The picture

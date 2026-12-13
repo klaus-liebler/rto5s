@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // DHCP server (RFC 2131) for one interface - typically a point-to-point link such as
 // USB CDC-NCM, where the device hands the host PC its address.

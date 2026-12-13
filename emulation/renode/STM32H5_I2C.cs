@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H5 I2C (RM0481 chapter I2C; registers and bits: SVD STM32H563 v1.8), master mode, for
 // Renode. Compiled at run time by fcu.resc:

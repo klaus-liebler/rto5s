@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 // ProfileStepper: step periods of a ramp chosen at run time (linear or sigmoid acceleration).
 #include <gtest/gtest.h>
 

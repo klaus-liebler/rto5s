@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 timers TIM1-4, TIM6-8, TIM15-17: the shared STM32 driver (stm32/timer.hpp) with the
 // G431's instances (RM0440 chapters TIM; addresses, clock gates: SVD v1.8; which timers exist and

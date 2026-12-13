@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The device's state at a glance: tiles with a symbol, a title and a few "label  value" lines, like the
 // overview of the FCU web app. How many tiles one screen shows follows from the display: a large one

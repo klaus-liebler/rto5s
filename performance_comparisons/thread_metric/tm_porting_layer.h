@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: EUPL-1.2
  *
  * Thread-Metric porting layer header for the boards of rto5s (STM32H743 or STM32H563),
  * replacing the IAR/SVC one of the suite (its readme: the porting layer is to be adapted).

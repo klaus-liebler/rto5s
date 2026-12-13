@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Intrinsic reporting of rtos::bacnet::Device (ANSI/ASHRAE 135-2020 Clause 13.2-13.3, 13.5,
 // 13.6-13.10):

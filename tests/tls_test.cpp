@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // TLS 1.3 server (rtos::net::TlsSession) against a real wolfSSL client over an
 // in-memory pipe: handshake with certificate + host name verification, data in

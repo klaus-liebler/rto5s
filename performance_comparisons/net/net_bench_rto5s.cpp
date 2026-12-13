@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // IP stack on the wire, rto5s: the board's Ethernet (STM32H743 ETH + LAN8742A) with the rto5s
 // stack, static address 192.168.250.2/24. net_bench_lwip.cpp is the same with lwIP on the same

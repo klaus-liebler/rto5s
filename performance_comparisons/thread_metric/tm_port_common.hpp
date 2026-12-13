@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // What both Thread-Metric porting layers share: console output of the suite's printf, the
 // software-pended test interrupt and the end of a run for emulation/run.py.

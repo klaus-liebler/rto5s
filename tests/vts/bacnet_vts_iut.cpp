@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The implementation under test for the VTS scripts (emulation/conformance/vts/vts.py): the
 // rto5s network stack with net::BacnetIpServer and a bacnet::Device with one object of each

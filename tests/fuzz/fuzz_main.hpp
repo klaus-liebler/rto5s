@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The main() of every AFL++ harness (docs/fuzzing.md). A harness defines
 //

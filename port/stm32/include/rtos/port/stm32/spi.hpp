@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32 SPI master, the SPI IP of the STM32H5 and STM32H7 (RM0481/RM0433 chapter SPI; the
 // registers and bits the driver uses - CR1, CR2.TSIZE, CFG1, CFG2, IER, SR, IFCR, TXDR, RXDR -

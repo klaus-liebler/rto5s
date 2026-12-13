@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Fixed-size block pool (ThreadX tx_block_pool) - deterministic replacement for heap.
 //

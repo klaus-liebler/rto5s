@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Binary encoding of the built-in types (Part 6 5.2), ported from open62541
 // tests/check_types_builtin_binary.c: known encodings, round trips, and the values the decoder

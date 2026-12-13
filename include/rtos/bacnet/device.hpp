@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The BACnet application layer of a device (ANSI/ASHRAE 135-2020), independent of the data
 // link: it takes APDUs from a Link (rtos/net/bacnet_ip.hpp for BACnet/IP) and hands its own

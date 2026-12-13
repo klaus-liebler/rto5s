@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The implementation under test for independent CANopen masters (emulation/conformance/canopen):
 // rtos::canopen::Slave over a test dictionary with every value source and data type the slave

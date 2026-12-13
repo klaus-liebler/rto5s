@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 DMA1/DMA2 streams with the DMAMUX1 request router: single transfers between memory
 // and a peripheral, paced by the peripheral's request (RM0433 chapters DMA, DMAMUX; registers,

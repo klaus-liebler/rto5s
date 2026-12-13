@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // What every rtos::fs file system shares: open modes, directory entries, time stamps, the clock a
 // file system takes its time from, and the FileSystem concept the application is written against.

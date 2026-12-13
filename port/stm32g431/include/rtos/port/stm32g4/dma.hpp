@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 DMA1/DMA2 with the DMAMUX request router: single transfers between memory and a
 // peripheral, paced by the peripheral's request (RM0440 chapters DMA, DMAMUX; registers, bits:

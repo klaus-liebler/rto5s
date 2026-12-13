@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test, the STM32G431's part: kernel binding, clock and console, interrupt vectors, fault
 // handlers, and the sampling chain TIM6 TRGO -> ADC1/ADC2 (dual) -> DMAMUX -> DMA1 ring, the

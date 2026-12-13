@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The full namespace 0 in compact tables (ns0_compact.hpp, ns0_full.hpp): an address space of
 // the live Server variables (kNs0LiveNodes), the harness' application nodes and the 5477 nodes

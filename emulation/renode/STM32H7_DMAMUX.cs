@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 DMAMUX1, the request router in front of DMA1/DMA2 (RM0433 chapter DMAMUX; registers and
 // bits: SVD STM32H743 v2.4; request numbers: ST's stm32h7xx_ll_dmamux.h LL_DMAMUX1_REQ_*), for

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Interface identifiers and sets: which interfaces a server, socket or listener
 // serves. Default everywhere: all interfaces; otherwise a list, e.g.

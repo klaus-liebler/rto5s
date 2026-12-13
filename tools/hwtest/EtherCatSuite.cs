@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The EtherCAT checks against fcu_hwtest's slave (apps/hwtest/main.cpp), from the PC's adapter on
 // the FCU's EtherCAT port A: what a master (TwinCAT, SOEM) does to bring a slave up, and what the

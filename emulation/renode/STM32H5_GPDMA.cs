@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H5 GPDMA1 (RM0481 chapter GPDMA; registers and bits: SVD STM32H563 v1.8), linear
 // single-block transfers, for Renode. Compiled at run time by fcu.resc:

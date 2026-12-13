@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // CDC-NCM function (USB NCM 1.0): an Ethernet link to the host PC, and at the same
 // time a NetDriver for rtos::net::Stack - attach() it as another interface:

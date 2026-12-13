@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // A CANopen slave (CiA 301) over the object dictionary that the EtherCAT slave serves as CoE
 // (rtos/ethercat/object_dictionary.hpp): the same generated tables, the same registers, the same SDO

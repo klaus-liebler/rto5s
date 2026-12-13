@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 silicon errata the start-up has to handle (ES0431).
 #include <cstdint>

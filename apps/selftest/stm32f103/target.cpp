@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test, the STM32F103's part: kernel binding, clock and console, interrupt vectors, fault
 // handlers, and the one chip mechanism the host tests cannot cover: a WS2812 bit stream on TIM1_CH1

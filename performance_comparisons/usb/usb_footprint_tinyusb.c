@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: EUPL-1.2
  *
  * USB device stack footprint, TinyUSB: the CDC-ACM echo device of apps/stm32h743/usb_echo.cpp
  * (perfcmp_usb_rto5s) on the same chip, compiler and flags. Same

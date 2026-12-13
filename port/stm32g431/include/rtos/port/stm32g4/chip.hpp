@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 chip constants. Addresses and bit positions: ST SVD STM32G431 v1.8 (the STM32G4
 // superset; which peripherals the G431 has: ST's stm32g431xx.h), cross-checked against RM0440.

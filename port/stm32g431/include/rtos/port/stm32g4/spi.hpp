@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 SPI master (RM0440 chapter SPI; registers, bits: SVD STM32G431 v1.8; IRQ numbers:
 // ST's stm32g431xx.h). The G4's SPI is the older IP generation (CR1/CR2/SR/DR with a 4-frame

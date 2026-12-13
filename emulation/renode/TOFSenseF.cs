@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Nooploop TOFSense-F/F2 laser rangefinder (Waveshare TOF Laser Range Sensor Mini = TOFSense-F2 Mini)
 // in I2C mode as an I2C device for Renode (protocol NLink_TOFSense_IIC_Frame0, TOFSense-F User Manual

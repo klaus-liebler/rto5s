@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Start-up animation "Factory in a box" (128 x 64 and larger; monochrome, or in colour on a canvas over
 // an Rgb565Framebuffer), computed frame by frame with

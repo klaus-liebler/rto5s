@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ESP32-S3 UART, interrupt-driven: the configuration is a template argument; the clock source is
 // the 40 MHz crystal (UART_SCLK_SEL = 3, the reset value), so the baud rate does not depend on the

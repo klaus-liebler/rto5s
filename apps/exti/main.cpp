@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // GPIO edge interrupts (EXTI) on the Factory Control Unit, in Renode (STM32H5_EXTI.cs):
 //

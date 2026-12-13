@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Compile-time kernel configuration. An application passes its own config type to
 // `rtos::Kernel<Port, Config>`; the `KernelConfig` concept rejects invalid values at

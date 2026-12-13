@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Attribute service set (Read, Write), ported from open62541
 // tests/server/check_services_attributes.c. Differences to open62541 that follow from this

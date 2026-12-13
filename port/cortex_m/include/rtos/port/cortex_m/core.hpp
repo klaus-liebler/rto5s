@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The part of rtos::CpuPort that is the same on ARMv7-M (Cortex-M4) and ARMv8-M Mainline
 // (Cortex-M33): the kernel lock on BASEPRI, PendSV pending, exception state queries, SysTick,

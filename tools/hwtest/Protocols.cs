@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Small clients for the device's protocols, written against the wire so the checks see exactly
 // what the device sends: TLS 1.3 (SslStream, the chain verified against the project CA only, the

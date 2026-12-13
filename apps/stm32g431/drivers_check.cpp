@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Compile check of the STM32G431 chip drivers: instantiates every driver template with a
 // 170 MHz clock tree (HSE 8 MHz), so the compile-time configuration checks and the register

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Modbus: the PDU against the examples of the Modbus Application Protocol
 // Specification V1.1b3 and its exception rules, RegisterBank, RTU framing (Modbus

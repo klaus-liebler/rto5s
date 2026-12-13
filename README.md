@@ -127,6 +127,15 @@ Rules for contributors (compiler, language standard, workarounds, tests) are in 
 
 ## License
 
-The rto5s sources are MIT licensed (`SPDX-License-Identifier: MIT`). wolfSSL and wolfSSH (TLS,
-crypto, SSH) are licensed under GPLv3 or under a commercial license from wolfSSL Inc.; a closed
-product needs the commercial license.
+rto5s is licensed under the [European Union Public Licence v. 1.2](LICENSE)
+(`SPDX-License-Identifier: EUPL-1.2`), a copyleft licence: whoever passes on a modified rto5s,
+also as a network service, publishes the modifications under the EUPL. The EUPL is compatible with
+the GPLv2 and GPLv3, among others (its Appendix). For other licensing terms, contact the author.
+
+Exceptions, each marked in its files: the USB Power Delivery sink (`include/rtos/usb_pd`) is ported
+from Manuel Bleichenbacher's library and stays MIT; the QEMU machine models (`emulation/qemu`,
+`emulation/qemu-esp32`) are GPL-2.0-or-later, as QEMU requires; the fonts and symbols in `fonts/`,
+the imported JSON test suites and the BACnet VTS scripts (`third_party/vts`, public domain) keep
+their own licences, stated next to them. wolfSSL and wolfSSH (TLS, crypto, SSH) are licensed under
+GPLv3 or under a commercial license from wolfSSL Inc.; a closed product needs the commercial
+license.

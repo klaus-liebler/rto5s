@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 flash interface: read latency and programming delay (RM0433 "Embedded flash
 // memory", SVD STM32H743 v2.4 FLASH_ACR; wait states per AXI clock: STM32CubeMX db

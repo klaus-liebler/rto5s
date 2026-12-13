@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ARM Cortex-M3 (ARMv7-M without FP extension) implementation of rtos::CpuPort: the Cortex-M4
 // port (cm4/port.hpp) compiled without an FPU. Everything it does is ARMv7-M - BASEPRI kernel

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: EUPL-1.2
  *
  * Interrupt frame of the Xtensa LX7 port: what an interrupt entry saves of the interrupted
  * context, on the interrupted stack, 16 bytes below its stack pointer (the windowed ABI reserves

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The register-backed points of rtos::bacnet::Device (Analog/Binary/Multi-state
 // Input/Output/Value, ANSI/ASHRAE 135-2020 Clauses 12.2-12.8, 12.18-12.20): the mapping of

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Modbus TCP server (Modbus Messaging on TCP/IP Implementation Guide V1.0b) on
 // TcpServer: one Session per client connection, the PDU handled by

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Hardware test firmware of the Factory Control Unit revision 3 (boards/fcu_rev3, STM32H743): the
 // board-level checks of the hardware end-to-end test (docs/hwtest.md). The PC side,

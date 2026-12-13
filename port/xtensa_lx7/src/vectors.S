@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Vector table of the Xtensa LX7 core (relocatable vectors, VECBASE; offsets from the core
 // overlay's core-isa.h, XCHAL_*_VECOFS) and the window overflow/underflow handlers of the

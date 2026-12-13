@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // HTTP/1.1 request head parser (RFC 9112), zero copy: bytes are appended to a
 // fixed buffer and the request line and headers are string_views into it.

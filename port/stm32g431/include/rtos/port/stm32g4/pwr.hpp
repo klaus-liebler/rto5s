@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 power control: core voltage range and boost mode (RM0440 "PWR", SVD STM32G431 v1.8;
 // frequency limits: ST's stm32g4xx_ll_utils.c, UTILS_MAX_FREQUENCY_SCALE1/2).

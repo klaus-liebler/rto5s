@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: EUPL-1.2
  * STM32F407xE (e.g. VET6): 512 KB flash in sectors 0..7 (4 x 16 KB, 64 KB, 3 x 128 KB), 128 KB
  * SRAM (SRAM1 + SRAM2, contiguous) - RM0090 Rev 22 Table 5 and chapter 2. The 64 KB CCM data RAM
  * (0x1000'0000, CPU only, no DMA) is not used. No data cache in the core: DMA works on any SRAM.

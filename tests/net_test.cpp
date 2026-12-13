@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Host unit tests for the IPv4 stack: checksum, ARP, ICMP, UDP, TCP.
 #include <gtest/gtest.h>

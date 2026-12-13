@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // CANopen PDO defaults (CiA 301 7.5.2.35-38): one PDO's communication parameter (1400h/1800h + n) and
 // mapping parameter (1600h/1A00h + n) as they are after power-on and the communication reset. The

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Mutation fuzzing of the USB device stack (TinyUSB fuzzes usbd, cdc and net_ncm
 // the same way): mutated SETUP packets (standard, class, vendor; every recipient)

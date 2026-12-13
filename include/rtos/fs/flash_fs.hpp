@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // A file system for raw NOR flash (any storage::FlashMemory: the MCU's own flash, an SPI NOR) that
 // survives a power loss at any point. Ideas from littlefs (commit by CRC-checked records, no state

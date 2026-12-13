@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // HTTP request parser and WebSocket framing (RFC 9112 / RFC 6455 test vectors).
 #include <gtest/gtest.h>

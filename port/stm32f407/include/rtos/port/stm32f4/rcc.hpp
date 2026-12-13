@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F407 reset and clock control: oscillators (HSI, HSE), the main PLL, peripheral clock
 // gates (RM0090 Rev 22 chapter 7 "RCC for STM32F405xx/07xx and STM32F415xx/17xx"; addresses and

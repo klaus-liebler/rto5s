@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // FreeRTOS counterpart of apps/kbench (rto5s): the same kernel services, the same measurement
 // (DWT_CYCCNT, min/avg/max over 1000 runs, the two-read overhead not subtracted), the same chip

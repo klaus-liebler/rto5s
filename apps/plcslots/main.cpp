@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // The PLC's A/B program slots (rtos/plc/slot_store.hpp) in the FCU's real flash layout: 256 KB at
 // 0x081C0000 (STM32H563: 32 sectors of 8 KB; STM32H743: the last two 128 KB sectors of bank 2).

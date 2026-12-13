@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test, the Factory Control Unit's part: kernel binding, interrupt vectors, fault handlers
 // and the tests of what only the STM32H563 has - the PSPLIM hardware stack limit (ARMv8-M) and

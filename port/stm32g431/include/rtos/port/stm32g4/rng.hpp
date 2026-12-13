@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 true random number generator: the shared STM32 driver (stm32/rng.hpp) with the G431's
 // RNG at 0x50060800 (SVD v1.8). Kernel clock: HSI48 (RCC_CCIPR.CLK48SEL reset value 00).

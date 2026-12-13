@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F407 flash interface: access control - wait states, prefetch, instruction and data cache
 // (RM0090 Rev 22, 3.5 "Read interface"; FLASH_ACR bits: ST's SVD STM32F407.svd).

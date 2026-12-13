@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 FDCAN1 in classic CAN mode (RM0433 chapter FDCAN; registers, bits: SVD v2.4; message
 // RAM at SRAMCAN_BASE and the clock calibration unit: ST's stm32h743xx.h, stm32h7xx_hal_fdcan.c).

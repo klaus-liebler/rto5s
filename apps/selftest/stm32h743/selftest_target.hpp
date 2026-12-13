@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Self-test target: bare STM32H743 (Cortex-M7), no board package - the self-test sets up what it
 // needs itself: CPU 400 MHz from the HSI (no HSE needed), the default MPU map (stm32h7/mpu.hpp),

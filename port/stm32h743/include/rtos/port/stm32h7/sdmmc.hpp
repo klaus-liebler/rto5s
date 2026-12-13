@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H743 SDMMC host controller for rtos::storage::SdCard: the shared STM32 driver
 // (stm32/sdmmc.hpp) with the H743's instances (RM0433 chapter SDMMC; addresses, clock gates:

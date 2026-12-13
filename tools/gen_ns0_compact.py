@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: EUPL-1.2
 """Generate the full OPC UA namespace 0 as compact constexpr tables (rtos/opcua/ns0_compact.hpp).
 
     python tools/gen_ns0_compact.py <Opc.Ua.NodeSet2.xml> include/rtos/opcua/ns0_full.hpp

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Encoding helpers shared by the rtos::bacnet::Device sources.
 #pragma once

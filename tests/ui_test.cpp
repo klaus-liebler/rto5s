@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // One-button UI: the button decoder, the menu with its editors, the dashboard's pages and grid, and the
 // switching between them (rtos/ui).

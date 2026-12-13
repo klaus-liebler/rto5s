@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // ST VL53L0X time-of-flight distance sensor, single ranging with its power-on defaults
 // (register map: ST's VL53L0X API, vl53l0x_device.h). Non-blocking: start() a measurement,

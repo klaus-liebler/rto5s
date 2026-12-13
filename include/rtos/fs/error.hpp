@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Errors of the file systems (rtos::fs): every operation returns Result<T> = std::expected<T, Error>.
 //

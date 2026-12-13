@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Login sessions of a web server: after a successful login the device issues a random token
 // (256 bits from the RNG, base64url, 43 characters) that the browser keeps in an HttpOnly cookie.

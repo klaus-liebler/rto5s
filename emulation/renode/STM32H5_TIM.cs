@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32H5 general-purpose timers TIM2-5, TIM15-17 (RM0481 chapters TIM; registers and bits:
 // SVD STM32H563 v1.8), up-counting, for Renode. Compiled at run time by fcu.resc:

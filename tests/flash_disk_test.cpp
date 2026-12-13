@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // rtos::storage::FlashDisk: 512-byte disk blocks on a simulated NOR flash with the STM32H5's rules
 // (erase sets an 8 KB block to 0xFF, a 16-byte unit can be programmed once per erase; a second

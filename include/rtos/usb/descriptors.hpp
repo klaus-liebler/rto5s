@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // Descriptors built at compile time (constexpr std::array<std::uint8_t, N>):
 //

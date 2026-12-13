@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32F103 USART: the first-generation driver (stm32/usart_v1.hpp, RM0008 rev 21 chapter 27)
 // with the F103's instances:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // STM32G431 FDCAN1 in classic CAN mode: the shared STM32 driver (stm32/fdcan.hpp) with the G431's
 // FDCAN1 at 0x40006400, message RAM SRAMCAN at 0x4000A400 (ST's stm32g431xx.h), IRQs 21/22.

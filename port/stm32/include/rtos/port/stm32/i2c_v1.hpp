@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // I2C controller of the first generation (STM32F1: RM0008 rev 21 chapter 26, STM32F4: RM0090
 // chapter 27): no TIMINGR and no automatic transfer length - software steps through every event

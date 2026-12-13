@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: EUPL-1.2
 //
 // rtos::fs::FlashFs on a simulated NOR flash (nor_flash.hpp: erase to 0xFF, each program unit
 // programmed once, power that fails after a number of operations): files and directories across
