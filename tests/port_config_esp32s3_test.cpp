@@ -24,6 +24,7 @@
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/sdmmc.hpp"
+#include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -966,6 +967,27 @@ TEST(Esp32s3Sdmmc, DividersAndCommand) {
     EXPECT_EQ(m::cmd_reg(8, m::Response::short_crc, false, 0), 8u | 1u << 6 | 1u << 8 | 1u << 13 | 1u << 29 | 1u << 31);
     EXPECT_EQ(m::cmd_reg(0, m::Response::none, true, 0), 1u << 13 | 1u << 15 | 1u << 29 | 1u << 31);
     EXPECT_EQ(m::clock_update_cmd(1), 1u << 13 | 1u << 16 | 1u << 21 | 1u << 29 | 1u << 31);
+}
+
+// Dedicated GPIO pad list: an input channel on an output channel's pad shares its entry (the pad
+// reads itself), one on another pad gets an input entry; signals PRO_ALONEGPIO 221 + channel
+TEST(Esp32s3DedicGpio, PinList) {
+    namespace g = rtos::port::esp32s3::gpio;
+    constexpr rtos::port::esp32s3::DedicGpioConfig c{.outputs = 2, .out = {{{10}, {11}}}, .inputs = 3, .in = {{{10}, {4}, {11}}}};
+    constexpr auto pins = rtos::port::esp32s3::dedic_gpio::pins<c>();
+    static_assert(pins.size() == 3);
+    static_assert(g::valid(pins));
+    EXPECT_EQ(pins[0].pin.number, 10);
+    EXPECT_EQ(static_cast<unsigned>(pins[0].out_signal), 221u);
+    EXPECT_TRUE(pins[0].has_in_signal);
+    EXPECT_EQ(static_cast<unsigned>(pins[0].in_signal), 221u);
+    EXPECT_EQ(pins[1].pin.number, 11);
+    EXPECT_EQ(static_cast<unsigned>(pins[1].out_signal), 222u);
+    EXPECT_EQ(static_cast<unsigned>(pins[1].in_signal), 223u);
+    EXPECT_EQ(pins[2].pin.number, 4);
+    EXPECT_EQ(pins[2].mode, g::Mode::Input);
+    EXPECT_FALSE(pins[2].has_out_signal);
+    EXPECT_EQ(static_cast<unsigned>(pins[2].in_signal), 222u);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the

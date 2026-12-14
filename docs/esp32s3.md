@@ -441,6 +441,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   protocol. The board has no card slot: self-test 43 counts the 400 kHz clock on the pad (board
   397 rising edges per ms, QEMU 400), CMD0 goes out, CMD8 times out. QEMU: Espressif's
   DesignWare model from the ESP32, wired into the S3 with its card clock (patch 0026).
+- Dedicated GPIO (`dedic_gpio.hpp`): `DedicatedGpio<{outputs, out, inputs, in}>`, eight output and
+  eight input channels of the PRO CPU, written and read by single instructions (`wur.gpio_out`,
+  `ee.wr_mask_gpio_out`, `ee.get_gpio_in`; the upstream assembler knows them) and routed through
+  the matrix (PRO_ALONEGPIO 221..228). Self-test 44: GPIO10/11 driven and read back, a masked
+  write; 1000 writes in a loop: board 30 ns each, QEMU 20 (instructions, not cycles). QEMU patch
+  0027: the channels go through the matrix model (before, `ee.get_gpio_in` read the outputs).
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),

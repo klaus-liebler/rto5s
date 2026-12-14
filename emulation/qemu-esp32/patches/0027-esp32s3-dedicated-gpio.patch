@@ -1,0 +1,91 @@
+ESP32-S3: dedicated GPIO through the GPIO matrix.
+
+The PRO CPU's dedicated GPIO register (wur.gpio_out, ee.wr_mask_gpio_out) drives the output
+signals PRO_ALONEGPIO_OUT0..7 (221..228) in the matrix, and ee.get_gpio_in reads what the matrix
+gives PRO_ALONEGPIO_IN0..7 instead of the outputs. Writes reach the pads when the matrix samples
+them (GPIO_IN read, ee.get_gpio_in); edge counters do not see them at the write.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -439,9 +439,11 @@
+ 
+ 
+ #define ESP32S3_SDHOST_CCLK_OUT_1 172
++#define ESP32S3_PRO_ALONEGPIO0    221   /* PRO_ALONEGPIO_IN/OUT0..7: the dedicated GPIO channels */
+ 
+ /* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7,
+- * RMT_SIG_OUT0..3, PWM0/1_OUT0A..2B, LCD_CAM, SDHOST_CCLK_OUT_1/2 (gpio_sig_map.h 172, 173) */
++ * RMT_SIG_OUT0..3, PWM0/1_OUT0A..2B, LCD_CAM, SDHOST_CCLK_OUT_1/2 (gpio_sig_map.h 172, 173),
++ * PRO_ALONEGPIO_OUT0..7 (the PRO CPU's dedicated GPIO register, wur.gpio_out) */
+ static bool esp32s3_signal_level(void *opaque, unsigned sig)
+ {
+     Esp32s3SocState *s = opaque;
+@@ -462,9 +464,25 @@
+     if (sig == ESP32S3_SDHOST_CCLK_OUT_1 || sig == ESP32S3_SDHOST_CCLK_OUT_1 + 1) {
+         return dwc_sdmmc_cclk_level(&s->sdmmc, sig - ESP32S3_SDHOST_CCLK_OUT_1);
+     }
++    if (sig >= ESP32S3_PRO_ALONEGPIO0 && sig < ESP32S3_PRO_ALONEGPIO0 + 8) {
++        const CPUXtensaEsp32s3State *tie = s->cpu[0].env.ext;
++        return tie->gpio_out >> (sig - ESP32S3_PRO_ALONEGPIO0) & 1;
++    }
+     return false;
+ }
+ 
++/* ee.get_gpio_in: what the matrix gives the dedicated GPIO input channels */
++static uint32_t esp32s3_dedic_gpio_in_levels(void *opaque)
++{
++    Esp32s3SocState *s = opaque;
++    uint32_t v = 0;
++    esp32s3_gpio_outputs_changed(&s->gpio);     /* the pads now, with the channels' outputs */
++    for (unsigned i = 0; i < 8; ++i) {
++        v |= (uint32_t)esp32s3_gpio_signal_in_level(&s->gpio, ESP32S3_PRO_ALONEGPIO0 + i) << i;
++    }
++    return v;
++}
++
+ /* The matrix's pad inputs changed: the edge counters */
+ static void esp32s3_inputs_changed(void *opaque)
+ {
+@@ -1077,6 +1095,8 @@
+         ss->gpio.signal_level = esp32s3_signal_level;
+         ss->gpio.signal_opaque = ss;
+         ss->gpio.inputs_changed = esp32s3_inputs_changed;
++        esp32s3_dedic_gpio_in = esp32s3_dedic_gpio_in_levels;
++        esp32s3_dedic_gpio_opaque = ss;
+         sysbus_realize(SYS_BUS_DEVICE(&ss->gpio), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+--- a/target/xtensa/cpu_esp32s3.h
++++ b/target/xtensa/cpu_esp32s3.h
+@@ -30,4 +30,9 @@
+     Q_reg  temp; // used as temp register for EE.FFT.AMS.S16.LD.INCP.UAUP operation
+     int16_t temp_asm[2]; // Temp register value for ee.fft.ams.s16.st.incp operation
+ }CPUXtensaEsp32s3State;
++
++/* Dedicated GPIO input (rto5s): the levels the GPIO matrix gives PRO_ALONEGPIO_IN0..7, for
++ * ee.get_gpio_in; set by the SoC. Without it the instruction reads the outputs back. */
++extern uint32_t (*esp32s3_dedic_gpio_in)(void *opaque);
++extern void *esp32s3_dedic_gpio_opaque;
+ #endif // _cpu_esp32s3_h_
+\ No newline at end of file
+--- a/target/xtensa/translate_tie_esp32s3.c
++++ b/target/xtensa/translate_tie_esp32s3.c
+@@ -3821,6 +3821,9 @@
+     tcg_gen_subi_i32(arg[1].out, arg[1].in, 16);    
+ }
+ 
++uint32_t (*esp32s3_dedic_gpio_in)(void *opaque);
++void *esp32s3_dedic_gpio_opaque;
++
+ uint32_t HELPER(wr_mask_gpio_out_s3)(CPUXtensaState *env, uint32_t as, uint32_t ax, uint32_t op_type)
+ {
+     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+@@ -3839,7 +3842,7 @@
+     }
+     if (gpio_in == op_type)
+     {
+-        result = tie->gpio_out;
++        result = esp32s3_dedic_gpio_in ? esp32s3_dedic_gpio_in(esp32s3_dedic_gpio_opaque) : tie->gpio_out;
+     }
+     return result;
+ }

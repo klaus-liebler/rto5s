@@ -26,6 +26,7 @@
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/sdmmc.hpp"
+#include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1595,6 +1596,38 @@ using Sd = s3::SdmmcHost<{.slot = 0, .clk = {10}, .cmd = {11}, .d0 = {12}, .cloc
 }
 }  // namespace
 
+namespace {
+// Dedicated GPIO: output channels 0/1 on GPIO10/11, input channels 0/1 read the same pads back
+// through the matrix. All four patterns with wur.gpio_out, a masked write that keeps channel 1,
+// and the time of 1000 output writes (a single instruction each).
+using Dedic = s3::DedicatedGpio<{.outputs = 2, .out = {{{10}, {11}}}, .inputs = 2, .in = {{{10}, {11}}}}>;
+
+[[gnu::noinline]] void test_dedic_gpio() {
+    namespace st = s3::systimer;
+    Dedic::init();
+    bool ok = true;
+    for (std::uint32_t v = 0; v < 4; ++v) {
+        Dedic::write_all(v);
+        asm volatile("nop; nop; nop; nop; nop; nop; nop; nop");   // the matrix's input sync
+        ok = ok && Dedic::read_out() == v && Dedic::read_in() == v;
+    }
+    Dedic::write(0b01, 0);   // from 0b11: channel 0 low, channel 1 stays high
+    asm volatile("nop; nop; nop; nop; nop; nop; nop; nop");
+    ok = ok && Dedic::read_out() == 0b10 && Dedic::read_in() == 0b10;
+    const std::uint32_t t0 = st::now32();
+    for (std::uint32_t i = 0; i < 1000; ++i) {
+        Dedic::write_all(i & 1);
+    }
+    const std::uint32_t ticks = st::now32() - t0;
+    Dedic::write_all(0);
+    namespace con = s3::console;
+    con::write("[selftest] dedicated gpio: ");
+    con::write_dec(ticks * 1000 / (st::hz / 1000));   // us for 1000 writes = ns per write
+    con::write(" ns per write (loop included)\n");
+    selftest::report("Dedicated GPIO: CPU instructions drive and read GPIO10/11 through the matrix", ok);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1627,6 +1660,7 @@ void selftest::target_tests() {
     test_camera();
     test_efuse();
     test_sdmmc();
+    test_dedic_gpio();
 }
 
 extern "C" {
