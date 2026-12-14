@@ -16,7 +16,7 @@
 // high and the bus writes on its rising edge (ESP-IDF's defaults: pclk_idle_low and
 // pclk_active_neg false); DC idles low, low for the command, high for the data (dc_levels
 // {0, 0, 0, 1}). Data lines may be left unconnected (pin 0xFF): a panel with fewer, or a test.
-// Not here: 16-bit bus, RGB (dot clock) panels, the CAM (camera) side, CS handling (tie CS low
+// Not here: 16-bit bus, RGB (dot clock) panels, CS handling (tie CS low
 // or drive it as a GPIO), interrupt-driven queues, PSRAM buffers.
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/lcd_cam_reg.h (LCD_CAM 0x60041000:
@@ -66,6 +66,17 @@ inline constexpr std::uint32_t misc_value = 17u << 1 | 1u << 26 | 1u << 28, afif
 inline constexpr std::uint32_t trans_done = 1u << 1;
 inline volatile std::uint32_t& at(std::uintptr_t a) noexcept { return *reinterpret_cast<volatile std::uint32_t*>(a); }
 }  // namespace detail
+
+/// The LCD_CAM clock gate on and out of reset; the block is reset only when it was off or held
+/// in reset (after power-on), so that the LCD and the camera side keep each other's settings.
+inline void enable() noexcept {
+    using namespace detail;
+    if ((at(perip_clk_en1) & gate) == 0 || (at(perip_rst_en1) & gate) != 0) {
+        at(perip_clk_en1) = at(perip_clk_en1) | gate;
+        at(perip_rst_en1) = at(perip_rst_en1) | gate;
+        at(perip_rst_en1) = at(perip_rst_en1) & ~gate;
+    }
+}
 
 }  // namespace rtos::port::esp32s3::lcd
 
@@ -133,9 +144,7 @@ public:
     /// until the DMA's end), WR rate, DC levels, GDMA clock, pins.
     static void init() noexcept {
         using namespace lcd::detail;
-        at(perip_clk_en1) = at(perip_clk_en1) | gate;
-        at(perip_rst_en1) = at(perip_rst_en1) | gate;
-        at(perip_rst_en1) = at(perip_rst_en1) & ~gate;
+        lcd::enable();
         gdma::enable();
         at(lcd_clock) = clock;
         at(lcd_user) = reset;

@@ -421,6 +421,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   for 1 ms: high 498/250/750 permille at density 0/-64/+64 on the board (502/251/748 in QEMU,
   patch 0024). PCNT edges are no measure of the density: the hardware's bit pattern is not the
   plain first-order one (259 rising edges per ms at density 0, 232 at -64).
+- Camera (`camera.hpp`, the DVP side of LCD_CAM): `Camera<{pclk, data[8], vsync, hsync, de,
+  vsync_invert, dma, dma_max_bytes}>`, `capture(buffer)` until `buffer.size()` bytes, `done()`.
+  Measured on the board: after the start the controller needs three PCLK edges before a VSYNC
+  rise counts (with two it misses the frame), and the two edges after the rise bring no data; a
+  VSYNC held high starts nothing. The LCD i80 side driving the same pads is not captured (the
+  CPU plays the sensor instead). Self-test 41: 20 bytes in order, board and QEMU (patch 0025).
+  `lcd::enable()` now resets LCD_CAM only the first time, so the two sides keep their settings.
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),

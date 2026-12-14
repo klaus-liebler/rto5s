@@ -1,0 +1,203 @@
+ESP32-S3: LCD_CAM camera side (DVP).
+
+The camera side samples its matrix inputs on rising PCLK edges (the SoC reports input changes):
+after three synchronising edges a VSYNC rise starts a frame, two edges bring no data, then every
+edge with VSYNC and DE high takes a byte; REC_DATA_BYTELEN + 1 bytes go to the GDMA IN list with
+IN_SUC_EOF. The timing is the board's (rto5s self-test "Camera").
+
+--- a/hw/misc/esp32s3_lcd_cam.c
++++ b/hw/misc/esp32s3_lcd_cam.c
+@@ -1,5 +1,5 @@
+ /*
+- * ESP32-S3 LCD_CAM: the LCD side as an i80 bus
++ * ESP32-S3 LCD_CAM: the LCD side as an i80 bus, the camera side (DVP)
+  *
+  * LCD_START (LCD_USER [27]) plays the transaction on the output signals at once: the command
+  * phase (LCD_CMD [26]: LCD_CMD_VAL's low byte, a second one with CMD_2_CYCLE_EN [31]), dummy
+@@ -11,7 +11,18 @@
+  * TRANS_DONE (LC_DMA_INT_RAW [1]) follows after the strobes' time at the programmed clock
+  * (LCD_CLK_SEL [30:29]: 1 XTAL 40 MHz, 2 PLL 240 MHz, 3 PLL 160 MHz; CLKM_DIV_NUM [16:9], 0 =
+  * 256; CLKCNT_N [5:0] + 1, or 1 with CLK_EQU_SYSCLK [6]); START then clears. Not modelled: the
+- * 16-bit bus, RGB mode, YUV conversion, the camera side, the fractional divider, CS.
++ * 16-bit bus, RGB mode, YUV conversion, the fractional divider, CS.
++ *
++ * Camera side, as measured on the board: from CAM_START (CAM_CTRL1 [29]) on, it samples its
++ * inputs (CAM_PCLK 149, CAM_DATA_IN0..7 133.., CAM_H_ENABLE 150, CAM_V_SYNC 152 through the
++ * matrix; CLK_INV [22], DE_INV [25], VSYNC_INV [27]) on every rising PCLK edge. The first three
++ * edges only synchronise; a VSYNC rise after them starts a frame (CAM_VSYNC_INT_RAW [2]); the
++ * edge that sees the rise and the next one bring no data; then every edge with VSYNC and DE high
++ * takes a byte. After REC_DATA_BYTELEN [15:0] + 1 bytes they go to the GDMA IN list of the channel
++ * connected to LCD_CAM with IN_SUC_EOF, and the capture stops until the next START. CAM_RESET
++ * [30] and CAM_AFIFO_RESET [31] clear on their own. Not modelled: VSYNC/HS EOF, the line
++ * interrupt, 16-bit input, conversion, continuous capture into the next descriptors; the
++ * board's camera side takes nothing from the LCD side's own signals, the model does.
+  *
+  * rto5s (emulation/qemu-esp32/patches).
+  *
+@@ -32,6 +43,8 @@
+ 
+ #define R(a)            (s->regs[(a) / 4])
+ #define A_LCD_CLOCK     0x00
++#define A_CAM_CTRL      0x04
++#define A_CAM_CTRL1     0x08
+ #define A_LCD_USER      0x14
+ #define A_LCD_MISC      0x18
+ #define A_LCD_CMD_VAL   0x28
+@@ -51,6 +64,18 @@
+ #define USER_CMD_2      BIT(31)
+ #define MISC_AFIFO_RST  BIT(27)
+ #define INT_TRANS_DONE  BIT(1)
++#define INT_CAM_VSYNC   BIT(2)
++#define CAM_UPDATE      BIT(4)
++#define CAM1_START      BIT(29)
++#define CAM1_RESET      BIT(30)
++#define CAM1_AFIFO_RST  BIT(31)
++#define CAM1_CLK_INV    BIT(22)
++#define CAM1_DE_INV     BIT(25)
++#define CAM1_VSYNC_INV  BIT(27)
++#define CAM_SIG_DATA0   133
++#define CAM_SIG_PCLK    149
++#define CAM_SIG_DE      150
++#define CAM_SIG_VSYNC   152
+ 
+ static void esp32s3_lcd_cam_irq(Esp32s3LcdCamState *s)
+ {
+@@ -185,6 +210,61 @@
+     esp32s3_lcd_cam_irq(s);
+ }
+ 
++static bool esp32s3_cam_in(Esp32s3LcdCamState *s, unsigned sig)
++{
++    return s->signal_in ? s->signal_in(s->opaque, sig) : false;
++}
++
++void esp32s3_lcd_cam_inputs_changed(Esp32s3LcdCamState *s)
++{
++    if (!s->cam_running) {
++        return;
++    }
++    const uint32_t c1 = R(A_CAM_CTRL1);
++    const bool pclk = esp32s3_cam_in(s, CAM_SIG_PCLK) ^ !!(c1 & CAM1_CLK_INV);
++    const bool rise = pclk && !s->cam_pclk;
++    s->cam_pclk = pclk;
++    if (!rise) {
++        return;
++    }
++    const bool vsync = esp32s3_cam_in(s, CAM_SIG_VSYNC) ^ !!(c1 & CAM1_VSYNC_INV);
++    const bool de = esp32s3_cam_in(s, CAM_SIG_DE) ^ !!(c1 & CAM1_DE_INV);
++    if (++s->cam_edges <= 3) {
++        s->cam_prev_vsync = vsync;
++        return;
++    }
++    if (vsync && !s->cam_prev_vsync) {
++        s->cam_frame = true;
++        s->cam_skip = 2;
++        R(A_INT_RAW) |= INT_CAM_VSYNC;
++        esp32s3_lcd_cam_irq(s);
++    }
++    if (!vsync) {
++        s->cam_frame = false;
++    }
++    s->cam_prev_vsync = vsync;
++    if (!s->cam_frame || !de) {
++        return;
++    }
++    if (s->cam_skip > 0) {
++        --s->cam_skip;
++        return;
++    }
++    uint8_t byte = 0;
++    for (unsigned i = 0; i < 8; ++i) {
++        byte |= (uint8_t)(esp32s3_cam_in(s, CAM_SIG_DATA0 + i) << i);
++    }
++    s->cam_buf[s->cam_count++] = byte;
++    if (s->cam_count >= (c1 & 0xFFFF) + 1) {
++        uint32_t chan = 0;
++        s->cam_running = false;
++        if (s->gdma != NULL && esp_gdma_get_channel_periph(s->gdma, GDMA_LCDCAM, ESP_GDMA_IN_IDX, &chan) &&
++            esp_gdma_write_channel(s->gdma, chan, s->cam_buf, s->cam_count)) {
++            esp_gdma_in_suc_eof(s->gdma, chan);
++        }
++    }
++}
++
+ static uint64_t esp32s3_lcd_cam_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32s3LcdCamState *s = opaque;
+@@ -228,6 +308,24 @@
+         s->pclk = idle_pclk(s);
+         esp32s3_lcd_cam_changed(s);
+         return;
++    case A_CAM_CTRL:
++        R(addr) = v & ~CAM_UPDATE;
++        return;
++    case A_CAM_CTRL1: {
++        const bool start = (v & CAM1_START) && !(R(A_CAM_CTRL1) & CAM1_START);
++        R(addr) = v & ~(CAM1_RESET | CAM1_AFIFO_RST);
++        if ((v & CAM1_RESET) || !(v & CAM1_START)) {
++            s->cam_running = false;
++        }
++        if (start) {
++            s->cam_running = true;
++            s->cam_edges = s->cam_count = s->cam_skip = 0;
++            s->cam_frame = false;
++            s->cam_prev_vsync = false;
++            s->cam_pclk = esp32s3_cam_in(s, CAM_SIG_PCLK) ^ !!(v & CAM1_CLK_INV);
++        }
++        return;
++    }
+     case A_INT_CLR:
+         R(A_INT_RAW) &= ~(v & 0xF);
+         esp32s3_lcd_cam_irq(s);
+@@ -265,6 +363,8 @@
+     s->pclk = false;
+     s->dc = false;
+     s->data = 0;
++    s->cam_running = false;
++    s->cam_count = 0;
+ }
+ 
+ static void esp32s3_lcd_cam_init(Object *obj)
+--- a/include/hw/misc/esp32s3_lcd_cam.h
++++ b/include/hw/misc/esp32s3_lcd_cam.h
+@@ -1,5 +1,5 @@
+ /*
+- * ESP32-S3 LCD_CAM: the LCD side as an i80 bus
++ * ESP32-S3 LCD_CAM: the LCD side as an i80 bus, the camera side (DVP)
+  *
+  * rto5s (emulation/qemu-esp32/patches).
+  *
+@@ -30,8 +30,15 @@
+     uint16_t data;
+     void (*outputs_changed)(void *opaque);   /* the SoC: pads changed (edge counters) */
+     void *opaque;
++    /* The camera side: an input signal's level through the matrix (the SoC) */
++    bool (*signal_in)(void *opaque, unsigned sig);
++    bool cam_running, cam_pclk, cam_prev_vsync, cam_frame;
++    uint32_t cam_edges, cam_skip, cam_count;
++    uint8_t cam_buf[65536];
+     ESPGdmaState *gdma;
+ } Esp32s3LcdCamState;
+ 
+ /* The level of an LCD output signal (LCD_DATA_OUTn, LCD_DC, LCD_PCLK) now */
+ bool esp32s3_lcd_cam_signal_level(Esp32s3LcdCamState *s, unsigned sig);
++/* The matrix's inputs changed: the camera side looks for a PCLK edge */
++void esp32s3_lcd_cam_inputs_changed(Esp32s3LcdCamState *s);
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -463,6 +463,7 @@
+ {
+     Esp32s3SocState *s = opaque;
+     esp32s3_pcnt_inputs_changed(&s->pcnt);
++    esp32s3_lcd_cam_inputs_changed(&s->lcd_cam);
+ }
+ 
+ /* GDMA started a link list: UHCI moves the data of its lists on its own */
+@@ -1129,6 +1130,7 @@
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->uhci), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_UHCI0_INTR_SOURCE));
+         ss->lcd_cam.outputs_changed = esp32s3_lcd_outputs_changed;
++        ss->lcd_cam.signal_in = esp32s3_signal_in;
+         ss->lcd_cam.opaque = ss;
+         ss->lcd_cam.gdma = ESP_GDMA(&ss->gdma);
+         qdev_realize(DEVICE(&ss->lcd_cam), &ss->periph_bus, &error_fatal);

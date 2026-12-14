@@ -15,6 +15,7 @@
 
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/aes.hpp"
+#include "rtos/port/esp32s3/camera.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/lcd_i80.hpp"
@@ -932,4 +933,13 @@ TEST(Esp32s3Sdm, PrescaleAndChannelRegister) {
     EXPECT_EQ(sd::channel_reg(80, 0), 79u << 8);
     EXPECT_EQ(sd::channel_reg(80, -64), 79u << 8 | 0xC0u);
     EXPECT_EQ(sd::channel_reg(256, 127), 0xFF7Fu);
+}
+
+// Camera side of LCD_CAM: CAM_CTRL (PLL_F160M / 2, no VSYNC EOF) and CAM_CTRL1 (REC_DATA_BYTELEN =
+// bytes - 1, nothing inverted, 8 bits, DE mode)
+TEST(Esp32s3Camera, ControlRegisters) {
+    namespace c = rtos::port::esp32s3::cam;
+    EXPECT_EQ(c::ctrl_value, 3u << 29 | 2u << 9);
+    EXPECT_EQ(c::ctrl1_value(20), 19u);
+    EXPECT_EQ(c::ctrl1_value(65536), 0xFFFFu);
 }

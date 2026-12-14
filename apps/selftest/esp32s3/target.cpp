@@ -8,6 +8,7 @@
 #include <span>
 
 #include "rtos/port/esp32s3/aes.hpp"
+#include "rtos/port/esp32s3/camera.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
@@ -1458,6 +1459,69 @@ std::uint32_t sdm_high_permille() {
 }
 }  // namespace
 
+namespace {
+// Camera (DVP): the CPU plays the sensor on plain GPIO outputs, PCLK on GPIO10, D0..D7 on
+// GPIO11..18, VSYNC on GPIO21 (DE held high); the camera side reads the same pads. After the
+// start three PCLK edges with VSYNC low (the controller needs them, measured: with two it misses
+// the frame), VSYNC rises, two edges with filler (no data on them, measured), then 20 bytes: they
+// come back in order by GDMA. (The LCD i80 bus as the source captured nothing on the board.)
+using Cam = s3::Camera<{.pclk = {10}, .data = {{{11}, {12}, {13}, {14}, {15}, {16}, {17}, {18}}}, .vsync = {21},
+                        .dma = 3, .dma_max_bytes = 64}>;
+
+void cam_clock_byte(std::uint32_t byte) {
+    namespace g = rtos::port::esp32s3::gpio;
+    auto& w1ts = *reinterpret_cast<volatile std::uint32_t*>(g::reg::out_w1ts);
+    auto& w1tc = *reinterpret_cast<volatile std::uint32_t*>(g::reg::out_w1tc);
+    w1tc = 0x1FFu << 10;
+    w1ts = (byte & 0xFF) << 11;
+    for (int k = 0; k < 20; ++k) {
+        [[maybe_unused]] const std::uint32_t x = w1ts;   // a few hundred ns over the APB
+    }
+    w1ts = 1u << 10;
+    for (int k = 0; k < 20; ++k) {
+        [[maybe_unused]] const std::uint32_t x = w1ts;
+    }
+}
+
+[[gnu::noinline]] void test_camera() {
+    namespace g = rtos::port::esp32s3::gpio;
+    namespace st = s3::systimer;
+    static constexpr std::array outs{g::output({10}), g::output({11}), g::output({12}), g::output({13}),
+                                     g::output({14}), g::output({15}), g::output({16}), g::output({17}),
+                                     g::output({18}), g::output({21})};
+    alignas(4) static std::array<std::byte, 20> in{};
+    Cam::init();
+    g::configure<outs>();   // after the camera: the pads drive, their input path stays
+    Cam::capture(in);
+    for (int k = 0; k < 3; ++k) {
+        cam_clock_byte(0x11);
+    }
+    g::write({21}, true);   // frame start
+    cam_clock_byte(0xEE);
+    cam_clock_byte(0xEE);
+    for (std::uint32_t i = 0; i < in.size(); ++i) {
+        cam_clock_byte(i * 37 + 1);
+    }
+    g::write({21}, false);
+    cam_clock_byte(0x33);
+    const std::uint32_t t0 = st::now32();
+    while (!Cam::done() && st::now32() - t0 < 1'000 * (st::hz / 1'000'000)) {
+    }
+    const bool done = Cam::done();
+    std::size_t bad = 0;
+    for (std::uint32_t i = 0; i < in.size(); ++i) {
+        bad += in[i] != static_cast<std::byte>(i * 37 + 1) ? 1 : 0;
+    }
+    Cam::stop();
+    namespace con = s3::console;
+    con::write("[selftest] camera: ");
+    con::write(done ? "done, " : "not done, ");
+    con::write_dec(static_cast<std::uint32_t>(bad));
+    con::write(" of 20 bytes wrong\n");
+    selftest::report("Camera: 20 bytes of a frame (CPU as the sensor) captured by GDMA", done && bad == 0);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1487,6 +1551,7 @@ void selftest::target_tests() {
     test_lcd_i80();
     test_uhci();
     test_sdm();
+    test_camera();
 }
 
 extern "C" {
