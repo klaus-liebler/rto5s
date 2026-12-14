@@ -41,6 +41,14 @@ enum class Rate : std::uint8_t {
     mcs0_sgi = 0x18, mcs1_sgi, mcs2_sgi, mcs3_sgi, mcs4_sgi, mcs5_sgi, mcs6_sgi, mcs7_sgi,  // short GI
 };
 
+/// The centre frequency of 2.4 GHz channel 1..14 in MHz (IEEE 802.11-2020 15.4.4.3), 0 for any
+/// other channel. libphy's phy_change_channel takes the frequency, not the channel number.
+[[nodiscard]] constexpr unsigned channel_mhz(unsigned channel) noexcept {
+    return channel == 14 ? 2484u : (channel >= 1 && channel <= 13 ? 2407u + 5u * channel : 0u);
+}
+/// The RF PLL value libphy writes for it (analog I2C master 0x0C4 bits 7..0, QEMU trace).
+[[nodiscard]] constexpr unsigned pll_value(unsigned mhz) noexcept { return (mhz - 2400u) * 2u; }
+
 [[nodiscard]] constexpr std::uint32_t code(Rate r) noexcept { return static_cast<std::uint32_t>(r); }
 [[nodiscard]] constexpr bool is_valid(Rate r) noexcept { return code(r) <= 0x1F && code(r) != 0x04; }
 [[nodiscard]] constexpr bool is_ht(Rate r) noexcept { return code(r) >= 0x10 && code(r) <= 0x1F; }

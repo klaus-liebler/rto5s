@@ -32,3 +32,25 @@ blocks).
 QEMU (patch 0037) sets these bits; the comparator and estimator results read 0, so the
 calibration results are meaningless there, and `pll_cal exceeds 2ms` is printed (the RF PLL lock
 is not modelled). Everything after the calibration runs as on the chip.
+
+## Channel change (2026-12-14)
+
+From the QEMU trace of `esp_wifi_set_channel` (libnet80211's `chm_set_current_channel` →
+`chm_phy_change_channel`) and its symbols:
+
+1. `pm_wake_up`, then libpp's `hal_mac_deinit`: MAC 0xCA0 |= 0x00FF1000 (bits 23..16 and 12: the
+   TX blocks stop), 20 us, wait until MAC 0xCA0 bits 14..13 are clear, 5 us.
+2. libphy's `phy_change_channel(MHz, 1, 0, second channel)`: the first argument is the centre
+   frequency in MHz (2412 for channel 1), not the channel number. With a channel number the PLL
+   stays where it was (board: every beacon heard came from channel 1, whatever the own scan set).
+   `set_chanfreq` → `chip_v7_set_chan`: AGC off (`ram_disable_wifi_agc`: AGC 0x01C, 0x034, 0x080),
+   `force_txrx_off` (FE 0x110), the RF PLL through the analog I2C master's frequency engine
+   (`set_chan_freq_sw_start`: 0x0C4 bits 7..0 = (MHz - 2400) x 2, then polling 0x168/0x170),
+   `rom_mac_tx_chan_offset` (MAC 0x400), `rom_bb_bss_cbw40_ana` (FE 0x100), the spur filter
+   (`spur_coef_cfg_new`: BB 0x014/0x018, NRX 0x048), `rom_set_rx_comp` (AGC 0x02C, 0x0A0, 0x0D0),
+   the TX gain tables (`rom_write_gain_mem`, FE 0x024..0x030), TX/RX on again, AGC on. About 300
+   register accesses.
+3. `hal_mac_init`: MAC 0xCA0 bits 23..16 and 12 cleared; `pm_wake_done`.
+
+`Datapath::set_channel` does steps 1 and 3 itself and calls libphy for step 2 (libnet80211 and
+libpp are no longer on the path; libphy until phase 4).

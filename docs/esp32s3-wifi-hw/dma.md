@@ -269,9 +269,13 @@ With it the unmodified libraries find the simulated access point in a scan, deli
 in monitor mode and complete every frame they send (`esp32s3_wifi_probe_qemu`: 10 checks, which
 hold on the board as well).
 
-Differences from the board: the model is not tuned to a channel (every frame arrives on every
-channel) and has no BSSID filter: an idle station that the board leaves alone takes the
-simulated beacons in QEMU.
+The model is tuned like the radio: once libphy has written the RF PLL (analog I2C master 0x0C4
+bits 7..0 = (MHz - 2400) x 2, see `phy.md`), a beacon or probe response is heard only on the
+channel of its DS parameter set; frames without one on every channel. `esp32s3_wifi_own_scan_qemu`
+fails when the own channel switch leaves the PLL where it was.
+
+Differences from the board: there is no BSSID filter: an idle station that the board leaves alone
+takes the simulated beacons in QEMU.
 
 ## Open
 

@@ -297,4 +297,9 @@ Files derived from the libraries (Apache-2.0): none yet.
   `esp32s3_wifi_datapath_qemu`). The 9 s lease was not a lost frame: every frame was acknowledged
   at the first try; the DHCP client probes the address for 5.6 s (RFC 5227), and right after the
   hotspot starts its DHCP server answers only after 4..13 s.
-- Open: the libraries still start the radio and switch channels (phase 3).
+- Channel switch without libnet80211 and libpp (2026-12-14): `Datapath::set_channel` pauses the
+  MAC's TX blocks itself and calls libphy's `phy_change_channel` with the frequency in MHz
+  (`docs/esp32s3-wifi-hw/phy.md`). The QEMU model now hears a beacon only on its channel
+  (regression check `esp32s3_wifi_own_scan_qemu`, host test `Esp32s3WifiMac.ChannelFrequencies`).
+- Open: `esp_wifi_init`/`esp_wifi_start` still start the MAC and the radio (phase 3), libphy
+  tunes (phase 4).

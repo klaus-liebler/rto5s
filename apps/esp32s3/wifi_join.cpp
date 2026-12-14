@@ -40,7 +40,6 @@ namespace wifi = rtos::port::esp32s3::wifi;
 extern "C" {
 int esp_wifi_set_promiscuous(bool enable);
 int esp_wifi_set_promiscuous_rx_cb(void (*cb)(void* buf, int type));
-int esp_wifi_set_channel(std::uint8_t primary, int second);  // WIFI_SECOND_CHAN_NONE = 0
 }
 
 namespace {
@@ -129,7 +128,7 @@ std::optional<w::Bss> find(std::string_view name) {
         (void)table.add(f, info.rssi_dbm, current_channel);
     };
     for (std::uint8_t ch = 1; ch <= channels; ++ch) {
-        (void)esp_wifi_set_channel(ch, 0);  // libphy until phase 3
+        (void)datapath.set_channel(ch);
         current_channel = ch;
         for (unsigned n = 0; n < 2; ++n) {
             const std::size_t len = w::build_probe_request(request, own_mac, name, seq++);
@@ -354,7 +353,7 @@ void main_entry(void*) {
             con::write_hex(bss->rsn_element[i]);
         }
         con::write("\n");
-        (void)esp_wifi_set_channel(bss->channel, 0);
+        (void)datapath.set_channel(bss->channel);
         current_channel = bss->channel;
         datapath.receive([](const wifi::RxInfo&, std::span<const std::uint8_t>) {});
         using S = w::Station<Radio>::State;

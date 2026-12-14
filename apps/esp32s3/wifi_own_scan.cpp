@@ -37,7 +37,6 @@ namespace wifi = rtos::port::esp32s3::wifi;
 extern "C" {
 int esp_wifi_set_promiscuous(bool enable);
 int esp_wifi_set_promiscuous_rx_cb(void (*cb)(void* buf, int type));
-int esp_wifi_set_channel(std::uint8_t primary, int second);  // WIFI_SECOND_CHAN_NONE = 0
 }
 
 namespace {
@@ -97,8 +96,14 @@ w::MacAddress own_mac{};
 std::uint8_t current_channel = 0;
 std::uint32_t frames = 0;
 
+std::array<std::uint32_t, 15> ds_heard{};
 void on_frame(const wifi::RxInfo& info, std::span<const std::uint8_t> frame) {
     ++frames;
+    if (frame.size() > 36 && (frame[0] == 0x80 || frame[0] == 0x50)) {  // the channels of the beacons heard
+        for (std::size_t i = 36; i + 2 < frame.size(); i += 2 + frame[i + 1]) {
+            if (frame[i] == 3 && frame[i + 1] == 1 && frame[i + 2] < 15) { ++ds_heard[frame[i + 2]]; break; }
+        }
+    }
     (void)table.add(frame, info.rssi_dbm, current_channel);
 }
 
@@ -152,8 +157,8 @@ void own_scan() {
     std::uint16_t seq = 0;
     std::array<std::uint8_t, 80> request{};
     for (std::uint8_t ch = 1; ch <= channels; ++ch) {
-        // the channel is still the libraries' (libphy): phase 3 replaces it
-        (void)esp_wifi_set_channel(ch, 0);
+        // own channel switch (MAC pause and libphy's PLL/AGC, Datapath::set_channel)
+        (void)datapath.set_channel(ch);
         current_channel = ch;
         datapath.receive([](const wifi::RxInfo&, std::span<const std::uint8_t>) {});  // the old channel's
         for (unsigned n = 0; n < 2; ++n) {
@@ -173,7 +178,12 @@ void own_scan() {
         con::write_dec(ch);
         con::write(": ");
         con::write_dec(frames - before);
-        con::write(" frames\n");
+        con::write(" frames, DS:");
+        for (std::size_t c = 0; c < 15; ++c) {
+            if (ds_heard[c] != 0) { con::write(" "); con::write_dec(c); con::write("x"); con::write_dec(ds_heard[c]); }
+            ds_heard[c] = 0;
+        }
+        con::write("\n");
     }
 }
 

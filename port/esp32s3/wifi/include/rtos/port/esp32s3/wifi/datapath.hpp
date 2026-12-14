@@ -43,6 +43,13 @@
 
 namespace rtos::port::esp32s3::wifi {
 
+extern "C" {
+// libphy (until phase 4): the RF PLL, AGC and gain tables for a 2.4 GHz frequency; what the
+// libraries' chm_phy_change_channel calls between hal_mac_deinit and hal_mac_init
+int phy_change_channel(int mhz, int enable, int force, int second_channel);
+void ets_delay_us(std::uint32_t us);  // ROM
+}
+
 namespace mac_hw {
 inline constexpr std::uintptr_t rx_control = 0x6003'3084;     // bit 31 RX on, bit 0 reload
 inline constexpr std::uintptr_t rx_descriptor = 0x6003'3088;  // the next descriptor to fill
@@ -54,6 +61,11 @@ inline constexpr std::uintptr_t txq_fail_clear = 0x6003'3CA4;
 inline constexpr std::uint32_t txq_fail_mask = 0x00FF'07FFu;
 inline constexpr std::uint32_t txq_fail_queue0 = (1u << 16) | (1u << 0);
 inline constexpr std::uintptr_t txq_clear = 0x6003'3CAC;
+// TX pause (hal_mac_deinit/hal_mac_init around the PHY's channel change): bits 23..16 and 12 set
+// stop the TX blocks, bits 14..13 stay set while one is still busy
+inline constexpr std::uintptr_t tx_pause = 0x6003'3CA0;
+inline constexpr std::uint32_t tx_pause_bits = 0x00FF'1000u;
+inline constexpr std::uint32_t tx_pause_busy = 0x0000'6000u;
 inline constexpr std::uintptr_t txq_done = 0x6003'3CB0;
 inline constexpr std::uintptr_t tx_slot0 = 0x6003'3D08;   // queue q: 0xD08 - 8q
 inline constexpr std::uintptr_t tx_plcp1 = 0x6003'42F8;   // queue 0's PLCP words (MAC2 page)
@@ -201,6 +213,34 @@ public:
         tx_queued_ = queued;
         write(mac_hw::tx_slot0, queued | mac_hw::tx_start);
         return true;
+    }
+
+    /// Tunes the radio to 2.4 GHz channel 1..14 (20 MHz) without the libraries' upper layers:
+    /// waits for the frame on the air, pauses the MAC's TX blocks as hal_mac_deinit does (set
+    /// MAC 0xCA0 bits 23..16 and 12, 20 us, wait until bits 14..13 are clear, 5 us), lets libphy
+    /// set the PLL and AGC (phy_change_channel(MHz, 1, 0, 0), as esp_wifi_set_channel's
+    /// chm_phy_change_channel calls it: the first argument is the frequency; a channel number
+    /// leaves the PLL where it was) and releases the TX blocks (hal_mac_init). Source: QEMU
+    /// trace of esp_wifi_set_channel (docs/esp32s3-wifi-hw/phy.md). Only from the owner thread.
+    bool set_channel(std::uint8_t channel) noexcept {
+        const unsigned mhz = mac_format::channel_mhz(channel);
+        if (mhz == 0) {
+            return false;
+        }
+        for (unsigned waited = 0; waited < 20 && tx_busy(); ++waited) {
+            (void)wait(1);
+        }
+        if (tx_busy()) {
+            return false;
+        }
+        write(mac_hw::tx_pause, read(mac_hw::tx_pause) | mac_hw::tx_pause_bits);
+        ets_delay_us(20);
+        for (unsigned i = 0; i < 10'000 && (read(mac_hw::tx_pause) & mac_hw::tx_pause_busy) != 0; ++i) {
+        }
+        ets_delay_us(5);
+        const bool ok = phy_change_channel(static_cast<int>(mhz), 1, 0, 0) == 0;
+        write(mac_hw::tx_pause, read(mac_hw::tx_pause) & ~mac_hw::tx_pause_bits);
+        return ok;
     }
 
     /// What became of the frames sent (the MAC's TX status, see mac_hw::tx_result_*).

@@ -22,6 +22,8 @@ has bit 16 set is discarded, as on the board.
 A unicast frame sent with an ACK policy (slot bits 25..24) is acknowledged only by a station of
 the RX pcap; otherwise the try ends with status 5 (ACK timeout) in MAC 0x1320 - 76q, as on the
 board (the MAC does not retry by itself).
+The receiver is tuned like the radio: once libphy has written the RF PLL (analog I2C master
+0x0C4 bits 7..0 = (MHz - 2400) x 2), a beacon or probe response is heard only on its channel.
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
@@ -69,7 +71,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
  } Esp32s3SocState;
-@@ -755,7 +777,364 @@
+@@ -755,7 +777,392 @@
  }
  
  
@@ -222,21 +224,43 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    esp32s3_wifi_update_irq(s);
 +}
 +
-+/* The channel a frame is received on: the DS parameter set of a beacon or probe response (the
-+ * libraries take only frames of the channel they are on: wifi_pkt_rx_ctrl_t.channel, word 2 bits
-+ * 19..16), otherwise 1. The model's receiver is not tuned: every frame arrives on its channel. */
-+static unsigned esp32s3_wifi_channel(const uint8_t *frame, uint32_t len)
++/* The channel of a beacon or probe response: its DS parameter set; 0 for other frames. */
++static unsigned esp32s3_wifi_ds_channel(const uint8_t *frame, uint32_t len)
 +{
 +    const unsigned subtype = (frame[0] >> 4) & 15;
 +    if (len < 36 || (frame[0] & 0x0C) != 0 || (subtype != 5 && subtype != 8)) {
-+        return 1;
++        return 0;
 +    }
 +    for (uint32_t at = 36; at + 2 <= len; at += 2 + frame[at + 1]) {
 +        if (frame[at] == 3 && frame[at + 1] == 1 && at + 3 <= len) {
 +            return frame[at + 2] & 15;
 +        }
 +    }
-+    return 1;
++    return 0;
++}
++
++/* The channel a frame is received on: the DS parameter set of a beacon or probe response (the
++ * libraries take only frames of the channel they are on: wifi_pkt_rx_ctrl_t.channel, word 2 bits
++ * 19..16), otherwise 1. */
++static unsigned esp32s3_wifi_channel(const uint8_t *frame, uint32_t len)
++{
++    const unsigned c = esp32s3_wifi_ds_channel(frame, len);
++    return c != 0 ? c : 1;
++}
++
++/* The channel the RF PLL is tuned to: libphy's set_chan_freq_sw_start writes the frequency to the
++ * analog I2C master's 0x0C4 bits 7..0 as (MHz - 2400) * 2 (QEMU trace of esp_wifi_set_channel,
++ * 2026-12-14: 0x18 for channel 1, 10 more per channel); 0 before the first tuning (all frames
++ * are heard then). A beacon or probe response is heard only on its own channel; frames without
++ * a DS parameter set on every channel. */
++static unsigned esp32s3_wifi_tuned_channel(Esp32s3SocState *s)
++{
++    const unsigned v = s->ana_i2c_regs[0x0C4 / 4] & 0xFF;
++    if (v == 0) {
++        return 0;
++    }
++    const unsigned mhz = 2400 + v / 2;
++    return mhz == 2484 ? 14 : (mhz - 2407) / 5;
 +}
 +
 +/* Address filter slot n (0 station, 1 SoftAP; hal_mac_set_addr): address in MAC 0x040 + 8n (bytes
@@ -280,6 +304,12 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +         * leave 0x00030000 there with the crypto engine off. Group frames pass. */
 +        const uint8_t *f = s->wifi_rx_frames + s->wifi_rx_next + 2;
 +        const uint32_t flen = s->wifi_rx_frames[s->wifi_rx_next] | s->wifi_rx_frames[s->wifi_rx_next + 1] << 8;
++        const unsigned tuned = esp32s3_wifi_tuned_channel(s);
++        const unsigned ds = esp32s3_wifi_ds_channel(f, flen);
++        if (tuned != 0 && ds != 0 && ds != tuned) {
++            s->wifi_rx_next += 2 + flen;  /* sent on another channel: not heard */
++            return;
++        }
 +        if (flen >= 24 && (f[1] & 0x40) && !(f[4] & 1)) {
 +            for (int slot = 0; slot < 2; ++slot) {
 +                if ((*esp32s3_wifi_mac(s, 0x800 + 4 * slot) & BIT(16)) && esp32s3_wifi_matches(s, slot, f, flen)) {
@@ -435,7 +465,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1143,12 @@
+@@ -764,6 +1171,12 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -448,7 +478,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1173,15 @@
+@@ -788,6 +1201,15 @@
          }
          return r;
      }
@@ -464,7 +494,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1189,7 @@
+@@ -795,7 +1217,7 @@
  }
  
  
@@ -473,7 +503,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1237,121 @@
+@@ -843,12 +1265,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -595,7 +625,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1545,7 @@
+@@ -1042,6 +1573,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

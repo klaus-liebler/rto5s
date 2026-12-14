@@ -111,3 +111,17 @@ TEST(Esp32s3WifiMac, HtSig) {
 }
 
 }  // namespace
+
+// libphy's phy_change_channel takes MHz: a channel number left the PLL on channel 1 (board,
+// 2026-12-14); the PLL values are those of the libraries' esp_wifi_set_channel in the QEMU trace
+TEST(Esp32s3WifiMac, ChannelFrequencies) {
+    EXPECT_EQ(mf::channel_mhz(1), 2412u);
+    EXPECT_EQ(mf::channel_mhz(6), 2437u);
+    EXPECT_EQ(mf::channel_mhz(13), 2472u);
+    EXPECT_EQ(mf::channel_mhz(14), 2484u);
+    EXPECT_EQ(mf::channel_mhz(0), 0u);
+    EXPECT_EQ(mf::channel_mhz(15), 0u);
+    for (unsigned c = 1; c <= 13; ++c) {
+        EXPECT_EQ(mf::pll_value(mf::channel_mhz(c)), 0x18u + 10u * (c - 1)) << c;
+    }
+}
