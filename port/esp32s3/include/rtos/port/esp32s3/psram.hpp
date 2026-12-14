@@ -15,7 +15,8 @@
 // dummy cycles, 24-bit addresses, CS setup/hold 1, CS1) at freq_mhz, and the MMU: the PSRAM's
 // 64 KB pages at the top of the data bus (0x3C000000 + 32 MB - size), above the XIP pages. It
 // returns false if the chip does not answer, reports less than size_bytes, or the XIP pages reach
-// the window.
+// the window. On success it zeroes the RTOS_EXT_RAM objects (rtos/ext_ram.hpp: the linker script's
+// .ext_ram.bss, at the top 2 MB of the data bus), or fails if they lie outside the mapped window.
 //
 // The cache writes back: data is in the PSRAM only after an eviction or a write-back; GDMA reads
 // the PSRAM, not the cache (write back before a DMA, invalidate after a receive). Not here: octal
@@ -30,11 +31,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 #include "rtos/port/esp32s3/xip.hpp"
 
 extern "C" char _rtos_xip_pages[];  // linker script value (its address)
+// RTOS_EXT_RAM objects (rtos/ext_ram.hpp), placed by the linker script in the PSRAM window
+extern "C" char _rtos_ext_ram_bss_start[], _rtos_ext_ram_bss_end[];
 
 namespace rtos::port::esp32s3 {
 
@@ -100,7 +104,17 @@ public:
         }
         id_ = psram::detail::bring_up(psram::clock_reg(psram::core_mhz / psram::low_speed_mhz),
                                       psram::clock_reg(psram::core_mhz / Config.freq_mhz), first_entry, pages);
-        return id_ != 0 && psram::id_size(id_) >= Config.size_bytes;
+        if (id_ == 0 || psram::id_size(id_) < Config.size_bytes) {
+            return false;
+        }
+        // the RTOS_EXT_RAM objects: inside the mapped window, zeroed (their .bss)
+        const auto first = reinterpret_cast<std::uintptr_t>(_rtos_ext_ram_bss_start);
+        const auto last = reinterpret_cast<std::uintptr_t>(_rtos_ext_ram_bss_end);
+        if (last > first && (first < base || last > base + size)) {
+            return false;
+        }
+        std::memset(_rtos_ext_ram_bss_start, 0, last - first);
+        return true;
     }
     /// The chip's ID from init() (0: no answer).
     [[nodiscard]] static std::uint32_t id() noexcept { return id_; }

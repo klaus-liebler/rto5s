@@ -94,6 +94,18 @@ SECTIONS
         _ebss = .;
     } > dram
 
+    /* External RAM (rtos/ext_ram.hpp, RTOS_EXT_RAM): zero-initialised objects in the PSRAM's top
+     * 2 MB of the data bus, where psram.hpp maps the chip (a larger PSRAM starts lower, a smaller
+     * one cannot hold the section: Psram::init() refuses). Nothing is loaded; Psram::init() zeroes it. */
+    .ext_ram.bss 0x3E000000 - 0x200000 (NOLOAD) :
+    {
+        _rtos_ext_ram_bss_start = ABSOLUTE(.);
+        *(.ext_ram.bss .ext_ram.bss.*)
+        . = ALIGN(4);
+        _rtos_ext_ram_bss_end = ABSOLUTE(.);
+    }
+    ASSERT(_rtos_ext_ram_bss_end <= 0x3E000000, "RTOS_EXT_RAM objects exceed the 2 MB PSRAM window")
+
     /* no flash part */
     _rtos_xip_pages = 0;
     _rtos_xip_flash_offset = 0x10000;

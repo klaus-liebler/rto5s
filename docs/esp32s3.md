@@ -471,8 +471,9 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   board, checked with `tools/usb_echo_check.py 20 303a:1001`). QEMU patch 0029 replaces the stub
   with a model whose serial port is a character device; `esp32s3_usj_qemu`: run.py
   (`--usj-echo`) is the host on its socket and runs the check's steps (79, 64, 4000 bytes).
-  Board check open: Windows no longer lists the board's native USB device (it did before the
-  first run; SOFs still arrive), so the echo has not been run on the board yet.
+  Board check open: Windows reports the board's native USB device as unknown (device descriptor
+  request failed), also with only the ROM running, so it is the connection; the echo has not run
+  on the board yet.
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),
@@ -482,6 +483,13 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   written with its address and read back through the data cache, then the complement: no bad
   word (board: 267 ms writing, 144 ms reading). QEMU: Espressif's PSRAM model on CS1, `-m 2M`
   in `emulation/run.py`. Not here: octal PSRAM, timing tuning above 40 MHz, ECC.
+- Static objects in the PSRAM: `RTOS_EXT_RAM std::array<std::byte, N> buf;` (`rtos/ext_ram.hpp`,
+  the same macro for every port with external RAM). The linker scripts place the section
+  `.ext_ram.bss` (NOLOAD) at the top 2 MB of the data bus, where the PSRAM is mapped;
+  `Psram::init()` zeroes it, or fails if it lies outside the mapped window. Zero-initialised
+  objects only (`constinit`: no constructors before `main`), not touched before `init()`.
+  The PSRAM self-test checks a 256 KB array and a word there: in the window, zero after init,
+  values kept (board and QEMU). A port without external RAM has no such section, so such objects fail to link.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

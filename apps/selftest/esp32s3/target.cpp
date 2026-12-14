@@ -29,6 +29,7 @@
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/port/esp32s3/sleep.hpp"
+#include "rtos/ext_ram.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1340,9 +1341,35 @@ namespace {
 // were written back to the chip and read again), then a second pattern (the complement).
 using Ram = s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
 
+// Static objects in the PSRAM (RTOS_EXT_RAM): a 256 KB array and a word, placed by the linker in
+// the PSRAM window and zeroed by init() (filled with garbage first: the chip keeps its contents
+// over a reset, so zero after init() means init() zeroed it).
+RTOS_EXT_RAM std::array<std::uint32_t, 64 * 1024> ext_big;
+RTOS_EXT_RAM std::uint32_t ext_word;
+
 [[gnu::noinline]] void test_psram() {
     namespace st = s3::systimer;
     const bool up = Ram::init();
+    const auto in_window = [](const void* p, std::size_t n) {
+        const auto a = reinterpret_cast<std::uintptr_t>(p);
+        return a >= Ram::base && a + n <= Ram::base + Ram::size;
+    };
+    bool ext_ok = false;
+    if (up) {
+        bool zero = ext_word == 0;
+        for (const std::uint32_t v : ext_big) {
+            zero = zero && v == 0;
+        }
+        for (std::uint32_t i = 0; i < ext_big.size(); ++i) {
+            ext_big[i] = i * 2654435761u;
+        }
+        ext_word = 0xC0FFEE;
+        bool kept = ext_word == 0xC0FFEE;
+        for (std::uint32_t i = 0; i < ext_big.size(); ++i) {
+            kept = kept && ext_big[i] == i * 2654435761u;
+        }
+        ext_ok = zero && kept && in_window(&ext_big, sizeof(ext_big)) && in_window(&ext_word, sizeof(ext_word));
+    }
     std::uint32_t bad = 0, first_bad = 0;
     std::uint32_t write_us = 0, read_us = 0;
     if (up) {
@@ -1380,7 +1407,11 @@ using Ram = s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
         con::write_hex(first_bad);
     }
     con::write("\n");
-    selftest::report("PSRAM: quad SPI chip up, 2 MB mapped, address patterns through the data cache", up && bad == 0);
+    con::write("[selftest] psram: RTOS_EXT_RAM objects at ");
+    con::write_hex(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&ext_big)));
+    con::write(ext_ok ? ", zeroed by init, kept\n" : ", WRONG\n");
+    selftest::report("PSRAM: quad SPI chip up, 2 MB mapped, address patterns through the data cache, RTOS_EXT_RAM objects",
+                     up && bad == 0 && ext_ok);
 }
 }  // namespace
 
@@ -1704,10 +1735,14 @@ volatile std::uint32_t watched[8];
     const std::uint32_t sys1 = s3::systimer::now32();
     const std::uint64_t rtc1 = sl::rtc_time();
     const auto slept = static_cast<std::uint32_t>(rtc1 - rtc0);
+    // CCOUNT over at least 1 ms of the systimer (16 MHz), divided by the ticks that really passed
     const std::uint32_t c0 = xt::read_ccount(), t0 = s3::systimer::now32();
-    while (s3::systimer::now32() - t0 < 1600) {
+    std::uint32_t t1 = t0;
+    while (t1 - t0 < 16'000) {
+        t1 = s3::systimer::now32();
     }
-    const std::uint32_t mhz = (xt::read_ccount() - c0) / 100;  // cycles per 100 us
+    const std::uint32_t c1 = xt::read_ccount();
+    const auto mhz = static_cast<std::uint32_t>((static_cast<std::uint64_t>(c1 - c0) * 16 + (t1 - t0) / 2) / (t1 - t0));
     con::write("[selftest] light sleep: ");
     con::write_dec(slept);
     con::write(" RTC ticks, systimer ");
