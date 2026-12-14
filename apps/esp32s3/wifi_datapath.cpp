@@ -187,6 +187,46 @@ void main_entry(void*) {
     }(std::make_index_sequence<rates.size()>{});
     report("20 probe requests at 10 rates sent, each with a TX done interrupt", sent == probe_requests);
 
+    // Regression: the MAC neither waits for an ACK nor retries unless the slot carries an ACK
+    // policy (bits 25..24); without one a unicast frame the AP never received counted as sent
+    // (board, 2026-12-14: an absent address got status 0, with policy 1 status 5 seven times).
+    // The data path must send unicast frames with the policy and send them again itself.
+    const auto unicast = [&](const std::array<std::uint8_t, 6>& to) {
+        std::array<std::uint8_t, 32> f{0x08, 0x01};  // data, ToDS
+        for (std::size_t i = 0; i < 6; ++i) {
+            f[4 + i] = to[i];
+            f[10 + i] = own_mac[i];
+            f[16 + i] = to[i];
+        }
+        const auto before = datapath.tx_stats();
+        if (!datapath.transmit(f)) {
+            return decltype(before){};
+        }
+        for (unsigned waited = 0; waited < 20 && datapath.tx_busy(); ++waited) {
+            (void)datapath.wait(10);
+            datapath.receive(on_frame);
+        }
+        const auto after = datapath.tx_stats();
+        return decltype(before){after.acknowledged - before.acknowledged, after.retries - before.retries,
+                                after.lost - before.lost, after.errors - before.errors};
+    };
+    const auto to_ap = unicast({0x02, 0x00, 0x00, 0x00, 0xA9, 0x01});  // the pcap's access point
+    const auto to_nobody = unicast({0x02, 0x00, 0x00, 0x00, 0x00, 0x99});
+    con::write("[datapath] unicast to the AP: acknowledged ");
+    con::write_dec(to_ap.acknowledged);
+    con::write(", retries ");
+    con::write_dec(to_ap.retries);
+    con::write("; to an absent station: retries ");
+    con::write_dec(to_nobody.retries);
+    con::write(", lost ");
+    con::write_dec(to_nobody.lost);
+    con::write("\n");
+    report("a unicast frame the AP acknowledges is sent once",
+           to_ap.acknowledged == 1 && to_ap.retries == 0 && to_ap.lost == 0);
+    report("a unicast frame without ACK is sent again and then counted lost",
+           to_nobody.retries == decltype(datapath)::max_tx_tries - 1 && to_nobody.lost == 1 &&
+               to_nobody.acknowledged == 0);
+
     for (unsigned t = 0; t < 2000; t += 50) {
         (void)datapath.wait(50);
         datapath.receive(on_frame);

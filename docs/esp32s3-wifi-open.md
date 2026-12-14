@@ -227,8 +227,7 @@ Files derived from the libraries (Apache-2.0): none yet.
   libraries write, the same in QEMU and on the board); `Datapath<K, DatapathConfig{rx_buffers,
   rate}>`, `transmit<Rate>()`. On the board every rate completes; 1 Mb/s and 6 Mb/s are
   confirmed on the air so far (probe responses).
-- Open: a sniffer check of the higher rates (monitor-mode adapter); auto-ACK; MAC 0xD08 bits
-  23..20.
+- Open: a sniffer check of the higher rates (monitor-mode adapter); auto-ACK; MAC 0xD08 bit 22.
 
 ## Phase 2 state
 
@@ -288,10 +287,14 @@ Files derived from the libraries (Apache-2.0): none yet.
   - the MAC discards protected unicast frames to the station while its crypto engine is off
     (MAC 0x800 bit 16, `docs/esp32s3-wifi-hw/dma.md`); `take_over()` clears the bit, the QEMU
     model discards such frames like the board (`esp32s3_wifi_datapath_qemu`);
-  - message 4 can get lost (the own TX path does not retry yet); the AP then repeats message 3
+  - message 4 can get lost (the own TX path did not retry then); the AP then repeats message 3
     unprotected. The link passes unprotected EAPOL to the supplicant, which answers with message
     4 (unprotected, as the frame came) without installing the group key again
     (`WifiLink.RepeatedMessage3`, `WifiWpaHandshake.RepeatedMessage3KeepsTheGroupKey`).
-- Open: TX retries (MAC retry or the driver's), which would make the first DHCPDISCOVER arrive
-  (the lease now takes one client retransmission, 9 s); the libraries still start the radio and
-  switch channels (phase 3).
+- TX retries: the MAC waits for the ACK only with an ACK policy in the slot (bits 25..24) and
+  never retries by itself; the own driver now sends unicast frames with policy 1 and repeats them
+  on an ACK timeout, up to 7 tries (`docs/esp32s3-wifi-hw/dma.md`, regression check in
+  `esp32s3_wifi_datapath_qemu`). The 9 s lease was not a lost frame: every frame was acknowledged
+  at the first try; the DHCP client probes the address for 5.6 s (RFC 5227), and right after the
+  hotspot starts its DHCP server answers only after 4..13 s.
+- Open: the libraries still start the radio and switch channels (phase 3).

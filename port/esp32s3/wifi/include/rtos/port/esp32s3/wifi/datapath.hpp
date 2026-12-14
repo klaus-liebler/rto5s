@@ -49,6 +49,10 @@ inline constexpr std::uintptr_t rx_descriptor = 0x6003'3088;  // the next descri
 inline constexpr std::uintptr_t crypto_station = 0x6003'3800;  // crypto control, station interface
 inline constexpr std::uintptr_t int_status = 0x6003'3C3C;
 inline constexpr std::uintptr_t int_clear = 0x6003'3C40;
+inline constexpr std::uintptr_t txq_fail = 0x6003'3CA8;  // bits 10..0 collision, 23..16 timeout (queue q)
+inline constexpr std::uintptr_t txq_fail_clear = 0x6003'3CA4;
+inline constexpr std::uint32_t txq_fail_mask = 0x00FF'07FFu;
+inline constexpr std::uint32_t txq_fail_queue0 = (1u << 16) | (1u << 0);
 inline constexpr std::uintptr_t txq_clear = 0x6003'3CAC;
 inline constexpr std::uintptr_t txq_done = 0x6003'3CB0;
 inline constexpr std::uintptr_t tx_slot0 = 0x6003'3D08;   // queue q: 0xD08 - 8q
@@ -58,11 +62,24 @@ inline constexpr std::uintptr_t tx_ht_sig = 0x6003'4300;
 inline constexpr std::uintptr_t tx_htsig = 0x6003'4310;
 inline constexpr std::uintptr_t tx_power = 0x6003'4314;
 inline constexpr std::uintptr_t tx_duration = 0x6003'4318;
+inline constexpr std::uintptr_t tx_status0 = 0x6003'4320;  // queue q: 0x320 - 76q (hal_mac_get_txq_pmd)
 inline constexpr std::uint32_t crypto_drop_protected = 1u << 16;  // see take_over()
+// TX status bits 15..12 (lmacProcessTxComplete's dispatch): 0 acknowledged (or no ACK expected),
+// 1 RTS error, 2 CTS timeout, 4 TX error, 5 ACK timeout
+inline constexpr std::uint32_t tx_result_shift = 12;
+inline constexpr std::uint32_t tx_result_mask = 0xF;
+inline constexpr std::uint32_t tx_result_ack_timeout = 5;
 inline constexpr std::uint32_t rx_on = 1u << 31;
 inline constexpr std::uint32_t rx_reload = 1u << 0;
 inline constexpr std::uint32_t tx_start = (1u << 31) | (1u << 30);
+// Slot bits 25..24, the ACK policy (ROM mac_tx_set_plcp0 writes 1, 2 or 3; 0 = no ACK): with 1
+// the MAC waits for the ACK and reports status 5 without one (board, 2026-12-14: 7 tries to an
+// absent address, 588 us apart, each status 5; to the AP status 0 at once). The MAC does not
+// retry by itself: the libraries do it in software (lmacProcessAckTimeout).
+inline constexpr std::uint32_t tx_ack_normal = 1u << 24;
 inline constexpr std::uint32_t irq_tx_done = 1u << 7;
+inline constexpr std::uint32_t irq_tx_collision = 1u << 8;
+inline constexpr std::uint32_t irq_tx_timeout = 1u << 19;
 inline constexpr std::uint32_t irq_rx = (1u << 5) | (1u << 14) | (1u << 24);
 inline constexpr std::uint32_t dma_window = 0x3FC0'0000;  // MAC 0x088 reads back 20 bits of it
 inline constexpr std::size_t rx_header = mac_format::rx_header_bytes;
@@ -146,8 +163,12 @@ public:
         }
     }
 
+    /// Tries of a unicast frame (the first and the retries after an ACK timeout).
+    static constexpr std::uint8_t max_tx_tries = 7;
+
     /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at rate R. False
-    /// while the previous frame is still on the air or when the frame does not fit.
+    /// while the previous frame is still on the air or when the frame does not fit. A unicast
+    /// frame waits for its ACK and is sent again (Retry bit) up to max_tx_tries times.
     template <mac_format::Rate R = Cfg.rate>
     bool transmit(std::span<const std::uint8_t> frame) noexcept {
         static_assert(mac_format::is_valid(R), "a code of mac_format::Rate");
@@ -161,10 +182,13 @@ public:
         const mf::TxRegisters t = mf::tx_registers(R, frame.size());
         const std::uint32_t length = t.plcp1 & mf::length_mask;
         tx_desc_ = {mf::tx_word0(frame.size()), address(tx_buffer_.data()), 0};
+        tx_retry_ok_ = (frame[4] & 1) == 0 && (frame[0] & 0x0C) != 0x04;  // unicast, not control
+        tx_tries_ = 1;
         tx_busy_.store(true, std::memory_order_release);
-        // Bits 23..20 stay 0: the libraries write 6 (legacy) or 2 (HT) there, but with 6 the
-        // first frame never completed on the board (2026-12-14); with 0 every rate completes.
-        const std::uint32_t queued = address(&tx_desc_) & 0xFFFFFu;
+        // Bits 23..20 stay 0: the libraries write 6 (legacy) or 2 (HT) there; bit 21 enables the
+        // lifetime in MAC 0xD04, which the own driver does not set (with it the first frame never
+        // completed on the board, 2026-12-14). Unicast frames carry ACK policy 1 (bits 25..24).
+        const std::uint32_t queued = (address(&tx_desc_) & 0xFFFFFu) | (tx_retry_ok_ ? mac_hw::tx_ack_normal : 0u);
         write(mac_hw::tx_slot0, queued);
         write(mac_hw::tx_plcp1, t.plcp1);
         write(mac_hw::tx_plcp1_b, 0);
@@ -174,8 +198,20 @@ public:
         if constexpr (mf::is_ht(R)) {
             write(mac_hw::tx_ht_sig, t.ht_sig);
         }
+        tx_queued_ = queued;
         write(mac_hw::tx_slot0, queued | mac_hw::tx_start);
         return true;
+    }
+
+    /// What became of the frames sent (the MAC's TX status, see mac_hw::tx_result_*).
+    struct TxStats {
+        std::uint32_t acknowledged = 0;  ///< status 0 (broadcast: sent)
+        std::uint32_t retries = 0;       ///< ACK timeouts sent again
+        std::uint32_t lost = 0;          ///< unicast frames without ACK after max_tx_tries
+        std::uint32_t errors = 0;        ///< any other status
+    };
+    [[nodiscard]] TxStats tx_stats() const noexcept {
+        return {tx_stats_.acknowledged, tx_stats_.retries, tx_stats_.lost, tx_stats_.errors};
     }
 
     /// Wi-Fi interrupts since take_over() (diagnostics).
@@ -280,10 +316,43 @@ private:
         write(mac_hw::int_clear, status);
         self->interrupts_ = self->interrupts_ + 1;
         std::uint32_t events = status & mac_hw::irq_rx;
+        if ((status & (mac_hw::irq_tx_collision | mac_hw::irq_tx_timeout)) != 0) {
+            // the libraries' lmacProcessCollisions_task / lmacProcessTxTimeout: the queue bits in
+            // MAC 0xCA8 (10..0 collision, 23..16 timeout), stop the queue, clear the bits. Not seen
+            // with the own TX settings (no lifetime, MAC 0xD04); the frame counts as an error.
+            const std::uint32_t fail = read(mac_hw::txq_fail) & mac_hw::txq_fail_mask;
+            if ((fail & mac_hw::txq_fail_queue0) != 0) {
+                write(mac_hw::tx_slot0, read(mac_hw::tx_slot0) & ~mac_hw::tx_start);
+            }
+            write(mac_hw::txq_fail_clear, (read(mac_hw::txq_fail_clear) & ~mac_hw::txq_fail_mask) | fail);
+            if ((fail & mac_hw::txq_fail_queue0) != 0 && self->tx_busy_.load(std::memory_order_relaxed)) {
+                self->tx_stats_.errors = self->tx_stats_.errors + 1;
+                self->tx_busy_.store(false, std::memory_order_release);
+                events |= mac_hw::irq_tx_done;
+            }
+        }
         if ((status & mac_hw::irq_tx_done) != 0) {
             write(mac_hw::txq_clear, read(mac_hw::txq_done));
-            self->tx_busy_.store(false, std::memory_order_release);
-            events |= mac_hw::irq_tx_done;
+            const std::uint32_t result = (read(mac_hw::tx_status0) >> mac_hw::tx_result_shift) & mac_hw::tx_result_mask;
+            if (result == mac_hw::tx_result_ack_timeout && self->tx_retry_ok_ && self->tx_tries_ < max_tx_tries) {
+                // the MAC does not retry by itself (the libraries do it in lmacProcessAckTimeout):
+                // the same frame again with the Retry bit (IEEE 802.11-2020 9.2.4.1.6)
+                self->tx_buffer_[1] = static_cast<std::uint8_t>(self->tx_buffer_[1] | 0x08);
+                self->tx_tries_ = static_cast<std::uint8_t>(self->tx_tries_ + 1);
+                self->tx_stats_.retries = self->tx_stats_.retries + 1;
+                write(mac_hw::tx_slot0, self->tx_queued_);
+                write(mac_hw::tx_slot0, self->tx_queued_ | mac_hw::tx_start);
+            } else {
+                if (result == 0) {
+                    self->tx_stats_.acknowledged = self->tx_stats_.acknowledged + 1;
+                } else if (result == mac_hw::tx_result_ack_timeout) {
+                    self->tx_stats_.lost = self->tx_stats_.lost + 1;
+                } else {
+                    self->tx_stats_.errors = self->tx_stats_.errors + 1;
+                }
+                self->tx_busy_.store(false, std::memory_order_release);
+                events |= mac_hw::irq_tx_done;
+            }
         }
         if (events != 0) {
             self->kernel_->notify_from_isr(*self->owner_, self->slot_, events);
@@ -300,6 +369,10 @@ private:
     std::size_t adopted_count_ = 0;
     std::size_t adopted_head_ = 0;
     std::atomic<bool> tx_busy_{false};
+    std::uint32_t tx_queued_ = 0;  // slot value of the frame on the air
+    bool tx_retry_ok_ = false;     // unicast: an ACK is expected, a timeout is retried
+    volatile std::uint8_t tx_tries_ = 0;
+    volatile TxStats tx_stats_{};
     volatile std::uint32_t interrupts_ = 0;
     K* kernel_ = nullptr;
     typename K::Thread* owner_ = nullptr;

@@ -19,6 +19,9 @@ bit 7, MAC 0xCB0 bit q); the frames of the pcap file ESP32S3_WIFI_RX_PCAP are re
 RX interrupt (bits 5, 14, 24); the interrupt is matrix source 0, level, cleared through MAC 0xC40.
 A protected unicast frame to an interface whose crypto control (MAC 0x800 station, 0x804 SoftAP)
 has bit 16 set is discarded, as on the board.
+A unicast frame sent with an ACK policy (slot bits 25..24) is acknowledged only by a station of
+the RX pcap; otherwise the try ends with status 5 (ACK timeout) in MAC 0x1320 - 76q, as on the
+board (the MAC does not retry by itself).
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
@@ -66,7 +69,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
  } Esp32s3SocState;
-@@ -755,7 +777,340 @@
+@@ -755,7 +777,364 @@
  }
  
  
@@ -110,7 +113,11 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 + * buffer; word 2 next); it is appended to the pcap file ESP32S3_WIFI_TX_PCAP (link type 105,
 + * IEEE 802.11 without FCS), the descriptors' owner bits and the slot's bits 31/30 are cleared
 + * MAC 0xCB0 bit q (the done queues, lmacProcessTxComplete; cleared through MAC 0xCAC) and MAC
-+ * 0xC3C bit 7 (TX done) set.
++ * 0xC3C bit 7 (TX done) set. The slot's bits 25..24 are the ACK policy (0 = none): a unicast
++ * frame with an ACK policy is acknowledged only by a station of the RX pcap (address 2 of one of
++ * its frames); without one the MAC reports status 5 (ACK timeout) in bits 15..12 of MAC
++ * 0x1320 - 76q (hal_mac_get_txq_pmd), else 0. Each try is one TX done: the MAC does not retry by
++ * itself (board, 2026-12-14).
 + *
 + * RX: the frames of the pcap file ESP32S3_WIFI_RX_PCAP are received one after another, every
 + * 10 ms of virtual time, round and round, while reception is on (MAC 0x084 bit 31) and the
@@ -167,6 +174,19 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    fflush(f);
 +}
 +
++/* true when a station of the RX pcap has the address (address 2 of one of its frames) */
++static bool esp32s3_wifi_station_present(Esp32s3SocState *s, const uint8_t *address)
++{
++    for (size_t at = 0; at + 2 <= s->wifi_rx_size;) {
++        const uint32_t flen = s->wifi_rx_frames[at] | s->wifi_rx_frames[at + 1] << 8;
++        if (flen >= 16 && memcmp(s->wifi_rx_frames + at + 2 + 10, address, 6) == 0) {
++            return true;
++        }
++        at += 2 + flen;
++    }
++    return false;
++}
++
 +static void esp32s3_wifi_transmit(Esp32s3SocState *s, unsigned queue, uint32_t slot)
 +{
 +    uint8_t frame[2400];
@@ -189,6 +209,13 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    if (s->wifi_tx_pcap && len > 0) {
 +        esp32s3_wifi_pcap_record(s->wifi_tx_pcap, frame, len);
 +    }
++    uint32_t result = 0;
++    if ((slot & (BIT(25) | BIT(24))) != 0 && len >= 10 && (frame[4] & 1) == 0 &&
++        !esp32s3_wifi_station_present(s, frame + 4)) {
++        result = 5;  /* ACK timeout */
++    }
++    uint32_t *status = esp32s3_wifi_mac(s, 0x1320 - 76 * queue);
++    *status = (*status & ~0xF000u) | (result << 12);
 +    *esp32s3_wifi_mac(s, 0xD08 - 8 * queue) &= ~(BIT(31) | BIT(30));
 +    *esp32s3_wifi_mac(s, 0xCB0) |= BIT(queue);
 +    *esp32s3_wifi_mac(s, 0xC3C) |= BIT(7);
@@ -408,7 +435,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1119,12 @@
+@@ -764,6 +1143,12 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -421,7 +448,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1149,15 @@
+@@ -788,6 +1173,15 @@
          }
          return r;
      }
@@ -437,7 +464,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1165,7 @@
+@@ -795,7 +1189,7 @@
  }
  
  
@@ -446,7 +473,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1213,121 @@
+@@ -843,12 +1237,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -568,7 +595,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1521,7 @@
+@@ -1042,6 +1545,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

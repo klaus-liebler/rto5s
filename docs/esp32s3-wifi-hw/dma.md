@@ -196,6 +196,41 @@ that test the bits:
   `lmacProcessTxComplete` reads the done queues from MAC 0xCB0 (bits 3..0) and clears them through
   MAC 0xCAC (`hal_mac_clr_txq_state`).
 
+## ACK, TX status and retries (2026-12-14, `esp32s3_wifi_net`)
+
+The libraries (libpp `lmac.o`, `hal_mac*.o`, ROM `mac_tx_set_plcp0`, disassembled):
+
+- `mac_tx_set_plcp0` writes the slot (MAC 0xD08 - 8q) with bit 21 always, bits 25..24 = 1, 2 or 3
+  (from the frame's TX control), bit 22, 27 and 28 for some frames.
+- `hal_mac_tx_config_timeout` writes MAC 0xD04 - 8q bits 11..0: the frame's lifetime, in units of
+  1024 us of the TSF (MAC2 0x1000 = 0x60035000).
+- `wDev_ProcessFiq`: MAC 0xC3C bit 7 TX done (`lmacProcessTxComplete`), bit 8 collisions
+  (`lmacProcessCollisions`: queues in MAC 0xCA8 bits 10..0), bit 19 TX timeout
+  (`lmacProcessAllTxTimeout`: queues in MAC 0xCA8 bits 23..16); both cleared through MAC 0xCA4
+  (`hal_mac_clr_txq_state`), the queue stopped by clearing slot bits 31/30 (`hal_mac_txq_disable`).
+- `lmacProcessTxComplete` reads MAC2 0x320 - 76q (`hal_mac_get_txq_pmd`) and dispatches on bits
+  15..12: 0 success, 1 RTS error, 2 CTS timeout, 4 TX error, 5 ACK timeout
+  (`lmacProcessAckTimeout`, which re-queues the frame in software: the MAC does not retry).
+
+On the board, own driver, frames to the access point and to an absent address
+(02:00:00:00:00:99):
+
+| Slot bits | to the AP | to the absent address |
+|---|---|---|
+| none (as before) | status 0 | status 0: counted as sent |
+| bit 21, MAC 0xD04 lifetime 0 | - | no TX done, TX timeout (bit 19) |
+| bits 25..24 = 1 (with or without bit 21/22) | status 0 | status 5, 7 tries 588 us apart |
+| bits 25..24 = 2 | status 5 | status 5 |
+
+So bits 25..24 are the ACK policy and bit 21 enables the lifetime. The own driver sends unicast
+data and management frames with policy 1 and no lifetime, and on status 5 sends the same frame
+again with the Retry bit (IEEE 802.11-2020 9.2.4.1.6), up to 7 tries; `Datapath::tx_stats()`
+counts acknowledged, retried, lost and failed frames. Status bits 7..0 change with the tries
+(not decoded). Collisions and TX timeouts did not occur with these settings; the driver ends the
+frame as an error if they do. Against the Windows hotspot every frame was acknowledged at the
+first try; the DHCP lease takes 50..90 ms to the ACK, then the client probes the address for
+5.6 s (RFC 5227). Right after the hotspot starts, its DHCP server answers only after 4..13 s.
+
 ## Crypto control and protected frames (2026-12-14, `esp32s3_wifi_net`)
 
 The libraries' `hal_crypto_*` (libpp, disassembled): MAC 0x800 is the station's crypto control,
@@ -225,7 +260,10 @@ A write to MAC 0x088 while the MAC still has descriptors waits for the end of th
 the board (`esp32s3_wifi_own_scan_qemu` fails without the driver's linking). A protected unicast
 frame to an interface whose crypto control has bit 16 set is discarded, as on the board;
 `tools/wifi_frames.py` adds one such frame to the station, and `esp32s3_wifi_datapath_qemu` fails
-when `take_over()` leaves the bit set.
+when `take_over()` leaves the bit set. A unicast frame with an ACK policy (slot bits 25..24) is
+acknowledged only by a station of the RX pcap (address 2 of one of its frames), otherwise the
+try ends with status 5 in MAC2 0x320 - 76q; `esp32s3_wifi_datapath_qemu` fails when the driver
+sends without the policy (the absent station's frame then counts as sent, not retried).
 
 With it the unmodified libraries find the simulated access point in a scan, deliver its beacons
 in monitor mode and complete every frame they send (`esp32s3_wifi_probe_qemu`: 10 checks, which
@@ -243,5 +281,6 @@ simulated beacons in QEMU.
 - MAC 0xC5C/0xC60, MAC 0x09C, MAC 0x090 bit 24, MAC2 0x2F8 bit 29.
 - The hardware crypto engine (key table at MAC2 0x400, MAC 0x800 bits 0..9): whether it would
   take CCMP off the CPU, and what the RX header says about a frame it decrypted.
-- MAC 0xD08 bits 23..20: why 6 stops the own driver's first frame; whether frames at rates
-  above 1 Mb/s are on the air correctly (sniffer).
+- MAC 0xD08 bits 23..20: bit 21 enables the lifetime (MAC 0xD04, see above), which explains why
+  6 stopped the own driver's first frame; bit 22 is still open. Whether frames at rates above
+  1 Mb/s are on the air correctly (sniffer).

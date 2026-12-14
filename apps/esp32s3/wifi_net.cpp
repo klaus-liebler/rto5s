@@ -255,6 +255,15 @@ void main_entry(void*) {
         con::write_dec(st.tx_dropped);
         con::write(", replays ");
         con::write_dec(wlan->pairwise_key().replays() + wlan->group_key().replays());
+        const auto tx = datapath.tx_stats();
+        con::write("\n[net] MAC TX: acknowledged ");
+        con::write_dec(tx.acknowledged);
+        con::write(", retries ");
+        con::write_dec(tx.retries);
+        con::write(", lost ");
+        con::write_dec(tx.lost);
+        con::write(", errors ");
+        con::write_dec(tx.errors);
         con::write("\n");
         wlan->leave();
     }
