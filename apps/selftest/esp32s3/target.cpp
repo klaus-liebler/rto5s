@@ -15,6 +15,7 @@
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
+#include "rtos/port/esp32s3/lcd_i80.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
@@ -1274,6 +1275,56 @@ using Rwdt = s3::RtcWatchdog<{.timeout_ms = 20, .action = s3::RtcWatchdogAction:
 }
 }  // namespace
 
+namespace {
+// LCD i80 bus, 2 MHz WR: WR on GPIO10, DC on GPIO11, D0 on GPIO12 (D1..D7 unconnected); PCNT
+// units count the rising edges on the same pads (their input path): a command with 16 data bytes
+// 0x01, 0x00, ... gives 17 WR strobes, 8 D0 edges and one DC edge (low for the command, high for
+// the data); a command alone one more WR strobe and no DC edge.
+using Lcd = s3::LcdI80<{.pclk_hz = 2'000'000, .wr = {10}, .dc = {11},
+                        .data = {{{12}, {0xFF}, {0xFF}, {0xFF}, {0xFF}, {0xFF}, {0xFF}, {0xFF}}},
+                        .dma = 2, .dma_max_bytes = 64}>;
+template <std::uint8_t Unit, int Pin>
+using EdgeCounter = s3::Pcnt<{.unit = Unit, .ch0 = {.pulse = Pin, .rising = rtos::port::esp32s3::pcnt::Edge::increase},
+                              .apb_hz = target::clocks.apb_hz()}>;
+using WrEdges = EdgeCounter<0, 10>;
+using DcEdges = EdgeCounter<2, 11>;
+using D0Edges = EdgeCounter<3, 12>;
+
+[[gnu::noinline]] void test_lcd_i80() {
+    rtos::port::esp32s3::pcnt::enable();
+    WrEdges::init();
+    DcEdges::init();
+    D0Edges::init();
+    Lcd::init();   // after the counters: the pads become outputs, their input path stays
+    WrEdges::start();
+    DcEdges::start();
+    D0Edges::start();
+    alignas(4) static std::array<std::byte, 16> data{};
+    for (std::size_t i = 0; i < data.size(); i += 2) {
+        data[i] = std::byte{1};
+    }
+    Lcd::write(0x5A, data);
+    const auto wr = WrEdges::count(), dc = DcEdges::count(), d0 = D0Edges::count();
+    Lcd::command(0x2A);
+    const auto wr2 = WrEdges::count(), dc2 = DcEdges::count();
+    Lcd::release();
+    namespace con = s3::console;
+    con::write("[selftest] lcd i80: wr ");
+    con::write_dec(static_cast<std::uint32_t>(wr));
+    con::write(" dc ");
+    con::write_dec(static_cast<std::uint32_t>(dc));
+    con::write(" d0 ");
+    con::write_dec(static_cast<std::uint32_t>(d0));
+    con::write(", after the command wr ");
+    con::write_dec(static_cast<std::uint32_t>(wr2));
+    con::write(" dc ");
+    con::write_dec(static_cast<std::uint32_t>(dc2));
+    con::write("\n");
+    selftest::report("LCD i80: command and 16 data bytes by GDMA, WR/DC/D0 edges counted",
+                     wr == 17 && dc == 1 && d0 == 8 && wr2 == 18 && dc2 == 1);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1299,6 +1350,7 @@ void selftest::target_tests() {
     test_i2s();
     test_touch();
     test_rtc_wdt();
+    test_lcd_i80();
 }
 
 extern "C" {

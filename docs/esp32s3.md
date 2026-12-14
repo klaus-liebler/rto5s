@@ -405,6 +405,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   RTC_SLOW (RC_SLOW, nominal 136 kHz, uncalibrated) with interrupt, CPU, system or RTC reset.
   Self-test 36: fed every 2 ms it stays quiet, starved a 20 ms timeout expires after 21.5 ms on
   the board (RC_SLOW about 127 kHz), 18.1 ms in QEMU (150 kHz; patch 0021).
+- LCD i80 bus (`lcd_i80.hpp`): `LcdI80<{pclk_hz, wr, dc, data[8], dma, dma_max_bytes}>`, LCD_CAM
+  as an 8-bit Intel 8080 bus for parallel TFT controllers: `write(cmd, bytes)` sends the command
+  with DC low and the bytes by GDMA with DC high, `command(cmd)` the command alone; WR at
+  80 MHz / 1..64. Self-test 37: WR, DC and D0 on GPIO10..12 counted by three PCNT units on the
+  same pads: 17 WR strobes, 8 D0 edges, one DC edge, then one more strobe (board and QEMU;
+  patch 0022 models LCD_CAM's i80 side and plays each strobe through the GPIO matrix).
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

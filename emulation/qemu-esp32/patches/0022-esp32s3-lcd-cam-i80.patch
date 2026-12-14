@@ -1,0 +1,449 @@
+ESP32-S3: LCD_CAM as an i80 bus.
+
+LCD_START plays the command, dummy and data phases (the bytes of the GDMA OUT list connected to
+LCD_CAM) on LCD_DATA_OUTn, LCD_DC and LCD_PCLK through the GPIO matrix, one WR strobe per byte,
+every level change reported (the pulse counter sees each edge); TRANS_DONE after the strobes' time
+at the programmed clock.
+
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -172,6 +172,7 @@
+   'esp32s3_pcnt.c',
+   'esp32s3_mcpwm.c',
+   'esp32s3_i2s.c',
++  'esp32s3_lcd_cam.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -55,6 +55,7 @@
+ #include "hw/misc/esp32s3_pcnt.h"
+ #include "hw/misc/esp32s3_mcpwm.h"
+ #include "hw/misc/esp32s3_i2s.h"
++#include "hw/misc/esp32s3_lcd_cam.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -182,6 +183,7 @@
+     Esp32s3PcntState pcnt;
+     Esp32s3McpwmState mcpwm[2];
+     Esp32s3I2sState i2s[2];
++    Esp32s3LcdCamState lcd_cam;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -447,6 +449,10 @@
+         const unsigned i = sig - ESP32S3_MCPWM_SIG0;
+         return esp32s3_mcpwm_signal_level(&s->mcpwm[i / 6], (i % 6) / 2, i & 1);
+     }
++    if ((sig >= ESP32S3_LCD_SIG_DATA0 && sig < ESP32S3_LCD_SIG_DATA0 + 16) || sig == ESP32S3_LCD_SIG_DC ||
++        sig == ESP32S3_LCD_SIG_PCLK) {
++        return esp32s3_lcd_cam_signal_level(&s->lcd_cam, sig);
++    }
+     return false;
+ }
+ 
+@@ -457,6 +463,13 @@
+     esp32s3_pcnt_inputs_changed(&s->pcnt);
+ }
+ 
++/* LCD_CAM changed its output signals: the pads follow (and the edge counters see it) */
++static void esp32s3_lcd_outputs_changed(void *opaque)
++{
++    Esp32s3SocState *s = opaque;
++    esp32s3_gpio_outputs_changed(&s->gpio);
++}
++
+ /* An input signal's level through the matrix (PCNT) */
+ static bool esp32s3_signal_in(void *opaque, unsigned sig)
+ {
+@@ -892,6 +905,7 @@
+     object_initialize_child(OBJECT(ss), "mcpwm1", &ss->mcpwm[1], TYPE_ESP32S3_MCPWM);
+     object_initialize_child(OBJECT(ss), "i2s0", &ss->i2s[0], TYPE_ESP32S3_I2S);
+     object_initialize_child(OBJECT(ss), "i2s1", &ss->i2s[1], TYPE_ESP32S3_I2S);
++    object_initialize_child(OBJECT(ss), "lcd_cam", &ss->lcd_cam, TYPE_ESP32S3_LCD_CAM);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1085,6 +1099,13 @@
+             sysbus_connect_irq(SYS_BUS_DEVICE(&ss->i2s[p]), 0,
+                                qdev_get_gpio_in(intmatrix_dev, p ? ETS_I2S1_INTR_SOURCE : ETS_I2S0_INTR_SOURCE));
+         }
++        ss->lcd_cam.outputs_changed = esp32s3_lcd_outputs_changed;
++        ss->lcd_cam.opaque = ss;
++        ss->lcd_cam.gdma = ESP_GDMA(&ss->gdma);
++        qdev_realize(DEVICE(&ss->lcd_cam), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->lcd_cam, ESP32S3_LCD_CAM_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->lcd_cam), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_LCD_CAM_INTR_SOURCE));
+         for (int g = 0; g < 2; ++g) {
+             qdev_realize(DEVICE(&ss->mcpwm[g]), &ss->periph_bus, &error_fatal);
+             esp32s3_soc_add_periph_device(sys_mem, &ss->mcpwm[g], g ? ESP32S3_MCPWM1_BASE : ESP32S3_MCPWM0_BASE);
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -177,6 +177,11 @@
+     return s->status & ena;
+ }
+ 
++void esp32s3_gpio_outputs_changed(ESP32S3GPIOState *s)
++{
++    esp32s3_gpio_update(s);
++}
++
+ static uint64_t esp32s3_gpio_read(Esp32GpioState *parent, hwaddr addr, unsigned int size)
+ {
+     ESP32S3GPIOState *s = ESP32S3_GPIO(parent);
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -59,6 +59,8 @@
+ /* The level the matrix gives input signal `sig` now (from a pad through SIG_IN_SEL, a constant,
+  * inverted with IN_INV_SEL); without SIG_IN_SEL (the IO_MUX path, not modelled) low */
+ bool esp32s3_gpio_signal_in_level(const ESP32S3GPIOState *s, unsigned sig);
++/* A peripheral's output signals changed (an LCD_CAM bus cycle): the pads and inputs follow at once */
++void esp32s3_gpio_outputs_changed(ESP32S3GPIOState *s);
+ 
+ typedef struct ESP32S3GPIOClass {
+     Esp32GpioClass parent;
+--- /dev/null
++++ b/hw/misc/esp32s3_lcd_cam.c
+@@ -0,0 +1,299 @@
++/*
++ * ESP32-S3 LCD_CAM: the LCD side as an i80 bus
++ *
++ * LCD_START (LCD_USER [27]) plays the transaction on the output signals at once: the command
++ * phase (LCD_CMD [26]: LCD_CMD_VAL's low byte, a second one with CMD_2_CYCLE_EN [31]), dummy
++ * cycles (LCD_DUMMY [25]), then the data phase (LCD_DOUT [24]): the bytes of the GDMA OUT list
++ * of the channel connected to LCD_CAM (with ALWAYS_OUT_EN [13]) or DOUT_CYCLELEN + 1 of them.
++ * Each byte is one WR (PCLK) strobe away from the idle level (LCD_CLOCK CK_IDLE_EDGE [7]); DC is
++ * LCD_MISC CD_IDLE_EDGE [31], toggled by CD_CMD_SET [30] / CD_DUMMY_SET [29] / CD_DATA_SET [28]
++ * in the phases. Every level change is reported to the SoC (the pulse counter sees each edge).
++ * TRANS_DONE (LC_DMA_INT_RAW [1]) follows after the strobes' time at the programmed clock
++ * (LCD_CLK_SEL [30:29]: 1 XTAL 40 MHz, 2 PLL 240 MHz, 3 PLL 160 MHz; CLKM_DIV_NUM [16:9], 0 =
++ * 256; CLKCNT_N [5:0] + 1, or 1 with CLK_EQU_SYSCLK [6]); START then clears. Not modelled: the
++ * 16-bit bus, RGB mode, YUV conversion, the camera side, the fractional divider, CS.
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "exec/address-spaces.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_lcd_cam.h"
++
++#define R(a)            (s->regs[(a) / 4])
++#define A_LCD_CLOCK     0x00
++#define A_LCD_USER      0x14
++#define A_LCD_MISC      0x18
++#define A_LCD_CMD_VAL   0x28
++#define A_INT_ENA       0x64
++#define A_INT_RAW       0x68
++#define A_INT_ST        0x6C
++#define A_INT_CLR       0x70
++#define A_DATE          0xFC
++
++#define USER_ALWAYS_OUT BIT(13)
++#define USER_UPDATE     BIT(20)
++#define USER_DOUT       BIT(24)
++#define USER_DUMMY      BIT(25)
++#define USER_CMD        BIT(26)
++#define USER_START      BIT(27)
++#define USER_RESET      BIT(28)
++#define USER_CMD_2      BIT(31)
++#define MISC_AFIFO_RST  BIT(27)
++#define INT_TRANS_DONE  BIT(1)
++
++static void esp32s3_lcd_cam_irq(Esp32s3LcdCamState *s)
++{
++    qemu_set_irq(s->irq, (R(A_INT_RAW) & R(A_INT_ENA)) != 0);
++}
++
++bool esp32s3_lcd_cam_signal_level(Esp32s3LcdCamState *s, unsigned sig)
++{
++    if (sig == ESP32S3_LCD_SIG_PCLK) {
++        return s->pclk;
++    }
++    if (sig == ESP32S3_LCD_SIG_DC) {
++        return s->dc;
++    }
++    if (sig >= ESP32S3_LCD_SIG_DATA0 && sig < ESP32S3_LCD_SIG_DATA0 + 16) {
++        return (s->data >> (sig - ESP32S3_LCD_SIG_DATA0)) & 1;
++    }
++    return false;
++}
++
++static void esp32s3_lcd_cam_changed(Esp32s3LcdCamState *s)
++{
++    if (s->outputs_changed) {
++        s->outputs_changed(s->opaque);
++    }
++}
++
++static bool idle_pclk(Esp32s3LcdCamState *s) { return (R(A_LCD_CLOCK) >> 7) & 1; }
++static bool idle_dc(Esp32s3LcdCamState *s) { return (R(A_LCD_MISC) >> 31) & 1; }
++
++/* One bus cycle: DC and the data lines, then the WR strobe */
++static void esp32s3_lcd_cam_cycle(Esp32s3LcdCamState *s, bool dc, uint8_t byte)
++{
++    s->dc = dc;
++    s->data = byte;
++    esp32s3_lcd_cam_changed(s);
++    s->pclk = !idle_pclk(s);
++    esp32s3_lcd_cam_changed(s);
++    s->pclk = idle_pclk(s);
++    esp32s3_lcd_cam_changed(s);
++}
++
++static uint64_t esp32s3_lcd_cam_pclk_hz(Esp32s3LcdCamState *s)
++{
++    const uint32_t c = R(A_LCD_CLOCK);
++    uint64_t src = 160000000;
++    switch ((c >> 29) & 3) {
++    case 1: src = 40000000; break;
++    case 2: src = 240000000; break;
++    default: break;
++    }
++    const uint32_t n = (c >> 9) & 0xFF;
++    const uint32_t mo = (c & BIT(6)) ? 1 : (c & 0x3F) + 1;
++    return src / ((n ? n : 256) * mo);
++}
++
++/* The bytes of a GDMA OUT list: the descriptors' lengths up to SUC_EOF or the end */
++static uint32_t esp32s3_lcd_cam_list_bytes(uint32_t addr)
++{
++    uint32_t total = 0;
++    for (int i = 0; i < 256 && addr != 0; ++i) {
++        uint32_t d[3];
++        if (address_space_read(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, d, sizeof(d)) != MEMTX_OK) {
++            break;
++        }
++        const uint32_t dw0 = le32_to_cpu(d[0]);
++        total += (dw0 >> 12) & 0xFFF;
++        if (dw0 & BIT(30)) {
++            break;
++        }
++        addr = le32_to_cpu(d[2]);
++    }
++    return total;
++}
++
++static void esp32s3_lcd_cam_start(Esp32s3LcdCamState *s)
++{
++    const uint32_t user = R(A_LCD_USER);
++    const uint32_t misc = R(A_LCD_MISC);
++    const bool dc0 = idle_dc(s);
++    uint32_t cycles = 0;
++    if (user & USER_CMD) {
++        const uint32_t cmd = R(A_LCD_CMD_VAL);
++        esp32s3_lcd_cam_cycle(s, dc0 ^ ((misc >> 30) & 1), cmd & 0xFF);
++        ++cycles;
++        if (user & USER_CMD_2) {
++            esp32s3_lcd_cam_cycle(s, dc0 ^ ((misc >> 30) & 1), (cmd >> 16) & 0xFF);
++            ++cycles;
++        }
++    }
++    if (user & USER_DUMMY) {
++        for (uint32_t i = 0; i <= ((user >> 29) & 3); ++i) {
++            esp32s3_lcd_cam_cycle(s, dc0 ^ ((misc >> 29) & 1), s->data);
++            ++cycles;
++        }
++    }
++    if (user & USER_DOUT) {
++        uint32_t chan = 0;
++        uint32_t n = (user & 0x1FFF) + 1;
++        g_autofree uint8_t *data = NULL;
++        if (s->gdma != NULL && esp_gdma_get_channel_periph(s->gdma, GDMA_LCDCAM, ESP_GDMA_OUT_IDX, &chan)) {
++            const uint32_t link = (uint32_t)esp_gdma_read_chan_register(s->gdma, ESP_GDMA_OUT_IDX, chan, GDMA_LINK_REG);
++            const uint32_t avail = esp32s3_lcd_cam_list_bytes(((ESP_GDMA_RAM_ADDR >> 20) << 20) | (link & 0xFFFFF));
++            if (user & USER_ALWAYS_OUT || n > avail) {
++                n = avail;
++            }
++            data = g_malloc0(n ? n : 1);
++            if (n) {
++                esp_gdma_read_channel(s->gdma, chan, data, n);
++            }
++        } else {
++            qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_lcd_cam: LCD_DOUT without a GDMA OUT channel\n");
++            n = 0;
++        }
++        for (uint32_t i = 0; i < n; ++i) {
++            esp32s3_lcd_cam_cycle(s, dc0 ^ ((misc >> 28) & 1), data[i]);
++        }
++        cycles += n;
++    }
++    s->dc = dc0;
++    esp32s3_lcd_cam_changed(s);
++    const uint64_t hz = esp32s3_lcd_cam_pclk_hz(s);
++    timer_mod(&s->done_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              (int64_t)muldiv64((uint64_t)cycles + 2, NANOSECONDS_PER_SECOND, hz));
++}
++
++static void esp32s3_lcd_cam_done(void *opaque)
++{
++    Esp32s3LcdCamState *s = opaque;
++    R(A_LCD_USER) &= ~USER_START;
++    R(A_INT_RAW) |= INT_TRANS_DONE;
++    esp32s3_lcd_cam_irq(s);
++}
++
++static uint64_t esp32s3_lcd_cam_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3LcdCamState *s = opaque;
++    switch (addr) {
++    case A_INT_ST:
++        return R(A_INT_RAW) & R(A_INT_ENA);
++    case A_INT_CLR:
++        return 0;
++    case A_DATE:
++        return 0x2101080;
++    default:
++        return addr < sizeof(s->regs) ? R(addr) : 0;
++    }
++}
++
++static void esp32s3_lcd_cam_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3LcdCamState *s = opaque;
++    const uint32_t v = (uint32_t)value;
++    switch (addr) {
++    case A_LCD_USER: {
++        const bool rise = (v & USER_START) && !(R(A_LCD_USER) & USER_START);
++        if (v & USER_RESET) {
++            timer_del(&s->done_timer);
++        }
++        R(A_LCD_USER) = v & ~(USER_RESET | USER_UPDATE);
++        if (!(v & USER_START)) {
++            timer_del(&s->done_timer);
++        } else if (rise) {
++            esp32s3_lcd_cam_start(s);
++        }
++        return;
++    }
++    case A_LCD_MISC:
++        R(addr) = v & ~MISC_AFIFO_RST;
++        s->dc = idle_dc(s);
++        esp32s3_lcd_cam_changed(s);
++        return;
++    case A_LCD_CLOCK:
++        R(addr) = v;
++        s->pclk = idle_pclk(s);
++        esp32s3_lcd_cam_changed(s);
++        return;
++    case A_INT_CLR:
++        R(A_INT_RAW) &= ~(v & 0xF);
++        esp32s3_lcd_cam_irq(s);
++        return;
++    case A_INT_ENA:
++        R(addr) = v & 0xF;
++        esp32s3_lcd_cam_irq(s);
++        return;
++    case A_INT_RAW:
++    case A_INT_ST:
++    case A_DATE:
++        return;
++    default:
++        if (addr < sizeof(s->regs)) {
++            R(addr) = v;
++        }
++        return;
++    }
++}
++
++static const MemoryRegionOps esp32s3_lcd_cam_ops = {
++    .read = esp32s3_lcd_cam_read,
++    .write = esp32s3_lcd_cam_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_lcd_cam_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3LcdCamState *s = ESP32S3_LCD_CAM(obj);
++    timer_del(&s->done_timer);
++    memset(s->regs, 0, sizeof(s->regs));
++    R(A_LCD_MISC) = 17u << 1;       /* AFIFO_THRESHOLD_NUM 17 */
++    s->pclk = false;
++    s->dc = false;
++    s->data = 0;
++}
++
++static void esp32s3_lcd_cam_init(Object *obj)
++{
++    Esp32s3LcdCamState *s = ESP32S3_LCD_CAM(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_lcd_cam_ops, s, TYPE_ESP32S3_LCD_CAM, 0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    timer_init_ns(&s->done_timer, QEMU_CLOCK_VIRTUAL, esp32s3_lcd_cam_done, s);
++    esp32s3_lcd_cam_reset_hold(obj, RESET_TYPE_COLD);
++}
++
++static void esp32s3_lcd_cam_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_lcd_cam_reset_hold;
++}
++
++static const TypeInfo esp32s3_lcd_cam_info = {
++    .name = TYPE_ESP32S3_LCD_CAM,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3LcdCamState),
++    .instance_init = esp32s3_lcd_cam_init,
++    .class_init = esp32s3_lcd_cam_class_init,
++};
++
++static void esp32s3_lcd_cam_register_types(void)
++{
++    type_register_static(&esp32s3_lcd_cam_info);
++}
++
++type_init(esp32s3_lcd_cam_register_types)
+--- /dev/null
++++ b/include/hw/misc/esp32s3_lcd_cam.h
+@@ -0,0 +1,37 @@
++/*
++ * ESP32-S3 LCD_CAM: the LCD side as an i80 bus
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/dma/esp_gdma.h"
++
++#define TYPE_ESP32S3_LCD_CAM "misc.esp32s3.lcd_cam"
++#define ESP32S3_LCD_CAM(obj) OBJECT_CHECK(Esp32s3LcdCamState, (obj), TYPE_ESP32S3_LCD_CAM)
++
++#define ESP32S3_LCD_CAM_BASE        0x60041000
++#define ESP32S3_LCD_SIG_DATA0       133     /* gpio_sig_map.h LCD_DATA_OUT0_IDX .. OUT15 148 */
++#define ESP32S3_LCD_SIG_DC          153     /* LCD_DC_IDX */
++#define ESP32S3_LCD_SIG_PCLK        154     /* LCD_PCLK_IDX */
++
++typedef struct Esp32s3LcdCamState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    QEMUTimer done_timer;
++    uint32_t regs[0x100 / 4];
++    bool pclk, dc;
++    uint16_t data;
++    void (*outputs_changed)(void *opaque);   /* the SoC: pads changed (edge counters) */
++    void *opaque;
++    ESPGdmaState *gdma;
++} Esp32s3LcdCamState;
++
++/* The level of an LCD output signal (LCD_DATA_OUTn, LCD_DC, LCD_PCLK) now */
++bool esp32s3_lcd_cam_signal_level(Esp32s3LcdCamState *s, unsigned sig);

@@ -17,6 +17,7 @@
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/lcd_i80.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -867,4 +868,19 @@ TEST(Esp32s3RtcWdt, CyclesAndConfig) {
     EXPECT_EQ(w::cycles({.timeout_ms = 40'000'000}), 0u);  // 5.44e9 cycles
     EXPECT_EQ(w::config0(RtcWatchdogAction::Interrupt), 0x9007'EE00u);
     EXPECT_EQ(w::config0(RtcWatchdogAction::ResetSystem), 0xB007'EE00u);
+}
+
+// LCD i80: LCD_CLOCK for WR rates that divide 80 MHz (PLL_F160M / 2): CLKCNT_N = prescale - 1, or
+// CLK_EQU_SYSCLK for 80 MHz itself; rates that do not divide or need more than 64 refused
+TEST(Esp32s3LcdI80, ClockRegister) {
+    namespace l = rtos::port::esp32s3::lcd;
+    constexpr std::uint32_t base = 1u << 31 | 3u << 29 | 2u << 9 | 1u << 7;
+    EXPECT_EQ(l::clock_reg(2'000'000), base | 39u);
+    EXPECT_EQ(l::clock_reg(10'000'000), base | 7u);
+    EXPECT_EQ(l::clock_reg(40'000'000), base | 1u);
+    EXPECT_EQ(l::clock_reg(80'000'000), base | 1u << 6 | 1u);
+    EXPECT_EQ(l::clock_reg(1'250'000), base | 63u);
+    EXPECT_EQ(l::clock_reg(1'000'000), 0u);     // prescale 80
+    EXPECT_EQ(l::clock_reg(3'000'000), 0u);     // does not divide
+    EXPECT_EQ(l::clock_reg(0), 0u);
 }
