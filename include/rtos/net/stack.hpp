@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
-// rtos::net::Stack - single-threaded IPv4 stack for one or more interfaces:
-// Ethernet, ARP, IPv4, ICMP echo, UDP and TCP (tcp.hpp).
+// rtos::net::Stack - single-threaded dual stack for one or more interfaces:
+// Ethernet, ARP, IPv4, ICMP echo, UDP and TCP (tcp.hpp), and with Cfg::ipv6 IPv6 with
+// ICMPv6, Neighbor Discovery, DAD and MLD (ipv6.hpp, docs/ipv6.md).
 //
 // Execution model: everything runs in one thread that calls poll(now_ms) whenever
 // a driver signals a frame or next_deadline() is reached. No locks, no allocation;
@@ -48,7 +49,7 @@
 //
 // Not implemented: IP fragmentation/reassembly (fragments are dropped; TCP MSS and
 // the 512-byte WebSocket messages never need it), IP options, IP forwarding between
-// interfaces, IPv6.
+// interfaces. IPv6: see ipv6.hpp.
 #pragma once
 
 #include <array>
@@ -56,6 +57,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 #include "rtos/time.hpp"
 #include "rtos/net/address.hpp"
@@ -63,6 +65,7 @@
 #include "rtos/net/checksum.hpp"
 #include "rtos/net/driver.hpp"
 #include "rtos/net/interface.hpp"
+#include "rtos/net/ipv6.hpp"
 #include "rtos/net/packet.hpp"
 #include "rtos/net/tcp.hpp"
 
@@ -97,6 +100,16 @@ struct DefaultStackConfig {
     static constexpr std::size_t rx_reserve = 8;
     /// FIN_WAIT_2 without the peer's FIN: give up (RST) after this time.
     static constexpr std::uint32_t tcp_fin_wait2_ms = 15'000;
+    /// IPv6 (ipv6.hpp); false: an IPv4-only stack without any IPv6 code or tables.
+    static constexpr bool ipv6 = false;
+    static constexpr std::size_t ipv6_addresses = 4;    ///< per interface, the link-local one included
+    static constexpr std::size_t neighbor_entries = 8;  ///< per interface
+    static constexpr std::size_t ipv6_prefixes = 4;     ///< on-link prefixes per interface
+    static constexpr std::size_t ipv6_routers = 2;      ///< default routers per interface
+    static constexpr std::size_t ipv6_destinations = 4; ///< destination cache: path MTUs, redirects
+    static constexpr std::size_t ipv6_reassembly = 1;   ///< datagrams reassembled at the same time
+    /// RFC 4861 learning from every NS and unsolicited NA instead of solicited NAs only.
+    static constexpr bool nd_trust_unsolicited = false;
 };
 
 /// A received datagram; `payload` is a view into the receive buffer.
@@ -122,6 +135,9 @@ struct NetEventHandler {
     void (*address_changed)(void* context, InterfaceId interface, const Ipv4Config& config) noexcept = nullptr;
     /// `address` is used by another station: a claim failed or a defence was lost.
     void (*address_conflict)(void* context, InterfaceId interface, Ipv4Address address) noexcept = nullptr;
+    /// An IPv6 address passed DAD (Added), went away (Removed) or is used by another station.
+    void (*ipv6_address)(void* context, InterfaceId interface, const Ipv6Address& address,
+                         ip6::AddressEvent event) noexcept = nullptr;
 };
 
 struct StackStats {
@@ -138,9 +154,11 @@ struct StackStats {
 template <PacketAllocator Pool, class Cfg = DefaultStackConfig>
 class Stack {
 public:
-    /// Bytes reserved in front of every outgoing payload: Ethernet + IPv4 + TCP
-    /// (+4 for the MSS option), rounded up so the payload starts 4-byte aligned.
-    static constexpr std::size_t headroom = 64;
+    /// Bytes reserved in front of every outgoing payload: Ethernet + IPv6 + TCP (74),
+    /// rounded up so the payload starts 4-byte aligned. With an MSS of 1460 a segment fills
+    /// the buffer exactly (76 + 1460 = PacketBuffer::capacity).
+    static constexpr std::size_t headroom = 76;
+    static_assert(headroom + Cfg::tcp_mss <= PacketBuffer::capacity);
     static constexpr std::size_t rx_reserve = Cfg::rx_reserve;
     static constexpr std::size_t max_interfaces = Cfg::interfaces;
     static constexpr std::uint32_t arp_timeout_ms = 300'000;
@@ -152,8 +170,9 @@ public:
 
     using TcpLayer = Tcp<Stack, Cfg>;
     using TcpConnection = typename TcpLayer::Connection;
+    using Ipv6Layer = Ipv6<Stack, Cfg>;
 
-    explicit Stack(Pool& pool) noexcept : pool_(pool), tcp_(*this) {}
+    explicit Stack(Pool& pool) noexcept : pool_(pool), tcp_(*this), ip6_(*this) {}
 
     Stack(const Stack&) = delete;
     Stack& operator=(const Stack&) = delete;
@@ -179,6 +198,9 @@ public:
             Interface& i = interfaces_[n];
             if (const bool up = i.driver.link_up(i.driver.self); up != i.link) {
                 i.link = up;
+                if constexpr (Cfg::ipv6) {
+                    ip6_.link_changed(id, up);
+                }
                 for (const auto* h : handlers_) {
                     if (h != nullptr && h->link_changed != nullptr) {
                         h->link_changed(h->context, id, up);
@@ -191,6 +213,9 @@ public:
             }
             service_arp(id);
             service_claim(id);
+            if constexpr (Cfg::ipv6) {
+                ip6_.service(id);
+            }
         }
         tcp_.service();
     }
@@ -216,6 +241,11 @@ public:
             }
             if (i.claim.phase == ClaimPhase::Probing || i.claim.phase == ClaimPhase::Announcing) {
                 take(i.claim.next_ms);
+            }
+        }
+        if constexpr (Cfg::ipv6) {
+            if (const std::uint32_t t = ip6_.next_deadline(); t != 0) {
+                take(t);
             }
         }
         return best;
@@ -255,6 +285,9 @@ public:
     /// Interface a packet to `destination` leaves through (any_interface: no route).
     [[nodiscard]] InterfaceId route(const IpAddress& destination) const noexcept {
         if (!destination.is_v4()) {
+            if constexpr (Cfg::ipv6) {
+                return ip6_.route(destination.v6());
+            }
             return any_interface;
         }
         return route_v4(destination.v4());
@@ -263,7 +296,11 @@ public:
 
     /// Our address on interface `id` for packets to `destination` (connect()).
     [[nodiscard]] IpAddress source_address(InterfaceId id, const IpAddress& destination) const noexcept {
-        static_cast<void>(destination);
+        if constexpr (Cfg::ipv6) {
+            if (!destination.is_v4()) {
+                return ip6_.source_for(id, destination.v6());
+            }
+        }
         return local_address(id);
     }
 
@@ -299,6 +336,18 @@ public:
             }
         }
         return false;
+    }
+
+    /// The IPv6 layer: addresses, neighbor cache, statistics (Cfg::ipv6).
+    [[nodiscard]] Ipv6Layer& ipv6() noexcept
+        requires(Cfg::ipv6)
+    {
+        return ip6_;
+    }
+    [[nodiscard]] const Ipv6Layer& ipv6() const noexcept
+        requires(Cfg::ipv6)
+    {
+        return ip6_;
     }
 
     /// Subscribe to interface events (the handler must stay valid).
@@ -376,7 +425,10 @@ public:
     bool udp_send_on(InterfaceId id, PacketRef payload, const IpAddress& destination, std::uint16_t destination_port,
                      std::uint16_t source_port) noexcept {
         if (!destination.is_v4()) {
-            ++stats_.tx_dropped;  // no IPv6 yet
+            if constexpr (Cfg::ipv6) {
+                return udp_send6(id, std::move(payload), destination.v6(), destination_port, source_port);
+            }
+            ++stats_.tx_dropped;
             return false;
         }
         contract_assert(payload && payload->headroom() >= udp_header_size + ipv4_header_size + ethernet_header_size);
@@ -402,7 +454,11 @@ public:
     bool send_ip(PacketRef packet, const IpAddress& destination, std::uint8_t protocol,
                  const IpAddress& source = {}) noexcept {
         if (!destination.is_v4()) {
-            ++stats_.tx_dropped;  // no IPv6 yet
+            if constexpr (Cfg::ipv6) {
+                return ip6_.send_from(std::move(packet), destination.v6(), protocol,
+                                      source.is_v4() ? Ipv6Address{} : source.v6());
+            }
+            ++stats_.tx_dropped;
             return false;
         }
         return send_ipv4(std::move(packet), destination.v4(), protocol, source.v4());
@@ -469,6 +525,43 @@ public:
     }
 
 private:
+    friend Ipv6Layer;
+
+    struct NoIpv6 {
+        explicit NoIpv6(Stack&) noexcept {}
+    };
+
+    bool udp_send6(InterfaceId id, PacketRef payload, const Ipv6Address& destination, std::uint16_t destination_port,
+                   std::uint16_t source_port) noexcept
+        requires(Cfg::ipv6)
+    {
+        const Ipv6Address source = ip6_.source_for(id, destination);
+        if (source.is_unspecified() && !destination.is_multicast()) {
+            ++stats_.tx_dropped;  // no usable address (yet)
+            return false;
+        }
+        const Ipv6Address src = source.is_unspecified() ? ip6_.link_local(id) : source;
+        contract_assert(payload && payload->headroom() >= udp_header_size + ipv6_header_size + ethernet_header_size);
+        PacketBuffer& b = *payload;
+        std::byte* h = b.push_front(udp_header_size);
+        store_be16(h, source_port);
+        store_be16(h + 2, destination_port);
+        store_be16(h + 4, static_cast<std::uint16_t>(b.size()));
+        store_be16(h + 6, 0);
+        const std::uint16_t sum =
+            checksum_finish(checksum_add(b.bytes(), pseudo_header_sum(src, destination, ip_proto_udp, b.size())));
+        store_be16(h + 6, sum == 0 ? 0xFFFF : sum);
+        return ip6_.send(id, std::move(payload), src, destination, ip_proto_udp);
+    }
+
+    void ipv6_event(InterfaceId id, const Ipv6Address& address, ip6::AddressEvent event) noexcept {
+        for (const auto* h : handlers_) {
+            if (h != nullptr && h->ipv6_address != nullptr) {
+                h->ipv6_address(h->context, id, address, event);
+            }
+        }
+    }
+
     struct ArpEntry {
         Ipv4Address ip{};
         MacAddress mac{};
@@ -569,11 +662,17 @@ private:
             return;
         }
         const std::uint16_t type = load_be16(b.data() + 12);
+        const MacAddress from = MacAddress::load(b.data() + 6);
+        const bool link_multicast = (std::to_integer<std::uint8_t>(b.data()[0]) & 1) != 0;
         b.pull_front(ethernet_header_size);
         if (type == ethertype_arp) {
             arp_input(id, std::move(frame));
         } else if (type == ethertype_ipv4) {
             ipv4_input(id, std::move(frame));
+        } else if (Cfg::ipv6 && type == ethertype_ipv6) {
+            if constexpr (Cfg::ipv6) {
+                ip6_.input(id, std::move(frame), from, link_multicast);
+            }
         } else {
             ++stats_.rx_dropped;
         }
@@ -656,7 +755,7 @@ private:
         b.pull_front(header_len);
         switch (protocol) {
             case ip_proto_icmp: icmp_input(id, std::move(packet), src, dst); break;
-            case ip_proto_udp: udp_input(id, std::move(packet), src, dst); break;
+            case ip_proto_udp: udp_input(id, packet, src, dst, false); break;
             case ip_proto_tcp:
                 if (dst == local_address(id)) {
                     tcp_.input(std::move(packet), src, dst, id);
@@ -709,22 +808,25 @@ private:
         send_ipv4_on(id, std::move(packet), src, ip_proto_icmp);
     }
 
-    void udp_input(InterfaceId id, PacketRef packet, Ipv4Address src, Ipv4Address dst) noexcept {
+    /// A datagram (data() at the UDP header); false: no socket took it (the IPv6 layer answers
+    /// with Port Unreachable). Malformed datagrams count as taken: nothing to answer.
+    bool udp_input(InterfaceId id, PacketRef& packet, const IpAddress& src, const IpAddress& dst, bool v6) noexcept {
         PacketBuffer& b = *packet;
         if (b.size() < udp_header_size) {
-            return;
+            return true;
         }
         const std::byte* h = b.data();
         const std::size_t length = load_be16(h + 4);
         if (length < udp_header_size || length > b.size()) {
             ++stats_.rx_dropped;
-            return;
+            return true;
         }
-        b.truncate(length);
-        if (load_be16(h + 6) != 0 &&
-            checksum_finish(checksum_add(b.bytes(), pseudo_sum(src, dst, ip_proto_udp, length))) != 0) {
+        // IPv6 has no "no checksum" (RFC 8200 8.1): a zero checksum is an error.
+        const bool unchecked = load_be16(h + 6) == 0;
+        if ((unchecked && v6) ||
+            (!unchecked && checksum_finish(checksum_add({h, length}, pseudo_sum(src, dst, ip_proto_udp, length))) != 0)) {
             ++stats_.rx_dropped;
-            return;
+            return true;
         }
         const std::uint16_t dst_port = load_be16(h + 2);
         for (const auto& s : udp_) {
@@ -732,9 +834,10 @@ private:
                 const UdpDatagram d{src, load_be16(h), dst, dst_port, id,
                                     std::span<const std::byte>(h + udp_header_size, length - udp_header_size)};
                 s.handler->received(s.handler->context, d);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     // ---- output -------------------------------------------------------------------
@@ -919,6 +1022,7 @@ private:
     std::array<Interface, Cfg::interfaces> interfaces_{};
     std::size_t interface_count_ = 0;
     TcpLayer tcp_;
+    [[no_unique_address]] std::conditional_t<Cfg::ipv6, Ipv6Layer, NoIpv6> ip6_;
     std::array<UdpSocket, Cfg::udp_sockets> udp_{};
     std::array<const NetEventHandler*, Cfg::event_handlers> handlers_{};
     StackStats stats_{};

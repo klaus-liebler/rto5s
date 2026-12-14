@@ -579,6 +579,22 @@ public:
         return peer.is_v4() ? local_mss : static_cast<std::uint16_t>(local_mss - 20);
     }
 
+    /// A smaller path MTU towards `peer` (RFC 8201 5.4, ICMPv6 Packet Too Big): new segments of
+    /// its connections fit; segments already sent go out in fragments if retransmitted.
+    void path_mtu(const IpAddress& peer, std::uint16_t mtu) noexcept {
+        const std::size_t headers = (peer.is_v4() ? 20u : 40u) + 20u;
+        if (mtu <= headers) {
+            return;
+        }
+        const auto mss = static_cast<std::uint16_t>(std::max<std::size_t>(mtu - headers, min_peer_mss));
+        for (auto& c : connections_) {
+            if (c.state_ != TcpState::Closed && c.remote_ip_ == peer && mss < c.mss_) {
+                c.mss_ = mss;
+                c.tx_window_limit_ = static_cast<std::uint32_t>(tx_segments) * c.mss_;
+            }
+        }
+    }
+
 private:
     static constexpr std::uint16_t first_ephemeral_port = 49152;
     static constexpr std::uint32_t ephemeral_ports = 65536 - first_ephemeral_port;

@@ -161,6 +161,7 @@ struct NetConfig : net::DefaultStackConfig {
     // 10 of the 36 buffers for the replies of interactive connections, however many
     // downloads run.
     static constexpr std::size_t tcp_bulk_connections = 2;
+    static constexpr bool ipv6 = true;
 };
 using Stack = net::Stack<Pool, NetConfig>;
 // Buffer budget (stack.hpp): the receive ring keeps its buffers, the reserve is for
@@ -848,6 +849,21 @@ bool rng_fill(std::span<std::byte> out) noexcept {
     return true;
 }
 
+// IPv6 addresses on the console (emulation/net_test.py reaches the device by its link-local one).
+const net::NetEventHandler ipv6_events{
+    .ipv6_address = [](void*, net::InterfaceId, const net::Ipv6Address& address, net::ip6::AddressEvent event) noexcept {
+        const auto text = net::to_text(address);
+        const char* what = event == net::ip6::AddressEvent::Added     ? "added"
+                           : event == net::ip6::AddressEvent::Removed ? "removed"
+                                                                      : "duplicate";
+        RTOS_LOG_INFO("ipv6: %.*s %s", static_cast<int>(text.size), text.chars.data(), what);
+        board::print("ipv6: ");
+        board::print(text.view());
+        board::print(" ");
+        board::print(what);
+        board::print("\n");
+    }};
+
 void net_main(void*) {
     board::init_ethernet();
     if (!ethernet.init(board::hclk_hz)) {
@@ -858,6 +874,7 @@ void net_main(void*) {
     const net::InterfaceId attached = stack.attach(ethernet);
     contract_assert(attached == eth_if);
     stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
+    stack.subscribe(ipv6_events);
 
     constexpr unsigned eth_irq = Ethernet::irq_number;
     board::nvic::ipr(eth_irq) = 6u << (8 - board::irq_priority_bits);

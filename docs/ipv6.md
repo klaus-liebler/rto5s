@@ -1,8 +1,36 @@
 # IPv6 - plan and state
 
-State (14.12.2026): the stack is IPv4 only (`stack.hpp`: "Not implemented: ... IPv6"). Every
-layer above it carries `Ipv4Address` (TCP connections, `UdpDatagram`, DHCP, DNS, mDNS, SNTP,
-MQTT, BACnet/IP). This document is the plan for dual stack; it is updated as phases land.
+State (14.12.2026): phases 1 to 4 are done. `IpAddress` runs through TCP, UDP and the services;
+`include/rtos/net/ipv6.hpp` (`Cfg::ipv6`) has the IPv6 header with its extension headers,
+ICMPv6, Neighbor Discovery, link-local addresses with RFC 7217 identifiers and DAD, router
+discovery, SLAAC with lifetimes and the two-hour rule, RDNSS, static addresses and routers, and
+the MLDv2 listener (with MLDv1 compatibility), a destination cache with Path MTU (RFC 8201) and
+Redirects, source fragmentation and reassembly. `fcu_net` runs dual stack: +15.8 KB flash and
++1.9 KB RAM for two interfaces (H563 build, `arm-none-eabi-size`). `emulation/net_test.py` has
+the PC ping the firmware in Renode over its link-local address and fetch its web page over
+HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Next: the services (phase 5).
+
+Deviations from the plan, open points:
+- `Stack::headroom` is 76, not 80: Ethernet + IPv6 + TCP = 74, and 76 + MSS 1460 fills a
+  1536-byte buffer exactly.
+- Redirect and Path MTU moved to phase 4: both need a destination cache, and Path MTU needs
+  source fragmentation (TCP retransmits segments built for the old MSS).
+- Router Advertisements create the router's neighbor entry from their source link-layer
+  option also in the hardened mode: that is how a host learns its routers. Against rogue RAs
+  only RA Guard in the switch helps (RFC 6105).
+- After a link-down only the static configuration stays: routers, prefixes and DNS servers
+  learned from RAs are forgotten (another network may be behind the link).
+- UDP over IPv6 to a closed port is answered with Port Unreachable; IPv4 still is not.
+- Reassembly uses one packet buffer per slot (`Cfg::ipv6_reassembly`, default 1) instead of a
+  3 KB block: datagrams up to 1482 bytes of fragmentable part, which is what the IPv6 minimum
+  MTU and the Ethernet MTU need; larger ones are dropped. A fragment that is not the first is
+  never taken for an ICMPv6 error (its bytes are no ICMPv6 header).
+- Path MTU: a Packet Too Big lowers the MTU of the destination (not below 1280, never raised by a
+  Packet Too Big), TCP lowers the MSS of its connections to that peer, and after 10 minutes the
+  link MTU is tried again (RFC 8201 5.3). Segments already built for the old MSS go out in
+  fragments.
+- The RFC 7217 secret falls back to the MAC; the boards should set one from their unique ID
+  (`stack.ipv6().set_secret()`).
 
 ## Goals
 
@@ -39,7 +67,7 @@ MQTT, BACnet/IP). This document is the plan for dual stack; it is updated as pha
   60 s timeout with Time Exceeded. The logo requires reassembly; IPv4 stays without.
 - Output: 40-byte header, flow label 0 or a hash of the 5-tuple (RFC 6437), source address
   selection (RFC 6724, reduced to: same scope, preferred over deprecated, longest prefix).
-  `Stack::headroom` grows from 64 to 80 (14 + 40 + 20 + 4, aligned); TCP MSS 1440 over IPv6.
+  `Stack::headroom` grows from 64 to 76 (14 + 40 + 20, aligned); TCP MSS 1440 over IPv6.
 - ICMPv6 (RFC 4443): echo, Destination Unreachable, Packet Too Big, Time Exceeded, Parameter
   Problem; token-bucket rate limit for errors; never an error for an error or a multicast
   (except Packet Too Big / Parameter Problem code 2).
@@ -126,10 +154,10 @@ Rough sizes (code without tests, from comparable parts of `stack.hpp`/`dhcp.hpp`
 
 | Phase | Content | Size |
 |---|---|---|
-| 1 | `Ipv6Address`/`IpAddress`, parse/format, checksum, headroom 80; `IpAddress` through TCP, UDP and all services (IPv4 behaviour unchanged, all tests green) | ~800 lines, mostly mechanical |
-| 2 | IPv6 input/output, extension headers, ICMPv6, neighbor cache, link-local + DAD, MLDv2, static IPv6 config; ping and TCP over link-local | ~1500 lines |
-| 3 | Router discovery, prefixes, SLAAC (RFC 7217), PMTU, Redirect, RDNSS | ~800 lines |
-| 4 | Fragment reassembly | ~300 lines |
+| 1 | `Ipv6Address`/`IpAddress`, parse/format, checksum; `IpAddress` through TCP, UDP and all services (IPv4 behaviour unchanged) | ~800 lines (done) |
+| 2 | IPv6 input/output, extension headers, ICMPv6, neighbor cache, link-local + DAD, MLDv2, static IPv6 config, headroom 76; ping and TCP over link-local | ~1500 lines (done) |
+| 3 | Router discovery, prefixes, SLAAC (RFC 7217), lifetimes, RDNSS | ~500 lines (done) |
+| 4 | Destination cache, Path MTU (RFC 8201) with source fragmentation, fragment reassembly, Redirect | ~600 lines (done) |
 | 5 | DNS AAAA, mDNS v6, SNTP/MQTT over v6, stateless DHCPv6 | ~600 lines |
 | 6 | Linux TAP target, scapy suite, TAHI run, ipv6toolkit/THC robustness, AFL harness, Renode test | ~1500 lines of tests and tooling |
 

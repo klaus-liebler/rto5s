@@ -76,7 +76,7 @@ sequenceDiagram
 
 - **No heap.** `malloc` is not linked. wolfSSL runs with `WOLFSSL_STATIC_MEMORY` from a pool that the application passes in. Its bucket layout comes from measurements ([decisions](decisions.md#wolfssl-pool-sized-from-measurements)).
 - **DMA memory.** The linker script has a region for DMA (`RAM_DMA`: on the STM32H563 64 KB at 0x20090000, on the STM32H743 in the D2 SRAM) that the MPU makes non-cacheable. Objects that a DMA engine touches carry `RTOS_DMA_BUFFER`: the packet pool, the Ethernet descriptors and any application DMA target.
-- **Zero-copy packets.** Every transmit buffer comes from `Stack::allocate()` with 64 bytes of headroom. Each layer prepends its header with `push_front` instead of copying the payload.
+- **Zero-copy packets.** Every transmit buffer comes from `Stack::allocate()` with 76 bytes of headroom. Each layer prepends its header with `push_front` instead of copying the payload.
 - **Stacks.** Thread stacks are static arrays. PSPLIM guards them on the hardware and in QEMU. Renode does not enforce PSPLIM, so stacks are sized from the frames of the deepest path (`arm-none-eabi-objdump -d`, `sub sp`), not only from stack painting.
 - **Contracts.** Preconditions are C++26 contracts. The host uses the `enforce` semantic, the target uses `quick_enforce` (trap without library code).
 

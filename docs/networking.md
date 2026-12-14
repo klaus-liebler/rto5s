@@ -1,6 +1,6 @@
 # Networking
 
-The IP stack ([include/rtos/net](../include/rtos/net)) is a zero-copy IPv4 stack for one thread. It runs with several interfaces, and every service runs in the same network thread.
+The IP stack ([include/rtos/net](../include/rtos/net)) is a zero-copy dual stack (IPv4, and IPv6 with `Cfg::ipv6`: [ipv6.md](ipv6.md)) for one thread. It runs with several interfaces, and every service runs in the same network thread.
 
 ## Network thread
 
@@ -46,7 +46,7 @@ A **service** is anything with `void service() noexcept` and `std::uint32_t next
 ## Packet buffers
 
 - `PacketPool<N>` holds all frames of all interfaces. It lives in the non-cacheable DMA region (`RTOS_DMA_BUFFER`).
-- Every transmit buffer comes from `Stack::allocate()` with 64 bytes of headroom. Ethernet, IPv4 and TCP need 54 bytes. Each layer only moves the start of the data forward (`push_front`) and writes its header there.
+- Every transmit buffer comes from `Stack::allocate()` with 76 bytes of headroom. Ethernet, IPv6 and TCP need 74 bytes (IPv4: 54). Each layer only moves the start of the data forward (`push_front`) and writes its header there.
 - TCP passes data without copies inside the stack. `read()`/`write()` copy once at the application boundary, so the application never holds pool buffers (the budget below stays a static check) and parsers see a contiguous stream. Data that is only passed on can skip that copy: `peek()` shows the oldest received segment in its buffer and `consume(n)` releases it (valid until the next call into the stack; never hold it across `service()`), and `allocate()` + `send()` build a segment in place. Which one fits (an upload to the SD card, a parser, generated data), and why the copy exists: [Performance](performance.md#tcp-comfort-and-performance-interfaces).
 - Throughput is bounded by the window (`tcp_rx_segments`/`tcp_tx_segments` x MSS per round trip) and the transmit ring must hold a whole window: [Performance](performance.md#ethernet-throughput).
 - Budget: the RX ring keeps its buffers, a receive reserve is for receiving only, and every TCP connection must be able to send at least one segment. The examples check this with a `static_assert`.
