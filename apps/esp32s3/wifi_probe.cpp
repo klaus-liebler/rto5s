@@ -6,11 +6,13 @@
 //
 //   REG <address> <value>         the MAC/WDEV registers the start-up writes (QEMU trace), after
 //                                 esp_wifi_start, after the scan and while receiving
-//   IRQ <mac 0xC3C> <wdev 0x118> <count>   the interrupt status the libraries' handler sees
+//   IRQ <mac 0xC3C> <wdev 0x118> <count>   the interrupt status the libraries' handler sees, per
+//                                 window: start and scan, idle, monitor mode, 20 probe requests
 //   TXD / RXD <address> <words>   a TX descriptor after the scan, the RX ring while monitoring
 //   PKT <type> <len> <bytes>      what the libraries hand to a promiscuous callback
 //
-// Reads only (no register is written by this code); transmits only the scan's probe requests.
+// Reads only (no register is written by this code); transmits only probe requests (the scan's and
+// 20 of its own on channel 6).
 // Ends with "SELFTEST RESULT: PASS/FAIL (k/n)". In QEMU it runs to the end without a radio.
 #include <array>
 #include <cstddef>
@@ -33,6 +35,7 @@ extern "C" {
 int esp_wifi_set_promiscuous(bool enable);
 int esp_wifi_set_promiscuous_rx_cb(void (*cb)(void* buf, int type));
 int esp_wifi_set_channel(std::uint8_t primary, int second);  // WIFI_SECOND_CHAN_NONE = 0
+int esp_wifi_80211_tx(int interface, const void* buffer, int len, bool en_sys_seq);
 }
 
 namespace {
@@ -140,11 +143,15 @@ void dump_descriptor(std::string_view tag, std::uint32_t d) {
 
 // ---- interrupt status, recorded in the Wi-Fi interrupt before the libraries handle it ----------
 struct IrqSample {
+    std::uint32_t window;  // which phase of the run (see window_names)
     std::uint32_t mac;
     std::uint32_t wdev;
     std::uint32_t count;
 };
-std::array<IrqSample, 48> irq_samples{};
+std::array<IrqSample, 96> irq_samples{};
+volatile std::uint32_t window = 0;
+constexpr std::array<std::string_view, 4> window_names{"start and scan", "idle, station not connected",
+                                                       "monitor mode (RX)", "20 probe requests sent (TX)"};
 volatile std::uint32_t irq_distinct = 0;
 volatile std::uint32_t irq_overflow = 0;
 
@@ -152,14 +159,15 @@ void observe_interrupt() noexcept {
     const std::uint32_t mac = read(mac_int_status);
     const std::uint32_t wdev = read(wdev_int_status);
     const std::uint32_t n = irq_distinct;
+    const std::uint32_t w = window;
     for (std::uint32_t i = 0; i < n; ++i) {
-        if (irq_samples[i].mac == mac && irq_samples[i].wdev == wdev) {
+        if (irq_samples[i].window == w && irq_samples[i].mac == mac && irq_samples[i].wdev == wdev) {
             ++irq_samples[i].count;
             return;
         }
     }
     if (n < irq_samples.size()) {
-        irq_samples[n] = {mac, wdev, 1};
+        irq_samples[n] = {w, mac, wdev, 1};
         irq_distinct = n + 1;
     } else {
         irq_overflow = irq_overflow + 1;
@@ -170,6 +178,7 @@ void observe_interrupt() noexcept {
 volatile std::uint32_t packets = 0;
 std::array<std::array<std::uint32_t, 24>, 4> first_packets{};
 std::array<int, 4> first_types{};
+volatile std::uint32_t first_buffer = 0;  // where the libraries' buffer lies: in the RX ring or a copy
 
 void on_packet(void* buf, int type) {
     const std::uint32_t n = packets;
@@ -179,6 +188,9 @@ void on_packet(void* buf, int type) {
             first_packets[n][i] = w[i];
         }
         first_types[n] = type;
+        if (n == 0) {
+            first_buffer = reinterpret_cast<std::uintptr_t>(buf);
+        }
     }
     packets = n + 1;
 }
@@ -204,6 +216,8 @@ void monitor() {
     (void)esp_wifi_set_promiscuous(false);
     con::write("[probe] promiscuous callbacks: ");
     con::write_dec(packets);
+    con::write(", first buffer at ");
+    con::write_hex(first_buffer);
     con::write("\n");
     for (unsigned i = 0; i < first_packets.size() && i < packets; ++i) {
         con::write("PKT type ");
@@ -216,10 +230,42 @@ void print_interrupts() {
     con::write("[probe] interrupt status (MAC 0xC3C, WDEV 0x118, count), overflow ");
     con::write_dec(irq_overflow);
     con::write("\n");
-    for (std::uint32_t i = 0; i < irq_distinct; ++i) {
-        std::array<std::uint32_t, 2> w{irq_samples[i].wdev, irq_samples[i].count};
-        hex_line("IRQ", irq_samples[i].mac, w.data(), 2);
+    for (std::uint32_t win = 0; win < window_names.size(); ++win) {
+        con::write("[probe] window ");
+        con::write_dec(win);
+        con::write(": ");
+        con::write(window_names[win]);
+        con::write("\n");
+        for (std::uint32_t i = 0; i < irq_distinct; ++i) {
+            if (irq_samples[i].window == win) {
+                std::array<std::uint32_t, 2> w{irq_samples[i].wdev, irq_samples[i].count};
+                hex_line("IRQ", irq_samples[i].mac, w.data(), 2);
+            }
+        }
     }
+}
+
+/// 20 probe requests (wildcard SSID, 1/2/5.5/11 Mb/s), the frame a scan sends, through the raw TX
+/// path; RX stays as the idle station has it. One every 100 ms.
+void transmit(const std::uint8_t* mac) {
+    std::array<std::uint8_t, 24 + 2 + 6> frame{
+        0x40, 0x00, 0x00, 0x00,                          // probe request, duration
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff,              // DA broadcast
+        0, 0, 0, 0, 0, 0,                                // SA: the station
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff,              // BSSID wildcard
+        0x00, 0x00,                                      // sequence (the libraries fill it)
+        0x00, 0x00,                                      // SSID: wildcard
+        0x01, 0x04, 0x02, 0x04, 0x0b, 0x16,              // supported rates
+    };
+    for (unsigned i = 0; i < 6; ++i) {
+        frame[10 + i] = mac[i];
+    }
+    unsigned ok = 0;
+    for (unsigned i = 0; i < 20; ++i) {
+        ok += esp_wifi_80211_tx(wifi::wifi_if_sta, frame.data(), static_cast<int>(frame.size()), true) == 0 ? 1u : 0u;
+        kernel.sleep(100);
+    }
+    report("20 probe requests queued (esp_wifi_80211_tx)", ok == 20);
 }
 
 Kernel::Thread main_thread;
@@ -254,7 +300,17 @@ void main_entry(void*) {
         dump_descriptor("TXD", dma_base | (slot & 0xfffffu));
     }
 
+    window = 1;
+    kernel.sleep(2000);
+    window = 2;
     monitor();
+    window = 3;
+    (void)esp_wifi_set_channel(6, 0);
+    std::uint8_t mac[6];
+    (void)g_wifi_osi_funcs._read_mac(mac, 0);
+    transmit(mac);
+    kernel.sleep(200);
+    window = 4;
     print_interrupts();
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
