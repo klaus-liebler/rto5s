@@ -61,14 +61,66 @@ inline void field(std::uintptr_t a, std::uint32_t mask, std::uint32_t v) noexcep
 [[nodiscard]] inline std::uint32_t wakeup_cause() noexcept { return detail::read(reg::wakeup_cause) & 0x1FFFF; }
 
 struct Result {
-    bool rejected;            ///< the sleep was refused (SLP_REJECT), never with no reject source
-    std::uint32_t cause;      ///< SLP_WAKEUP_CAUSE: rtc_timer_trig_en for the timer
+    bool rejected;            ///< the sleep was refused (SLP_REJECT): a wake-up source was active
+    std::uint32_t cause;      ///< SLP_WAKEUP_CAUSE (rtc_timer_trig_en, gpio_trig_en, uart*_trig_en)
+    std::uint32_t reject_cause = 0;  ///< SLP_REJECT_CAUSE when rejected
 };
+
+/// Light sleep wake-up sources besides the RTC timer (a template argument: what wakes the chip is
+/// fixed at compile time). GPIO: level only (ESP-IDF gpio_wakeup_enable: GPIO_PINn_INT_TYPE 4/5,
+/// GPIO_PINn_WAKEUP_ENABLE, RTC_GPIO_TRIG_EN); the pads' input must be enabled (pad configuration).
+/// UART: the RX line's rising edges (esp_sleep_enable_uart_wakeup, uart_ll_set_wakeup_edge_thrd:
+/// UART_ACTIVE_THRESHOLD = edges - 3); the characters that wake the chip are lost; the UART's clock
+/// must run in sleep (the rto5s UART driver clocks it from XTAL, which stays on). A source that is
+/// already active rejects the sleep (ESP-IDF's light sleep: reject = wake-up sources).
+struct WakeSources {
+    std::uint64_t gpio_high = 0;  ///< bit n: GPIOn high wakes
+    std::uint64_t gpio_low = 0;   ///< bit n: GPIOn low wakes
+    bool uart0 = false, uart1 = false;
+    std::uint16_t uart_edges = 3;  ///< 3..1026
+
+    [[nodiscard]] constexpr std::uint32_t triggers() const noexcept {
+        return ((gpio_high | gpio_low) != 0 ? gpio_trig_en : 0u) | (uart0 ? uart0_trig_en : 0u) |
+               (uart1 ? uart1_trig_en : 0u);
+    }
+};
+
+/// The pads' and UARTs' part of `W` (once, before the first sleep with it).
+template <WakeSources W>
+void configure_wake() noexcept {
+    static_assert((W.gpio_high & W.gpio_low) == 0, "a pad wakes on one level");
+    static_assert(((W.gpio_high | W.gpio_low) >> 49) == 0, "GPIO0..48");
+    static_assert(W.uart_edges >= 3 && W.uart_edges <= 1026, "UART_ACTIVE_THRESHOLD + 3");
+    for (unsigned n = 0; n < 49; ++n) {
+        const bool high = ((W.gpio_high >> n) & 1) != 0, low = ((W.gpio_low >> n) & 1) != 0;
+        if (high || low) {
+            detail::field(gpio_pin0 + 4 * n, gpio_int_type_mask | gpio_wakeup_enable,
+                          (high ? gpio_int_high_level : gpio_int_low_level) << gpio_int_type_shift |
+                              gpio_wakeup_enable);
+        }
+    }
+    if constexpr (W.uart0) {
+        detail::field(uart0_sleep_conf, uart_active_threshold_mask, W.uart_edges - 3u);
+    }
+    if constexpr (W.uart1) {
+        detail::field(uart1_sleep_conf, uart_active_threshold_mask, W.uart_edges - 3u);
+    }
+}
+
+/// Undoes configure_wake<W>(): the pads' interrupt type and wake-up enable back to 0.
+template <WakeSources W>
+void clear_wake() noexcept {
+    for (unsigned n = 0; n < 49; ++n) {
+        if ((((W.gpio_high | W.gpio_low) >> n) & 1) != 0) {
+            detail::field(gpio_pin0 + 4 * n, gpio_int_type_mask | gpio_wakeup_enable, 0);
+        }
+    }
+}
 
 namespace detail {
 /// Steps 1-5, all of it in IRAM: from the switch to the crystal until the PLL runs again nothing
 /// may come from flash (its clock is the PLL's).
-template <clock::ClockTree T>
+template <clock::ClockTree T, WakeSources W>
 [[gnu::section(".iram1.sleep"), gnu::noinline, gnu::flatten]] Result enter_light(std::uint32_t ticks) noexcept {
     using namespace reg;
     std::uint32_t ps;
@@ -107,8 +159,8 @@ template <clock::ClockTree T>
     set(slp_timer1, main_timer_alarm_en);
 
     // 4. rtc_sleep_start / rtc_sleep_finish
-    field(wakeup_state, wakeup_ena_mask, rtc_timer_trig_en << wakeup_ena_shift);
-    field(slp_reject_conf, sleep_reject_ena_mask, 0);
+    field(wakeup_state, wakeup_ena_mask, (rtc_timer_trig_en | W.triggers()) << wakeup_ena_shift);
+    field(slp_reject_conf, sleep_reject_ena_mask, W.triggers() << sleep_reject_ena_shift);
     write(int_clr, slp_reject_int | slp_wakeup_int);
     set(state0, slp_reject_cause_clr);
     set(state0, sleep_en);
@@ -117,7 +169,7 @@ template <clock::ClockTree T>
     const bool rejected = (read(int_raw) & slp_reject_int) != 0;
     write(int_clr, slp_reject_int | slp_wakeup_int);
     field(timer2, touch_start_wait_mask, touch_start_wait_default << touch_start_wait_shift);
-    const Result r{rejected, read(reg::wakeup_cause) & 0x1FFFF};
+    const Result r{rejected, read(reg::wakeup_cause) & 0x1FFFF, rejected ? read(reject_cause) & 0x3FFFF : 0u};
 
     // 5. the clock tree again (the PLL was powered down while asleep)
     clock::configure<T>();
@@ -198,9 +250,10 @@ Result deep_sleep(std::uint32_t ticks) noexcept {
 
 /// Light sleep for `ticks` RTC_SLOW ticks (about 7.4 us each on RC_SLOW). Interrupts are off for
 /// the whole call; the console should be flushed before (its clock changes). Returns how it ended.
-template <clock::ClockTree T>
+/// With wake-up sources `W` (configure_wake<W>() first): ends at the alarm or when one fires.
+template <clock::ClockTree T, WakeSources W = WakeSources{}>
 Result light_sleep(std::uint32_t ticks) noexcept {
-    return detail::enter_light<T>(ticks);
+    return detail::enter_light<T, W>(ticks);
 }
 
 }  // namespace rtos::port::esp32s3::sleep

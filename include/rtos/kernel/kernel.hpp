@@ -168,7 +168,7 @@ public:
     Kernel() noexcept {
         register_thread(idle_, ThreadParams{.name = "idle",
                                             .entry = &idle_entry,
-                                            .arg = nullptr,
+                                            .arg = this,
                                             .stack = idle_stack_,
                                             .priority = idle_priority});
     }
@@ -614,6 +614,73 @@ public:
     }
 
     // =====================================================================
+    // Idle (tickless sleep, docs/kernel.md)
+    // =====================================================================
+
+    /// Run by the idle thread in place of Port::idle_wait(), with `context`. A hook that stops the
+    /// tick (a low-power sleep) takes the kernel lock, asks idle_may_sleep() and
+    /// ticks_until_timeout(), sleeps, and reports the ticks that passed with announce_ticks().
+    using IdleHook = void (*)(void* context) noexcept;
+    void set_idle_hook(IdleHook hook, void* context) noexcept {
+        Lock lock;
+        idle_context_ = context;
+        idle_hook_ = hook;
+    }
+
+    /// One step of the idle thread: the hook, or Port::idle_wait().
+    void idle_once() noexcept {
+        if (idle_hook_ != nullptr) {
+            idle_hook_(idle_context_);
+        } else {
+            Port::idle_wait();
+        }
+    }
+
+    /// The idle thread runs, no other thread is ready and no request from an interrupt waits to be
+    /// handled (kernel lock held: nothing can change that until the hook sleeps).
+    [[nodiscard]] bool idle_may_sleep() const noexcept {
+        return current_ == &idle_ && ready_.highest() == idle_priority && !ready_.has_peers(idle_) &&
+               deferred_.load(std::memory_order_relaxed) == nullptr && !wake_requests_pending();
+    }
+
+    /// Ticks from now until the earliest timeout (a sleep, a wait with timeout), at most `limit`
+    /// (also when no thread waits for a time). Kernel lock held.
+    [[nodiscard]] Tick ticks_until_timeout(Tick limit) const noexcept {
+        const Tick now = now_.load(std::memory_order_relaxed);
+        Tick next = limit;
+        for (const Thread* t : registry_) {
+            if (t->timer_link.linked()) {
+                const Tick d = t->wake_tick - now;  // wrap-around safe below 2^31 ticks
+                next = d < next ? d : next;
+            }
+        }
+        return next;
+    }
+
+    /// `ticks` ticks have passed without tick interrupts (the tick was stopped for a sleep): the
+    /// clock advances by them, timeouts that fell due on the way expire. The current thread's time
+    /// slice is not charged.
+    void announce_ticks(Tick ticks) noexcept {
+        HandlerLock lock;
+        for (Tick i = 0; i < ticks; ++i) {
+            const Tick now = now_.load(std::memory_order_relaxed) + 1;
+            now_.store(now, std::memory_order_relaxed);
+            if (now == 0) {
+                epoch_.store(epoch_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+            }
+            timers_.expire(now, [this](Thread& t) noexcept {
+                if (t.state == ThreadState::Waiting) {
+                    detach_from_wait_queue(t);
+                    t.wait_result = WaitResult::Timeout;
+                }
+                make_ready(t);
+            });
+        }
+        run_pending_work();
+        reschedule();
+    }
+
+    // =====================================================================
     // Introspection
     // =====================================================================
 
@@ -895,9 +962,10 @@ private:
         Port::park();
     }
 
-    static void idle_entry(void*) {
+    static void idle_entry(void* kernel) {
+        auto& self = *static_cast<Kernel*>(kernel);
         for (;;) {
-            Port::idle_wait();
+            self.idle_once();
         }
     }
 
@@ -918,6 +986,8 @@ private:
     bool yield_requested_ = false;  ///< yield() -> switch_context(): rotate the yielding thread
 
     Thread idle_{};
+    IdleHook idle_hook_ = nullptr;
+    void* idle_context_ = nullptr;
     alignas(8) std::array<std::byte, Cfg::idle_stack_bytes> idle_stack_{};
 };
 

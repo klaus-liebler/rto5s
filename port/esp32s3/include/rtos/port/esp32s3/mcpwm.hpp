@@ -17,8 +17,21 @@
 // resolution_hz / frequency_hz ticks (2..65536). Generator actions: high when the timer is 0,
 // low when it equals the comparator, so the duty is compare / period ticks; a comparator of 0 is
 // low all the time, one of the period ticks high all the time. New comparator values take effect
-// when the timer next passes 0 (no glitch). Dead time, carrier, fault and capture are not used
-// (dead-time generator bypassed).
+// when the timer next passes 0 (no glitch). Carrier, fault and capture are not used.
+//
+// Dead time (McpwmConfig::dead_time, for half bridges): B becomes A's complement, and neither
+// switches on until the other has been off for its delay - A's rising edge is delayed by
+// rising_ticks, B's (A's falling edge, inverted) by falling_ticks, in timer ticks:
+//
+//   using Bridge = Mcpwm<{..., .pin_a = {6}, .pin_b = {7}, ..., .dead_time = {.rising_ticks = 50,
+//                                                                            .falling_ticks = 50}}>;
+//   Bridge::set_duty_a(500);   // A high 450 of 1000 ticks, B high 450, both low 2 x 50
+//
+// That is ESP-IDF's "active high complementary" topology (mcpwm_generator_set_dead_time on
+// generator A for both outputs, esp_driver_mcpwm/src/mcpwm_gen.c): RED and FED both take PWMA
+// (RED_INSEL = FED_INSEL = 0), output A is the RED path, output B the FED path inverted
+// (FED_OUTINVERT), no swap, no dual-edge mode; the delays count the timer's prescaled clock
+// (DT_CLK_SEL 1) and take effect at once (UPMETHOD 0). Generator B and set_duty_b are unused then.
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/mcpwm_reg.h (timers at 0x04 + 0x10 t,
 // operators at 0x3C + 0x38 o, UPDATE_CFG 0x10C, CLK 0x120), reg_base.h (PWM0 0x6001E000, PWM1
@@ -65,18 +78,28 @@ inline constexpr std::uintptr_t clk_cfg = 0x0, operator_timersel = 0x38, update_
 [[nodiscard]] constexpr std::uintptr_t timer_status(unsigned t) noexcept { return 0x10 + 0x10 * t; }
 [[nodiscard]] constexpr std::uintptr_t op(unsigned o, std::uintptr_t off) noexcept { return 0x3C + 0x38 * o + off; }
 inline constexpr std::uintptr_t gen_stmp_cfg = 0x00, gen_tstmp_a = 0x04, gen_tstmp_b = 0x08, gen_cfg0 = 0x0C,
-                                gen_force = 0x10, gen_a = 0x14, gen_b = 0x18, dt_cfg = 0x1C;
+                                gen_force = 0x10, gen_a = 0x14, gen_b = 0x18, dt_cfg = 0x1C, dt_fed_cfg = 0x20,
+                                dt_red_cfg = 0x24;
 // generator actions (GENn_A/B): 0 none, 1 low, 2 high, 3 toggle; UTEZ [1:0], UTEA [5:4], UTEB [7:6]
 inline constexpr std::uint32_t gen_a_value = 2u << 0 | 1u << 4;  // high at 0, low at compare A
 inline constexpr std::uint32_t gen_b_value = 2u << 0 | 1u << 6;  // high at 0, low at compare B
 inline constexpr std::uint32_t stmp_on_tez = 1u | 1u << 4;        // A and B comparators: shadow -> active at TEZ
 inline constexpr std::uint32_t dt_bypass = 1u << 15 | 1u << 16;   // DT_A/B_OUTBYPASS (reset value)
+// DTn_CFG: RED_INSEL [11] = FED_INSEL [12] = 0 (PWMA), FED_OUTINVERT [14], no bypass, CLK_SEL [17] 1
+inline constexpr std::uint32_t dt_complementary = 1u << 14 | 1u << 17;
 inline constexpr std::uint32_t mod_up = 1u << 3, start_no_stop = 2u, stop_at_zero = 0u;
 }  // namespace detail
 
 }  // namespace rtos::port::esp32s3::mcpwm
 
 namespace rtos::port::esp32s3 {
+
+/// Dead time between the complementary outputs A and B, in timer ticks (1..65536 each); both 0:
+/// no dead-time generator, A and B independent.
+struct McpwmDeadTime {
+    std::uint32_t rising_ticks = 0;   ///< A switches on this long after B switched off
+    std::uint32_t falling_ticks = 0;  ///< B switches on this long after A switched off
+};
 
 struct McpwmConfig {
     std::uint8_t group;              ///< 0..1
@@ -85,6 +108,7 @@ struct McpwmConfig {
     gpio::Pin pin_b = {0xFF};        ///< 0xFF: no B output
     std::uint32_t resolution_hz;     ///< timer ticks per second
     std::uint32_t frequency_hz;      ///< PWM periods per second
+    McpwmDeadTime dead_time = {};    ///< nonzero: B is A's complement with these delays
 };
 
 template <McpwmConfig Config>
@@ -97,6 +121,10 @@ class Mcpwm {
     static_assert(gpio::usable(Config.pin_a), "MCPWM pin A: a GPIO that exists and is not flash/PSRAM");
     static constexpr bool has_b = Config.pin_b.number != 0xFF;
     static_assert(!has_b || gpio::usable(Config.pin_b), "MCPWM pin B: a GPIO that exists and is not flash/PSRAM");
+    static constexpr bool has_dead_time = Config.dead_time.rising_ticks != 0 || Config.dead_time.falling_ticks != 0;
+    static_assert(!has_dead_time || (has_b && Config.dead_time.rising_ticks >= 1 && Config.dead_time.falling_ticks >= 1 &&
+                                     Config.dead_time.rising_ticks <= 65536 && Config.dead_time.falling_ticks <= 65536),
+                  "MCPWM dead time: pin B, and both delays 1..65536 ticks");
 
     static constexpr std::uintptr_t base = mcpwm::detail::base[Config.group];
     static volatile std::uint32_t& reg(std::uintptr_t off) noexcept {
@@ -131,7 +159,15 @@ public:
         reg(op(Config.timer, gen_cfg0)) = 0;
         reg(op(Config.timer, gen_a)) = gen_a_value;
         reg(op(Config.timer, gen_b)) = gen_b_value;
-        reg(op(Config.timer, dt_cfg)) = dt_bypass;
+        if constexpr (has_dead_time) {
+            static_assert(Config.dead_time.rising_ticks + Config.dead_time.falling_ticks < period_ticks,
+                          "MCPWM dead time: both delays together shorter than a period");
+            reg(op(Config.timer, dt_red_cfg)) = Config.dead_time.rising_ticks - 1;
+            reg(op(Config.timer, dt_fed_cfg)) = Config.dead_time.falling_ticks - 1;
+            reg(op(Config.timer, dt_cfg)) = dt_complementary;
+        } else {
+            reg(op(Config.timer, dt_cfg)) = dt_bypass;
+        }
         constexpr auto pins = [] {
             if constexpr (has_b) {
                 return std::array{gpio::peripheral_output(Config.pin_a, static_cast<gpio::OutSignal>(signal_a)),
@@ -159,7 +195,9 @@ public:
         contract_assert(ticks <= period_ticks);
         reg(mcpwm::detail::op(Config.timer, mcpwm::detail::gen_tstmp_a)) = ticks;
     }
-    static void set_duty_b(std::uint32_t ticks) noexcept {
+    static void set_duty_b(std::uint32_t ticks) noexcept
+        requires(!has_dead_time)
+    {
         contract_assert(ticks <= period_ticks);
         reg(mcpwm::detail::op(Config.timer, mcpwm::detail::gen_tstmp_b)) = ticks;
     }

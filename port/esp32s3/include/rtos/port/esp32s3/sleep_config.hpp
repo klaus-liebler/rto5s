@@ -78,6 +78,17 @@ inline constexpr std::uint32_t dg_vdd_drv_b_slp_default = 0xF;
 inline constexpr std::uint32_t pll_buf_wait_slp_cycles = 1, ck8m_wait_slp_cycles = 4, xtl_buf_wait_slp_us = 250;
 inline constexpr std::uint32_t touch_start_wait_in_sleep = 0xFF, touch_start_wait_default = 0x10;
 inline constexpr std::uint32_t rtc_timer_trig_en = 1u << 3;  // RTC_TIMER_TRIG_EN
+// light sleep only (esp_hw_support/port/esp32s3/include/soc/rtc.h)
+inline constexpr std::uint32_t gpio_trig_en = 1u << 2, uart0_trig_en = 1u << 6, uart1_trig_en = 1u << 7;
+inline constexpr std::uint32_t sleep_reject_ena_shift = 12;
+inline constexpr std::uintptr_t reject_cause = reg::base + 0x128;  // RTC_CNTL_SLP_REJECT_CAUSE_REG
+// GPIO_PINn_REG (gpio_reg.h): INT_TYPE [9:7] (4 low level, 5 high level), WAKEUP_ENABLE [10]
+inline constexpr std::uintptr_t gpio_pin0 = 0x6000'4074;
+inline constexpr std::uint32_t gpio_int_type_shift = 7, gpio_int_type_mask = 0x7u << 7, gpio_wakeup_enable = 1u << 10;
+inline constexpr std::uint32_t gpio_int_low_level = 4, gpio_int_high_level = 5;
+// UART_SLEEP_CONF_REG (uart_reg.h, +0x38): ACTIVE_THRESHOLD [9:0]
+inline constexpr std::uintptr_t uart0_sleep_conf = 0x6000'0038, uart1_sleep_conf = 0x6001'0038;
+inline constexpr std::uint32_t uart_active_threshold_mask = 0x3FF;
 // deep sleep (rtc_sleep_get_default_config with esp_deep_sleep_start's flags: digital part, VDDSDIO,
 // 8 MHz oscillator, XTAL, Wi-Fi and RTC peripherals powered down; RTC memories kept; not the
 // ultra-low mode: the RTC regulator stays on)

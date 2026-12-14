@@ -316,7 +316,17 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   other direction. Board: AES-128-CTR 187 us/KB (about 700 cycles per block, mostly the register
   accesses and the wait); wolfCrypt's AES-128-GCM in software 583 us/KB. Bulk data would need the
   DMA block mode (GDMA). Both units: self-test in QEMU and on the board (FIPS 180-2, FIPS-197,
-  SP 800-38A vectors). Not yet wired into wolfSSL.
+  SP 800-38A vectors). In wolfSSL (`wolfcrypt_accel.hpp`, library `rtos_esp32s3_wolfcrypt`):
+  `wolfcrypt::enable_accelerators()` registers a crypto-callback device (`WOLF_CRYPTO_CB` +
+  `WOLF_CRYPTO_CB_FIND`: every wolfCrypt object uses it). SHA-1/256/512 updates run whole blocks
+  on the SHA unit, with the state in wolfCrypt's own object (the unit's state bytes are H in big
+  endian; a `ShaStream` holding the unit is saved first); the final padding stays in software.
+  AES-128/256-GCM: the counter mode on the AES unit, GHASH in wolfCrypt's software (its
+  `GHASH`), the tag checked before decrypting; AES-192 and everything else fall back to
+  software. `usb_net` and `wifi_web` enable it. `crypto_bench` compares software and unit
+  results (SHA in odd pieces, GCM with 12- and 16-byte IVs, a wrong tag) and times both; QEMU
+  (instruction counts, not cycles): SHA-256 1 KB 257 -> 41 us, AES-128-GCM 1 KB 520 -> 323 us.
+  Board figures: to measure.
 - RNG (`rng.hpp`, `Rng<clocks>`): WDEV_RND_REG with its entropy source switched on (RC_FAST
   clock; the radio adds RF noise while it runs), words at least 16 APB cycles apart as
   `esp_random()`; the SAR ADC noise ESP-IDF adds as insurance is left out (needs the ADC). The web
@@ -383,24 +393,45 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   RTC controller (ESP-IDF's oneshot), 12 bits, raw values; the initial code per attenuation by
   ESP-IDF's self-calibration (internal ground, binary search, mean of the middle eight of ten),
   as when the eFuse holds no ADC calibration. Self-test 33: GPIO2 driven high/low reads 4095/0
-  on the board (calibration 2272 at 12 dB); QEMU: patch 0017. Not yet: ADC2 (shared with Wi-Fi
-  through the arbiter), the digital controller with DMA, voltage curves from eFuse.
+  on the board (calibration 2272 at 12 dB); QEMU: patch 0017. ADC2: `Adc2<{channel 0..9
+  (GPIO11..20), atten}>` the same way, through its arbiter with ESP-IDF's default priorities
+  (Wi-Fi first): `read()` gives an empty optional when the conversion was not ours. Self-test:
+  GPIO15 driven high/low (QEMU patch 0035; board: to measure). Not yet: the digital controller
+  with DMA, voltage curves from eFuse.
 - MCPWM (`mcpwm.hpp`): `Mcpwm<{group, timer, pin_a, pin_b, resolution_hz, frequency_hz}>`, one
   timer counting up with its operator: edge-aligned PWM on A and B, duty per comparator, applied
   at the next period; both prescales from 160 MHz found at compile time. Self-test 34: 1 kHz with
-  25 %/75 % on GPIO6/7 and a duty change, board and QEMU (patch 0018). Not yet: dead time,
-  up-down counting, sync, fault, capture, carrier.
+  25 %/75 % on GPIO6/7 and a duty change, board and QEMU (patch 0018). Dead time
+  (`.dead_time = {rising_ticks, falling_ticks}`): B is A's inverted complement, A's rising edge
+  and B's (A's falling) delayed - ESP-IDF's active-high complementary topology for half bridges.
+  Self-test: 50 % with 50/80 ticks at 1 kHz, A 450, B 420 permille, both low 130, never both high
+  (QEMU patch 0035 models the dead-time block; board: to measure). Not yet: up-down counting,
+  sync, fault, capture, carrier.
 - I2S (`i2s.hpp`): `I2s<{port, sample_rate_hz, bits, mclk_multiple, bck, ws, dout, din, tx_dma,
   rx_dma}>`, standard (Philips) stereo as master, the receiver on the transmitter's clocks
   (ESP-IDF's full duplex), both directions through GDMA; the fractional MCLK divider computed at
   compile time as ESP-IDF does. Self-test 35: 48 kHz 16-bit, data out and back in on GPIO14,
-  128 samples in order in 2.67 ms, board and QEMU (patch 0019). Not yet: slave mode, TDM, PDM,
-  mono, continuous (ring) streaming.
+  128 samples in order in 2.67 ms, board and QEMU (patch 0019). TDM (`.slots = 2..16`, Philips:
+  WS half a frame, all slots active, at most 128 bits a frame) and slave (`.slave = true`: BCK and
+  WS from the pads). Self-test: I2S1 master sends 4-slot TDM frames on GPIO12-14, I2S0 as slave
+  receives them from the same pads, 128 samples in order from slot 0 (QEMU patch 0035; board: to
+  measure). PDM (`I2sPdm<{sample_rate_hz, tx_clk, dout, rx_clk, din, tx_dma, rx_dma}>`, I2S0):
+  16-bit stereo PCM through the PCM-to-PDM converter (ESP-IDF's default PDM TX settings: PDM clock
+  128 x sample rate, high-pass 35.5 Hz) and back through the PDM-to-PCM filter (down-sampling 16,
+  the same PDM clock), each direction with its own clock pin. Self-test: a 1 kHz sine sent on
+  GPIO14 and received from it, fitted over 8 periods (QEMU patch 0036 passes the PCM samples
+  unchanged; the converters' gain and filters on the board: to measure, the test accepts
+  amplitudes 2000..32000 for 8000 sent). Not yet: mono, PCM short frames, raw PDM, continuous
+  (ring) streaming.
 - Touch sensor (`touch.hpp`): `TouchSensor<{channels, charge_times, limits, speed, timeout}>`,
   one channel at a time by software start (ESP-IDF's oneshot scanning), raw counts, nothing on
   timeout; `gpio::analog(pin)` frees the pad. Self-test 36: T9 (GPIO9) free reads about 24400
-  three times on the board, driven low by its output it times out (QEMU: patch 0020). Not yet: FSM
-  timer scanning, benchmarks/thresholds/filters, deep-sleep wake-up, waterproof, proximity.
+  three times on the board, driven low by its output it times out (QEMU: patch 0020). FSM timer
+  scanning: `start_scanning()` measures all channels in the background, one every
+  `interval_cycles` RTC_SLOW cycles, `scan_done()` after each round, `last(ch)` the latest count.
+  Self-test: T8 and T9 in 30 ms, several rounds, counts near the software start's (QEMU patch
+  0035; board: to measure). Not yet: benchmarks/thresholds/filters, deep-sleep wake-up,
+  waterproof, proximity.
 - RTC watchdog (`rtc_wdt.hpp`): `RtcWatchdog<{timeout_ms, action, slow_hz}>`, stage 0 on
   RTC_SLOW (RC_SLOW, nominal 136 kHz, uncalibrated) with interrupt, CPU, system or RTC reset.
   Self-test 37: fed every 2 ms it stays quiet, starved a 20 ms timeout expires after 21.5 ms on
@@ -463,8 +494,24 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   which the sleep state machine powers down); the template's literal pool goes into IRAM by a rule
   in `esp32s3.ld`. Self-test 46: board 2080 RTC ticks for 2000 requested, 16.2 ms (RC_SLOW about
   128 kHz; the systimer keeps counting, XTAL stays on), cause RTC timer, 240 MHz again; QEMU patch
-  0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Not yet: GPIO/UART wake-up, powering
-  domains down in light sleep, the kernel's idle hook.
+  0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Wake-up sources
+  (`sleep::WakeSources`, template argument of `light_sleep`): GPIO pads at a level
+  (`gpio_high`/`gpio_low` masks: GPIO_PINn INT_TYPE 4/5 with WAKEUP_ENABLE) and UART0/1 RX edges
+  (UART_SLEEP_CONF ACTIVE_THRESHOLD = edges - 3); the same sources reject a sleep while active
+  (SLEEP_REJECT_ENA, as ESP-IDF), `Result::reject_cause` says which. Self-test: GPIO7 high and
+  UART1 RX (looped back on GPIO6, 0x55 at 9600 Bd) end a 150 ms sleep early; QEMU patch 0034
+  (RTC_CNTL looks at the sources every 100 us of a sleep, rejects when one is active at its
+  start; board: to measure).
+- Tickless idle (`idle_sleep.hpp`): `IdleSleep<Kernel, clocks, tick_hz, WakeSources,
+  min_ms>::install(kernel)` sets the kernel's idle hook (`Kernel::set_idle_hook`): when only the
+  idle thread is ready, nothing is pending and the next timeout is at least `min_ms` away
+  (`Kernel::ticks_until_timeout`), the idle thread light-sleeps until 1 ms before it, measures the
+  time asleep with the systimer (XTAL stays on), reprograms the tick (CCOMPARE0) and announces the
+  passed ticks (`Kernel::announce_ticks`: the timeouts on the way expire in order). Any interrupt
+  source in `WakeSources` (and the RTC alarm) ends the sleep early; other interrupts wait for it.
+  RC_SLOW is calibrated against the systimer at install. Self-test: a 100 ms `kernel.sleep()`
+  becomes one 99 ms light sleep, kernel clock and systimer agree within a tick (QEMU; board: to
+  measure). Not yet: powering domains down in light sleep.
 - Deep sleep (`sleep.hpp`): `sleep::deep_sleep<clocks>(ticks)` with `esp_deep_sleep_start`'s
   power-down set (digital part, Wi-Fi, RTC peripherals, VDDSDIO, XTAL, 8 MHz oscillator; RTC
   memories and regulator kept, not the ultra-low mode). The wake-up is a reset: the ROM boots the

@@ -32,6 +32,7 @@
 #include "rtos_ulp_ulp_selftest.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/sync/seqlock.hpp"
+#include "rtos/port/esp32s3/idle_sleep.hpp"
 #include "rtos/port/esp32s3/sleep.hpp"
 #include "rtos/ext_ram.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
@@ -1162,6 +1163,36 @@ using AdcPad = s3::Adc1<{.channel = 1, .atten = s3::adc::Atten::db12}>;
     selftest::report("ADC1: self-calibration, GPIO2 driven high and low reads near 4095 and 0",
                      AdcPad::calibration() > 0 && AdcPad::calibration() < 4096 && high > 3500 && low < 300);
 }
+
+// ADC2 through its arbiter (no Wi-Fi: every conversion is ours): channel 4 = GPIO15 driven high
+// and low, as ADC1 above.
+using AdcPad2 = s3::Adc2<{.channel = 4, .atten = s3::adc::Atten::db12}>;
+static_assert(AdcPad2::pin.number == 15);
+
+[[gnu::noinline]] void test_adc2() {
+    AdcPad2::init();
+    constexpr auto pins = std::array{gpio::output(AdcPad2::pin)};
+    gpio::configure<pins>();
+    gpio::write(AdcPad2::pin, true);
+    gpio_settle();
+    const auto high = AdcPad2::read();
+    gpio::write(AdcPad2::pin, false);
+    gpio_settle();
+    const auto low = AdcPad2::read();
+    constexpr auto off = std::array{gpio::input(AdcPad2::pin)};
+    gpio::configure<off>();
+    namespace con = s3::console;
+    con::write("[selftest] adc2: calibration ");
+    con::write_dec(AdcPad2::calibration());
+    con::write(" high ");
+    con::write_dec(high ? *high : 99999u);
+    con::write(" low ");
+    con::write_dec(low ? *low : 99999u);
+    con::write("\n");
+    selftest::report("ADC2: self-calibration, GPIO15 driven high and low reads near 4095 and 0",
+                     AdcPad2::calibration() > 0 && AdcPad2::calibration() < 4096 && high && low && *high > 3500 &&
+                         *low < 300);
+}
 }  // namespace
 
 namespace {
@@ -1202,6 +1233,45 @@ static_assert(Motor::period_ticks == 1000 && Motor::prescales.group == 1 && Moto
     con::write_dec(a2.high_permille);
     con::write("\n");
     selftest::report("MCPWM: 1 kHz on GPIO6/GPIO7, duty 25 % and 75 %, a new duty", ok);
+}
+
+// MCPWM dead time: the same timer as a half bridge, A at 50 % with 50 ticks rising and 80 ticks
+// falling delay, B its complement. A is high 450 permille, B 420, they are never high together,
+// and both are low 50 + 80 of 1000 ticks (sampled from both pads in one GPIO_IN read).
+using Bridge = s3::Mcpwm<{.group = 0, .timer = 1, .pin_a = {6}, .pin_b = {7}, .resolution_hz = 1'000'000,
+                          .frequency_hz = 1'000, .dead_time = {.rising_ticks = 50, .falling_ticks = 80}}>;
+
+[[gnu::noinline]] void test_mcpwm_dead_time() {
+    namespace st = s3::systimer;
+    Bridge::init();
+    Bridge::set_duty_a(500);
+    Bridge::start();
+    std::uint32_t a = 0, b = 0, both = 0, none = 0, total = 0;
+    const std::uint32_t t0 = st::now32();
+    while (st::now32() - t0 < 20'000 * (st::hz / 1'000'000)) {
+        const std::uint32_t in = *reinterpret_cast<volatile std::uint32_t*>(0x6000'403C);  // GPIO_IN
+        const bool la = (in >> 6) & 1, lb = (in >> 7) & 1;
+        a += la;
+        b += lb;
+        both += la && lb;
+        none += !la && !lb;
+        ++total;
+    }
+    Bridge::stop();
+    const auto pm = [&](std::uint32_t n) { return total == 0 ? 0u : n * 1000 / total; };
+    const auto near = [](std::uint32_t v, std::uint32_t want) { return v + 20 >= want && v <= want + 20; };
+    namespace con = s3::console;
+    con::write("[selftest] mcpwm dead time: A ");
+    con::write_dec(pm(a));
+    con::write(" permille, B ");
+    con::write_dec(pm(b));
+    con::write(", both low ");
+    con::write_dec(pm(none));
+    con::write(", both high ");
+    con::write_dec(both);
+    con::write(" samples\n");
+    selftest::report("MCPWM dead time: complementary outputs, never high together",
+                     total > 1000 && both == 0 && near(pm(a), 450) && near(pm(b), 420) && near(pm(none), 130));
 }
 }  // namespace
 
@@ -1255,6 +1325,132 @@ alignas(4) std::array<std::uint16_t, 256> i2s_rx{};
     selftest::report("I2S0: 48 kHz 16-bit stereo, data looped back on GPIO14, 128 samples in order",
                      done && match && us > 2'400 && us < 4'000);
 }
+
+// I2S TDM and slave: I2S1 as master sends 4-slot TDM frames (48 kHz, 16-bit slots, BCK 3.072 MHz)
+// on GPIO12 (BCK), 13 (WS), 14 (data); I2S0 as slave takes BCK, WS and data from the same pads
+// (configured first: the master's pins then drive them, the matrix inputs stay). The slave's
+// 256 bytes must be 128 consecutive samples of the master's 256, starting at a frame (slot 0).
+using TdmMaster = s3::I2s<{.port = 1, .sample_rate_hz = 48'000, .bits = 16, .bck = {12}, .ws = {13}, .dout = {14},
+                           .tx_dma = 4, .rx_dma = 1, .dma_max_bytes = 1024, .slots = 4}>;
+using TdmSlave = s3::I2s<{.port = 0, .sample_rate_hz = 48'000, .bits = 16, .bck = {12}, .ws = {13}, .din = {14},
+                          .tx_dma = 2, .rx_dma = 3, .dma_max_bytes = 1024, .slots = 4, .slave = true}>;
+static_assert(TdmMaster::bck_divider == 4);
+alignas(4) std::array<std::uint16_t, 256> tdm_tx{};
+alignas(4) std::array<std::uint16_t, 128> tdm_rx{};
+
+[[gnu::noinline]] void test_i2s_tdm_slave() {
+    namespace st = s3::systimer;
+    for (std::size_t i = 0; i < tdm_tx.size(); ++i) {
+        tdm_tx[i] = static_cast<std::uint16_t>(0x1000u * (i % 4) + i);  // slot number in the top nibble
+    }
+    tdm_rx.fill(0xEEEE);
+    TdmSlave::init();
+    TdmMaster::init();
+    TdmSlave::start({}, std::as_writable_bytes(std::span(tdm_rx)));
+    TdmMaster::start(std::as_bytes(std::span(tdm_tx)), {});
+    const std::uint32_t t0 = st::now32();
+    bool done = false;
+    while (!(done = TdmSlave::rx_done()) && st::now32() - t0 < 50'000 * (st::hz / 1'000'000)) {
+    }
+    TdmSlave::stop();
+    TdmMaster::stop();
+    std::size_t at = 0;
+    while (at + tdm_rx.size() <= tdm_tx.size() && tdm_tx[at] != tdm_rx[0]) {
+        ++at;
+    }
+    bool match = at + tdm_rx.size() <= tdm_tx.size() && at % 4 == 0;
+    for (std::size_t i = 0; match && i < tdm_rx.size(); ++i) {
+        match = tdm_rx[i] == tdm_tx[at + i];
+    }
+    namespace con = s3::console;
+    con::write("[selftest] i2s tdm slave: rx done ");
+    con::write_dec(done ? 1 : 0);
+    con::write(", from master sample ");
+    con::write_dec(at);
+    con::write(", rx[0..4] ");
+    for (std::size_t i = 0; i < 5; ++i) {
+        con::write_hex(tdm_rx[i]);
+        con::write(" ");
+    }
+    con::write("\n");
+    selftest::report("I2S TDM: 4 slots from I2S1 master to I2S0 slave over GPIO12-14, in order from slot 0",
+                     done && match);
+}
+
+// I2S PDM: I2S0 sends a 1 kHz sine (amplitude 8000, 48 kHz stereo PCM) through its PCM-to-PDM
+// converter on GPIO14 (PDM clock 6.144 MHz on GPIO12) and receives it back through its
+// PDM-to-PCM filter (its own clock on GPIO13, the same rate). The left channel of the last 384
+// received frames (8 periods, after the filters settled) is fitted with a 1 kHz sine: the fit must
+// carry at least 80 % of the signal's energy and its amplitude be 2000..32000 (the converters'
+// gain is not unity: high-pass and scaling).
+using Pdm = s3::I2sPdm<{.sample_rate_hz = 48'000, .tx_clk = {12}, .dout = {14}, .rx_clk = {13}, .din = {14},
+                        .tx_dma = 3, .rx_dma = 4, .dma_max_bytes = 4092}>;
+static_assert(Pdm::pdm_clock == 6'144'000);
+
+// sin(2 pi k / 48) * 2^14, k = 0..47, from a Taylor series at compile time
+constexpr std::array<std::int32_t, 48> sine48 = [] {
+    std::array<std::int32_t, 48> t{};
+    for (int k = 0; k < 48; ++k) {
+        double x = 2 * 3.14159265358979323846 * k / 48;
+        while (x > 3.14159265358979323846) {
+            x -= 2 * 3.14159265358979323846;
+        }
+        double term = x, sum = x;
+        for (int n = 1; n < 12; ++n) {
+            term *= -x * x / ((2 * n) * (2 * n + 1));
+            sum += term;
+        }
+        t[k] = static_cast<std::int32_t>(sum * 16384 + (sum >= 0 ? 0.5 : -0.5));
+    }
+    return t;
+}();
+alignas(4) std::array<std::int16_t, 2 * 960> pdm_tx{};
+alignas(4) std::array<std::int16_t, 2 * 960> pdm_rx{};
+
+[[gnu::noinline]] void test_i2s_pdm() {
+    namespace st = s3::systimer;
+    for (std::size_t f = 0; f < 960; ++f) {
+        const auto v = static_cast<std::int16_t>(sine48[f % 48] * 8000 / 16384);
+        pdm_tx[2 * f] = v;
+        pdm_tx[2 * f + 1] = v;
+    }
+    pdm_rx.fill(0);
+    Pdm::init();
+    constexpr std::size_t rx_frames = 900;  // the receiver needs a little less than is sent
+    Pdm::start(std::as_bytes(std::span(pdm_tx)), std::as_writable_bytes(std::span(pdm_rx).first(2 * rx_frames)));
+    const std::uint32_t t0 = st::now32();
+    bool done = false;
+    while (!(done = Pdm::rx_done()) && st::now32() - t0 < 60'000 * (st::hz / 1'000'000)) {
+    }
+    Pdm::stop();
+    // fit a sin + b cos over the last 384 frames (whole periods: the cross terms vanish)
+    std::int64_t a = 0, b = 0, energy = 0;
+    for (std::size_t f = rx_frames - 384; f < rx_frames; ++f) {
+        const std::int64_t x = pdm_rx[2 * f];
+        a += x * sine48[f % 48];
+        b += x * sine48[(f + 12) % 48];  // cos
+        energy += x * x;
+    }
+    // amplitude^2 = (2 a / (384 * 2^14))^2 + (2 b / ...)^2; fitted energy = amplitude^2 * 384 / 2
+    const double ka = 2.0 * static_cast<double>(a) / (384.0 * 16384.0), kb = 2.0 * static_cast<double>(b) / (384.0 * 16384.0);
+    const double amp2 = ka * ka + kb * kb;
+    const double fitted = amp2 * 384.0 / 2.0;
+    std::uint32_t amp = 0;  // integer square root of amp2
+    while (static_cast<double>(amp + 1) * (amp + 1) <= amp2) {
+        amp = amp + 1 + (static_cast<double>(amp * 2 + 2) * (amp * 2 + 2) <= amp2 ? amp + 1 : 0);
+    }
+    const auto share = energy == 0 ? 0u : static_cast<std::uint32_t>(fitted * 100.0 / static_cast<double>(energy));
+    namespace con = s3::console;
+    con::write("[selftest] i2s pdm: rx done ");
+    con::write_dec(done ? 1 : 0);
+    con::write(", 1 kHz amplitude ");
+    con::write_dec(amp);
+    con::write(", ");
+    con::write_dec(share);
+    con::write(" % of the energy\n");
+    selftest::report("I2S PDM: a 1 kHz sine through PCM-to-PDM and PDM-to-PCM on GPIO14 comes back",
+                     done && amp >= 2000 && amp <= 32000 && share >= 80);
+}
 }  // namespace
 
 namespace {
@@ -1291,6 +1487,41 @@ using Touch = s3::TouchSensor<{.channels = 1u << 9}>;
     con::write("\n");
     selftest::report("Touch: T9 measures when free, times out when its pad is driven low",
                      all && free[0] > 0 && !driven && again.has_value());
+}
+
+// Touch FSM timer: T8 and T9 scanned continuously, one channel every 150 RTC_SLOW cycles (about
+// 1.1 ms); in 30 ms several rounds finish and both channels hold a count near the software
+// measurement's.
+using TouchScan = s3::TouchSensor<{.channels = 1u << 8 | 1u << 9, .interval_cycles = 150}>;
+
+[[gnu::noinline]] void test_touch_scan() {
+    namespace st = s3::systimer;
+    TouchScan::init();
+    const auto ref = TouchScan::read(9);
+    TouchScan::start_scanning();
+    unsigned rounds = 0;
+    const std::uint32_t t0 = st::now32();
+    while (st::now32() - t0 < 30'000 * (st::hz / 1'000'000)) {
+        rounds += TouchScan::scan_done() ? 1u : 0u;
+    }
+    const std::uint32_t t8 = TouchScan::last(8), t9 = TouchScan::last(9);
+    TouchScan::stop_scanning();
+    const auto after = TouchScan::read(9);
+    namespace con = s3::console;
+    con::write("[selftest] touch scan: ");
+    con::write_dec(rounds);
+    con::write(" rounds, T8 ");
+    con::write_dec(t8);
+    con::write(" T9 ");
+    con::write_dec(t9);
+    con::write(" (software ");
+    con::write_dec(ref.value_or(0));
+    con::write("), software again ");
+    con::write_dec(after.value_or(0));
+    con::write("\n");
+    const auto near = [&](std::uint32_t v) { return ref && v * 4 >= *ref * 3 && v * 3 <= *ref * 4; };
+    selftest::report("Touch FSM timer: T8 and T9 scanned in the background, software start again after",
+                     rounds >= 3 && near(t8) && near(t9) && after.has_value());
 }
 }  // namespace
 
@@ -1951,6 +2182,90 @@ void core1_main() noexcept {
                      s3::app_cpu::running() && img.count >= 30 && img.tick >= 30 && torn == 0 && backwards == 0 &&
                          answered == 5);
 }
+
+// Light sleep wake-up sources (sleep::WakeSources): GPIO7 driven high with "high wakes" ends a
+// sleep of about 150 ms at once (the chip rejects it: the source is active when it starts), and
+// UART1 RX rising edges (UART1 TX looped through pad GPIO6, 16 x 0x55 at 9600 baud, about 17 ms)
+// end it long before its alarm. Cause or reject cause names the source.
+rtos::port::esp32s3::BufferedUart<rtos::port::esp32s3::uart1_hw, rtos::port::esp32s3::UartConfig{.baud = 9600}>
+    uart1_wake;
+
+[[gnu::noinline]] void test_sleep_wakeup() {
+    namespace sl = s3::sleep;
+    namespace con = s3::console;
+    namespace gpio = rtos::port::esp32s3::gpio;
+    constexpr std::uint32_t alarm = 20'000;  // RTC_SLOW ticks, about 150 ms
+    constexpr sl::WakeSources by_gpio{.gpio_high = 1ull << 7};
+    constexpr sl::WakeSources by_uart{.uart1 = true, .uart_edges = 3};
+    gpio::configure<std::array{
+        gpio::PinConfig{.pin = {6}, .mode = gpio::Mode::Output, .pull = gpio::Pull::Up, .has_out_signal = true,
+                        .out_signal = gpio::OutSignal::U1TXD, .has_in_signal = true,
+                        .in_signal = gpio::InSignal::U1RXD},
+        gpio::PinConfig{.pin = {7}, .mode = gpio::Mode::Output, .initial_high = true},
+    }>();
+    con::flush();
+    const auto sleep_for = [](auto do_sleep, sl::Result& r) {
+        const std::uint32_t t0 = s3::systimer::now32();
+        r = do_sleep();
+        return (s3::systimer::now32() - t0) / 16;  // us
+    };
+    sl::configure_wake<by_gpio>();
+    sl::Result rg{};
+    const std::uint32_t us_gpio = sleep_for([] { return sl::light_sleep<target::clocks, by_gpio>(alarm); }, rg);
+    sl::clear_wake<by_gpio>();
+
+    uart1_wake.start();
+    sl::configure_wake<by_uart>();
+    for (int i = 0; i < 16; ++i) {
+        *reinterpret_cast<volatile std::uint32_t*>(rtos::port::esp32s3::uart1_hw.base) = 0x55;  // UART_FIFO
+    }
+    sl::Result ru{};
+    const std::uint32_t us_uart = sleep_for([] { return sl::light_sleep<target::clocks, by_uart>(alarm); }, ru);
+    const auto source = [](const sl::Result& r) { return r.rejected ? r.reject_cause : r.cause; };
+    con::write("[selftest] wake-up: GPIO after ");
+    con::write_dec(us_gpio);
+    con::write(rg.rejected ? " us (rejected), UART after " : " us, UART after ");
+    con::write_dec(us_uart);
+    con::write(ru.rejected ? " us (rejected)\n" : " us\n");
+    sl::clear_wake<by_uart>();
+    selftest::report("Light sleep wake-up: a GPIO level and UART1 RX edges end the sleep early",
+                     (source(rg) & sl::gpio_trig_en) != 0 && us_gpio < 20'000 &&
+                         (source(ru) & sl::uart1_trig_en) != 0 && us_uart < 60'000);
+}
+
+// Tickless idle (IdleSleep): with the hook installed, a 100 ms kernel.sleep() of the only busy
+// thread becomes light sleep; the kernel clock and the systimer agree on the time asleep (within
+// a tick), and the sleep ended in time for the timeout.
+[[gnu::noinline]] void test_idle_sleep() {
+    namespace con = s3::console;
+    using Idle = s3::IdleSleep<std::remove_cvref_t<decltype(::kernel)>, target::clocks, 1000>;
+    con::flush();
+    Idle::install(::kernel);
+    ::kernel.sleep(1);  // on a tick
+    const auto k0 = ::kernel.now();
+    const std::uint32_t s0 = s3::systimer::now32();
+    ::kernel.sleep(100);
+    const auto k1 = ::kernel.now();
+    const std::uint32_t s1 = s3::systimer::now32();
+    ::kernel.set_idle_hook(nullptr, nullptr);
+    const std::uint32_t ms_sys = (s1 - s0) / 16'000;
+    const auto ms_kernel = static_cast<std::uint32_t>(k1 - k0);
+    const auto& st = Idle::stats();
+    con::write("[selftest] idle sleep: kernel ");
+    con::write_dec(ms_kernel);
+    con::write(" ms, systimer ");
+    con::write_dec(ms_sys);
+    con::write(" ms, ");
+    con::write_dec(st.sleeps);
+    con::write(" sleeps, ");
+    con::write_dec(static_cast<std::uint32_t>(st.slept_us / 1000));
+    con::write(" ms asleep, RC_SLOW ");
+    con::write_dec(Idle::rtc_slow_hz());
+    con::write(" Hz\n");
+    selftest::report("Tickless idle: light sleep in the idle thread, the kernel clock keeps time",
+                     st.sleeps >= 1 && st.slept_us >= 50'000 && ms_kernel >= 100 && ms_kernel <= 101 &&
+                         ms_sys + 1 >= ms_kernel && ms_sys <= ms_kernel + 1);
+}
 }  // namespace
 
 void selftest::target_tests() {
@@ -1975,9 +2290,14 @@ void selftest::target_tests() {
     test_pcnt();
     test_temperature();
     test_adc();
+    test_adc2();
     test_mcpwm();
+    test_mcpwm_dead_time();
     test_i2s();
+    test_i2s_tdm_slave();
+    test_i2s_pdm();
     test_touch();
+    test_touch_scan();
     test_rtc_wdt();
     test_lcd_i80();
     test_uhci();
@@ -1991,6 +2311,8 @@ void selftest::target_tests() {
     test_deep_sleep();
     test_ulp();
     test_amp();
+    test_sleep_wakeup();
+    test_idle_sleep();
 }
 
 extern "C" {
