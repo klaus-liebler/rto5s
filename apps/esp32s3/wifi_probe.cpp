@@ -13,7 +13,10 @@
 //
 // Reads only (no register is written by this code); transmits only probe requests (the scan's and
 // 20 of its own on channel 6).
-// Ends with "SELFTEST RESULT: PASS/FAIL (k/n)". In QEMU it runs to the end without a radio.
+// Ends with "SELFTEST RESULT: PASS/FAIL (k/n)". The checks hold on the board (access points in
+// range) and in QEMU, whose radio model (patch 0037) receives the frames of ESP32S3_WIFI_RX_PCAP
+// (the test gives it one beacon from tools/wifi_frames.py) and writes the sent ones to
+// ESP32S3_WIFI_TX_PCAP.
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -214,6 +217,7 @@ void monitor() {
     }
     dump_registers("while monitoring");
     (void)esp_wifi_set_promiscuous(false);
+    report("monitor mode receives frames", packets > 0);
     con::write("[probe] promiscuous callbacks: ");
     con::write_dec(packets);
     con::write(", first buffer at ");
@@ -293,6 +297,7 @@ void main_entry(void*) {
     con::write("[probe] ");
     con::write_dec(count);
     con::write(" access points\n");
+    report("the scan finds an access point", count >= 1);
     dump_registers("after the scan");
     {
         const std::uint32_t slot = read(tx_slot);
@@ -312,6 +317,13 @@ void main_entry(void*) {
     kernel.sleep(200);
     window = 4;
     print_interrupts();
+    std::uint32_t tx_done = 0;
+    for (std::uint32_t i = 0; i < irq_distinct; ++i) {
+        if (irq_samples[i].window == 3 && (irq_samples[i].mac & (1u << 7)) != 0) {
+            tx_done += irq_samples[i].count;
+        }
+    }
+    report("a TX done interrupt (MAC 0xC3C bit 7) per probe request", tx_done >= 20);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
     con::write_dec(passed);

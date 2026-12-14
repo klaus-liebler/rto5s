@@ -123,9 +123,50 @@ list the libraries append to (`wDev_AppendRxBlocks`), not a circle. The first bu
 promiscuous callback got (0x3FC97098) is not one of the ring's buffer starts: probably a copy, to
 be checked.
 
+## What the libraries expect from a received frame
+
+From the instructions in `wDev_ProcessRxSucData` and `wdevProcessRxSucDataAll` (libpp and ROM)
+that test the bits:
+
+- After an RX interrupt the libraries walk their RX list from its head, take every descriptor
+  with end of frame (word 0 bit 30) set, and stop at the descriptor MAC 0x090 names (20-bit
+  offset, upper bits from MAC 0xC64): MAC 0x090 is the last descriptor the MAC filled.
+- At the end of the list the libraries append new descriptors and set MAC 0x084 bit 0
+  (`hal_mac_rx_set_dscr_reload`), then poll it until the MAC clears it.
+- RX header byte 47 (the RX state) must be 0 (or 245); otherwise the frame goes only to a
+  promiscuous callback and is discarded.
+- Word 0 bit 28 (29) marks a frame for address filter slot 0, the station (slot 1, the SoftAP):
+  without either bit the libraries discard every frame but the promiscuous copy. The slots are
+  MAC 0x040/0x044 (0x048/0x04C), the masks MAC 0x060/0x064 (0x068/0x06C), bit 16 of 0x064
+  (0x06C) on while the interface is up (`hal_mac_set_addr`, `hal_mac_rx_set_policy`).
+- The libraries overwrite the channel (word 2 bits 19..16) with the one they are on before a
+  promiscuous callback sees the header.
+- TX: `hal_mac_txq_enable` sets bits 31/30 of queue q's slot at MAC 0xD08 - 8q;
+  `lmacProcessTxComplete` reads the done queues from MAC 0xCB0 (bits 3..0) and clears them through
+  MAC 0xCAC (`hal_mac_clr_txq_state`).
+
+## The QEMU model (patch 0037)
+
+What the board showed and the libraries expect, in QEMU: a slot write with bits 31/30 sends the
+descriptor chain into the pcap file `ESP32S3_WIFI_TX_PCAP` (link type 105) and raises TX done
+(MAC 0xCB0 bit q, MAC 0xC3C bit 7); the frames of the pcap file `ESP32S3_WIFI_RX_PCAP` are received
+every 10 ms of virtual time, round and round, into the descriptor at MAC 0x088 with the 48-byte
+header (RSSI -40 dBm, 1 Mb/s, the channel of a beacon's DS element), the filter bits 28/29 for a
+group address or the slot's own, and MAC 0xC3C bits 5, 14 and 24. The interrupt is matrix source
+0, level: MAC 0xC3C and MAC 0xC34, cleared through MAC 0xC40. WDEV 0x000 counts microseconds.
+`tools/wifi_frames.py` writes a beacon of a simulated open access point and lists a pcap's frames.
+
+With it the unmodified libraries find the simulated access point in a scan, deliver its beacons
+in monitor mode and complete every frame they send (`esp32s3_wifi_probe_qemu`: 10 checks, which
+hold on the board as well).
+
+Differences from the board: the model is not tuned to a channel (every frame arrives on every
+channel) and has no BSSID filter: an idle station that the board leaves alone takes the
+simulated beacons in QEMU.
+
 ## Open
 
 - MAC 0xC3C bits 5/24 vs. 14 on reception; the TX done bits of the other TX blocks.
-- The RX descriptor after reception: where length, RSSI, rate and the 48-byte RX header (named
-  by the esp-wifi-hal S3 PR) are.
+- The BSSID and frame-type filters that keep an idle station free of foreign beacons
+  (MAC 0x0E4 and the RX policy).
 - MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20.

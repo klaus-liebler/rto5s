@@ -202,6 +202,10 @@ Files derived from the libraries (Apache-2.0): none yet.
 - `docs/esp32s3-wifi-hw/dma.md`: RX/TX descriptors (lldesc layout, 20-bit DMA offsets from
   0x3FC00000), the TX slot registers of a probe request, the RX classification entries (ARP,
   EAPOL, DHCP), the interrupt registers.
-- Next on the board (shared with the ESP32-S3 work): register dump after `esp_wifi_start`, the MAC
-  interrupt status bits and the TX/RX descriptors after completion and reception (the QEMU model
-  does not complete a TX yet); with those, a QEMU model of TX completion and RX, then phase 1.
+- On the board (`apps/esp32s3/wifi_probe.cpp`): 102 MAC/WDEV registers after start, scan and
+  while receiving, the RX list, the 48-byte RX header; MAC 0xC3C bit 7 = TX done, bits 5/14/24 =
+  frame received (`dma.md`).
+- QEMU models the frame path (`dma.md`, "The QEMU model"): TX into a pcap file, RX from one. The
+  unmodified libraries find a simulated access point and complete their frames
+  (`esp32s3_wifi_probe_qemu`). Next: phase 1, the own TX/RX data path on top of the libraries'
+  start-up.

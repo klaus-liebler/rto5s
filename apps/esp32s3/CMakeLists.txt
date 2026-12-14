@@ -101,10 +101,18 @@ if(TARGET rtos_esp32s3_wifi)
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin
                          --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
-        # the libraries' PHY and MAC start-up, a scan and monitor mode in the QEMU radio model
-        # (QEMU patch 0037: status bits the start-up waits for; no frames)
+        # the libraries' PHY and MAC start-up, a scan, monitor mode and 20 probe requests in the
+        # QEMU radio model (patch 0037: the status bits the start-up waits for, TX into a pcap
+        # file, RX of a simulated access point's beacon from one)
+        add_test(NAME esp32s3_wifi_beacon_pcap
+                 COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_frames.py beacons
+                         ${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap)
+        set_tests_properties(esp32s3_wifi_beacon_pcap PROPERTIES FIXTURES_SETUP esp32s3_wifi_frames)
         add_test(NAME esp32s3_wifi_probe_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_probe>/esp32s3_wifi_probe.flash.bin
                          --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
+        set_tests_properties(esp32s3_wifi_probe_qemu PROPERTIES
+            FIXTURES_REQUIRED esp32s3_wifi_frames
+            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_probe_tx.pcap")
     endif()
 endif()
