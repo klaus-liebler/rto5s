@@ -342,7 +342,7 @@ also for a descriptor that is not full). UARTs gain esp32s3_uart_tx_byte and an 
 +    case A_INT_CLR:
 +        return 0;
 +    case A_DATE:
-+        return 0x2007170;
++        return 0x2010090;     /* UHCI_DATE reset value (uhci_reg.h) */
 +    default:
 +        return addr < sizeof(s->regs) ? R(addr) : 0;
 +    }

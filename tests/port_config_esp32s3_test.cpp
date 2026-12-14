@@ -20,6 +20,7 @@
 #include "rtos/port/esp32s3/lcd_i80.hpp"
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
+#include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -917,4 +918,18 @@ TEST(Esp32s3Uhci, Conf0AndReceivedBytes) {
     rtos::port::esp32s3::gdma::Chain<5000> chain;
     chain.link(buffer);
     EXPECT_EQ(chain.received(), 5000u);  // as linked: 4092 + 908, the last with suc_eof
+}
+
+// Sigma-delta: the prescaler from APB 80 MHz (integer, 1..256) and SIGMADELTAn (PRESCALE - 1 in
+// 15:8, the density as an 8-bit two's complement in 7:0)
+TEST(Esp32s3Sdm, PrescaleAndChannelRegister) {
+    namespace sd = rtos::port::esp32s3::sdm;
+    EXPECT_EQ(sd::prescale(1'000'000), 80u);
+    EXPECT_EQ(sd::prescale(80'000'000), 1u);
+    EXPECT_EQ(sd::prescale(312'500), 256u);
+    EXPECT_EQ(sd::prescale(300'000), 0u);   // not an integer divider
+    EXPECT_EQ(sd::prescale(100'000), 0u);   // 800 > 256
+    EXPECT_EQ(sd::channel_reg(80, 0), 79u << 8);
+    EXPECT_EQ(sd::channel_reg(80, -64), 79u << 8 | 0xC0u);
+    EXPECT_EQ(sd::channel_reg(256, 127), 0xFF7Fu);
 }

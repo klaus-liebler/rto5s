@@ -22,6 +22,7 @@
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
+#include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1415,6 +1416,48 @@ using Link = s3::Uhci<{.uart = 1, .line = {.baud = 1'000'000, .loopback = true},
 }
 }  // namespace
 
+namespace {
+// Sigma-delta: channel 0 on GPIO10 at 1 MHz samples; the CPU reads the pad (GPIO_IN) for 1 ms,
+// asynchronously to the modulator, and counts how often it is high: density 0 high half the
+// time, -64 a quarter, +64 three quarters (in permille, +-30).
+using Dac = s3::SigmaDelta<{.channel = 0, .pin = {10}, .sample_hz = 1'000'000}>;
+
+std::uint32_t sdm_high_permille() {
+    namespace st = s3::systimer;
+    const auto& in = *reinterpret_cast<const volatile std::uint32_t*>(rtos::port::esp32s3::gpio::reg::in);
+    std::uint32_t high = 0, total = 0;
+    const std::uint32_t t0 = st::now32();
+    while (st::now32() - t0 < 1'000 * (st::hz / 1'000'000)) {
+        for (int i = 0; i < 16; ++i) {
+            high += (in >> 10) & 1u;
+        }
+        total += 16;
+    }
+    return high * 1000 / total;
+}
+
+[[gnu::noinline]] void test_sdm() {
+    Dac::start(0);
+    const std::uint32_t half = sdm_high_permille();
+    Dac::set_density(-64);
+    const std::uint32_t quarter = sdm_high_permille();
+    Dac::set_density(64);
+    const std::uint32_t three = sdm_high_permille();
+    Dac::stop();
+    namespace con = s3::console;
+    con::write("[selftest] sdm: high permille at density 0: ");
+    con::write_dec(half);
+    con::write(", -64: ");
+    con::write_dec(quarter);
+    con::write(", +64: ");
+    con::write_dec(three);
+    con::write("\n");
+    const auto near = [](std::uint32_t v, std::uint32_t want) { return v + 30 >= want && v <= want + 30; };
+    selftest::report("SDM: 1 MHz modulator on GPIO10, density 0 / -64 / +64 as the pad's high time",
+                     near(half, 500) && near(quarter, 250) && near(three, 750));
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1443,6 +1486,7 @@ void selftest::target_tests() {
     test_rtc_wdt();
     test_lcd_i80();
     test_uhci();
+    test_sdm();
 }
 
 extern "C" {

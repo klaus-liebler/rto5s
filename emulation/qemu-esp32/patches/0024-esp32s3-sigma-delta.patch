@@ -1,0 +1,107 @@
+ESP32-S3: sigma-delta modulation (GPIO_SD).
+
+The GPIO model answers GPIO_SIGMADELTAn / CG / MISC / VERSION at 0x60004F00 and gives the level of
+the matrix signals GPIO_SD0..7 (93..100): the first-order modulator's bit for the sample that runs
+now, counted from the channel register's last write at APB / PRESCALE.
+
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -13,6 +13,9 @@
+  * rising/falling/any/low/high level, INT_ENA bit 0 = this CPU) on the source GPIO_INTR.
+  * Peripheral output signals drive a pad where the SoC gives their level (signal_level: LEDC),
+  * sampled when GPIO_IN is read; others are low.
++ * Sigma-delta (GPIO_SD at 0x60004F00, gpio_sd_reg.h): SIGMADELTAn's output (signal 93 + n) is the
++ * first-order modulator's bit for the sample that runs now, counted from the register's last
++ * write at APB / PRESCALE: high for (IN + 128) of every 256 samples, while MISC FUNCTION_CLK_EN.
+  * Not modelled: peripheral input signals through the matrix (FUNCn_IN_SEL_CFG is stored only),
+  * drive strength, the glitch filter, sleep modes. Registers keep 0 after reset except
+  * FUNCn_OUT_SEL_CFG (256, as in gpio_reg.h); IO_MUX's per-pad reset values are not reproduced.
+@@ -31,6 +34,28 @@
+ #include "hw/irq.h"
+ #include "hw/qdev-properties.h"
+ #include "hw/gpio/esp32s3_gpio.h"
++#include "qemu/timer.h"
++
++#define A_GPIO_SD0              0xF00
++#define A_GPIO_SD_CG            0xF20
++#define A_GPIO_SD_MISC          0xF24
++#define A_GPIO_SD_VERSION       0xF28
++#define GPIO_SD_SIG0            93
++#define GPIO_SD_FUNCTION_CLK_EN BIT(30)
++
++/* The sigma-delta channel's output now: sample k = time / (PRESCALE / 80 MHz) since the last write,
++ * high when the accumulated density (IN + 128) / 256 crosses an integer in it */
++static bool esp32s3_gpio_sd_level(const ESP32S3GPIOState *s, unsigned ch)
++{
++    if (!(s->sd_misc & GPIO_SD_FUNCTION_CLK_EN)) {
++        return false;
++    }
++    const uint64_t pre = ((s->sd[ch] >> 8) & 0xFF) + 1;
++    const uint64_t d = (uint8_t)(s->sd[ch] + 128);
++    const int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->sd_start[ch];
++    const uint64_t k = (uint64_t)(ns > 0 ? ns : 0) * 80 / (1000 * pre);
++    return (k + 1) * d / 256 != k * d / 256;
++}
+ 
+ /* gpio_reg.h */
+ #define A_GPIO_OUT              0x004
+@@ -90,6 +115,7 @@
+         const uint32_t cfg = s->func_out[n];
+         const unsigned sig = cfg & GPIO_FUNC_OUT_SEL_M;
+         bool level = sig == GPIO_FUNC_OUT_SIMPLE ? (s->out >> n & 1)
++                     : sig >= GPIO_SD_SIG0 && sig < GPIO_SD_SIG0 + 8 ? esp32s3_gpio_sd_level(s, sig - GPIO_SD_SIG0)
+                      : s->signal_level ? s->signal_level(s->signal_opaque, sig) : false;
+         return (cfg & GPIO_FUNC_OUT_INV) ? !level : level;
+     }
+@@ -195,7 +221,13 @@
+     if (addr >= A_GPIO_FUNC0_OUT_SEL && addr < A_GPIO_FUNC0_OUT_SEL + 4 * ESP32S3_GPIO_PADS) {
+         return s->func_out[(addr - A_GPIO_FUNC0_OUT_SEL) / 4];
+     }
++    if (addr >= A_GPIO_SD0 && addr < A_GPIO_SD0 + 4 * 8) {
++        return s->sd[(addr - A_GPIO_SD0) / 4];
++    }
+     switch (addr) {
++    case A_GPIO_SD_CG:      return s->sd_cg;
++    case A_GPIO_SD_MISC:    return s->sd_misc;
++    case A_GPIO_SD_VERSION: return 0x1802260;  /* GPIO_SD_DATE reset value */
+     case A_GPIO_OUT:        return (uint32_t)s->out;
+     case A_GPIO_OUT1:       return (uint32_t)(s->out >> 32);
+     case A_GPIO_ENABLE:     return (uint32_t)s->enable;
+@@ -223,6 +255,13 @@
+         s->func_in[(addr - A_GPIO_FUNC0_IN_SEL) / 4] = (uint32_t)value & 0xFF;
+     } else if (addr >= A_GPIO_FUNC0_OUT_SEL && addr < A_GPIO_FUNC0_OUT_SEL + 4 * ESP32S3_GPIO_PADS) {
+         s->func_out[(addr - A_GPIO_FUNC0_OUT_SEL) / 4] = (uint32_t)value & 0xFFF;
++    } else if (addr >= A_GPIO_SD0 && addr < A_GPIO_SD0 + 4 * 8) {
++        s->sd[(addr - A_GPIO_SD0) / 4] = (uint32_t)value & 0xFFFF;
++        s->sd_start[(addr - A_GPIO_SD0) / 4] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    } else if (addr == A_GPIO_SD_CG) {
++        s->sd_cg = (uint32_t)value & BIT(31);
++    } else if (addr == A_GPIO_SD_MISC) {
++        s->sd_misc = (uint32_t)value & (BIT(31) | BIT(30));
+     } else {
+         switch (addr) {
+         case A_GPIO_OUT:            s->out = (s->out & ~0xFFFFFFFFULL) | lo; break;
+@@ -300,6 +339,11 @@
+     memset(s->func_in, 0, sizeof(s->func_in));
+     memset(s->iomux, 0, sizeof(s->iomux));
+     s->iomux_pin_ctrl = 0;
++    for (unsigned i = 0; i < 8; ++i) {
++        s->sd[i] = 0xFF00;      /* PRESCALE 0xFF, IN 0 (gpio_sd_reg.h) */
++        s->sd_start[i] = 0;
++    }
++    s->sd_cg = s->sd_misc = 0;
+     for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
+         s->func_out[n] = GPIO_FUNC_OUT_SIMPLE;
+     }
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -38,6 +38,9 @@
+     uint32_t func_in[ESP32S3_GPIO_IN_SIGNALS]; /* GPIO_FUNCn_IN_SEL_CFG */
+     uint32_t iomux[ESP32S3_GPIO_PADS];         /* IO_MUX_GPIOn */
+     uint32_t iomux_pin_ctrl;
++    uint32_t sd[8];             /* GPIO_SIGMADELTAn (0xF00): PRESCALE 15:8, IN 7:0 */
++    int64_t sd_start[8];        /* when SIGMADELTAn was written: the modulator's sample 0 */
++    uint32_t sd_cg, sd_misc;    /* GPIO_SIGMADELTA_CG, _MISC (FUNCTION_CLK_EN 30) */
+ 
+     qemu_irq pad_out[ESP32S3_GPIO_PADS];
+ 

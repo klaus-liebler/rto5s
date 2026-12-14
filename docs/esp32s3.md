@@ -416,6 +416,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   `receive(buffer)` until `rx_packet` bytes (LEN_EOF) or an idle line, `received()`.
   Self-test 39: UART1 at 1 Mbaud in loopback, 200 bytes out and back in by GDMA after 2.0 ms on
   the board and in QEMU (patch 0023: UHCI model, GDMA reports started lists).
+- Sigma-delta (`sdm.hpp`): `SigmaDelta<{channel, pin, sample_hz}>` (80 MHz / 1..256),
+  `start(density)`, `set_density`, `stop`. Self-test 40: 1 MHz on GPIO10, the CPU samples the pad
+  for 1 ms: high 498/250/750 permille at density 0/-64/+64 on the board (502/251/748 in QEMU,
+  patch 0024). PCNT edges are no measure of the density: the hardware's bit pattern is not the
+  plain first-order one (259 rising edges per ms at density 0, 232 at -64).
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),
