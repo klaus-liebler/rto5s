@@ -6,6 +6,7 @@
 #include <string>
 
 #include "rtos/port/stm32h5/gpio.hpp"
+#include "rtos/terminal/console.hpp"
 
 namespace {
 
@@ -120,6 +121,105 @@ TEST(Stm32h5Gpio, PinNames) {
     static_assert(!gpio::parse_pin("PA1x"));
     static_assert(!gpio::parse_pin("XA1"));
     static_assert(!gpio::parse_pin("PA001"));
+}
+
+// ---- Console (console.hpp): keys in, terminal bytes out ------------------------------------------
+
+using TestConsole = term::Console<16, 128>;
+
+void echo_command(std::string_view line, TestConsole::Out& out, void* context) {
+    ++*static_cast<int*>(context);
+    out.line("ran [%.*s]", RTOS_SV(line));
+    out.line("second line");
+}
+
+/// Feeds `keys` completely (taking the output after each input() as a terminal would).
+std::string type(TestConsole& c, std::string_view keys) {
+    std::string screen;
+    auto bytes = std::as_bytes(std::span(keys.data(), keys.size()));
+    for (int guard = 0; guard < 1000; ++guard) {
+        const std::size_t n = c.input(bytes);
+        const auto p = c.pending();
+        screen.append(p.data(), p.size());
+        c.consumed(p.size());
+        bytes = bytes.subspan(n);
+        if (bytes.empty() || c.closed()) {
+            break;
+        }
+    }
+    const auto p = c.pending();
+    screen.append(p.data(), p.size());
+    c.consumed(p.size());
+    return screen;
+}
+
+TEST(Console, EchoesRunsAndPrompts) {
+    int runs = 0;
+    TestConsole c{&echo_command, &runs, "> "};
+    c.start("banner");
+    EXPECT_EQ(type(c, ""), "banner\r\n> ");
+    EXPECT_EQ(type(c, "help\r"), "help\r\nran [help]\r\nsecond line\r\n> ");
+    EXPECT_EQ(runs, 1);
+}
+
+// Two commands in one batch of keys (pasted text): input() stops after the first, its output comes
+// before the second's echo.
+TEST(Console, StopsAfterEachCommand) {
+    int runs = 0;
+    TestConsole c{&echo_command, &runs, "> "};
+    c.start();
+    (void)type(c, "");
+    const std::string_view keys = "a\nb\n";
+    const auto bytes = std::as_bytes(std::span(keys.data(), keys.size()));
+    EXPECT_EQ(c.input(bytes), 2u);
+    EXPECT_EQ(std::string(c.pending().data(), c.pending().size()), "a\r\nran [a]\r\nsecond line\r\n> ");
+    c.consumed(c.pending().size());
+    EXPECT_EQ(type(c, "b\n"), "b\r\nran [b]\r\nsecond line\r\n> ");
+    EXPECT_EQ(runs, 2);
+}
+
+TEST(Console, LineEditing) {
+    int runs = 0;
+    TestConsole c{&echo_command, &runs, "> "};
+    c.start();
+    (void)type(c, "");
+    EXPECT_EQ(type(c, "ab\x7f" "c\r\n"), "ab\b \bc\r\nran [ac]\r\nsecond line\r\n> ");  // CR LF: one Enter
+    EXPECT_EQ(type(c, "x\x03"), "x^C\r\n> ");
+    EXPECT_EQ(type(c, "\x1b[A\x1bOB\r"), "\r\n> ");  // cursor keys skipped, empty line
+    EXPECT_EQ(type(c, "\b"), "");                       // nothing to erase
+    EXPECT_EQ(type(c, "0123456789abcdefX\r").substr(16, 1), "\a");  // the 17th character is refused
+    EXPECT_EQ(runs, 2);
+}
+
+TEST(Console, ExitAndCtrlDClose) {
+    int runs = 0;
+    TestConsole c{&echo_command, &runs, "> "};
+    c.start();
+    (void)type(c, "exit\r");
+    EXPECT_TRUE(c.closed());
+    c.start();
+    (void)type(c, "a\x04");
+    EXPECT_FALSE(c.closed()) << "Ctrl-D only on an empty line";
+    (void)type(c, "\x7f\x04");
+    EXPECT_TRUE(c.closed());
+    EXPECT_EQ(runs, 0);
+}
+
+// A command's output fills its Output (128) with line breaks only: every LF becomes CR LF, nothing
+// is lost or overruns the console's buffer.
+TEST(Console, LongOutputFits) {
+    TestConsole c{[](std::string_view, TestConsole::Out& out, void*) {
+                      for (int i = 0; i < 200; ++i) {
+                          out.line("%s", "");
+                      }
+                  },
+                  nullptr, "> "};
+    c.start();
+    (void)type(c, "");
+    const std::string s = type(c, "x\r");
+    EXPECT_EQ(s.substr(0, 3), "x\r\n");
+    EXPECT_EQ(s.substr(s.size() - 2), "> ");
+    EXPECT_EQ(std::count(s.begin(), s.end(), '\n'), std::count(s.begin(), s.end(), '\r'));
 }
 
 }  // namespace

@@ -133,6 +133,11 @@ private:
                     }
                 }
             }
+            if (ssh.input_ended()) {  // the client's EOF: as Ctrl-D
+                ssh.shutdown();
+                finish(c);
+                return;
+            }
             if (!rtos::reached(now, next_poll) && line_size == 0) {
                 return;
             }

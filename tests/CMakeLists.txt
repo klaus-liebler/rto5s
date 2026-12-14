@@ -40,6 +40,7 @@ add_executable(rtos_tests
     tls_test.cpp
     auth_test.cpp
     ssh_test.cpp
+    ssh_shell_test.cpp
     devices_test.cpp
     i2c_target_test.cpp
     display_test.cpp
@@ -108,9 +109,9 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME fat_compat COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/fat_compat.py $<TARGET_FILE:fat_tool>)
     set_tests_properties(fat_compat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-endif()# ssh_test.cpp includes wolfSSH's headers (see cmake/wolfssh.cmake)
+endif()# ssh_test.cpp and ssh_shell_test.cpp include wolfSSH's headers (see cmake/wolfssh.cmake)
 if(RTOS_WOLFSSH_HOST_FLAGS)
-    set_source_files_properties(ssh_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
+    set_source_files_properties(ssh_test.cpp ssh_shell_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
 endif()
 
 # The implementation under test for the BACnet VTS scripts (emulation/conformance/vts/vts.py,

@@ -28,6 +28,8 @@
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/app_cpu.hpp"
+#include "rtos/port/esp32s3/ulp.hpp"
+#include "rtos_ulp_ulp_selftest.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/sync/seqlock.hpp"
 #include "rtos/port/esp32s3/sleep.hpp"
@@ -1876,6 +1878,33 @@ void core1_main() noexcept {
                          late < s3::sleep::rc_slow_hz);
 }
 
+// ULP-RISC-V: the program (ulp_selftest.c) runs every 1000 RTC_SLOW ticks (about 7 ms), counts its
+// runs and computes input * runs + input / 3 + input % 7 (RV32M) in the RTC slow memory.
+[[gnu::noinline]] void test_ulp() {
+    namespace u = s3::ulp;
+    namespace prog = rtos_ulp::ulp_selftest;
+    namespace con = s3::console;
+    constexpr std::uint32_t input = 1'000'003;
+    u::load(prog::image);
+    u::var<std::uint32_t>(prog::address::ulp_input) = input;
+    u::run(1000);
+    ::kernel.sleep(50);
+    u::stop();
+    ::kernel.sleep(10);  // a run that had started ends
+    const std::uint32_t runs = u::var<std::uint32_t>(prog::address::ulp_runs);
+    const std::uint32_t value = u::var<std::uint32_t>(prog::address::ulp_value);
+    const bool trapped = u::trapped();
+    con::write("[selftest] ULP-RISC-V: ");
+    con::write_dec(static_cast<std::uint32_t>(prog::image.size()));
+    con::write(" bytes, ");
+    con::write_dec(runs);
+    con::write(" runs in 50 ms, value ");
+    con::write_dec(value);
+    con::write(trapped ? ", trapped\n" : "\n");
+    selftest::report("ULP-RISC-V: the timer runs the coprocessor's program, it shares the RTC slow memory",
+                     !trapped && runs >= 3 && runs <= 12 && value == input * runs + input / 3 + input % 7);
+}
+
 [[gnu::noinline]] void test_amp() {
     namespace con = s3::console;
     s3::intmatrix::map(target::spare_irqs[amp_ipi_index]) = s3::intmatrix::disabled;  // core 0 stays out
@@ -1960,6 +1989,7 @@ void selftest::target_tests() {
     test_assist_debug();
     test_light_sleep();
     test_deep_sleep();
+    test_ulp();
     test_amp();
 }
 

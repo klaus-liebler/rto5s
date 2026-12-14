@@ -50,6 +50,48 @@ function(rtos_add_firmware name)
         COMMAND ${Python3_EXECUTABLE} -I ${image_tool} $<TARGET_FILE:${name}> $<TARGET_FILE_DIR:${name}>/${name}.flash.bin --flash 16MB)
 endfunction()
 
+# ---- ULP-RISC-V programs (rtos/port/esp32s3/ulp.hpp) -----------------------------------------
+# The coprocessor's programs are C, built with GCC 16 for riscv32-unknown-elf (tools/riscv/
+# build-toolchain.sh, RTOS_RISCV_ROOT in the esp32s3 preset), RV32IM without the C extension: the
+# QEMU model's interpreter runs RV32IM (emulation/qemu-esp32/patches/0032). No C library and no
+# libgcc: what the program needs beyond RV32IM fails to link.
+#   rtos_esp32s3_ulp_program(<name> SOURCES <file.c>...)
+# builds <name>.ulp.elf and an INTERFACE library <name> with the generated header
+# rtos_ulp_<name>.hpp (tools/ulp_embed.py: namespace rtos_ulp::<name>, the image and the addresses
+# of its global variables). Link a firmware against <name> to use it.
+set(RTOS_RISCV_ROOT "" CACHE PATH "GCC 16 for riscv32-unknown-elf (the ULP-RISC-V's programs)")
+function(rtos_esp32s3_ulp_program name)
+    cmake_parse_arguments(ULP "" "" "SOURCES" ${ARGN})
+    set(cc ${RTOS_RISCV_ROOT}/bin/riscv32-unknown-elf-gcc${CMAKE_HOST_EXECUTABLE_SUFFIX})
+    set(objcopy ${RTOS_RISCV_ROOT}/bin/riscv32-unknown-elf-objcopy${CMAKE_HOST_EXECUTABLE_SUFFIX})
+    if(NOT EXISTS ${cc})
+        message(FATAL_ERROR "ULP program ${name}: no ${cc} (RTOS_RISCV_ROOT; build it with tools/riscv/build-toolchain.sh)")
+    endif()
+    set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ulp)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/${name})
+    set(sources)
+    foreach(src ${ULP_SOURCES})
+        list(APPEND sources ${CMAKE_CURRENT_SOURCE_DIR}/${src})
+    endforeach()
+    list(APPEND sources ${dir}/start.S ${dir}/runtime.c)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    # --no-warn-rwx-segments: code, data and stack share the 4 KB of RTC slow memory, one segment
+    add_custom_command(OUTPUT ${out}/rtos_ulp_${name}.hpp ${out}/${name}.ulp.elf
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${out}
+        COMMAND ${cc} -march=rv32im_zicsr -mabi=ilp32 -Os -std=c23 -Wall -Wextra -Werror -ffreestanding
+                -nostdlib -ffunction-sections -fdata-sections -I${dir}/include -T${dir}/ulp.ld
+                -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=${out}/${name}.ulp.map -o ${out}/${name}.ulp.elf ${sources}
+        COMMAND ${objcopy} -O binary ${out}/${name}.ulp.elf ${out}/${name}.ulp.bin
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/ulp_embed.py
+                ${out}/${name}.ulp.elf ${out}/${name}.ulp.bin ${out}/rtos_ulp_${name}.hpp ${name}
+        DEPENDS ${sources} ${dir}/ulp.ld ${dir}/include/rtos_ulp.h ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../tools/ulp_embed.py
+        COMMENT "ULP-RISC-V program ${name}")
+    add_custom_target(${name}_build DEPENDS ${out}/rtos_ulp_${name}.hpp)
+    add_library(${name} INTERFACE)
+    target_include_directories(${name} INTERFACE ${out})
+    add_dependencies(${name} ${name}_build)
+endfunction()
+
 # ---- Wi-Fi (docs/esp32s3.md, stage 4): Espressif's Wi-Fi libraries on the rto5s adapter ---------
 # The libraries (binary, Apache-2.0) and the ROM's linker script come from an ESP-IDF checkout:
 # RTOS_ESP_IDF (preset esp32s3). Without it there is no rtos_esp32s3_wifi.

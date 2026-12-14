@@ -188,6 +188,9 @@ public:
     void reset() noexcept;
 
     [[nodiscard]] SshStatus status() const noexcept { return status_; }
+    /// The client sent EOF and read() has returned everything before it: no more input; the
+    /// session stays Open for output (an SSH channel closes in each direction on its own).
+    [[nodiscard]] bool input_ended() const noexcept { return input_ended_; }
     [[nodiscard]] int last_error() const noexcept { return last_error_; }
     [[nodiscard]] std::string_view user() const noexcept { return {user_.data(), user_size_}; }
 
@@ -206,6 +209,7 @@ private:
     SshServerContext* context_ = nullptr;
     Transport transport_{};
     SshStatus status_ = SshStatus::Idle;
+    bool input_ended_ = false;
     int last_error_ = 0;
     std::array<char, 32> user_{};
     std::size_t user_size_ = 0;

@@ -165,8 +165,12 @@ SshStatus SshSession::advance() noexcept {
     }
     if (status_ == SshStatus::Open) {
         const int r = wolfSSH_worker(ssh, nullptr);
-        if (r == WS_CHANNEL_CLOSED || r == WS_EOF) {
-            status_ = SshStatus::Closed;  // a terminal: the client is gone
+        if (r == WS_CHANNEL_CLOSED) {
+            status_ = SshStatus::Closed;  // the client is gone
+        } else if (r == WS_EOF) {
+            // the client's input ended (piped input: `echo temp | ssh ...`); wolfSSH reports it once
+            // the channel's data is read. The channel stays open for our output.
+            input_ended_ = true;
         } else if (r == WS_FATAL_ERROR) {
             // "fatal" with a want only means: nothing more to do now
             if (const int e = wolfSSH_get_error(ssh); e != WS_WANT_READ && e != WS_WANT_WRITE) {
@@ -184,8 +188,11 @@ std::size_t SshSession::read(std::span<std::byte> out) noexcept {
     if (status_ != SshStatus::Open || out.empty()) {
         return 0;
     }
-    const int r = wolfSSH_stream_read(static_cast<WOLFSSH*>(ssh_), reinterpret_cast<byte*>(out.data()),
-                                      static_cast<word32>(out.size()));
+    auto* ssh = static_cast<WOLFSSH*>(ssh_);
+    const int r = wolfSSH_stream_read(ssh, reinterpret_cast<byte*>(out.data()), static_cast<word32>(out.size()));
+    if (r <= 0 && wolfSSH_get_error(ssh) == WS_EOF) {
+        input_ended_ = true;
+    }
     return r > 0 ? static_cast<std::size_t>(r) : 0;
 }
 
@@ -204,6 +211,11 @@ bool SshSession::can_write() const noexcept {
 }
 
 void SshSession::shutdown() noexcept {
+    if (ssh_ != nullptr && status_ == SshStatus::Open) {
+        // exit status 0, EOF and channel close first: the client ends cleanly (OpenSSH: exit code 0
+        // instead of 255 and "closed by remote host")
+        (void)wolfSSH_stream_exit(static_cast<WOLFSSH*>(ssh_), 0);
+    }
     if (ssh_ != nullptr && (status_ == SshStatus::Open || status_ == SshStatus::Handshake)) {
         (void)wolfSSH_shutdown(static_cast<WOLFSSH*>(ssh_));
     }
@@ -218,6 +230,7 @@ void SshSession::reset() noexcept {
     context_ = nullptr;
     status_ = SshStatus::Idle;
     last_error_ = 0;
+    input_ended_ = false;
 }
 
 }  // namespace rtos::net

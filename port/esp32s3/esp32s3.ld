@@ -25,6 +25,7 @@ PROVIDE(rom_i2c_writeReg = 0x40005d60);
 PROVIDE(rom_i2c_writeReg_Mask = 0x40005d6c);
 PROVIDE(ets_update_cpu_frequency = 0x40001a4c);
 PROVIDE(ets_set_appcpu_boot_addr = 0x40000720);
+PROVIDE(ets_delay_us = 0x40000600);
 PROVIDE(ROM_Boot_Cache_Init = 0x40001668);
 PROVIDE(rom_config_instruction_cache_mode = 0x40001a1c);
 PROVIDE(rom_config_data_cache_mode = 0x40001a28);

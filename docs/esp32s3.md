@@ -475,6 +475,18 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   (board: 3348 ticks = about 25 ms past the alarm for the ROM's boot). QEMU patch 0031: SLEEP_EN
   with DIG_PWC.DG_WRAP_PD_EN stalls both cores, the alarm resets the system with DEEPSLEEP_RESET,
   and the RTC timer and wake-up cause survive that reset (the RTC domain stays powered).
+- ULP-RISC-V (`ulp.hpp`): programs in C, built with a second upstream toolchain
+  (`tools/riscv/build-toolchain.sh`: binutils 2.47 and GCC 16.2.0, C only, riscv32-unknown-elf,
+  `C:\opt\gcc16-riscv32`, RTOS_RISCV_ROOT in the esp32s3 preset), RV32IM without the C extension,
+  no C library. `rtos_esp32s3_ulp_program(<name> SOURCES ...)` links them with `ulp/ulp.ld` (4 KB
+  of the RTC slow memory from address 0, the RTC peripherals at 0x8000) and `ulp/start.S` /
+  `runtime.c` (stack, `rtos_ulp_halt`: COCPU_DONE as `ulp_riscv_halt`), and `tools/ulp_embed.py`
+  turns the image into a header: `rtos_ulp::<name>::image` and the addresses of the program's
+  global variables for `ulp::var<T>(address)`. `ulp::load(image)` copies it into the RTC slow
+  memory, `ulp::run(period)` starts the ULP timer as `ulp_riscv_run` does (period in RTC slow
+  ticks), `ulp::stop()`. Self-test 48: the timer runs a program every 1000 ticks, which counts its
+  runs and computes from an input the main CPU wrote (board and QEMU: 7 runs in 50 ms). QEMU patch
+  0032: an RV32IM interpreter in RTC_CNTL, started by the ULP timer, run in no virtual time.
 - AMP on the APP CPU (`app_cpu.hpp`): `app_cpu::start(entry, stack)` opens core 1's cache buses,
   takes it out of stall, clock gate and reset and hands the ROM the entry
   (`rtos_esp32s3_entry_core1` in `startup.cpp`, as ESP-IDF's `start_other_core` /
@@ -485,7 +497,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   and measured values, the network core's OPC UA / Modbus servers read snapshots, and one more
   Seqlock for the set points the other way), `rtos::SpinLock` where both cores write, `SpscRing`
   for streams. Cross-core interrupts: FROM_CPU_INTR0..3 through the other core's interrupt
-  matrix (`intmatrix::map(source, 1)`). Self-test 48: core 1 publishes an image every tick of
+  matrix (`intmatrix::map(source, 1)`). Self-test 49: core 1 publishes an image every tick of
   its kernel, core 0 reads ~90000 snapshots in 50 ms without a torn one, five requests through
   FROM_CPU_INTR3 are answered by a thread on core 1 (board and QEMU, which already models core 1's
   reset and the second matrix).
@@ -524,6 +536,26 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   1209:0001) passes `tools/usb_echo_check.py` (79, 64 and 4000 bytes, about 400 KB/s echoed).
   QEMU: patch 0014, a DWC2 model with the scripted host of the H743's Renode model
   (`esp32s3_usb_qemu`: enumeration, SET_CONFIGURATION, 79-byte echo).
+- USB console and network (`apps/esp32s3/usb_net.cpp`, `esp32s3_usb_net`): one composite device
+  on the native USB port, CDC-ACM (a serial console) and CDC-NCM (Ethernet to the PC, no driver
+  to install on Windows 11, Linux, macOS), served by one network thread. The device is
+  192.168.7.1, its DHCP server gives the PC 192.168.7.2 without router or DNS (the link never
+  becomes the PC's default route), mDNS answers esp32s3.local. HTTPS (https://192.168.7.1/, a
+  status page and /api/status, certificate of the project CA for 192.168.7.1 and esp32s3.local in
+  the build tree's `certs-esp32s3-usb`) and SSH (`ssh -i <build>/certs-esp32s3-usb/ssh_client.key.pem
+  shell@192.168.7.1`) next to the serial console; console and SSH run the same commands: `help`,
+  `uptime`, `temp` (the internal temperature sensor), `exit`. The console is
+  `rtos/terminal/console.hpp` (echo, line editing, prompt; host tests `Console.*`), the SSH side
+  `rtos/net/ssh_shell.hpp` (host test `SshShellTest` with a wolfSSH client over the stack). IN
+  endpoints 1..4: the OTG core has TX FIFOs for IN endpoints 0..4 only. QEMU patch 0033
+  (`esp32s3_usb_net_qemu`): the scripted host opens the console (DTR), types `help` and checks the
+  answer, selects the NCM data interface and gets the ARP reply of 192.168.7.1 in an NTB.
+  Board (Windows 11, no driver installed): COM port and network adapter "rto5s network", DHCP
+  192.168.7.2, ping < 2 ms, esp32s3.local resolves, https://192.168.7.1/ with the CA-signed
+  certificate (curl: `--ssl-no-revoke`, the project CA has no CRL), `/api/status`, SSH with
+  OpenSSH (interactive and piped: `"temp" | ssh -T ...`, exit status 0), the serial console.
+  SshSession now keeps a channel open after the client's EOF until its input is read
+  (`input_ended()`; regression test `SshShellTest.PipedInputRunsBeforeTheEof`).
 - GDMA (`gdma.hpp`): the channel a template argument, `Chain<N>` descriptors (dma_types.h layout,
   4092 bytes each) in .bss, `start_tx`/`start_rx` as gdma_ll.h does it; SPI2 uses it, AES/SHA
   still run their own block interfaces.

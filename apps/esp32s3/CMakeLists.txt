@@ -1,8 +1,10 @@
 # ESP32-S3 examples (RTOS_CHIP = esp32s3, preset esp32s3): the boot self-test of the start-up and
 # the kernel self-test on the Xtensa port.
 rtos_add_firmware(esp32s3_boot_test SOURCES boot_test.cpp LIBRARIES rtos_esp32s3)
+# the ULP-RISC-V program of its test_ulp
+rtos_esp32s3_ulp_program(ulp_selftest SOURCES ../selftest/esp32s3/ulp_selftest.c)
 rtos_add_firmware(esp32s3_selftest SOURCES ../selftest/main.cpp ../selftest/esp32s3/target.cpp LIBRARIES rtos_esp32s3 rtos_esp32s3_spi_flash
-                  rtos_esp32s3_psram)
+                  rtos_esp32s3_psram ulp_selftest)
 # wolfCrypt's cost on the LX7 (TLS handshake, record ciphers): for the board, cycles from CCOUNT;
 # RAM-only (esptool --no-stub load-ram)
 # I2C target (EEPROM emulation) on the board, I2C0 -> I2C1 on jumpered pads: RAM-only
@@ -11,6 +13,11 @@ rtos_add_firmware(esp32s3_i2c_target RAM SOURCES i2c_target.cpp LIBRARIES rtos_e
 rtos_add_firmware(esp32s3_usb_echo RAM SOURCES usb_echo.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
 # ... the same as a flash image for QEMU, whose DWC2 model brings its own scripted USB host
 rtos_add_firmware(esp32s3_usb_echo_qemu SOURCES usb_echo.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
+# USB console and network on the native USB port: CDC-ACM console and CDC-NCM (DHCP server, mDNS,
+# HTTPS, SSH shell; usb_net.cpp). Certificate (192.168.7.1, esp32s3.local) and SSH keys in the build
+# tree: development keys never go into version control.
+rtos_certificates(esp32s3_usb_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-usb HOST esp32s3.local IP 192.168.7.1)
+rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls esp32s3_usb_certs)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)
@@ -38,6 +45,11 @@ if(EXISTS "${RTOS_QEMU_ESP32}")
     add_test(NAME esp32s3_usb_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_usb_echo_qemu>/esp32s3_usb_echo_qemu.flash.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --result "USB RESULT" --timeout 60)
+    # the USB console and network (usb_net.cpp) against the model's composite-device script: the
+    # console's help over CDC-ACM, an ARP request and its reply over CDC-NCM
+    add_test(NAME esp32s3_usb_net_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_usb_net>/esp32s3_usb_net.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --result "USB RESULT" --timeout 90)
     # USB-Serial-JTAG: run.py is the host on the model's serial port, the echo steps of
     # tools/usb_echo_check.py (79 bytes, a full 64-byte packet, 4000 bytes)
     add_test(NAME esp32s3_usj_qemu
