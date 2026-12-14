@@ -155,15 +155,18 @@ libphy's state (`phy_param`, 740 bytes, data of `phy_init.o`); the ROM reaches t
 | Offset | Type | Meaning |
 |---|---|---|
 | 0x0E0 | int16 | RF frequency correction in kHz (passed to every PLL tuning) |
+| 0x0E5 | u8 | the PHY was started once: no new parameters and calibration on later starts |
 | 0x0E6 | u8 | channel 14 spectral mask on (`chan14_mic_cfg` on channel changes) |
 | 0x0EF, 0x0F0 | u8 | 802.11p on, its variant (`phy_11p_set` on channel changes) |
 | 0x0F1 | u8 | the entry written into the RX gain memory on channel changes |
 | 0x0F3 | u8 | crystal code: 1 = 26 MHz, 2 = 32 MHz, else 40 MHz |
-| 0x120 | u32 | flags; bit 5 = the frequency memory is filled (`phy_wakeup_init` sets it) |
+| 0x11E | u8 | apply the channel offset (`chip_v7_set_chan_offset`) at the first start |
+| 0x120 | u32 | flags; bit 5 = the frequency memory is filled (`phy_wakeup_init` sets it); 0 after a calibration, bits 5, 9, 16 cleared when the stored data is used |
 | 0x1F2 | int8 | current channel |
 | 0x1F3 | u8 | 40 MHz (secondary channel set) |
 | 0x1F4 | int8 | secondary channel: 0, +1 or -1 |
 | 0x1F6 | u8 | last index of the RX gain tables |
+| 0x20D | u8 | eFuse package version (`get_chip_version`) |
 | 0x210, 0x26C, 0x290 | tables | RX gain tables written with the channel |
 | 0x2A8 | u8 | set to 1 by every channel change |
 
@@ -190,3 +193,31 @@ inside the PHY's critical section (`enter_critical_phy`/`exit_critical_phy`):
 All of it is own code except the ROM functions, `rfpll_cap_init_cal`, `wr_rx_gain_mem`,
 `set_chan_freq_sw_start`, `chan14_mic_cfg` and `phy_11p_set` (the last two do not run on the
 bench: phy_param leaves them off).
+
+## PHY start
+
+`register_chipv7_phy(init_data, cal_data, cal_mode)` (own code in `phy_init.cpp`):
+
+1. package version into phy_param (`get_chip_version`: eFuse); per-channel TX power limits into
+   bytes 2..15 of a default init data block (`pwr_limit_force`, in 0.25 dBm: channels 1..14
+   82 82 80 76 76 72 76 72 72 70 74 70 70 68, for package version 1 two less: 80 80 76 74 74
+   70 74 70 70 68 72 68 68 66); the default block is used only without `init_data`;
+2. the ROM table (`phy_get_romfunc_addr`), `phy_dis_hw_set_freq`, `i2c_master_reset`;
+3. the first time (phy_param 0x0E5 = 0): parameters from the init data
+   (`register_chipv7_phy_init_param`); the stored calibration data checked
+   (`phy_rfcal_data_check`); mode "none" with valid data restores it (`rf_cal_data_recovery`,
+   flags bits 5, 9, 16 cleared), invalid data turns "none" into "full"; else flags = 0;
+4. `rf_init`, `bb_init` (calibrations), `get_temp_init(!flags.5, !flags.20)`;
+5. the first time with a calibration: the result stored (`rf_cal_data_backup`,
+   `phy_rfcal_data_check`); the channel offset if phy_param 0x11E asks for it;
+6. `phy_bbpll_cal(0)`, AGC 0xD0C = 23, a read of I2C block 0x63 register 0, phy_param 0x0E5 = 1,
+   `phy_en_hw_set_freq`. Returns whether the stored calibration data had to be replaced.
+
+`phy_wakeup_init`: libphy's wake-up settings (`ram_phy_wakeup_init`); while the frequency
+memory is not filled (flags bit 5): `get_rf_freq_init`, `write_chan_freq(channel)`, bit 5 set.
+`phy_close_rf`: `ram_phy_close_rf`.
+
+The trace check also compares phy_param: `esp32s3_wifi_radio` prints a hash of each 32 bytes
+after the start and after the scan ("PHYPARAM" lines), and both runs must agree. The bench
+exercises the full calibration (first start) and the second start; mode "none" is reviewed
+only.

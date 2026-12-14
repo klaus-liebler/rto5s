@@ -29,3 +29,8 @@ set_channel_rfpll_freq
 chip_v7_set_chan_misc
 chip_v7_set_chan
 set_chanfreq
+get_chip_version
+pwr_limit_force
+register_chipv7_phy
+phy_wakeup_init
+phy_close_rf

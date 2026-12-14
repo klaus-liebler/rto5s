@@ -175,8 +175,8 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the channel and the start-up sequence (`rfpll`, `phy_init`, `phy_api`) with `phy_param` as an
   own structure, then the calibrations (`rx_cal`, `tx_cal`, `analog_cal`, `pwdet`, `track`):
   from their behaviour where the trace explains it, else as assembly (decision 1).
-- Replaced: 27 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
-  PHY functions") and the channel change ("Channel change"), on libphy's `phy_param` (layout in
+- Replaced: 32 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+  PHY functions"), the channel change ("Channel change") and the PHY start's frame ("PHY start"), on libphy's `phy_param` (layout in
   the same file) and through the ROM's function table (`phy_rom.hpp`).
 
 ## Testing without a Wi-Fi network

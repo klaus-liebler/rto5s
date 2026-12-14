@@ -30,6 +30,7 @@
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
+#include "rtos/port/esp32s3/wifi/phy_param.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/wifi/frame.hpp"
@@ -113,12 +114,32 @@ void on_frame(const wifi::RxInfo& info, std::span<const std::uint8_t> frame) {
     (void)table.add(frame, info.rssi_dbm, current_channel);
 }
 
+/// libphy's state, 32 bytes per line as a hash ("PHYPARAM <stage> <offset> <hash>"):
+/// tools/wifi_phy_trace_check.py compares these lines of the run with Espressif's libphy and of
+/// the run with the own PHY functions (their effect on the state, not only on the registers).
+void dump_phy_param(const char* stage) {
+    for (std::size_t at = 0; at < sizeof phy_param; at += 32) {
+        std::uint32_t h = 2166136261u;
+        for (std::size_t i = at; i < at + 32 && i < sizeof phy_param; ++i) {
+            h = (h ^ phy_param[i]) * 16777619u;
+        }
+        con::write("PHYPARAM ");
+        con::write(stage);
+        con::write(" ");
+        con::write_hex(static_cast<std::uint32_t>(at));
+        con::write(" ");
+        con::write_hex(h);
+        con::write("\n");
+    }
+}
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
 void main_entry(void*) {
     Adapter::start(kernel);
     Adapter::start_radio();
+    dump_phy_param("start");
     const w::MacAddress own = Adapter::mac_address(0);
     report("the MAC reports ready after the own set-up", wifi::mac_init::start(own, Adapter::mac_address(1)));
     datapath.take_over<Adapter>(kernel, main_thread, notify_slot);
@@ -154,6 +175,7 @@ void main_entry(void*) {
     report("the scan finds a BSS", !table.sorted().empty());
     report("beacons are heard on their own channel, none more than 4 channels away",
            on_channel > 0 && far_off == 0);
+    dump_phy_param("scan");
     report("neither libnet80211 nor libpp is linked", ppTask == nullptr && wifi_hw_start == nullptr);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
