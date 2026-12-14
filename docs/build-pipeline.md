@@ -1,0 +1,85 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Build pipeline: board profile, code generation, web app (plan)
+
+Status 2026-12-14: plan, nothing moved yet. Goal: what the FCU and sensact builders do before
+compiling becomes part of rto5s, so that every rto5s firmware gets it from one place.
+
+## What exists today
+
+| Part | Where | Size | State |
+|---|---|---|---|
+| `FirmwareBuilder.Common` (build steps, board archive, STM32 and ESP32 identity, certificates, git info, web build, display fonts, terminal catalog) | `C:\repos\dotnet_libs\firmware_builder_common` (C#, net10.0) | ~5.6k lines | **not under version control**, no licence file |
+| `UniversalRegisterAccess` (register schema as C# classes -> C++ register map, OPC UA address space, BACnet, EtherCAT, CANopen, TypeScript, Markdown) | `C:\repos\dotnet_libs\universal_register_access` | ~2.5k lines | not under version control, **no tests** |
+| `BestBinaryBuffers` (WebSocket protocol schema -> C++ and TypeScript) | `C:\repos\dotnet_libs\best_binary_buffers` | ~4k lines incl. tests | not under version control |
+| FCU builder (`[BuildStep]` methods, pipelines, labels, DFU, Renode board) | `factory_in_a_box/firmware_factory_control_unit/builder` | ~2k lines | git (factory_in_a_box) |
+| sensact builder (house model, station packages, ESP-IDF build/flash) | `sensact/sensact_firmware/builder` | ~1.4k lines | git (sensact) |
+| Vite plugin: inline JS/CSS, minify (Lit-aware), Brotli -> `index.html.br` | `npm-packages/@klaus-liebler/vite-firmware-single-file` | 3 files | git (npm-packages), ISC |
+| Shell (`@klaus-liebler/ui-shell`) | `npm-packages` | | shared with sensact, labathome |
+| rto5s web | `web/index.html` (static test page), Brotli by `brotli.exe` in `apps/net/CMakeLists.txt`, `--embed-dir` | | |
+| Board archives | `OneDrive - HSOS\esp32_boards\<last6>_<mac12>\board_info.json` (sensact), `...\stm32_boards\<short>_<uid>\` (FCU) | | outside every repository |
+
+The generators already write rto5s code: the FCU's `register_map_opcua.hpp` includes
+`rtos/opcua/registers.hpp`, `address_space.hpp`, `node_ids.hpp`. rto5s itself does not use them:
+`apps/net/main.cpp` writes its OPC UA register nodes by hand, and the display fonts are generated
+with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without the C# tools.
+
+## Target
+
+1. **One code generator in rto5s.** The three C# libraries move to `tools/builder/` (SPDX MIT,
+   with their tests in `tools/test.py`). The FCU references them through its `rto5s` submodule,
+   sensact through `C:\repos\rto5s`. `C:\repos\dotnet_libs` goes away once both build from there.
+2. **CMake drives, the builder generates.** rto5s keeps `CMakePresets.json` as the only entry
+   point. Generation steps are CMake custom commands that call the builder and write into the
+   build tree (never into the repository), like `gen_*.py` today:
+   - `rtos_register_map(<target> SCHEMA <dir> PROTOCOLS modbus opcua bacnet ...)`
+   - `rtos_ws_protocol(<target> SCHEMA <dir>)`
+   - `rtos_web_app(<target> DIR <web dir>)`: `vite build` -> `index.html.br` -> `--embed-dir`
+   - `rtos_board_profile(<target>)`: see 4
+   The .NET 10 SDK and Node become required build tools of rto5s (as Python and brotli are now).
+   The fonts then move to a build step too and their checked-in output goes.
+3. **Web app base in rto5s.** `web/` becomes an npm workspace: the Vite plugin moves in
+   (`web/packages/vite-firmware-single-file`, MIT), plus a small base app (Lit, the connection to
+   the firmware's WebSocket protocol, generated register map) that `apps/net` uses instead of the
+   static page. The `brotli.exe` step goes (the plugin compresses). The shell stays in
+   `npm-packages` (sensact and labathome on ESP-IDF use it too); the FCU app keeps using it.
+4. **Board profile before compiling.** Two parts with a clear border to the Wi-Fi work
+   (`docs/esp32s3-wifi-open.md`, "Board profile"):
+   - *Pipeline (this plan):* `builder board read` reads the connected board (ESP32: `esptool` /
+     `espefuse summary --format json`; STM32: `STM32_Programmer_CLI` UID, as the FCU does now)
+     and stores it in the board archive. A CMake cache variable `RTOS_BOARD` (board id, set in a
+     gitignored `CMakeUserPresets.json`, archive roots as `RTOS_BOARD_ARCHIVE_ESP32` /
+     `RTOS_BOARD_ARCHIVE_STM32` defaulting to the OneDrive folders) makes the build generate
+     `board_profile.hpp` in the build tree: identity (MAC/UID), hostname, and the chip sections.
+     Without `RTOS_BOARD` no profile header exists and the firmware takes the run-time path.
+   - *Content (Wi-Fi thread):* which eFuse fields the ESP32-S3 needs (package version, bias,
+     temperature sensor and ADC trims), the calibration firmware and its output format, and the
+     `constexpr` structure the PHY code consumes. The builder stores that output as
+     `esp32s3_phy.json` next to `board_info.json` and renders it through a generator the Wi-Fi
+     thread defines.
+   Board archive layout stays as it is (`board_info.json` per board, existing sensact boards keep
+   working); rto5s adds files next to it, never renames folders.
+
+## Steps (each one builds and passes its tests)
+
+1. **Move the C# libraries** into `tools/builder/` unchanged apart from SPDX headers and
+   namespaces; `dotnet test` in `tools/test.py`; first tests for `UniversalRegisterAccess`
+   (golden files of the FCU schema). FCU and sensact switch their `ProjectReference`; FCU bumps
+   its submodule. Nothing in the firmware changes.
+2. **Register maps in rto5s:** `rtos_register_map()`; `apps/net` gets a schema and loses its
+   hand-written OPC UA table; the Modbus/OPC UA host tests and `net_renode` show the same values.
+   Generated comments become English.
+3. **Web base:** npm workspace in `web/`, plugin moved, `rtos_web_app()`, `apps/net` and
+   `net_renode` against the built app.
+4. **Board profile pipeline:** `builder board read`, `RTOS_BOARD`, `board_profile.hpp` with the
+   identity part; ESP32-S3 eFuse/calibration sections as soon as the Wi-Fi thread defines them.
+5. **Generic steps from the FCU builder** that every rto5s firmware needs (device certificate
+   from the project CA, git/version constants, web credentials) become `rtos_*` functions; the
+   FCU builder keeps only what is FCU-specific (labels, DFU, Renode board, flashing).
+
+## Open decisions
+
+- Builder stays C# (recommended: the schemas are C# classes parsed with Roslyn; a rewrite in
+  Python would redo ~12k lines for no gain) and .NET 10 becomes a required rto5s build tool.
+- Licence: the libraries carry no licence today; in rto5s they become MIT.
+- The Vite plugin moves into rto5s and sensact/labathome reference it there, or it stays in
+  `npm-packages` and rto5s depends on that repository (recommended: move, rto5s must build alone).
