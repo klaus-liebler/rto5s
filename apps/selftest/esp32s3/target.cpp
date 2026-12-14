@@ -17,6 +17,7 @@
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/adc.hpp"
+#include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
@@ -1146,6 +1147,58 @@ static_assert(Motor::period_ticks == 1000 && Motor::prescales.group == 1 && Moto
 }
 }  // namespace
 
+namespace {
+// I2S0: 48 kHz, 16-bit stereo, master; BCK GPIO12, WS GPIO13, data out and back in on GPIO14
+// (the receiver shares the transmitter's clocks). The transmitter sends 64 frames of a pattern
+// and zeros after them; the receiver's 512 bytes must hold the pattern in order.
+using Audio = s3::I2s<{.port = 0, .sample_rate_hz = 48'000, .bits = 16, .bck = {12}, .ws = {13}, .dout = {14},
+                       .din = {14}, .tx_dma = 3, .rx_dma = 4, .dma_max_bytes = 1024}>;
+static_assert(Audio::bck_divider == 8 && Audio::mclk_division.integer == 13);
+
+alignas(4) std::array<std::uint16_t, 512> i2s_tx{};
+alignas(4) std::array<std::uint16_t, 256> i2s_rx{};
+
+[[gnu::noinline]] void test_i2s() {
+    namespace st = s3::systimer;
+    for (std::size_t i = 0; i < 128; ++i) {
+        i2s_tx[i] = static_cast<std::uint16_t>(0x8001u + i * 0x0203u);
+    }
+    i2s_rx.fill(0xEEEE);
+    Audio::init();
+    Audio::start(std::as_bytes(std::span(i2s_tx)), std::as_writable_bytes(std::span(i2s_rx)));
+    const std::uint32_t t0 = st::now32();
+    bool done = false;
+    while (!(done = Audio::rx_done()) && st::now32() - t0 < 50'000 * (st::hz / 1'000'000)) {
+    }
+    const std::uint32_t us = (st::now32() - t0) / (st::hz / 1'000'000);
+    Audio::stop();
+    std::size_t at = 0;
+    while (at < i2s_rx.size() && i2s_rx[at] != i2s_tx[0]) {
+        ++at;
+    }
+    bool match = at + 128 <= i2s_rx.size();
+    for (std::size_t i = 0; match && i < 128; ++i) {
+        match = i2s_rx[at + i] == i2s_tx[i];
+    }
+    namespace con = s3::console;
+    con::write("[selftest] i2s: rx done ");
+    con::write_dec(done ? 1 : 0);
+    con::write(" after ");
+    con::write_dec(us);
+    con::write(" us, pattern at sample ");
+    con::write_dec(at);
+    con::write(", rx[0..3] ");
+    for (std::size_t i = 0; i < 4; ++i) {
+        con::write_hex(i2s_rx[i]);
+        con::write(" ");
+    }
+    con::write("\n");
+    // 512 bytes: 128 stereo frames at 48 kHz, 2.67 ms
+    selftest::report("I2S0: 48 kHz 16-bit stereo, data looped back on GPIO14, 128 samples in order",
+                     done && match && us > 2'400 && us < 4'000);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1168,6 +1221,7 @@ void selftest::target_tests() {
     test_temperature();
     test_adc();
     test_mcpwm();
+    test_i2s();
 }
 
 extern "C" {

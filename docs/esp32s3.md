@@ -390,6 +390,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   at the next period; both prescales from 160 MHz found at compile time. Self-test 33: 1 kHz with
   25 %/75 % on GPIO6/7 and a duty change, board and QEMU (patch 0018). Not yet: dead time,
   up-down counting, sync, fault, capture, carrier.
+- I2S (`i2s.hpp`): `I2s<{port, sample_rate_hz, bits, mclk_multiple, bck, ws, dout, din, tx_dma,
+  rx_dma}>`, standard (Philips) stereo as master, the receiver on the transmitter's clocks
+  (ESP-IDF's full duplex), both directions through GDMA; the fractional MCLK divider computed at
+  compile time as ESP-IDF does. Self-test 34: 48 kHz 16-bit, data out and back in on GPIO14,
+  128 samples in order in 2.67 ms, board and QEMU (patch 0019). Not yet: slave mode, TDM, PDM,
+  mono, continuous (ring) streaming.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

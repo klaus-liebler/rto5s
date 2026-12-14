@@ -15,6 +15,7 @@
 
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/aes.hpp"
+#include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
@@ -808,4 +809,33 @@ TEST(Esp32s3Mcpwm, Prescale) {
     check(3'000'000, 0, 0);       // 160/3 not whole
     check(1'000, 0, 0);           // 160000 > 256 * 256
     check(0, 0, 0);
+}
+
+// I2S MCLK divider (hal_utils_calc_clk_div_frac_accurate, max fraction 512) and its register
+// encoding (i2s_ll_tx_set_mclk): 160 MHz / 12.288 MHz = 13 + 1/48; a whole division has no
+// fraction; a remainder close to 1 carries into the integer
+TEST(Esp32s3I2s, MclkDivision) {
+    namespace i = rtos::port::esp32s3::i2s;
+    const i::MclkDivision d = i::mclk_division(160'000'000, 12'288'000);
+    EXPECT_EQ(d.integer, 13u);
+    EXPECT_EQ(d.numerator, 1u);
+    EXPECT_EQ(d.denominator, 48u);
+    EXPECT_EQ(i::mclk_hz(160'000'000, d), 12'288'000u);
+    // yn1 0 (1 * 2 <= 48), z = 1, x = 47, y = 0
+    EXPECT_EQ(i::clkm_div_conf(d), 47u << 18 | 1u);
+    const i::MclkDivision w = i::mclk_division(160'000'000, 10'000'000);
+    EXPECT_EQ(w.integer, 16u);
+    EXPECT_EQ(w.numerator, 0u);
+    EXPECT_EQ(i::clkm_div_conf(w), 0u);
+    EXPECT_EQ(i::mclk_division(160'000'000, 80'000'001).integer, 2u);     // 1.99999998: the remainder carries
+    EXPECT_EQ(i::mclk_division(160'000'000, 80'000'001).numerator, 0u);
+    EXPECT_EQ(i::mclk_division(160'000'000, 100'000).integer, 0u);        // 1600 > 255
+    // 44.1 kHz * 256 = 11.2896 MHz: 14 + b/a, b/a near 0.1724
+    const i::MclkDivision c = i::mclk_division(160'000'000, 11'289'600);
+    EXPECT_EQ(c.integer, 14u);
+    EXPECT_NEAR(static_cast<double>(c.numerator) / c.denominator, 0.17234, 0.0005);
+    // yn1 for a fraction above one half: 3/5 -> z = 2, x = 1, y = 1
+    EXPECT_EQ(i::clkm_div_conf({.integer = 4, .numerator = 3, .denominator = 5}), 1u << 27 | 1u << 18 | 1u << 9 | 2u);
+    // TX_CONF1 for 16 bits, BCK divider 8: BCK_NO_DLY, MSB_SHIFT, 15 in the three widths, 7, WS 15
+    EXPECT_EQ(i::conf1(16, 8, true), 1u << 30 | 1u << 29 | 15u << 24 | 15u << 18 | 15u << 13 | 7u << 7 | 15u);
 }
