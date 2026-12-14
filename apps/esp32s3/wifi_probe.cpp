@@ -193,7 +193,7 @@ void monitor() {
     {
         // the RX ring as the hardware sees it now: from the register on, up to 40 descriptors
         Kernel::Lock lock;
-        std::uint32_t d = read(rx_descriptor);
+        std::uint32_t d = dma_base | (read(rx_descriptor) & 0xfffffu);  // the register holds 20 bits
         con::write("[probe] RX ring from MAC 0x088\n");
         for (unsigned i = 0; i < 40 && in_sram(d); ++i) {
             dump_descriptor("RXD", d);

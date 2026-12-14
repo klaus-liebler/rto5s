@@ -65,10 +65,49 @@ the other queues (access categories) use is open.
 The meaning of the status bits (RX done, TX done per queue, errors) comes from the board: the
 QEMU model raises none yet.
 
+## On the board (2026-12-14, `esp32s3_wifi_probe`)
+
+ESP32-S3 rev 0.2, scan (11 access points) and monitor mode on channels 1, 6, 11 (78 frames).
+Register values that are the board's own MAC address are not recorded here.
+
+- MAC 0x088 reads back `0x00092598` after the libraries wrote `0x3FC92598`: the register holds
+  the 20-bit DMA offset only (the QEMU model keeps all 32 bits: to fix with the RX model).
+- TX completion: after the scan MAC 0xD08 = `0x00696FE8`, bits 31 and 30 are clear again (the MAC
+  clears them when the slot is done; the QEMU model does not). The descriptor at 0x3FC96FE8 is
+  zero: the libraries free and clear it after completion. MAC 0xD04 = `0x02002077` after TX (0x0A
+  written: the upper bits are status).
+- WDEV 0x000 counts microseconds (0x000740D7, 0x003108D2, 0x00626A18 at the three dumps; the RX
+  timestamps of the same run lie in that range): the MAC's time base.
+- MAC2 0x100 + 0x4C·n (n = 0..7) all read `0x004002E0` before the first TX: eight blocks with a
+  stride of 0x4C, the eighth (0x314) is the one the probe request uses (`0x00400020` afterwards);
+  0x2F8, 0x2FC, 0x310 belong to the block before it. The stride agrees with esp-wifi-hal's S3 PR.
+- Monitor mode changes MAC 0x0E4 (`0x7045` → `0xF0E0`, the fourth of the RX policy registers
+  0x0D8..0x0E4); MAC 0xCA0 reads `0x00FF1000` while the MAC is held (`hal_mac_deinit`) and 0
+  while it runs.
+- The promiscuous callback gets a 48-byte header followed by the frame as received (a beacon:
+  frame control `80 00` at byte 48). The header's fields sit where ESP-IDF's public
+  `wifi_pkt_rx_ctrl_t` for the S3 puts them: word 0 RSSI (bits 7..0, e.g. -84 dBm), rate,
+  signal mode; word 3 the timestamp in µs (WDEV 0x000's clock); word 5 bits 7..0 the noise floor
+  (-97 dBm); word 11 the length including FCS (bits 11..0, 270) and the RX state (bits 31..24, 0).
+  Whether the DMA buffer itself starts with this header (no copy) is still to be checked.
+
+Interrupt status in the Wi-Fi interrupt (MAC 0xC3C; WDEV 0x118 was 0 every time), counts over the
+whole run:
+
+| MAC 0xC3C | Count |
+|---|---|
+| `0x00000080` | 11 |
+| `0x01000020` | 7 |
+| `0x00004000` | 7 |
+| `0x01004020` | 102 |
+
+Bits 5 and 24 come together and dominate while frames arrive: the RX candidates. Bit 7 (11
+times, the scan sent its probe requests) is the TX completion candidate; bit 14 is open. A
+controlled run (TX only, RX only) decides.
+
 ## Open
 
-- Status bits of MAC 0xC3C; what the MAC writes back into a TX descriptor and which bit reports
-  completion (board: dump after a TX).
+- Status bits of MAC 0xC3C: a controlled run (TX only, RX only).
 - The RX descriptor after reception: where length, RSSI, rate and the 48-byte RX header (named
   by the esp-wifi-hal S3 PR) are.
 - MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20.
