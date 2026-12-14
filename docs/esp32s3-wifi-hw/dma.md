@@ -138,6 +138,12 @@ the station's address: the own frames went out over the air and access points an
   libraries' own; a new list is taken by writing MAC 0x088 with reception off (MAC 0x084 bit 31).
 - MAC 0x090 read `0x010AB538`: bit 24 set above the 20-bit offset of the last filled
   descriptor (meaning open).
+- A new list written to MAC 0x088 takes effect only at the end of the list the MAC has: the
+  MAC first fills the libraries' free descriptors it has fetched (`esp32s3_wifi_own_scan`: the
+  libraries' list held 4 free ones at the take-over, all 4 were filled afterwards; 200..300 ms
+  without a frame in the own list, with or without the RX off/on of MAC 0x084). The driver now
+  links its list behind those descriptors (next, then reload, as `wDev_AppendRxBlocks` appends)
+  and takes their frames first.
 
 ## TX rates
 
@@ -200,6 +206,8 @@ header (RSSI -40 dBm, 1 Mb/s, the channel of a beacon's DS element), the filter 
 group address or the slot's own, and MAC 0xC3C bits 5, 14 and 24. The interrupt is matrix source
 0, level: MAC 0xC3C and MAC 0xC34, cleared through MAC 0xC40. WDEV 0x000 counts microseconds.
 `tools/wifi_frames.py` writes a beacon of a simulated open access point and lists a pcap's frames.
+A write to MAC 0x088 while the MAC still has descriptors waits for the end of that list, as on
+the board (`esp32s3_wifi_own_scan_qemu` fails without the driver's linking).
 
 With it the unmodified libraries find the simulated access point in a scan, deliver its beacons
 in monitor mode and complete every frame they send (`esp32s3_wifi_probe_qemu`: 10 checks, which

@@ -229,3 +229,21 @@ Files derived from the libraries (Apache-2.0): none yet.
   confirmed on the air so far (probe responses).
 - Open: a sniffer check of the higher rates (monitor-mode adapter); auto-ACK; MAC 0xD08 bits
   23..20.
+
+## Phase 2 state
+
+- `include/rtos/wifi` (MIT, heap-free, independent of the chip): `frame.hpp` reads management
+  headers, elements, beacons and probe responses (SSID, channel from the DS or HT Operation
+  element, security from the RSN/WPA elements: open, WEP, WPA-PSK, WPA2-PSK, WPA3-SAE,
+  transition mode, 802.1X) and builds probe requests (IEEE Std 802.11-2020 9.3.3, 9.4.2);
+  `scan.hpp` keeps one entry per BSSID in a fixed table. Host test `wifi80211_test.cpp`.
+- `apps/esp32s3/wifi_own_scan.cpp`, test `esp32s3_wifi_own_scan_qemu`: after the libraries'
+  start-up and a scan of theirs (for comparison) the own driver and upper MAC scan channels
+  1..13 (two probe requests, 150 ms per channel); only the channel switch is still
+  `esp_wifi_set_channel` (libphy).
+- On the board (2026-12-14): the own scan found 15 BSS where the libraries' found 10, including
+  every one the libraries heard above -85 dBm; 10 checks pass. Found on the way: after the
+  take-over the MAC still fills the libraries' fetched descriptors (`dma.md`); the driver takes
+  them, the QEMU model reproduces it.
+- Next: authentication and association with an open access point, then the own 4-way handshake
+  (WPA2-PSK, heap-free).

@@ -12,7 +12,10 @@
 //        31; word 1 buffer; word 2 next) at MAC 0x088 (20-bit offset from 0x3FC00000); MAC 0x084
 //        bit 31 receives, bit 0 reloads the list after descriptors were appended at its end. A
 //        filled descriptor has end of frame set (the owner bit stays set); its buffer starts with
-//        the 48-byte RX header, word 11 bits 11..0 the length with FCS.
+//        the 48-byte RX header, word 11 bits 11..0 the length with FCS. The MAC has already
+//        fetched the libraries' free descriptors: it fills them before it follows a new list
+//        (board, 2026-12-14: 4 frames, 200..300 ms), so take_over() links the new list behind
+//        them and receive() takes those frames first.
 //   TX   queue 0: slot MAC 0xD08 (descriptor offset, bits 31/30 start), its
 //        PLCP words MAC2 0x2F8 (rate, length with the 4 FCS bytes), 0x2FC, 0x300 (HT-SIG), 0x310
 //        (rate bits, length again), 0x314 (bits 9..6 per rate), 0x318 (duration): the encodings
@@ -57,6 +60,7 @@ inline constexpr std::uint32_t rx_reload = 1u << 0;
 inline constexpr std::uint32_t tx_start = (1u << 31) | (1u << 30);
 inline constexpr std::uint32_t irq_tx_done = 1u << 7;
 inline constexpr std::uint32_t irq_rx = (1u << 5) | (1u << 14) | (1u << 24);
+inline constexpr std::uint32_t dma_window = 0x3FC0'0000;  // MAC 0x088 reads back 20 bits of it
 inline constexpr std::size_t rx_header = mac_format::rx_header_bytes;
 inline constexpr std::size_t fcs = mac_format::fcs_bytes;
 inline constexpr std::size_t buffer_bytes = 1600;  // the libraries' RX buffer size (0x640)
@@ -109,10 +113,28 @@ public:
         typename K::Lock lock;
         instance_ = this;
         Adapter::set_interrupt_handler(&Datapath::on_interrupt);
-        write(mac_hw::rx_control, read(mac_hw::rx_control) & ~mac_hw::rx_on);
-        write(mac_hw::rx_descriptor, address(&rx_desc_[0]));
+        // The libraries' free descriptors from the MAC's next one on: the MAC fills them first
+        // whatever MAC 0x088 says, so they lead into the own list and receive() drains them.
+        adopted_count_ = 0;
+        adopted_head_ = 0;
+        std::uint32_t at = read(mac_hw::rx_descriptor) & 0xFFFFFu;
+        at = at == 0 ? 0 : mac_hw::dma_window | at;
+        Descriptor* last = nullptr;
+        while (at != 0 && adopted_count_ < adopted_.size()) {
+            last = reinterpret_cast<Descriptor*>(at);
+            adopted_[adopted_count_++] = last;
+            at = load(last->next);
+        }
         write(mac_hw::int_clear, mac_hw::irq_tx_done | mac_hw::irq_rx);
-        write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_on);
+        if (last != nullptr) {
+            // appended as the libraries append (wDev_AppendRxBlocks): next, then reload
+            store(last->next, address(&rx_desc_[0]));
+            write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_reload);
+        } else {
+            write(mac_hw::rx_control, read(mac_hw::rx_control) & ~mac_hw::rx_on);
+            write(mac_hw::rx_descriptor, address(&rx_desc_[0]));
+            write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_on);
+        }
     }
 
     /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at rate R. False
@@ -165,6 +187,21 @@ public:
     template <class F>
     std::size_t receive(F&& on_frame) noexcept {
         std::size_t n = 0;
+        // first the libraries' descriptors the MAC still filled after take_over(); once the own
+        // list has a frame, the MAC is past them
+        while (adopted_head_ < adopted_count_) {
+            Descriptor& d = *adopted_[adopted_head_];
+            const std::uint32_t w0 = load(d.word0);
+            if (!mac_format::rx_filled(w0)) {
+                if (mac_format::rx_filled(load(rx_desc_[head_].word0))) {
+                    adopted_head_ = adopted_count_;
+                }
+                break;
+            }
+            deliver(reinterpret_cast<const std::uint8_t*>(load(d.buffer)), w0 & 0xFFFu, on_frame);
+            ++adopted_head_;
+            ++n;
+        }
         while (true) {
             Descriptor& d = rx_desc_[head_];
             const std::uint32_t w0 = load(d.word0);
@@ -173,15 +210,7 @@ public:
             if (!mac_format::rx_filled(w0)) {
                 break;
             }
-            const auto* header = reinterpret_cast<const volatile std::uint32_t*>(rx_buffer_[head_].data());
-            std::array<std::uint32_t, mac_hw::rx_header / 4> words;
-            for (std::size_t i = 0; i < words.size(); ++i) {
-                words[i] = header[i];
-            }
-            const RxInfo info = mac_format::parse_rx_header(words);
-            if (const std::size_t bytes = mac_format::rx_frame_bytes(info, mac_hw::buffer_bytes); bytes != 0) {
-                on_frame(info, std::span<const std::uint8_t>(rx_buffer_[head_].data() + mac_hw::rx_header, bytes));
-            }
+            deliver(rx_buffer_[head_].data(), mac_hw::buffer_bytes, on_frame);
             give_back(head_);
             head_ = head_ + 1 == RxBuffers ? 0 : head_ + 1;
             ++n;
@@ -209,6 +238,20 @@ private:
     static void write(std::uintptr_t a, std::uint32_t v) noexcept { *reinterpret_cast<volatile std::uint32_t*>(a) = v; }
     static std::uint32_t load(const std::uint32_t& w) noexcept { return *static_cast<const volatile std::uint32_t*>(&w); }
     static void store(std::uint32_t& w, std::uint32_t v) noexcept { *static_cast<volatile std::uint32_t*>(&w) = v; }
+
+    /// Hands the frame in a filled buffer (RX header, frame, FCS) of `buffer_bytes` to on_frame.
+    template <class F>
+    static void deliver(const std::uint8_t* buffer, std::size_t buffer_bytes, F& on_frame) noexcept {
+        const auto* header = reinterpret_cast<const volatile std::uint32_t*>(buffer);
+        std::array<std::uint32_t, mac_hw::rx_header / 4> words;
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            words[i] = header[i];
+        }
+        const RxInfo info = mac_format::parse_rx_header(words);
+        if (const std::size_t bytes = mac_format::rx_frame_bytes(info, buffer_bytes); bytes != 0) {
+            on_frame(info, std::span<const std::uint8_t>(buffer + mac_hw::rx_header, bytes));
+        }
+    }
 
     /// Puts descriptor i back at the end of the list (as the libraries' wDev_AppendRxBlocks does:
     /// append, then reload).
@@ -244,6 +287,9 @@ private:
     alignas(4) std::array<std::uint8_t, mac_hw::buffer_bytes> tx_buffer_{};
     std::size_t head_ = 0;
     std::size_t tail_ = 0;
+    std::array<Descriptor*, 32> adopted_{};  // the libraries' list holds fewer (board: 4 free)
+    std::size_t adopted_count_ = 0;
+    std::size_t adopted_head_ = 0;
     std::atomic<bool> tx_busy_{false};
     volatile std::uint32_t interrupts_ = 0;
     K* kernel_ = nullptr;

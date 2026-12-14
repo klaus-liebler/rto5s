@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: MIT
+//
+// IEEE 802.11 management frames for rto5s's own upper MAC (docs/esp32s3-wifi-open.md, phase 2):
+// reading beacons and probe responses, building probe requests. Independent of the chip: the
+// frames are the 802.11 header and body without FCS, as a driver hands them over
+// (rtos::port::esp32s3::wifi::Datapath).
+//
+// Source: IEEE Std 802.11-2020, 9.2.4 (frame control, sequence control), 9.3.3.3 (beacon),
+// 9.3.3.10 (probe request), 9.3.3.11 (probe response), 9.4.1.4 (capability information),
+// 9.4.2 (elements: SSID 0, Supported Rates 1, DSSS Parameter Set 3, RSN 48, Extended Supported
+// Rates 50, HT Operation 61, Vendor Specific 221), 9.4.2.24 (RSNE: cipher and AKM suite
+// selectors 00-0F-AC); the WPA (version 1) element is the vendor element 00-50-F2 type 1.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace rtos::wifi {
+
+using MacAddress = std::array<std::uint8_t, 6>;
+inline constexpr MacAddress broadcast{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+inline constexpr std::size_t header_bytes = 24;  // management frame header
+inline constexpr std::size_t max_ssid = 32;
+
+namespace subtype {  // management frames: frame control byte 0 (type 0, subtype << 4)
+inline constexpr std::uint8_t association_request = 0x00;
+inline constexpr std::uint8_t association_response = 0x10;
+inline constexpr std::uint8_t probe_request = 0x40;
+inline constexpr std::uint8_t probe_response = 0x50;
+inline constexpr std::uint8_t beacon = 0x80;
+inline constexpr std::uint8_t disassociation = 0xA0;
+inline constexpr std::uint8_t authentication = 0xB0;
+inline constexpr std::uint8_t deauthentication = 0xC0;
+}  // namespace subtype
+
+namespace element {
+inline constexpr std::uint8_t ssid = 0;
+inline constexpr std::uint8_t supported_rates = 1;
+inline constexpr std::uint8_t ds_parameter_set = 3;
+inline constexpr std::uint8_t rsn = 48;
+inline constexpr std::uint8_t extended_rates = 50;
+inline constexpr std::uint8_t ht_operation = 61;
+inline constexpr std::uint8_t vendor = 221;
+}  // namespace element
+
+[[nodiscard]] constexpr std::uint16_t load_le16(std::span<const std::uint8_t> b, std::size_t at) noexcept {
+    return static_cast<std::uint16_t>(b[at] | b[at + 1] << 8);
+}
+
+[[nodiscard]] constexpr MacAddress address_at(std::span<const std::uint8_t> f, std::size_t at) noexcept {
+    MacAddress a{};
+    std::copy_n(f.begin() + static_cast<std::ptrdiff_t>(at), 6, a.begin());
+    return a;
+}
+
+/// The management header's fields (9.3.3.2).
+struct Header {
+    std::uint8_t subtype;  // frame control byte 0 with type 0: subtype << 4
+    MacAddress receiver;   // address 1
+    MacAddress transmitter;  // address 2
+    MacAddress bssid;      // address 3
+    std::uint16_t sequence;  // sequence number (12 bits)
+};
+
+/// The header of a management frame, nullopt for other types or a frame too short.
+[[nodiscard]] constexpr std::optional<Header> parse_management(std::span<const std::uint8_t> f) noexcept {
+    if (f.size() < header_bytes || (f[0] & 0x0C) != 0 || (f[0] & 0x03) != 0) {
+        return std::nullopt;
+    }
+    return Header{static_cast<std::uint8_t>(f[0] & 0xF0), address_at(f, 4), address_at(f, 10), address_at(f, 16),
+                  static_cast<std::uint16_t>(load_le16(f, 22) >> 4)};
+}
+
+/// The elements of a frame body, in order; stops at the first one that runs past the end.
+class Elements {
+public:
+    struct Element {
+        std::uint8_t id;
+        std::span<const std::uint8_t> data;
+    };
+    class Iterator {
+    public:
+        constexpr Iterator(std::span<const std::uint8_t> rest) noexcept : rest_(valid(rest) ? rest : rest.last(0)) {}
+        constexpr Element operator*() const noexcept { return {rest_[0], rest_.subspan(2, rest_[1])}; }
+        constexpr Iterator& operator++() noexcept {
+            const auto next = rest_.subspan(2u + rest_[1]);
+            rest_ = valid(next) ? next : next.last(0);
+            return *this;
+        }
+        constexpr bool operator==(const Iterator& o) const noexcept { return rest_.size() == o.rest_.size(); }
+
+    private:
+        static constexpr bool valid(std::span<const std::uint8_t> r) noexcept {
+            return r.size() >= 2 && r.size() >= 2u + r[1];
+        }
+        std::span<const std::uint8_t> rest_;
+    };
+
+    constexpr explicit Elements(std::span<const std::uint8_t> body) noexcept : body_(body) {}
+    constexpr Iterator begin() const noexcept { return Iterator(body_); }
+    constexpr Iterator end() const noexcept { return Iterator(body_.last(0)); }
+
+    /// The first element with `id`.
+    [[nodiscard]] constexpr std::optional<std::span<const std::uint8_t>> find(std::uint8_t id) const noexcept {
+        for (const Element e : *this) {
+            if (e.id == id) {
+                return e.data;
+            }
+        }
+        return std::nullopt;
+    }
+
+private:
+    std::span<const std::uint8_t> body_;
+};
+
+enum class Security : std::uint8_t {
+    open,
+    wep,         // privacy bit without RSN or WPA element
+    wpa_psk,     // WPA (version 1) element only
+    wpa2_psk,    // RSN, AKM PSK (00-0F-AC:2 or :6)
+    wpa3_sae,    // RSN, AKM SAE (00-0F-AC:8) only
+    wpa2_wpa3,   // RSN with both PSK and SAE (transition mode)
+    enterprise,  // RSN or WPA with an 802.1X AKM only
+};
+
+[[nodiscard]] constexpr std::string_view name(Security s) noexcept {
+    switch (s) {
+        case Security::open: return "open";
+        case Security::wep: return "WEP";
+        case Security::wpa_psk: return "WPA-PSK";
+        case Security::wpa2_psk: return "WPA2-PSK";
+        case Security::wpa3_sae: return "WPA3-SAE";
+        case Security::wpa2_wpa3: return "WPA2/WPA3";
+        case Security::enterprise: return "802.1X";
+    }
+    return "?";
+}
+
+/// What a beacon or probe response says about a BSS.
+struct Bss {
+    MacAddress bssid{};
+    std::array<char, max_ssid> ssid{};
+    std::uint8_t ssid_length = 0;
+    std::uint8_t channel = 0;  // DSSS Parameter Set, else HT Operation's primary channel, else 0
+    std::uint16_t beacon_interval_tu = 0;
+    std::uint16_t capability = 0;
+    Security security = Security::open;
+    std::int8_t rssi_dbm = 0;  // from the receiver, not from the frame
+
+    [[nodiscard]] constexpr std::string_view ssid_view() const noexcept { return {ssid.data(), ssid_length}; }
+};
+
+namespace detail {
+/// The AKM suites of an RSN element (9.4.2.24.1): version, group cipher, pairwise suites, AKMs.
+struct Akms {
+    bool psk = false, sae = false, ieee8021x = false, valid = false;
+};
+[[nodiscard]] constexpr Akms rsn_akms(std::span<const std::uint8_t> rsn, bool wpa1) noexcept {
+    // the WPA element has the 4 bytes OUI + type in front and uses OUI 00-50-F2 for its suites
+    const std::size_t start = wpa1 ? 4 : 0;
+    const std::array<std::uint8_t, 3> oui = wpa1 ? std::array<std::uint8_t, 3>{0x00, 0x50, 0xF2}
+                                                 : std::array<std::uint8_t, 3>{0x00, 0x0F, 0xAC};
+    Akms a{};
+    std::size_t at = start + 2 + 4;  // version, group cipher suite
+    if (rsn.size() < at + 2) {
+        return a;
+    }
+    at += 2 + 4u * load_le16(rsn, at);  // pairwise suites
+    if (rsn.size() < at + 2) {
+        return a;
+    }
+    const std::size_t count = load_le16(rsn, at);
+    at += 2;
+    if (rsn.size() < at + 4 * count) {
+        return a;
+    }
+    for (std::size_t i = 0; i < count; ++i, at += 4) {
+        if (rsn[at] != oui[0] || rsn[at + 1] != oui[1] || rsn[at + 2] != oui[2]) {
+            continue;
+        }
+        switch (rsn[at + 3]) {
+            case 1: case 5: a.ieee8021x = true; break;  // 802.1X, 802.1X-SHA256
+            case 2: case 6: a.psk = true; break;        // PSK, PSK-SHA256
+            case 8: a.sae = true; break;                // SAE
+            default: break;
+        }
+    }
+    a.valid = true;
+    return a;
+}
+}  // namespace detail
+
+/// A beacon or probe response (9.3.3.3, 9.3.3.11): nullopt for any other frame or a body too
+/// short for timestamp, beacon interval and capability.
+[[nodiscard]] constexpr std::optional<Bss> parse_bss(std::span<const std::uint8_t> f) noexcept {
+    const auto h = parse_management(f);
+    if (!h || (h->subtype != subtype::beacon && h->subtype != subtype::probe_response) ||
+        f.size() < header_bytes + 12) {
+        return std::nullopt;
+    }
+    Bss b{};
+    b.bssid = h->bssid;
+    b.beacon_interval_tu = load_le16(f, header_bytes + 8);
+    b.capability = load_le16(f, header_bytes + 10);
+    const Elements elements(f.subspan(header_bytes + 12));
+    bool rsn = false, wpa = false;
+    detail::Akms akms{};
+    for (const auto e : elements) {
+        switch (e.id) {
+            case element::ssid:
+                b.ssid_length = static_cast<std::uint8_t>(std::min(e.data.size(), max_ssid));
+                std::copy_n(e.data.begin(), b.ssid_length, b.ssid.begin());
+                break;
+            case element::ds_parameter_set:
+                if (!e.data.empty()) {
+                    b.channel = e.data[0];
+                }
+                break;
+            case element::ht_operation:
+                if (!e.data.empty() && b.channel == 0) {
+                    b.channel = e.data[0];
+                }
+                break;
+            case element::rsn:
+                rsn = true;
+                akms = detail::rsn_akms(e.data, false);
+                break;
+            case element::vendor:
+                if (!rsn && e.data.size() >= 4 && e.data[0] == 0x00 && e.data[1] == 0x50 && e.data[2] == 0xF2 &&
+                    e.data[3] == 1) {
+                    wpa = true;
+                    akms = detail::rsn_akms(e.data, true);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    constexpr std::uint16_t privacy = 1u << 4;  // capability information bit 4
+    if (rsn) {
+        b.security = akms.sae && akms.psk ? Security::wpa2_wpa3
+                     : akms.sae           ? Security::wpa3_sae
+                     : akms.psk           ? Security::wpa2_psk
+                                          : Security::enterprise;
+    } else if (wpa) {
+        b.security = akms.psk ? Security::wpa_psk : Security::enterprise;
+    } else {
+        b.security = (b.capability & privacy) != 0 ? Security::wep : Security::open;
+    }
+    return b;
+}
+
+/// A probe request (9.3.3.10) from `station` for `ssid` (empty: any), with the rates 1, 2, 5.5
+/// and 11 Mb/s (basic) and 6..54 Mb/s; `out` must hold 24 + 2 + 32 + 10 + 10 bytes. Returns the
+/// length.
+[[nodiscard]] constexpr std::size_t build_probe_request(std::span<std::uint8_t> out, const MacAddress& station,
+                                                        std::string_view ssid, std::uint16_t sequence) noexcept {
+    constexpr std::array<std::uint8_t, 8> rates{0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24};
+    constexpr std::array<std::uint8_t, 4> more_rates{0x30, 0x48, 0x60, 0x6C};
+    contract_assert(ssid.size() <= max_ssid);
+    contract_assert(out.size() >= header_bytes + 2 + max_ssid + 2 + rates.size() + 2 + more_rates.size());
+    std::size_t n = 0;
+    const auto put = [&](std::uint8_t v) { out[n++] = v; };
+    put(subtype::probe_request);
+    put(0);
+    put(0);  // duration
+    put(0);
+    for (const std::uint8_t v : broadcast) put(v);  // address 1: DA
+    for (const std::uint8_t v : station) put(v);    // address 2: SA
+    for (const std::uint8_t v : broadcast) put(v);  // address 3: BSSID wildcard
+    put(static_cast<std::uint8_t>(sequence << 4));
+    put(static_cast<std::uint8_t>(sequence >> 4));
+    put(element::ssid);
+    put(static_cast<std::uint8_t>(ssid.size()));
+    for (const char c : ssid) put(static_cast<std::uint8_t>(c));
+    put(element::supported_rates);
+    put(rates.size());
+    for (const std::uint8_t r : rates) put(r);
+    put(element::extended_rates);
+    put(more_rates.size());
+    for (const std::uint8_t r : more_rates) put(r);
+    return n;
+}
+
+}  // namespace rtos::wifi
