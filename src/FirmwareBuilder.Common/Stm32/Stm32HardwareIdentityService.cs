@@ -31,6 +31,18 @@ public static class Stm32HardwareIdentityService
         [0x450] = "0x1FF1E800",
     };
 
+    /// The address of the 96-bit unique ID for a Device ID, false for a chip not listed above.
+    public static bool TryGetUidAddress(int deviceId, out string uidAddress) =>
+        UidAddressByDeviceId.TryGetValue(deviceId, out uidAddress!);
+
+    /// The chip family of a Device ID, as board_info.json's mcuType records it.
+    public static string McuTypeName(int deviceId) => deviceId switch
+    {
+        0x484 => "STM32H563",
+        0x450 => "STM32H743",
+        _ => $"STM32 (Device ID 0x{deviceId:X3})",
+    };
+
     public static Stm32UidReadResult ReadUniqueId(IStm32ProgrammerOptions options, string workingDirectory)
     {
         var cliPath = options.ResolveStm32ProgrammerCli();

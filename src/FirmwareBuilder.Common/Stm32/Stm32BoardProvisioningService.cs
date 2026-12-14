@@ -18,6 +18,13 @@ public static class Stm32BoardProvisioningService
         Console.WriteLine("Lese Chip-ID vom angeschlossenen Board...");
 
         var uid = Stm32HardwareIdentityService.ReadUniqueId(ctx.Stm32Programmer, ctx.RootDir);
+        return RecordHardwareIds(ctx, uid, defaultBoardTypeName, resolveBoardTypeNameByBoardId);
+    }
+
+    /// The archive snapshot (hardware-identity.json) and build/.last-board-id for a unique ID read
+    /// by any connection (ST-LINK above, USB DFU in Stm32DfuService).
+    public static HardwareIdsResult RecordHardwareIds(IBuildContextStm32 ctx, Stm32UidReadResult uid, string defaultBoardTypeName, Func<string, string?>? resolveBoardTypeNameByBoardId = null)
+    {
         var hw = Stm32HardwareIdentityService.BuildIdentity(uid);
         var boardName = resolveBoardTypeNameByBoardId?.Invoke(hw.BoardId) ?? defaultBoardTypeName;
 

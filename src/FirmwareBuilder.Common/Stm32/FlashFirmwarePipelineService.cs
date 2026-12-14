@@ -10,7 +10,8 @@ public static class FlashFirmwarePipelineService
     public static void Run(
         IBuildContextStm32 ctx,
         string firmwareElfFileName = "firmware_factory_control_unit.elf",
-        string mcuTypeName = "STM32H563ZI")
+        string mcuTypeName = "STM32H563ZI",
+        Action<string>? flashElf = null)
     {
         var elfPath = Path.Combine(ctx.BuildDir, ctx.Preset, firmwareElfFileName);
         if (!File.Exists(elfPath))
@@ -18,8 +19,17 @@ public static class FlashFirmwarePipelineService
             throw new InvalidOperationException($"Firmware-Elf nicht gefunden: {elfPath} -- zuerst BuildFirmware fuer Preset \"{ctx.Preset}\" ausfuehren.");
         }
 
+        // flashElf: another way to the chip than the ST-LINK (USB DFU: Stm32DfuService); it writes
+        // and verifies, and there is no debug probe to record then.
         Console.WriteLine($"Flashe {elfPath} ueber STM32_Programmer_CLI...");
-        Stm32FlashService.FlashElfAndVerify(ctx.Stm32Programmer, elfPath, ctx.RootDir);
+        if (flashElf is null)
+        {
+            Stm32FlashService.FlashElfAndVerify(ctx.Stm32Programmer, elfPath, ctx.RootDir);
+        }
+        else
+        {
+            flashElf(elfPath);
+        }
         Console.WriteLine("Flash erfolgreich verifiziert.");
 
         var gitInfo = ReadArchivedGitInfo(ctx.BoardArchiveDir);
@@ -38,7 +48,7 @@ public static class FlashFirmwarePipelineService
             BoardId: ctx.BoardUid,
             ChipUid: ctx.ChipUid,
             Hostname: ctx.Hostname,
-            StlinkProbe: Stm32FlashService.TryDetectStlinkProbeSerial(ctx.Stm32Programmer, ctx.RootDir),
+            StlinkProbe: flashElf is null ? Stm32FlashService.TryDetectStlinkProbeSerial(ctx.Stm32Programmer, ctx.RootDir) : null,
             BoardTypeName: boardName,
             CmakePreset: ctx.Preset,
             GitCommitHash: gitInfo.CommitHash,
