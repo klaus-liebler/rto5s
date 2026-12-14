@@ -158,14 +158,15 @@
     l32i    a15, a1, F_AR(15)
     .endm
 
-// ---- interrupt stack -------------------------------------------------------------------------------
+// ---- interrupt stacks ------------------------------------------------------------------------------
+// One per core, core n's from rtos_xtensa_isr_stack + n * RTOS_XT_ISR_STACK_SIZE. Each core keeps
+// its top in MISC0 and the place of the first frame (top - 16 - frame) in MISC1
+// (xtensa::init_core_isr_stack), so the entries need no core number.
     .section .bss.rtos_xtensa_isr_stack, "aw", @nobits
     .align  16
     .global rtos_xtensa_isr_stack
 rtos_xtensa_isr_stack:
-    .space  RTOS_XT_ISR_STACK_SIZE
-    .global rtos_xtensa_isr_stack_top
-rtos_xtensa_isr_stack_top:
+    .space  RTOS_XT_ISR_STACK_SIZE * RTOS_XT_NUM_CORES
 
     .text
     .literal_position
@@ -192,7 +193,7 @@ rtos_xtensa_level1_entry:
     wsr     a0, ps
     rsync
     spill_all_windows
-    movi    a1, rtos_xtensa_isr_stack_top
+    rsr     a1, misc0                        // this core's interrupt stack
     movi    a0, RTOS_XT_PS_UM | RTOS_XT_PS_WOE | RTOS_XT_PS_INTLEVEL(1)
     wsr     a0, ps
     rsync
@@ -226,13 +227,14 @@ rtos_xtensa_restore_level1:
     .align  4
     .global rtos_xtensa_level\level\()_entry
 rtos_xtensa_level\level\()_entry:            // the interrupted a0 in EXCSAVEn
-    movi    a0, rtos_xtensa_isr_stack
-    sub     a0, a1, a0
+    rsr     a0, misc0                        // on this core's interrupt stack: 0 < top - a1 <= 4096
+    sub     a0, a0, a1
+    addi    a0, a0, -1
     srli    a0, a0, 12                       // RTOS_XT_ISR_STACK_SIZE = 4096 (port.hpp checks it)
     bnez    a0, 1f
     addi    a0, a1, -(16 + RTOS_XT_FRAME_SIZE)  // nested in a handler: below its stack pointer
     j       2f
-1:  movi    a0, rtos_xtensa_isr_stack_top - 16 - RTOS_XT_FRAME_SIZE
+1:  rsr     a0, misc1
 2:  s32i    a1, a0, F_AR(1)
     mov     a1, a0
     rsr     a0, excsave\level

@@ -35,10 +35,12 @@ extern "C" {
 /// threads). Lands here only on a corrupted stack.
 [[noreturn]] void rtos_port_thread_return_trap() noexcept;
 [[noreturn]] void rtos_xtensa_start_first(void* frame) noexcept;
-/// Nesting depth of the C++ interrupt dispatch (0 = thread context).
-extern std::uint32_t rtos_xtensa_isr_nesting;
-/// CPU cycles per tick (XtensaPort::configure), used by the CCOMPARE0 handler.
-extern std::uint32_t rtos_xtensa_tick_period;
+/// Per core: nesting depth of the C++ interrupt dispatch (0 = thread context).
+extern std::uint32_t rtos_xtensa_isr_nesting[RTOS_XT_NUM_CORES];
+/// Per core: CPU cycles per tick (XtensaPort::configure), used by the CCOMPARE0 handler.
+extern std::uint32_t rtos_xtensa_tick_period[RTOS_XT_NUM_CORES];
+/// The interrupt stacks (interrupts.S), RTOS_XT_ISR_STACK_SIZE per core.
+extern char rtos_xtensa_isr_stack[];
 }
 
 namespace rtos::port::xtensa {
@@ -46,6 +48,15 @@ namespace rtos::port::xtensa {
 static_assert(RTOS_XT_EXCM_LEVEL == excm_level, "frame.h and core.hpp disagree on EXCM_LEVEL");
 static_assert(RTOS_XT_ISR_STACK_SIZE == 4096, "interrupts.S tests 'on the interrupt stack' with a 12-bit shift");
 static_assert(RTOS_XT_SWITCH_INT == int_software1);
+static_assert(RTOS_XT_NUM_CORES == num_cores);
+
+/// This core's interrupt stack into MISC0/MISC1 (interrupts.S): call on each core at start-up,
+/// before it enables an interrupt.
+inline void init_core_isr_stack() noexcept {
+    const auto top = reinterpret_cast<std::uintptr_t>(rtos_xtensa_isr_stack) + (core_id() + 1) * RTOS_XT_ISR_STACK_SIZE;
+    write_misc0(static_cast<std::uint32_t>(top));
+    write_misc1(static_cast<std::uint32_t>(top - 16 - RTOS_XT_FRAME_SIZE));
+}
 static_assert(RTOS_XT_FRAME_SIZE % 16 == 0 && RTOS_XT_FRAME_F(15) + 4 == RTOS_XT_FRAME_SIZE);
 
 /// Interrupt level of each CPU interrupt (core-isa.h XCHAL_INTn_LEVEL).
@@ -80,7 +91,8 @@ inline void disable_interrupt(unsigned n) noexcept {
 }
 
 struct XtensaPort {
-    /// One core runs the kernel (the APP CPU is parked).
+    /// A kernel instance runs on one core. Two cores run two instances (AMP, RTOS_XTENSA_BIND_KERNELS):
+    /// the port's state (interrupt stack, nesting, tick period) is per core already.
     static constexpr bool single_core = true;
 
     using LockState = std::uint32_t;
@@ -106,7 +118,7 @@ struct XtensaPort {
 
     static void request_context_switch() noexcept { write_intset(1u << RTOS_XT_SWITCH_INT); }
 
-    static bool in_isr() noexcept { return __atomic_load_n(&rtos_xtensa_isr_nesting, __ATOMIC_RELAXED) != 0; }
+    static bool in_isr() noexcept { return __atomic_load_n(&rtos_xtensa_isr_nesting[core_id()], __ATOMIC_RELAXED) != 0; }
 
     /// Thread context or a handler of level 1 or 2 (also a thread that holds the lock: level 2).
     static bool may_lock() noexcept { return (read_ps() & ps::intlevel_mask) <= RTOS_XT_KERNEL_LEVEL; }
@@ -148,8 +160,8 @@ struct XtensaPort {
     /// Tick from CCOMPARE0 every `core_clock_hz / tick_hz` cycles; enables the tick and the
     /// switch interrupt. Call once from main() before Kernel::start().
     static void configure(std::uint32_t core_clock_hz, std::uint32_t tick_hz) noexcept {
-        rtos_xtensa_tick_period = core_clock_hz / tick_hz;
-        write_ccompare0(read_ccount() + rtos_xtensa_tick_period);
+        rtos_xtensa_tick_period[core_id()] = core_clock_hz / tick_hz;
+        write_ccompare0(read_ccount() + rtos_xtensa_tick_period[core_id()]);
         enable_interrupt(int_timer0);
         enable_interrupt(RTOS_XT_SWITCH_INT);
     }
@@ -160,15 +172,32 @@ static_assert(rtos::CpuPort<XtensaPort>);
 /// The CCOMPARE0 tick: the next compare one period later (writing CCOMPARE0 clears the interrupt);
 /// if the handler came too late for that, one period from now (the lost ticks are not repeated).
 inline void tick_rearm() noexcept {
-    const std::uint32_t next = read_ccompare0() + rtos_xtensa_tick_period;
+    const std::uint32_t period = rtos_xtensa_tick_period[core_id()];
+    const std::uint32_t next = read_ccompare0() + period;
     if (static_cast<std::int32_t>(next - read_ccount()) > 0) {
         write_ccompare0(next);
     } else {
-        write_ccompare0(read_ccount() + rtos_xtensa_tick_period);
+        write_ccompare0(read_ccount() + period);
     }
 }
 
 }  // namespace rtos::port::xtensa
+
+/// Two cores (AMP, esp32s3/app_cpu.hpp), one kernel instance each: core 0's and core 1's. Use
+/// instead of RTOS_XTENSA_BIND_KERNEL, exactly once, at namespace scope.
+#define RTOS_XTENSA_BIND_KERNELS(kernel_core0, kernel_core1)                                                 \
+    extern "C" void* rtos_port_switch(void* sp) noexcept {                                                   \
+        return ::rtos::port::xtensa::core_id() == 0 ? (kernel_core0).switch_context(sp).sp                   \
+                                                    : (kernel_core1).switch_context(sp).sp;                  \
+    }                                                                                                        \
+    extern "C" void rtos_xtensa_irq_6() noexcept {                                                           \
+        ::rtos::port::xtensa::tick_rearm();                                                                  \
+        if (::rtos::port::xtensa::core_id() == 0) {                                                          \
+            (kernel_core0).tick();                                                                           \
+        } else {                                                                                             \
+            (kernel_core1).tick();                                                                           \
+        }                                                                                                    \
+    }
 
 /// Connects one kernel instance to the port. Use exactly once in the application, at namespace
 /// scope:  RTOS_XTENSA_BIND_KERNEL(my_kernel)

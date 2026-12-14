@@ -103,11 +103,11 @@ of the `.flash.bin`): self-test 18/18, three runs in a row.
 - Tick: CCOMPARE0 (internal timer interrupt 6, level 1), counting CPU cycles.
 - Stack overflow: no stack limit register; the kernel's check of the saved SP at each switch, plus a
   watchpoint (DBREAK) on the lowest word of the running thread's stack (hardware-enforced, QEMU too).
-- The second core (APP CPU) stays parked for now (Klaus, 2026-12-13), but every design keeps it in
-  mind: per-core state (ISR stack, nesting counter, interrupt matrix of core 1, CCOMPARE) is not
-  assumed to be global, and nothing relies on "only one CPU touches this" where a second core
-  could later share it (the kernel itself stays single-core: AMP image or dedicated function on
-  core 1).
+- The second core (APP CPU): AMP first, SMP kept possible (Klaus, 2026-12-14). Each core runs a
+  kernel instance of its own; the port's state is per core (interrupt stack top in MISC0, the
+  place of the first frame in MISC1, nesting counter and tick period indexed by PRID bit 13), so
+  one interrupt and switch path serves both cores. SMP later needs a cross-core kernel lock
+  (`rtos::SpinLock`) and a scheduler that knows two CPUs; nothing in the port stands in its way.
 
 The self-test in `apps/selftest` becomes CPU-independent (spare interrupts, fault registers, cycle
 counter through the target) and runs on the ESP32-S3 in QEMU.
@@ -164,7 +164,7 @@ Done:
 
 Next, in this order, each with a compile-time config, host tests of the `constexpr` calculations and
 a QEMU test where QEMU models it: SYSTIMER, timer groups, SPI flash (XIP, FlashFs/settings), I2C in QEMU, SPI master (GDMA), LEDC, RMT,
-USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, the driver in `port/dwc2`), RNG, SHA/AES (wolfCrypt hardware hooks), the second core.
+USB-Serial-JTAG, USB OTG (Synopsys DWC2: the IP of the STM32 OTG_FS, the driver in `port/dwc2`), RNG, SHA/AES (wolfCrypt hardware hooks).
 
 ## Stage 4: Wi-Fi (and later BLE) with the binary libraries behind an rto5s shim
 
@@ -465,6 +465,20 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   128 kHz; the systimer keeps counting, XTAL stays on), cause RTC timer, 240 MHz again; QEMU patch
   0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Not yet: GPIO/UART wake-up, deep sleep,
   powering domains down, the kernel's idle hook.
+- AMP on the APP CPU (`app_cpu.hpp`): `app_cpu::start(entry, stack)` opens core 1's cache buses,
+  takes it out of stall, clock gate and reset and hands the ROM the entry
+  (`rtos_esp32s3_entry_core1` in `startup.cpp`, as ESP-IDF's `start_other_core` /
+  `call_start_cpu1`); core 1 sets vectors, FPU and its interrupt stack and calls `entry`, which
+  creates its threads and starts its kernel. `RTOS_XTENSA_BIND_KERNELS(k0, k1)` routes the
+  context switch and the tick by core. Shared data lives in internal SRAM (uncached, shared):
+  `rtos::Seqlock<T>` for an area with one writer (a process image: the control core writes inputs
+  and measured values, the network core's OPC UA / Modbus servers read snapshots, and one more
+  Seqlock for the set points the other way), `rtos::SpinLock` where both cores write, `SpscRing`
+  for streams. Cross-core interrupts: FROM_CPU_INTR0..3 through the other core's interrupt
+  matrix (`intmatrix::map(source, 1)`). Self-test 47: core 1 publishes an image every tick of
+  its kernel, core 0 reads ~90000 snapshots in 50 ms without a torn one, five requests through
+  FROM_CPU_INTR3 are answered by a thread on core 1 (board and QEMU, which already models core 1's
+  reset and the second matrix).
 - USB-Serial-JTAG (`usb_serial_jtag.hpp`): the chip's fixed CDC-ACM serial port on the native USB
   (303A:1001), two 64-byte FIFOs, no USB stack: `write`/`flush`/`read` never wait,
   `host_active()` from the start-of-frame flag. Echo app `esp32s3_usj_echo` (RAM image on the
@@ -534,4 +548,4 @@ measurement says otherwise.
   N16R2 modules; octal is not needed). Flash images are built for 16 MB.
   The first board on the bench has 8 MB (N8R2); the images boot there unchanged, the header's
   flash size is not used by a direct boot and the firmware stays far below 8 MB.
-- Second core: parked for now, kept in mind in every design (see stage 2).
+- Second core: AMP (each core its own kernel), SMP kept possible (see stage 2).

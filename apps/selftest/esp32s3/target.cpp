@@ -27,7 +27,9 @@
 #include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
+#include "rtos/port/esp32s3/app_cpu.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
+#include "rtos/sync/seqlock.hpp"
 #include "rtos/port/esp32s3/sleep.hpp"
 #include "rtos/ext_ram.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
@@ -44,7 +46,9 @@
 #include "rtos/port/xtensa/port.hpp"
 #include "selftest.hpp"
 
-RTOS_XTENSA_BIND_KERNEL(kernel)
+// The APP CPU's kernel (test_amp): one kernel instance per core.
+selftest::Kernel kernel1;
+RTOS_XTENSA_BIND_KERNELS(kernel, kernel1)
 
 namespace {
 namespace s3 = rtos::port::esp32s3;
@@ -1757,6 +1761,109 @@ volatile std::uint32_t watched[8];
                      !r.rejected && (r.cause & sl::rtc_timer_trig_en) != 0 && slept >= ticks && slept < 2 * ticks &&
                          mhz + 2 >= target::clocks.cpu_mhz && mhz <= target::clocks.cpu_mhz + 2);
 }
+// ---- AMP: the APP CPU with a kernel of its own (app_cpu.hpp) ----
+// Core 1 publishes a process image every tick (Seqlock, core 1 -> core 0) and answers requests
+// that core 0 publishes (Seqlock, core 0 -> core 1) and signals with the software source
+// FROM_CPU_INTR3, routed to CPU interrupt 19 in core 1's interrupt matrix only.
+struct AmpImage {
+    std::uint32_t count;
+    std::uint32_t check;  // count * 3 + 1: a torn snapshot breaks it
+    std::uint32_t core;
+    std::uint32_t tick;  // kernel1.now()
+};
+struct AmpAnswer {
+    std::uint32_t request;
+    std::uint32_t square;
+    std::uint32_t core;
+};
+constinit rtos::Seqlock<AmpImage> amp_image;
+constinit rtos::Seqlock<std::uint32_t> amp_request;
+constinit rtos::Seqlock<AmpAnswer> amp_answer;
+constexpr unsigned amp_ipi_index = 3;  // FROM_CPU_INTR3 = spare_irqs[3]
+selftest::Kernel::Thread amp_worker_tcb, amp_beat_tcb;
+alignas(16) std::array<std::byte, 1024> amp_worker_stack, amp_beat_stack;
+alignas(16) std::array<std::byte, 2048> core1_boot_stack;
+
+void amp_beat(void*) noexcept {  // core 1, priority 5: the image every tick
+    AmpImage img{};
+    for (;;) {
+        ++img.count;
+        img.check = img.count * 3 + 1;
+        img.core = xt::core_id();
+        img.tick = kernel1.now();
+        amp_image.write(img);
+        kernel1.sleep(1);
+    }
+}
+
+void amp_worker(void*) noexcept {  // core 1, priority 10: answers each interrupt
+    for (;;) {
+        (void)kernel1.notify_wait(selftest::slot_notify);
+        const std::uint32_t r = amp_request.read();
+        amp_answer.write({r, r * r, xt::core_id()});
+    }
+}
+
+void amp_ipi() noexcept {  // core 1, CPU interrupt 19
+    s3::cpu_intr_from_cpu(amp_ipi_index) = 0;
+    kernel1.notify_from_isr<target::Port::kernel_priority>(amp_worker_tcb, selftest::slot_notify, 1);
+}
+
+void core1_main() noexcept {
+    s3::intmatrix::map(target::spare_irqs[amp_ipi_index], 1) = target::kernel_aware_int;
+    xt::enable_interrupt(target::kernel_aware_int);
+    kernel1.create_thread(amp_worker_tcb, {.name = "amp_worker", .entry = &amp_worker, .stack = amp_worker_stack, .priority = 10});
+    kernel1.create_thread(amp_beat_tcb, {.name = "amp_beat", .entry = &amp_beat, .stack = amp_beat_stack, .priority = 5});
+    target::Port::configure(target::sysclk_hz, 1000);
+    kernel1.start();
+}
+
+[[gnu::noinline]] void test_amp() {
+    namespace con = s3::console;
+    s3::intmatrix::map(target::spare_irqs[amp_ipi_index]) = s3::intmatrix::disabled;  // core 0 stays out
+    s3::cpu_intr_from_cpu(amp_ipi_index) = 0;
+    s3::app_cpu::start(&core1_main, core1_boot_stack);
+    // the image: core 1's kernel ticks; core 0 reads while core 1 writes, never a torn snapshot
+    std::uint32_t reads = 0, torn = 0, last = 0, backwards = 0;
+    const rtos::Tick t0 = ::kernel.now();
+    while (::kernel.now() - t0 < 50) {
+        const AmpImage img = amp_image.read();
+        ++reads;
+        torn += (img.count != 0 && (img.check != img.count * 3 + 1 || img.core != 1)) ? 1u : 0u;
+        backwards += img.count < last ? 1u : 0u;
+        last = img.count;
+    }
+    const AmpImage img = amp_image.read();
+    // requests: published by core 0, signalled through core 1's interrupt matrix
+    unsigned answered = 0;
+    for (std::uint32_t r = 2; r <= 6; ++r) {
+        amp_request.write(r);
+        s3::cpu_intr_from_cpu(amp_ipi_index) = 1;
+        const rtos::Tick t1 = ::kernel.now();
+        while (amp_answer.read().request != r && ::kernel.now() - t1 < 10) {
+        }
+        const AmpAnswer a = amp_answer.read();
+        answered += (a.request == r && a.square == r * r && a.core == 1) ? 1u : 0u;
+    }
+    con::write("[selftest] AMP: core 1 ");
+    con::write(s3::app_cpu::running() ? "runs" : "does not run");
+    con::write(", image count ");
+    con::write_dec(img.count);
+    con::write(" tick ");
+    con::write_dec(img.tick);
+    con::write(", ");
+    con::write_dec(reads);
+    con::write(" reads, torn ");
+    con::write_dec(torn);
+    con::write(", backwards ");
+    con::write_dec(backwards);
+    con::write(", answered ");
+    con::write_dec(answered);
+    con::write("/5\n");
+    selftest::report("AMP: the APP CPU runs its own kernel, shares a process image, takes interrupts",
+                     s3::app_cpu::running() && img.count >= 30 && img.tick >= 30 && torn == 0 && backwards == 0 &&
+                         answered == 5);
+}
 }  // namespace
 
 void selftest::target_tests() {
@@ -1794,10 +1901,17 @@ void selftest::target_tests() {
     test_dedic_gpio();
     test_assist_debug();
     test_light_sleep();
+    test_amp();
 }
 
 extern "C" {
-void rtos_xtensa_irq_19() noexcept { spare_sources(target::kernel_aware_int); }
+void rtos_xtensa_irq_19() noexcept {
+    if (xt::core_id() == 1) {
+        amp_ipi();
+    } else {
+        spare_sources(target::kernel_aware_int);
+    }
+}
 void rtos_xtensa_irq_23() noexcept { spare_sources(target::zero_latency_int); }
 void rtos_xtensa_irq_2() noexcept {
     if (uart_pads_active) {

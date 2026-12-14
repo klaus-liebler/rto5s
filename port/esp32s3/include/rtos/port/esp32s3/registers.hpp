@@ -38,6 +38,11 @@ namespace intmatrix {
 inline volatile std::uint32_t& map(unsigned source) noexcept {
     return *reinterpret_cast<volatile std::uint32_t*>(base::interrupt_core0 + 4 * source);
 }
+/// The map register of `source` in core `core`'s matrix (interrupt_core1_reg.h: core 1's at
+/// +0x800, INTERRUPT_CORE1_CPU_INTR_FROM_CPU_0_MAP_REG = base + 0x93C).
+inline volatile std::uint32_t& map(unsigned source, unsigned core) noexcept {
+    return *reinterpret_cast<volatile std::uint32_t*>(base::interrupt_core0 + 0x800 * core + 4 * source);
+}
 inline constexpr std::uint32_t disabled = 16;
 }  // namespace intmatrix
 

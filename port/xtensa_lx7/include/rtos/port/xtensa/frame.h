@@ -46,5 +46,6 @@
 
 /* Size of the interrupt stack (levels 1..3 nest on it). */
 #define RTOS_XT_ISR_STACK_SIZE 4096
+#define RTOS_XT_NUM_CORES 2         /* one interrupt stack each */
 
 #endif

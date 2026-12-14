@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
 #include "rtos/port/xtensa/core.hpp"
+#include "rtos/port/xtensa/port.hpp"
 
 namespace esp32s3 = rtos::port::esp32s3;
 namespace xtensa = rtos::port::xtensa;
@@ -88,6 +89,7 @@ void Cache_Invalidate_DCache_All();
     // overflow exceptions on, interrupt level 0 (nothing is enabled yet).
     xtensa::write_ps(xtensa::ps::um | xtensa::ps::woe);
     xtensa::write_cpenable(xtensa::cp_fpu);  // the FPU for everyone; the context switch saves it
+    xtensa::init_core_isr_stack();
 
     for (std::uint32_t* dst = &_sbss; dst < &_ebss;) {
         *dst++ = 0;
@@ -96,6 +98,30 @@ void Cache_Invalidate_DCache_All();
         (*ctor)();
     }
     main();
+    for (;;) {
+        __asm volatile("waiti 0");
+    }
+}
+
+// ---- APP CPU (app_cpu.hpp) ------------------------------------------------------------------------
+// The ROM starts the APP CPU at the address ets_set_appcpu_boot_addr gave it, on a stack of its
+// own, windowed. rtos_esp32s3_entry_core1 drops that context (only the current window stays live,
+// as rtos_xtensa_start_first does) and calls rtos_esp32s3_core1_main on the stack app_cpu::start
+// set up. Both are in the RAM part (this file): the APP CPU's cache buses may be shut until then.
+void (*volatile rtos_esp32s3_core1_entry)() noexcept = nullptr;
+volatile std::uint32_t rtos_esp32s3_core1_stack_top = 0;
+volatile std::uint32_t rtos_esp32s3_core1_up = 0;
+void ets_set_appcpu_boot_addr(std::uint32_t address);
+
+[[noreturn, gnu::used]] void rtos_esp32s3_core1_main() noexcept {
+    ets_set_appcpu_boot_addr(0);
+    xtensa::write_intenable(0);
+    xtensa::write_vecbase(reinterpret_cast<std::uintptr_t>(rtos_vector_table));
+    xtensa::write_ps(xtensa::ps::um | xtensa::ps::woe);
+    xtensa::write_cpenable(xtensa::cp_fpu);
+    xtensa::init_core_isr_stack();
+    __atomic_store_n(&rtos_esp32s3_core1_up, 1u, __ATOMIC_RELEASE);
+    rtos_esp32s3_core1_entry();
     for (;;) {
         __asm volatile("waiti 0");
     }
@@ -161,3 +187,33 @@ void write_dec(std::uint32_t value) noexcept {
 }
 
 }  // namespace rtos::port::esp32s3::console
+
+// The APP CPU's first instructions (see rtos_esp32s3_core1_main): PS with EXCM (no window
+// exceptions), WINDOWSTART = the current window only, the new stack, PS for C++, CALL4.
+asm(R"(
+    .section .iram1.core1_entry, "ax"
+    .literal_position
+    .align  4
+    .global rtos_esp32s3_entry_core1
+    .type   rtos_esp32s3_entry_core1, @function
+rtos_esp32s3_entry_core1:
+    entry   a1, 32
+    movi    a3, 0x33                    /* PS: UM, EXCM, INTLEVEL 3 */
+    wsr     a3, ps
+    rsync
+    rsr     a3, windowbase
+    ssl     a3
+    movi    a4, 1
+    sll     a4, a4
+    wsr     a4, windowstart
+    rsync
+    movi    a3, rtos_esp32s3_core1_stack_top
+    l32i    a1, a3, 0
+    movi    a3, 0x40020                 /* PS: WOE, UM, INTLEVEL 0 */
+    wsr     a3, ps
+    rsync
+    movi    a3, rtos_esp32s3_core1_main
+    callx4  a3
+1:  waiti   0
+    j       1b
+)");

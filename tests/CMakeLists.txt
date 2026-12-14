@@ -29,6 +29,7 @@ add_executable(rtos_tests
     port_config_esp32s3_test.cpp
     block_pool_test.cpp
     sync_test.cpp
+    seqlock_test.cpp
     sync_foreign_test.cpp
     foreign_heap_test.cpp
     net_test.cpp

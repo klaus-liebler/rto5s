@@ -16,8 +16,8 @@ namespace xt = rtos::port::xtensa;
 
 extern "C" {
 
-std::uint32_t rtos_xtensa_isr_nesting = 0;
-std::uint32_t rtos_xtensa_tick_period = 0;
+std::uint32_t rtos_xtensa_isr_nesting[RTOS_XT_NUM_CORES] = {};
+std::uint32_t rtos_xtensa_tick_period[RTOS_XT_NUM_CORES] = {};
 
 [[noreturn]] void rtos_xtensa_fatal(std::uint32_t vector, std::uint32_t exccause, std::uint32_t epc1,
                                     std::uint32_t excvaddr) noexcept;
@@ -87,24 +87,27 @@ extern "C" {
 /// Level 1 (interrupts.S): the interrupted thread is `frame`, its windows are in memory. Returns the
 /// frame to resume - the next thread's when the switch interrupt was pending.
 [[gnu::used]] void* rtos_xtensa_dispatch_level1(void* frame) noexcept {
-    ++rtos_xtensa_isr_nesting;
+    std::uint32_t& nesting = rtos_xtensa_isr_nesting[xt::core_id()];
+    ++nesting;
     if (run_handlers<1>()) {
         frame = rtos_port_switch(frame);
     }
-    --rtos_xtensa_isr_nesting;
+    --nesting;
     return frame;
 }
 
 [[gnu::used]] void rtos_xtensa_dispatch_level2() noexcept {
-    ++rtos_xtensa_isr_nesting;
+    std::uint32_t& nesting = rtos_xtensa_isr_nesting[xt::core_id()];
+    ++nesting;
     run_handlers<2>();
-    --rtos_xtensa_isr_nesting;
+    --nesting;
 }
 
 [[gnu::used]] void rtos_xtensa_dispatch_level3() noexcept {
-    ++rtos_xtensa_isr_nesting;
+    std::uint32_t& nesting = rtos_xtensa_isr_nesting[xt::core_id()];
+    ++nesting;
     run_handlers<3>();
-    --rtos_xtensa_isr_nesting;
+    --nesting;
 }
 
 }  // extern "C"
