@@ -106,5 +106,31 @@ does this automatically: it runs `esp32s3_wifi_radio_libphy` (unchanged libphy) 
 PHY's register blocks FE2, AGC, NRX and BB with an address pattern instead of zeros: with zeros a
 wrong read-modify-write mask would not change a single value (checked: clearing bit 9 instead of
 10 in `phy_disable_low_rate` fails the test only with the pattern). Filling FE as well stops
-libphy's start-up (it waits for a bit there), so FE stays zero. Replaced so far: `phy_disable_low_rate`
-(AGC 0x860 bits 10 and 11, AGC 0x87C bit 11 off; `phy_enable_low_rate` sets them).
+libphy's start-up (it waits for a bit there), so FE stays zero. The trace comparison ignores the values read from
+WDEV 0x000, a free-running microsecond counter (libphy's `phy_2448m_spur_pwr` reads it): own code
+runs a different number of instructions, and QEMU's clock follows instructions.
+
+## Own PHY functions (phase 4)
+
+Each entry: what the function does, as the own code (`port/esp32s3/wifi/src/phy_*.cpp`) does
+it. Blocks: FE 0x60006000, AGC 0x6001C000, regi2c (analog I2C master) 0x6000E000. "Trace" means
+the QEMU trace of `esp32s3_wifi_radio` exercises it; the other paths were reviewed only.
+
+| Function | Behaviour | Trace |
+|---|---|---|
+| `phy_disable_low_rate` | AGC 0x860 bits 10, 11 and AGC 0x87C bit 11 off (`phy_enable_low_rate` sets them) | yes |
+| `phy_set_tx_seed(s)` | AGC 0x400 bits 0..6 = s | yes |
+| `phy_force_rx_gain_trig` | AGC 0x02C bits 24..31 = 0x46, bit 23 pulsed for 1 us | yes |
+| `ram_set_noise_floor`, `phy_set_pwdet_power` | nothing (empty in libphy for the S3) | - |
+| `ram_pll_vol_cal` | returns 0, nothing else | - |
+| `phy_set_mac_data(p, v)` | the four bytes of v into p, least significant first | - |
+| `esp_phy_efuse_get_chip_ver_pkg` | eFuse 0x60007050 bits 21..23 (`EFUSE_PKG_VERSION`, ESP-IDF `efuse_reg.h`) | - |
+| `rfpll_set_freq(mhz, xtal, off_khz, out)` | RF PLL divider 4 f / (3 f_xtal) - 32, f in kHz: integer byte and two fraction bytes, each step truncated; xtal code 1 = 26 MHz, 2 = 32 MHz, else 40 MHz (`phy_format.hpp`, host test `Esp32s3WifiPhy.RfPllDivider`) | via the frequency memory |
+| `wr_rf_freq_mem(i, w)` | for word k of 3: regi2c 0x0C4 bits 0..7 = 3 i + k, 0x148 = w[k], 0x0C4 bit 9 pulsed | yes |
+| `wait_hw_freq_busy` | waits while regi2c 0x168 bit 31 is set; if it was, 50 us more | yes |
+| `txiq_set_reg(v, phase)` | FE 0x07C: phase bits 0..4 (limit +-15), gain bits 5..10 (limit +-31); returns the value | yes |
+| `rxiq_set_reg(v, phase)` | FE 0x07C: phase v/2 in bits 16..20 (limit +-15, returns twice it), gain bits 21..26 (limit +-31) | yes |
+| `rfrx_sat_rst(on)` | AGC 0x068 = 0x404; AGC 0x05C bits 31, 30, 28, 24, 19 set or cleared, bits 0..18 = 0x800 or 0x400 | yes |
+| `force_txrx_off(on)` | FE 0x110 bits 8..11 = 8 then 0xA (on) or 2 then 0, 1 us after each | yes |
+| `stop_tx_tone(path)` | FE 0x040 / 0x044 / 0x04C bit 18 off for path 1 / 2 / 3 (all three otherwise), then FE 0x000 bit 26 on, FE 0x1E4 bit 10 off | path 1 |
+| `pwdet_tone_start` | FE 0x040 bit 18 on, 1 us; regi2c 0x050 bit 1 cleared and set, 2 us; wait for its bits 24..26; bit 18 off | yes |

@@ -7,11 +7,18 @@
 Both files are QEMU traces (ESP32S3_MMIO_TRACE), raw or symbolized by tools/wifi_trace.py. The radio
 model answers deterministically, so replacing a library function by an own one is correct when
 the sequence of writes (block, offset, value) stays the same; --reads compares the reads too.
-Who made an access (the pc and caller columns) is ignored: that is what changes. Prints "same"
+Who made an access (the pc and caller columns) is ignored: that is what changes. Registers that
+count time (TIMERS) are compared without their values: own code runs a different number of
+instructions, and QEMU's clock (-icount) follows instructions. Prints "same"
 and exits 0, or prints the first difference with the lines around it and exits 1.
 """
 import argparse
 import sys
+
+
+# Free-running counters: WDEV 0x000 (microsecond counter, read by libphy's phy_2448m_spur_pwr
+# around a spur measurement).
+TIMERS = {"60035000", "wdev+0x000"}
 
 
 def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
@@ -21,7 +28,8 @@ def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
             p = line.split()
             if len(p) < 3 or p[0] not in ("R", "W") or (p[0] == "R" and not reads):
                 continue
-            out.append(((p[0], p[1], p[2]), line.rstrip()))
+            value = "*" if p[1].lower() in TIMERS else p[2]
+            out.append(((p[0], p[1].lower(), value), line.rstrip()))
     return out
 
 

@@ -3,3 +3,19 @@
 # (port/esp32s3/wifi/src/phy*.cpp) is linked, libphy's is dropped with its section.
 # One symbol per line; each was checked with tools/wifi_trace_diff.py (same register accesses).
 phy_disable_low_rate
+phy_set_tx_seed
+phy_force_rx_gain_trig
+ram_set_noise_floor
+phy_set_pwdet_power
+phy_set_mac_data
+esp_phy_efuse_get_chip_ver_pkg
+rfpll_set_freq
+wr_rf_freq_mem
+wait_hw_freq_busy
+ram_pll_vol_cal
+txiq_set_reg
+rxiq_set_reg
+rfrx_sat_rst
+force_txrx_off
+stop_tx_tone
+pwdet_tone_start

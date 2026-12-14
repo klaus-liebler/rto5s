@@ -137,8 +137,10 @@ if(RTOS_ESP_IDF)
         COMMENT "libphy without the functions rto5s replaces")
     add_custom_target(rtos_esp32s3_libphy DEPENDS ${phy_lib})
     add_dependencies(rtos_esp32s3_wifi_radio rtos_esp32s3_libphy)
-    add_library(rtos_esp32s3_phy OBJECT wifi/src/phy_feature.cpp)
+    add_library(rtos_esp32s3_phy OBJECT wifi/src/phy_feature.cpp wifi/src/phy_rf.cpp
+                wifi/src/phy_reg.cpp)
     target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
+    target_include_directories(rtos_esp32s3_phy PRIVATE wifi/include)
     target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)
     target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group ${phy_lib}
                           $<TARGET_FILE:rtos_esp32s3_wifi_radio> -Wl,--end-group)

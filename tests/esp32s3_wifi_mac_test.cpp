@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "rtos/port/esp32s3/wifi/mac_format.hpp"
+#include "rtos/port/esp32s3/wifi/phy_format.hpp"
 
 namespace {
 
@@ -124,4 +125,16 @@ TEST(Esp32s3WifiMac, ChannelFrequencies) {
     for (unsigned c = 1; c <= 13; ++c) {
         EXPECT_EQ(mf::pll_value(mf::channel_mhz(c)), 0x18u + 10u * (c - 1)) << c;
     }
+}
+
+// The RF PLL divider: 4 * f / (3 * f_xtal) - 32 with integer part and two fraction bytes
+// (docs/esp32s3-wifi-hw/phy.md). 2412 MHz at 40 MHz: 80.4 - 32 = 48 + 0.4, 0.4 * 256 = 102.4.
+TEST(Esp32s3WifiPhy, RfPllDivider) {
+    namespace pf = rtos::port::esp32s3::wifi::phy_format;
+    EXPECT_EQ(pf::rfpll_divider(2412, 0, 0), (std::array<std::uint8_t, 3>{48, 102, 102}));
+    EXPECT_EQ(pf::rfpll_divider(2400, 0, 0), (std::array<std::uint8_t, 3>{48, 0, 0}));
+    EXPECT_EQ(pf::rfpll_divider(2484, 0, 0), (std::array<std::uint8_t, 3>{50, 204, 204}));  // 82.8
+    // 30 kHz above 2400 MHz: 120 / 120000 of a step, 0.065 in the second fraction byte
+    EXPECT_EQ(pf::rfpll_divider(2400, 0, 30), (std::array<std::uint8_t, 3>{48, 0, 65}));
+    EXPECT_EQ(pf::rfpll_divider(2412, 1, 0)[0], static_cast<std::uint8_t>(4 * 2412000 / 78000 - 32));
 }
