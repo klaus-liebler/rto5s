@@ -34,3 +34,5 @@ pwr_limit_force
 register_chipv7_phy
 phy_wakeup_init
 phy_close_rf
+rf_init
+bb_init

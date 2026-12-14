@@ -154,6 +154,7 @@ libphy's state (`phy_param`, 740 bytes, data of `phy_init.o`); the ROM reaches t
 
 | Offset | Type | Meaning |
 |---|---|---|
+| 0x0AA | u8 | temperature sensor range |
 | 0x0E0 | int16 | RF frequency correction in kHz (passed to every PLL tuning) |
 | 0x0E5 | u8 | the PHY was started once: no new parameters and calibration on later starts |
 | 0x0E6 | u8 | channel 14 spectral mask on (`chan14_mic_cfg` on channel changes) |
@@ -161,14 +162,18 @@ libphy's state (`phy_param`, 740 bytes, data of `phy_init.o`); the ROM reaches t
 | 0x0F1 | u8 | the entry written into the RX gain memory on channel changes |
 | 0x0F3 | u8 | crystal code: 1 = 26 MHz, 2 = 32 MHz, else 40 MHz |
 | 0x11E | u8 | apply the channel offset (`chip_v7_set_chan_offset`) at the first start |
-| 0x120 | u32 | flags; bit 5 = the frequency memory is filled (`phy_wakeup_init` sets it); 0 after a calibration, bits 5, 9, 16 cleared when the stored data is used |
+| 0x120 | u32 | flags; bit 5 = the frequency memory is filled (`phy_wakeup_init` sets it); bit 16 = pbus memory set; bit 19 = TX DC calibration initialised; 0 after a calibration, bits 5, 9, 16 cleared when the stored data is used |
 | 0x1F2 | int8 | current channel |
 | 0x1F3 | u8 | 40 MHz (secondary channel set) |
 | 0x1F4 | int8 | secondary channel: 0, +1 or -1 |
+| 0x124 | table | TX DC calibration results |
+| 0x164, 0x1F8 | int16 | power references, -384 after `bb_init` |
 | 0x1F6 | u8 | last index of the RX gain tables |
 | 0x20D | u8 | eFuse package version (`get_chip_version`) |
 | 0x210, 0x26C, 0x290 | tables | RX gain tables written with the channel |
+| 0x2A7 | u8 | Wi-Fi off after `bb_init` (`phy_wifi_enable_set(0)`) |
 | 0x2A8 | u8 | set to 1 by every channel change |
+| 0x2D9 | u8 | TX scrambler seed 76 instead of 37 |
 
 ## Channel change
 
@@ -212,6 +217,22 @@ bench: phy_param leaves them off).
    `phy_rfcal_data_check`); the channel offset if phy_param 0x11E asks for it;
 6. `phy_bbpll_cal(0)`, AGC 0xD0C = 23, a read of I2C block 0x63 register 0, phy_param 0x0E5 = 1,
    `phy_en_hw_set_freq`. Returns whether the stored calibration data had to be replaced.
+
+`rf_init`: package version; `bias_reg_set(1)`; `open_i2c_xpd` (ROM); `i2c_bbpll_set`; regi2c
+0x130 bit 17 cleared and set; `i2cmst_reg_init`, `fe_reg_init` (ROM); `tsens_read_init_new(1,
+phy_param 0x0AA)`; `tx_pwctrl_bg_init`, `fe_i2c_reg_renew`; FE 0x110 bits 8 and 9 off;
+`pbus_debugmode`; `pbus_set_dco` with four 16-bit values 256 (from libphy's rodata, little
+endian 00 01); `pbus_xpd_tx_off`, `pbus_xpd_rx_off`, `pbus_workmode`; `phy_get_i2c_data`,
+`phy_i2c_init1`, `rc_cal`, `phy_i2c_init2`; `set_chan_freq_hw_init(2, 4)`.
+
+`bb_init`: `phy_set_pwdet_power(1)`; once (flags bit 16) `set_pbus_mem`; `tx_gain_set`; once
+(flags bit 19) `txdc_cal_init(phy_param + 0x124, 15, 32, 0)`; `pwdet_code_cal`, `tx_cap_init`,
+`freq_i2c_data_write`, `txpwr_offset(0)`, `tx_pwctrl_init(0)`, `txiq_cal_init`,
+`write_txrate_power_offset`, `bt_tx_gain_init`, `tsens_temp_read`, `phy_rx_table_init`;
+`rfrx_sat_rst(0)`, `phy_check_rx_sat`, `set_rx_gain_table(0x985, 0)`, `rfrx_sat_rst(1)`;
+`phy_reg_init` (ROM), `rx_11b_opt(1)`; scrambler seed 76 if phy_param 0x2D9 else 37;
+`enable_agc`; `phy_2448m_spur_pwr(0)`; phy_param 0x164 and 0x1F8 = -384; `chip_v7_set_chan(11, 0)`;
+`phy_set_pwdet_power(0)`; `phy_wifi_enable_set(0)` if phy_param 0x2A7.
 
 `phy_wakeup_init`: libphy's wake-up settings (`ram_phy_wakeup_init`); while the frequency
 memory is not filled (flags bit 5): `get_rf_freq_init`, `write_chan_freq(channel)`, bit 5 set.

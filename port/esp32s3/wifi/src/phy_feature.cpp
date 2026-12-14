@@ -37,7 +37,7 @@ void phy_force_rx_gain_trig() noexcept {
 
 /// Empty in libphy for the S3.
 void ram_set_noise_floor() noexcept {}
-void phy_set_pwdet_power() noexcept {}
+void phy_set_pwdet_power(unsigned) noexcept {}
 
 /// The four bytes of `value`, least significant first.
 void phy_set_mac_data(std::uint8_t* out, std::uint32_t value) noexcept {
