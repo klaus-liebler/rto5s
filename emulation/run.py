@@ -76,8 +76,8 @@ def firmware_args(firmware: Path, platform: str) -> list[str]:
     if platform == "esp32s3":
         # the chip's ROM boots from the flash image; snapshot: what the firmware writes to the flash
         # stays in the emulator. The eFuses: a chip with its factory MAC (a blank QEMU eFuse array
-        # has none), from a file the model reads at reset.
-        return ["-drive", f"file={firmware},if=mtd,format=raw,snapshot=on",
+        # has none), from a file the model reads at reset. 2 MB PSRAM on CS1, as the reference module.
+        return ["-m", "2M", "-drive", f"file={firmware},if=mtd,format=raw,snapshot=on",
                 "-drive", f"file={esp32s3_efuse_file()},if=none,format=raw,id=efuse",
                 "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse"]
     return ["-kernel", str(firmware)]

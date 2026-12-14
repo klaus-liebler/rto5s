@@ -20,6 +20,7 @@
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1325,6 +1326,56 @@ using D0Edges = EdgeCounter<3, 12>;
 }
 }  // namespace
 
+namespace {
+// PSRAM: brought up and mapped (2 MB at the top of the data bus); every word written with a value
+// of its address and read back after the whole 2 MB went through the 32 KB data cache (the lines
+// were written back to the chip and read again), then a second pattern (the complement).
+using Ram = s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
+
+[[gnu::noinline]] void test_psram() {
+    namespace st = s3::systimer;
+    const bool up = Ram::init();
+    std::uint32_t bad = 0, first_bad = 0;
+    std::uint32_t write_us = 0, read_us = 0;
+    if (up) {
+        auto* w = reinterpret_cast<volatile std::uint32_t*>(Ram::base);
+        constexpr std::uint32_t n = Ram::size / 4;
+        for (std::uint32_t pass = 0; pass < 2; ++pass) {
+            const std::uint32_t mask = pass == 0 ? 0u : ~0u;
+            const std::uint32_t t0 = st::now32();
+            for (std::uint32_t i = 0; i < n; ++i) {
+                w[i] = (Ram::base + 4 * i) ^ mask;
+            }
+            const std::uint32_t t1 = st::now32();
+            for (std::uint32_t i = 0; i < n; ++i) {
+                if (w[i] != ((Ram::base + 4 * i) ^ mask)) {
+                    if (bad++ == 0) {
+                        first_bad = Ram::base + 4 * i;
+                    }
+                }
+            }
+            write_us = (t1 - t0) / (st::hz / 1'000'000);
+            read_us = (st::now32() - t1) / (st::hz / 1'000'000);
+        }
+    }
+    namespace con = s3::console;
+    con::write("[selftest] psram: id ");
+    con::write_hex(Ram::id());
+    con::write(", 2 MB written in ");
+    con::write_dec(write_us);
+    con::write(" us, read in ");
+    con::write_dec(read_us);
+    con::write(" us, bad words ");
+    con::write_dec(bad);
+    if (bad != 0) {
+        con::write(" from ");
+        con::write_hex(first_bad);
+    }
+    con::write("\n");
+    selftest::report("PSRAM: quad SPI chip up, 2 MB mapped, address patterns through the data cache", up && bad == 0);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1339,6 +1390,7 @@ void selftest::target_tests() {
     test_rng();
     test_timer_group();
     test_twai();
+    test_psram();      // before the flash test: SPI1 must work for the flash after the bring-up
     test_spi_flash();
     test_ledc();
     test_spi();

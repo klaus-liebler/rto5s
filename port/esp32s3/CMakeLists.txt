@@ -15,6 +15,10 @@ target_link_libraries(rtos_esp32s3_startup PRIVATE rtos_esp32s3)
 add_library(rtos_esp32s3_spi_flash STATIC src/spi_flash.cpp)
 target_link_libraries(rtos_esp32s3_spi_flash PUBLIC rtos_esp32s3)
 
+# PSRAM (psram.hpp): the bring-up that runs with the caches suspended, in IRAM.
+add_library(rtos_esp32s3_psram STATIC src/psram.cpp)
+target_link_libraries(rtos_esp32s3_psram PUBLIC rtos_esp32s3)
+
 # rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [RAM] [LINKER_SCRIPT <file>])
 # LINKER_SCRIPT: default RTOS_ESP32S3_LINKER_SCRIPT; Wi-Fi firmware: RTOS_ESP32S3_WIFI_LINKER_SCRIPT.
 # RAM: everything in SRAM (RTOS_ESP32S3_RAM_LINKER_SCRIPT); <name>.img then runs without flashing,

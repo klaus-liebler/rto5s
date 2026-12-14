@@ -371,46 +371,55 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
 - PCNT (`pcnt.hpp`): `Pcnt<{unit 0..3, ch0/ch1 {pulse, control, rising, falling, high, low},
   limits, thresholds, events, glitch_ns}>`; limits (high > 0 > low), the glitch filter in APB
   cycles (1..1023) and the pins are checked at compile time, unused inputs are constant low (as
-  ESP-IDF's virtual IO). Self-test 30: rising edges on GPIO10 up/down by GPIO11's level, the
+  ESP-IDF's virtual IO). Self-test 31: rising edges on GPIO10 up/down by GPIO11's level, the
   threshold event, pause, clear, the counter back to 0 at the high limit - board and QEMU (patch
   0015: the PCNT model; the GPIO model reports input changes to it).
 - Temperature sensor (`temperature.hpp`): `TemperatureSensor<{min_c, max_c}>` picks the most
   accurate of the five DAC ranges at compile time (as ESP-IDF's choose_best_range), `tenths_c()`
-  converts as temperature_sensor_ll.h and subtracts the eFuse calibration. Self-test 31: board
+  converts as temperature_sensor_ll.h and subtracts the eFuse calibration. Self-test 32: board
   35.0 C at room temperature, QEMU 25.1 C (patch 0016: TSENS_CTRL answers 25 C in the selected
   range).
 - ADC1 (`adc.hpp`): `Adc1<{channel 0..9 (GPIO1..10), atten}>`, one conversion at a time on the
   RTC controller (ESP-IDF's oneshot), 12 bits, raw values; the initial code per attenuation by
   ESP-IDF's self-calibration (internal ground, binary search, mean of the middle eight of ten),
-  as when the eFuse holds no ADC calibration. Self-test 32: GPIO2 driven high/low reads 4095/0
+  as when the eFuse holds no ADC calibration. Self-test 33: GPIO2 driven high/low reads 4095/0
   on the board (calibration 2272 at 12 dB); QEMU: patch 0017. Not yet: ADC2 (shared with Wi-Fi
   through the arbiter), the digital controller with DMA, voltage curves from eFuse.
 - MCPWM (`mcpwm.hpp`): `Mcpwm<{group, timer, pin_a, pin_b, resolution_hz, frequency_hz}>`, one
   timer counting up with its operator: edge-aligned PWM on A and B, duty per comparator, applied
-  at the next period; both prescales from 160 MHz found at compile time. Self-test 33: 1 kHz with
+  at the next period; both prescales from 160 MHz found at compile time. Self-test 34: 1 kHz with
   25 %/75 % on GPIO6/7 and a duty change, board and QEMU (patch 0018). Not yet: dead time,
   up-down counting, sync, fault, capture, carrier.
 - I2S (`i2s.hpp`): `I2s<{port, sample_rate_hz, bits, mclk_multiple, bck, ws, dout, din, tx_dma,
   rx_dma}>`, standard (Philips) stereo as master, the receiver on the transmitter's clocks
   (ESP-IDF's full duplex), both directions through GDMA; the fractional MCLK divider computed at
-  compile time as ESP-IDF does. Self-test 34: 48 kHz 16-bit, data out and back in on GPIO14,
+  compile time as ESP-IDF does. Self-test 35: 48 kHz 16-bit, data out and back in on GPIO14,
   128 samples in order in 2.67 ms, board and QEMU (patch 0019). Not yet: slave mode, TDM, PDM,
   mono, continuous (ring) streaming.
 - Touch sensor (`touch.hpp`): `TouchSensor<{channels, charge_times, limits, speed, timeout}>`,
   one channel at a time by software start (ESP-IDF's oneshot scanning), raw counts, nothing on
-  timeout; `gpio::analog(pin)` frees the pad. Self-test 35: T9 (GPIO9) free reads about 24400
+  timeout; `gpio::analog(pin)` frees the pad. Self-test 36: T9 (GPIO9) free reads about 24400
   three times on the board, driven low by its output it times out (QEMU: patch 0020). Not yet: FSM
   timer scanning, benchmarks/thresholds/filters, deep-sleep wake-up, waterproof, proximity.
 - RTC watchdog (`rtc_wdt.hpp`): `RtcWatchdog<{timeout_ms, action, slow_hz}>`, stage 0 on
   RTC_SLOW (RC_SLOW, nominal 136 kHz, uncalibrated) with interrupt, CPU, system or RTC reset.
-  Self-test 36: fed every 2 ms it stays quiet, starved a 20 ms timeout expires after 21.5 ms on
+  Self-test 37: fed every 2 ms it stays quiet, starved a 20 ms timeout expires after 21.5 ms on
   the board (RC_SLOW about 127 kHz), 18.1 ms in QEMU (150 kHz; patch 0021).
 - LCD i80 bus (`lcd_i80.hpp`): `LcdI80<{pclk_hz, wr, dc, data[8], dma, dma_max_bytes}>`, LCD_CAM
   as an 8-bit Intel 8080 bus for parallel TFT controllers: `write(cmd, bytes)` sends the command
   with DC low and the bytes by GDMA with DC high, `command(cmd)` the command alone; WR at
-  80 MHz / 1..64. Self-test 37: WR, DC and D0 on GPIO10..12 counted by three PCNT units on the
+  80 MHz / 1..64. Self-test 38: WR, DC and D0 on GPIO10..12 counted by three PCNT units on the
   same pads: 17 WR strobes, 8 D0 edges, one DC edge, then one more strobe (board and QEMU;
   patch 0022 models LCD_CAM's i80 side and plays each strobe through the GPIO matrix).
+- PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
+  quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
+  20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),
+  sets SPI0's PSRAM side (QPI, 38h/EBh, 40 MHz) and maps the pages at the top of the data bus
+  (2 MB: 0x3DE00000). Self-test 25, before the flash test (SPI1 still serves the flash after
+  the bring-up): the board's chip answers 0x1B5D0D (AP Memory, 2 MB); every word of the 2 MB
+  written with its address and read back through the data cache, then the complement: no bad
+  word (board: 267 ms writing, 144 ms reading). QEMU: Espressif's PSRAM model on CS1, `-m 2M`
+  in `emulation/run.py`. Not here: octal PSRAM, timing tuning above 40 MHz, ECC.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

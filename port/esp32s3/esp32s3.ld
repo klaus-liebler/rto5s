@@ -41,6 +41,14 @@ PROVIDE(rom_Cache_Suspend_ICache = 0x4000189c);
 PROVIDE(Cache_Resume_ICache = 0x400018a8);
 PROVIDE(rom_Cache_Suspend_DCache = 0x400018b4);
 PROVIDE(Cache_Resume_DCache = 0x400018c0);
+/* PSRAM (psram.hpp, src/psram.cpp) */
+PROVIDE(esp_rom_spi_cmd_config = 0x4000087c);
+PROVIDE(esp_rom_spi_cmd_start = 0x40000888);
+PROVIDE(esp_rom_spi_set_op_mode = 0x400008a0);
+PROVIDE(esp_rom_spiflash_select_qio_pins = 0x40000a68);
+PROVIDE(ets_efuse_get_spiconfig = 0x40001f74);
+PROVIDE(ets_efuse_get_wp_pad = 0x40001fa4);
+PROVIDE(Cache_Invalidate_Addr = 0x400016b0);
 
 
 MEMORY

@@ -18,6 +18,7 @@
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/lcd_i80.hpp"
+#include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -883,4 +884,23 @@ TEST(Esp32s3LcdI80, ClockRegister) {
     EXPECT_EQ(l::clock_reg(1'000'000), 0u);     // prescale 80
     EXPECT_EQ(l::clock_reg(3'000'000), 0u);     // does not divide
     EXPECT_EQ(l::clock_reg(0), 0u);
+}
+
+// PSRAM: the MSPI clock words (mspi_ll.h: N = div - 1, H = div / 2 - 1, L = div - 1; div 1 =
+// EQU_SYSCLK), the ID fields (the board's chip 0x1B5D0D: AP Memory, good die, 2 MB; QEMU's model
+// 0x005DFF; a bad die), the window at the top of the data bus
+TEST(Esp32s3Psram, ClockIdAndWindow) {
+    namespace p = rtos::port::esp32s3::psram;
+    EXPECT_EQ(p::clock_reg(1), 1u << 31);
+    EXPECT_EQ(p::clock_reg(2), 0x0001'0001u);
+    EXPECT_EQ(p::clock_reg(4), 0x0003'0103u);
+    EXPECT_TRUE(p::id_valid(0x1B5D0D));
+    EXPECT_EQ(p::id_size(0x1B5D0D), 2u * 1024 * 1024);
+    EXPECT_EQ(p::id_size(0x005DFF), 2u * 1024 * 1024);
+    EXPECT_EQ(p::id_size(0x405D0D), 8u * 1024 * 1024);
+    EXPECT_EQ(p::id_size(0x265D0D), 8u * 1024 * 1024);
+    EXPECT_EQ(p::id_size(0x6A5DFF), 16u * 1024 * 1024);
+    EXPECT_FALSE(p::id_valid(0x1B550D));
+    using Ram = rtos::port::esp32s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
+    EXPECT_EQ(Ram::base, 0x3DE0'0000u);
 }
