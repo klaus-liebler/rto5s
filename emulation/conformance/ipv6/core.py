@@ -122,6 +122,7 @@ def main() -> int:
     ap.add_argument("--mac", help="the target's MAC (default: the one that answers an echo to ff02::1)")
     ap.add_argument("--slow", action="store_true", help="also the cases that wait for protocol timers")
     ap.add_argument("--each", action="store_true", help="check after every case that the target still answers")
+    ap.add_argument("--ping", action="store_true", help="only check that the target answers an echo (exit 0/1)")
     ap.add_argument("--tcp-port", type=int, default=7, help="a listening TCP port of the target (firmware: 443)")
     args = ap.parse_args()
     conf.verb = 0
@@ -131,6 +132,9 @@ def main() -> int:
     link.clear()
     link.send(IPv6(src=TN1[0], dst="ff02::1") / ICMPv6EchoRequest(id=1, seq=1))
     p = link.wait(lambda p: ICMPv6EchoReply in p, 10)
+    if args.ping:
+        link.sniffer.stop()
+        return 0 if p is not None else 1
     check("echo to ff02::1 answered from the link-local address (RFC 4443 4.2)", p is not None)
     if p is None:
         return failures

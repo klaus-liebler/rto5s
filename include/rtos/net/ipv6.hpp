@@ -680,6 +680,7 @@ private:
         bool router = false;
         std::uint8_t probes = 0;
         std::uint32_t timer_ms = 0;
+        std::uint32_t created_ms = 0;  ///< when the entry was made (eviction order)
         PacketRef parked;
     };
 
@@ -1047,6 +1048,7 @@ private:
         std::uint32_t started_ms = 0;
         std::uint16_t total = 0;  ///< length of the fragmentable part, once the last fragment came
         std::uint8_t next = 0;    ///< its first header (from the first fragment)
+        std::uint16_t next_at = 0;  ///< where the first fragment names it (its Fragment header)
         std::array<std::uint8_t, (max_reassembled / 8 + 7) / 8> blocks{};  ///< 8-byte blocks received
     };
 
@@ -1074,14 +1076,20 @@ private:
             }
         }
         if (slot == nullptr) {
+            // A free slot, else the oldest datagram gives way: a lone fragment (lost, or sent to
+            // block us) would otherwise hold its slot for the whole 60 s and every datagram
+            // after it would be lost (THC-IPv6 implementation6 found this with one slot).
             for (auto& x : reassembly_) {
                 if (!x.data) {
                     slot = &x;
                     break;
                 }
+                if (slot == nullptr || rtos::earlier(x.started_ms, slot->started_ms)) {
+                    slot = &x;
+                }
             }
-            if (slot == nullptr) {
-                return drop();  // all slots busy: this datagram is lost, the others go on
+            if (slot->data) {
+                free_reassembly(*slot);
             }
             PacketRef p = owner_.allocate_tx(14);
             if (!p) {
@@ -1122,6 +1130,7 @@ private:
         }
         if (frag_offset == 0) {
             x.next = std::to_integer<std::uint8_t>(h[offset]);
+            x.next_at = static_cast<std::uint16_t>(offset);
             x.r.hop_limit = r.hop_limit;
             x.first = std::move(packet);
         }
@@ -1132,6 +1141,15 @@ private:
             if (!has(k)) {
                 return;
             }
+        }
+        if (x.next == ip6::hop_by_hop) {
+            // 4.3: a Hop-by-Hop header only right after the IPv6 header - here it followed the
+            // Fragment header, though after reassembly it would sit at offset 40.
+            PacketRef first = std::move(x.first);
+            const Received first_r = x.r;
+            const std::size_t at = x.next_at;
+            free_reassembly(x);
+            return parameter_problem(std::move(first), first_r, 1, at);
         }
         // Complete: an IPv6 header in front of the fragmentable part, then on with its headers.
         PacketRef whole = std::move(x.data);
@@ -1896,21 +1914,32 @@ private:
     }
 
     /// A free entry, else the least valuable: a STALE one, else the oldest INCOMPLETE.
+    /// A free entry, else the one we need least: the oldest STALE or INCOMPLETE entry (unconfirmed),
+    /// else the oldest confirmed one; routers' entries last. Not simply the first entry: during a
+    /// flood of packets from random sources (a SYN flood: every SYN-ACK needs a resolution) every
+    /// new INCOMPLETE entry took the same slot, so a real peer's resolution was evicted before its
+    /// answer came and the peer got no reply until the flood's retransmissions ended.
     Neighbor& neighbor_slot(InterfaceId id, const Ipv6Address& ip) noexcept {
         auto& table = iface(id).neighbors;
+        const auto rank = [](const Neighbor& n) noexcept {
+            const bool unconfirmed = n.state == NeighborState::Stale || n.state == NeighborState::Incomplete;
+            return (n.router ? 2 : 0) + (unconfirmed ? 0 : 1);
+        };
         Neighbor* victim = nullptr;
         for (auto& n : table) {
             if (n.state == NeighborState::Free) {
                 victim = &n;
                 break;
             }
-            if (victim == nullptr || (n.state == NeighborState::Stale && victim->state != NeighborState::Stale)) {
+            if (victim == nullptr || rank(n) < rank(*victim) ||
+                (rank(n) == rank(*victim) && rtos::earlier(n.created_ms, victim->created_ms))) {
                 victim = &n;
             }
         }
         victim->parked.reset();
         *victim = Neighbor{};
         victim->ip = ip;
+        victim->created_ms = owner_.now_ms();
         return *victim;
     }
 

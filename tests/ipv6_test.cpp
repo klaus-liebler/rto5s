@@ -473,6 +473,30 @@ TEST_F(Ipv6Stack, AnswersEchoAfterResolvingThePeer) {
     EXPECT_EQ(frames[0].src(), ll);
 }
 
+// A full neighbor cache gives up its oldest unconfirmed entry, not always the same slot.
+// Combination: a flood from random sources (ipv6toolkit tcp6 SYN flood: every SYN-ACK needs a
+// resolution) keeps the cache full of INCOMPLETE entries, eviction always took the first
+// entry, and a real peer's fresh INCOMPLETE entry sat in it - the next flood packet evicted it
+// with its parked reply before the peer's advertisement came.
+TEST_F(Ipv6Stack, NeighborCacheEvictsOldestUnconfirmed) {
+    bring_up();
+    const auto peer = [](std::uint16_t n) { return Ipv6Address::from(0xfe80, 0, 0, 0, 0, 0, 0x100, n); };
+    for (std::uint16_t n = 0; n < 8; ++n) {  // the default cache: 8 entries
+        deliver(echo_request(ll, "flood", peer(n)));
+        poll(10);
+    }
+    const Ipv6Address real = peer(100);
+    deliver(echo_request(ll, "real", real));
+    poll(10);
+    deliver(echo_request(ll, "flood", peer(8)));  // one more from the flood
+    (void)sent();
+    EXPECT_EQ(stack.ipv6().neighbor_state(eth, real), Ipv6Stack::S::Ipv6Layer::NeighborState::Incomplete);
+    deliver(na(real, ip6::na_solicited | ip6::na_override, ll, test::peer_mac, real));
+    const auto reply = find(sent(), ip6::echo_reply);
+    ASSERT_TRUE(reply) << "the parked reply goes out";
+    EXPECT_EQ(reply->dst(), real);
+}
+
 // RFC 4861 7.3.3, Appendix C: REACHABLE -> STALE after ReachableTime, DELAY on the next
 // packet, PROBE (unicast NS) after DELAY_FIRST_PROBE_TIME, gone after MAX_UNICAST_SOLICIT.
 TEST_F(Ipv6Stack, NeighborUnreachabilityDetection) {
@@ -741,6 +765,49 @@ TEST_F(Ipv6Fragments, ReassemblyErrors) {
     deliver(fragment(512, message.size() - 512, false, 3));  // the slot is free again
     deliver(fragment(0, 512, true, 3));
     EXPECT_TRUE(find(sent(), ip6::echo_reply));
+}
+
+// A lone fragment does not block reassembly for 60 s: with every slot busy (the default is one)
+// the oldest datagram gives way. Combination: one reassembly slot, a first fragment whose rest
+// never comes (lost, or THC-IPv6 implementation6's overlap tests), and the 60 s timeout - every
+// fragmented datagram after it was dropped until the timeout.
+TEST_F(Ipv6Fragments, StaleFragmentGivesWay) {
+    deliver(fragment(0, 512, true, 10));  // the rest never comes
+    poll(1'000);
+    deliver(fragment(0, 512, true, 11));
+    deliver(fragment(512, message.size() - 512, false, 11));
+    EXPECT_TRUE(find(sent(), ip6::echo_reply)) << "the newer datagram is reassembled";
+    poll(60'000);
+    EXPECT_TRUE(sent().empty()) << "the evicted datagram sends no Time Exceeded";
+}
+
+// RFC 8200 4.3: a Hop-by-Hop header that follows a Fragment header is a Parameter Problem
+// (code 1, pointing at the first fragment's Fragment header). Combination: reassembly puts the
+// fragmentable part right behind a new IPv6 header, so the header walk found the Hop-by-Hop
+// header at offset 40 and took it for a first one (THC-IPv6 implementation6, test 26).
+TEST_F(Ipv6Fragments, HopByHopAfterFragmentHeader) {
+    std::vector<std::byte> inner(8 + message.size());
+    inner[0] = std::byte{ip6::icmp};  // Hop-by-Hop: next ICMPv6, length 0, PadN 4
+    inner[2] = std::byte{1};
+    inner[3] = std::byte{4};
+    std::memcpy(inner.data() + 8, message.data(), message.size());
+    const auto frag = [&](std::size_t offset, std::size_t length, bool more) {
+        std::vector<std::byte> f(8 + length);
+        f[0] = std::byte{ip6::hop_by_hop};
+        store_be16(f.data() + 2, static_cast<std::uint16_t>(offset | (more ? 1 : 0)));
+        store_be32(f.data() + 4, 0x99);
+        std::memcpy(f.data() + 8, inner.data() + offset, length);
+        return ipv6(ip6::fragment, f, ll);
+    };
+    deliver(frag(0, 512, true));
+    deliver(frag(512, inner.size() - 512, false));
+    const auto frames = sent();
+    EXPECT_FALSE(find(frames, ip6::echo_reply));
+    const auto pp = find(frames, ip6::parameter_problem);
+    ASSERT_TRUE(pp);
+    EXPECT_EQ(pp->icmp_code(), 1);
+    EXPECT_EQ(load_be32(pp->l4() + 4), 40u) << "the first fragment's Fragment header";
+    EXPECT_EQ(pp->l4()[8 + 6], std::byte{ip6::fragment}) << "quotes the first fragment";
 }
 
 // RFC 8201: Packet Too Big lowers the path MTU (never below 1280, never raised by a Packet Too

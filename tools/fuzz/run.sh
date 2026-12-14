@@ -12,7 +12,7 @@ set -eu
 seconds=${1:?seconds}
 jobs=${2:-1}
 shift $(( $# >= 2 ? 2 : 1 ))
-harnesses=${*:-"http websocket dns dhcp modbus opcua ethercat plc"}
+harnesses=${*:-"http websocket dns dhcp modbus opcua ethercat plc bacnet fat json mqtt ipv6"}
 
 cmake --preset linux-afl >/dev/null
 cmake --build --preset linux-afl -j "$(nproc)" $(for h in $harnesses; do printf ' --target fuzz_%s' "$h"; done) >/dev/null
@@ -39,7 +39,7 @@ for h in $harnesses; do
     out=build/linux-afl/findings/$h
     execs=$(cat "$out"/*/fuzzer_stats 2>/dev/null | awk -F: '/^execs_done/{s+=$2} END{print s+0}')
     edges=$(awk -F: '/^edges_found/{print $2+0}' "$out/main/fuzzer_stats" 2>/dev/null || echo 0)
-    crashes=$(find "$out" -path '*/crashes/id:*' | wc -l)
-    hangs=$(find "$out" -path '*/hangs/id:*' | wc -l)
+    crashes=$(find "$out" -path '*/crashes/id_*' | wc -l)
+    hangs=$(find "$out" -path '*/hangs/id_*' | wc -l)
     printf '%-10s execs %10s  edges %6s  crashes %3s  hangs %3s\n' "$h" "$execs" "$edges" "$crashes" "$hangs"
 done

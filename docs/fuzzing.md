@@ -15,7 +15,9 @@ the container, and they must never re-issue the certificates in `certs/`.
 ## The container
 
 [tools/fuzz/Dockerfile](../tools/fuzz/Dockerfile): `gcc:16.2.0` (Debian, GCC with plugin headers),
-CMake, Ninja, and AFL++ built from a pinned tag against GCC 16's plugin API.
+CMake, Ninja, and AFL++ built from a pinned tag against GCC 16's plugin API; scapy, ipv6toolkit,
+THC-IPv6, iproute2 and tcpdump for the IPv6 runs against `apps/net_tap` on a TAP device
+(`emulation/conformance/ipv6/run_tap.sh`, docs/ipv6.md).
 
 ```
 docker build -t rto5s-fuzz tools/fuzz

@@ -11,13 +11,36 @@ Redirects, source fragmentation and reassembly. Phase 5: the DNS resolver asks f
 sets O. `fcu_net` runs dual stack: +20.7 KB flash and
 +2.2 KB RAM for two interfaces (H563 build, `arm-none-eabi-size`). `emulation/net_test.py` has
 the PC ping the firmware in Renode over its link-local address and fetch its web page over
-HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Phase 6 so far: the AFL++ harness
-`tests/fuzz/ipv6.cpp` and the scapy suite `emulation/conformance/ipv6/core.py`, 28 cases of the
-Core test specification (Host) by RFC section; all pass against `fcu_net` of the FCU revision 3 in
-Renode over TAP (14.12.2026). Open in phase 6: the Linux TAP target `apps/net_tap` (written, built
-in the `rto5s-fuzz` image), TAHI, ipv6toolkit/THC.
+HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`.
 
-Running the scapy suite (Python with scapy; on Windows Npcap, as administrator):
+Phase 6 (conformance tooling), state 14.12.2026:
+- AFL++ harness `tests/fuzz/ipv6.cpp` with 14 seeds; `fuzz_replay_ipv6` passes under ASan.
+- scapy suite `emulation/conformance/ipv6/core.py`: 28 cases of the Core test specification
+  (Host) by RFC section. All pass against `fcu_net` of the FCU revision 3 in Renode over TAP and
+  against `apps/net_tap` (the stack on a Linux TAP device, ASan) in the `rto5s-fuzz` container.
+- Robustness, `emulation/conformance/ipv6/run_tap.sh robust`: ipv6toolkit (NS/NA/RA floods from
+  2000 random sources, fragment floods, the reassembly policy probe, SYN and Packet Too Big
+  floods) and THC-IPv6 (router, neighbor, MLD and redirect floods, `fuzz_ip6`, DAD denial,
+  `implementation6`). After each the target must still answer and ASan must stay quiet.
+  Three findings, each fixed with a regression test: a lone first fragment held the only
+  reassembly slot for 60 s (the oldest datagram now gives way); a Hop-by-Hop header behind a
+  Fragment header was taken for a first one after reassembly; and during a SYN flood from
+  random sources the neighbor cache always evicted the same entry, so a real peer's pending
+  resolution was lost and it got no answer until the flood's retransmissions ended (now the
+  oldest unconfirmed entry goes, routers' entries last).
+- Open: TAHI v6eval (the Linux port `IxLabs/tahi-linux`), a longer AFL campaign.
+
+`implementation6` reports "FAILED" for every case without an echo reply; for most that is
+right (bad lengths and checksums, AH/ESP, routing type 0, Node Information). By design not
+answered: datagrams that reassemble to more than 1482 bytes of fragmentable part (one packet
+buffer; RFC 8200 5 asks for 1500 bytes including the IPv6 header, which fits).
+
+Running the TAP suites (Docker Desktop, image from `tools/fuzz/Dockerfile`):
+
+    docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v <rto5s>:/src -w /src rto5s-fuzz emulation/conformance/ipv6/run_tap.sh all
+
+Running the scapy suite against the firmware in Renode (Python with scapy; on Windows Npcap,
+as administrator):
 
     python emulation/net_test.py --browser build/arm-h743/apps/stm32h743/net/fcu_net.elf C:/opt/renode/renode.exe --resc fcu_rev3-net.resc --mcu STM32H743 --mhz 400
     python emulation/conformance/ipv6/core.py --iface rtoos-tap --tcp-port 443 --each [--slow]
