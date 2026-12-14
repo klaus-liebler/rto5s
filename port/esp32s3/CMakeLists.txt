@@ -125,16 +125,37 @@ if(RTOS_ESP_IDF)
     add_library(rtos_esp32s3_wifi_radio STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
     target_include_directories(rtos_esp32s3_wifi_radio PUBLIC wifi/include)
     target_link_libraries(rtos_esp32s3_wifi_radio PUBLIC rtos_esp32s3)
-    target_link_directories(rtos_esp32s3_wifi_radio INTERFACE ${idf}/esp_phy/lib/esp32s3)
-    target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group phy
+    # Phase 4: libphy's functions that rto5s replaces (wifi/phy/replaced.txt) are weak in the
+    # build's copy of libphy; the own definitions are objects of every link (an archive member
+    # would not be pulled: libphy's weak definition already satisfies the reference).
+    set(phy_replaced ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/replaced.txt)
+    set(phy_lib ${CMAKE_CURRENT_BINARY_DIR}/phy/libphy_rto5s.a)
+    add_custom_command(OUTPUT ${phy_lib}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/phy
+        COMMAND ${CMAKE_OBJCOPY} --weaken-symbols=${phy_replaced} ${idf}/esp_phy/lib/esp32s3/libphy.a ${phy_lib}
+        DEPENDS ${phy_replaced} ${idf}/esp_phy/lib/esp32s3/libphy.a
+        COMMENT "libphy without the functions rto5s replaces")
+    add_custom_target(rtos_esp32s3_libphy DEPENDS ${phy_lib})
+    add_dependencies(rtos_esp32s3_wifi_radio rtos_esp32s3_libphy)
+    add_library(rtos_esp32s3_phy OBJECT wifi/src/phy_feature.cpp)
+    target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
+    target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)
+    target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group ${phy_lib}
                           $<TARGET_FILE:rtos_esp32s3_wifi_radio> -Wl,--end-group)
+    # The same with Espressif's libphy unchanged: the reference of the phase-4 trace check.
+    add_library(rtos_esp32s3_wifi_radio_libphy STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
+    target_include_directories(rtos_esp32s3_wifi_radio_libphy PUBLIC wifi/include)
+    target_link_libraries(rtos_esp32s3_wifi_radio_libphy PUBLIC rtos_esp32s3)
+    target_link_libraries(rtos_esp32s3_wifi_radio_libphy INTERFACE -Wl,--start-group
+                          ${idf}/esp_phy/lib/esp32s3/libphy.a $<TARGET_FILE:rtos_esp32s3_wifi_radio_libphy>
+                          -Wl,--end-group)
     # Espressif's whole Wi-Fi stack on the adapter.
     add_library(rtos_esp32s3_wifi INTERFACE)
     target_link_libraries(rtos_esp32s3_wifi INTERFACE rtos_esp32s3_wifi_radio)
     target_link_directories(rtos_esp32s3_wifi INTERFACE ${idf}/esp_wifi/lib/esp32s3 ${idf}/esp_phy/lib/esp32s3
                             ${idf}/esp_coex/lib/esp32s3)
     # After the objects, in one group: the libraries and the adapter's stubs refer to each other.
-    target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core phy coexist
+    target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core ${phy_lib} coexist
                           $<TARGET_FILE:rtos_esp32s3_wifi_radio> $<TARGET_FILE:rtos_esp32s3_wpa_supplicant>
                           -Wl,--end-group)
     # the heap functions of the libraries and the supplicant: the adapter's heap (stubs.cpp,

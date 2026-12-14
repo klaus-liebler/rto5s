@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Compares the radio register accesses of two MMIO traces (docs/esp32s3-wifi-open.md, phase 4).
+
+    wifi_trace_diff.py <reference.sym> <candidate.sym> [--reads] [--context N]
+
+Both files are QEMU traces (ESP32S3_MMIO_TRACE), raw or symbolized by tools/wifi_trace.py. The radio
+model answers deterministically, so replacing a library function by an own one is correct when
+the sequence of writes (block, offset, value) stays the same; --reads compares the reads too.
+Who made an access (the pc and caller columns) is ignored: that is what changes. Prints "same"
+and exits 0, or prints the first difference with the lines around it and exits 1.
+"""
+import argparse
+import sys
+
+
+def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.split()
+            if len(p) < 3 or p[0] not in ("R", "W") or (p[0] == "R" and not reads):
+                continue
+            out.append(((p[0], p[1], p[2]), line.rstrip()))
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("reference")
+    ap.add_argument("candidate")
+    ap.add_argument("--reads", action="store_true", help="compare reads as well")
+    ap.add_argument("--context", type=int, default=5)
+    args = ap.parse_args()
+    a = accesses(args.reference, args.reads)
+    b = accesses(args.candidate, args.reads)
+    n = min(len(a), len(b))
+    for i in range(n):
+        if a[i][0] != b[i][0]:
+            print(f"first difference at access {i} of {len(a)} / {len(b)}")
+            lo, hi = max(0, i - args.context), i + args.context + 1
+            print("reference:")
+            for k, (_, l) in enumerate(a[lo:hi], lo):
+                print(f"  {'>' if k == i else ' '} {l}")
+            print("candidate:")
+            for k, (_, l) in enumerate(b[lo:hi], lo):
+                print(f"  {'>' if k == i else ' '} {l}")
+            return 1
+    if len(a) != len(b):
+        print(f"same for {n} accesses, then the reference has {len(a)}, the candidate {len(b)}")
+        return 1
+    print(f"same ({n} accesses)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -74,7 +74,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
  } Esp32s3SocState;
-@@ -755,7 +777,411 @@
+@@ -755,7 +777,429 @@
  }
  
  
@@ -442,6 +442,24 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    for (size_t i = 0; i < ARRAY_SIZE(esp32s3_wifi_mac_reset); ++i) {
 +        *esp32s3_wifi_mac(s, esp32s3_wifi_mac_reset[i].offset) = esp32s3_wifi_mac_reset[i].value;
 +    }
++    /* ESP32S3_RADIO_FILL=1: the PHY's digital registers (FE2/FE, AGC/NRX/BB) start with a pattern
++     * of their address instead of 0, so that two runs differ when code keeps other bits of a
++     * register than the original does (tools/wifi_phy_trace_check.py) */
++    const char *fill = getenv("ESP32S3_RADIO_FILL");
++    if (fill && *fill) {
++        const uint32_t blocks = strtoul(fill, NULL, 0); /* bit 0 FE2, 1 FE, 2 AGC, 3 NRX, 4 BB */
++        static const uint32_t from[] = { 0x0000, 0x1000, 0x2000, 0x2C00, 0x3000 };
++        static const uint32_t to[] = { 0x1000, 0x2000, 0x2C00, 0x3000, 0x4000 };
++        for (int b = 0; b < 5; ++b) {
++            if (!(blocks & (1u << b))) {
++                continue;
++            }
++            for (uint32_t i = from[b] / 4; i < to[b] / 4; ++i) {
++                uint32_t x = i * 0x9E3779B1u;
++                s->radio_regs[i] = x ^ (x >> 15);
++            }
++        }
++    }
 +    const char *tx = getenv("ESP32S3_WIFI_TX_PCAP");
 +    if (tx && *tx) {
 +        s->wifi_tx_pcap = fopen(tx, "wb");
@@ -487,7 +505,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1190,12 @@
+@@ -764,6 +1208,12 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -500,7 +518,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1220,15 @@
+@@ -788,6 +1238,15 @@
          }
          return r;
      }
@@ -516,7 +534,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1236,7 @@
+@@ -795,7 +1254,7 @@
  }
  
  
@@ -525,7 +543,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1284,121 @@
+@@ -843,12 +1302,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -647,7 +665,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1592,7 @@
+@@ -1042,6 +1610,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

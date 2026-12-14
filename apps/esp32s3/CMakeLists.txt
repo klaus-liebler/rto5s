@@ -78,6 +78,9 @@ if(TARGET rtos_esp32s3_wifi)
     # phase 3: the radio without the MAC libraries (own MAC set-up, libphy only)
     rtos_add_firmware(esp32s3_wifi_radio SOURCES wifi_radio.cpp LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    # ... and with Espressif's libphy unchanged: the reference of the phase-4 trace check
+    rtos_add_firmware(esp32s3_wifi_radio_libphy SOURCES wifi_radio.cpp LIBRARIES rtos_esp32s3_wifi_radio_libphy rtos_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     # ... and a WPA2 connection to an access point of the bench: only with the network given as
     # cache variables of the build tree (never in the repository)
     set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
@@ -162,5 +165,17 @@ if(TARGET rtos_esp32s3_wifi)
         set_tests_properties(esp32s3_wifi_radio_qemu PROPERTIES
             FIXTURES_REQUIRED esp32s3_wifi_frames
             ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_radio_tx.pcap")
+        # phase 4: the own PHY functions (port/esp32s3/wifi/phy/replaced.txt) access the radio's
+        # registers exactly as libphy's (the same reads and writes in the same order); the PHY's
+        # register blocks FE2, AGC, NRX and BB start with a pattern instead of zeros, so that a
+        # different read-modify-write mask shows (FE filled stops libphy's start-up)
+        add_test(NAME esp32s3_wifi_phy_trace_qemu
+                 COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_phy_trace_check.py
+                         $<TARGET_FILE_DIR:esp32s3_wifi_radio_libphy>/esp32s3_wifi_radio_libphy.flash.bin
+                         $<TARGET_FILE_DIR:esp32s3_wifi_radio>/esp32s3_wifi_radio.flash.bin
+                         ${RTOS_QEMU_ESP32} ${CMAKE_CURRENT_BINARY_DIR}/phy_trace)
+        set_tests_properties(esp32s3_wifi_phy_trace_qemu PROPERTIES
+            FIXTURES_REQUIRED esp32s3_wifi_frames
+            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_RADIO_FILL=29")
     endif()
 endif()

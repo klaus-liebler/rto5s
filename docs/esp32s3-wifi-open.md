@@ -163,6 +163,20 @@ until the new one passes the same tests.
 
 Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296), BLE.
 
+## Phase 4 state
+
+- Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
+  data/literals in 18 objects; state in `phy_param`, ROM functions reached through the
+  `g_phyFuns` table with 42 newer `ram_*` versions in libphy.
+- Method (2026-12-14): function by function, bottom up. The build weakens replaced functions in
+  its copy of libphy (`port/esp32s3/wifi/phy/replaced.txt`); each replacement must leave the QEMU
+  trace of `esp32s3_wifi_radio` unchanged (`tools/wifi_trace_diff.py --reads`) and pass on the
+  board. Order: register-only leaves first (pbus, i2c, hw_freq, rx gain table, features), then
+  the channel and the start-up sequence (`rfpll`, `phy_init`, `phy_api`) with `phy_param` as an
+  own structure, then the calibrations (`rx_cal`, `tx_cal`, `analog_cal`, `pwdet`, `track`):
+  from their behaviour where the trace explains it, else as assembly (decision 1).
+- Replaced: `phy_disable_low_rate`.
+
 ## Testing without a Wi-Fi network
 
 - QEMU: the trace device (phase 0) and a DMA/frame model (phase 1+) keep the self-tests in CI

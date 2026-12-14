@@ -1,0 +1,5 @@
+# libphy's functions that rto5s's own code replaces (docs/esp32s3-wifi-open.md, phase 4).
+# The build weakens them in its copy of libphy (objcopy --weaken-symbols): the own definition
+# (port/esp32s3/wifi/src/phy*.cpp) is linked, libphy's is dropped with its section.
+# One symbol per line; each was checked with tools/wifi_trace_diff.py (same register accesses).
+phy_disable_low_rate

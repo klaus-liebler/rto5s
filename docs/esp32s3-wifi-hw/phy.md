@@ -54,3 +54,57 @@ From the QEMU trace of `esp_wifi_set_channel` (libnet80211's `chm_set_current_ch
 
 `Datapath::set_channel` does steps 1 and 3 itself and calls libphy for step 2 (libnet80211 and
 libpp are no longer on the path; libphy until phase 4).
+
+## libphy in the image (phase 4 inventory, 2026-12-14)
+
+What `esp32s3_wifi_radio` (the radio without the MAC libraries) links of libphy, from its link
+map, and which of the functions access radio registers themselves in the QEMU trace:
+
+| Object | Code (bytes) | Data/literals | Functions linked | With own register accesses |
+|---|---:|---:|---:|---:|
+| `phy_rx_cal` | 5423 | 2756 | 16 | 15 |
+| `phy_reg` | 3955 | 1712 | 8 | 5 |
+| `phy_tx_cal` | 3795 | 2187 | 18 | 17 |
+| `phy_init` | 3344 | 2512 | 15 | 3 |
+| `phy_hw_freq` | 3058 | 1764 | 9 | 6 |
+| `phy_i2c` | 1981 | 696 | 5 | 0 |
+| `phy_rx_gain` | 1973 | 884 | 5 | 4 |
+| `phy_rfpll` | 1914 | 1436 | 19 | 3 |
+| `phy_tx_gain` | 1787 | 1262 | 11 | 2 |
+| `phy_track` | 980 | 876 | 9 | 3 |
+| `phy_pbus` | 848 | 684 | 4 | 4 |
+| `phy_analog_cal` | 621 | 224 | 2 | 0 |
+| `phy_tsens` | 579 | 650 | 10 | 0 |
+| `phy_feature` | 578 | 284 | 4 | 1 |
+| `phy_basic` | 407 | 372 | 3 | 0 |
+| `phy_pwdet` | 386 | 440 | 8 | 3 |
+| `phy_debug` | 358 | 296 | 4 | 2 |
+| `phy_api` | 194 | 396 | 6 | 1 |
+| total | 32181 | 19431 | 156 | |
+
+Structure (symbol table and relocations of the objects):
+
+- Most of the PHY is in the chip's ROM (`rom_*`). libphy keeps its state in one structure,
+  `phy_param` (data, `phy_init.o`), and calls ROM functions through a table, `g_phyFuns` (bss,
+  `phy_init.o`; 18 objects use it), which `phy_get_romfunc_addr` fills from the ROM's own table
+  (`phy_get_romfuncs`) and in which libphy puts its newer versions of ROM functions (42
+  functions named `ram_*`). Replacing a function that ROM code reaches through `g_phyFuns`
+  means replacing the table entry as well.
+- What libphy needs from outside: `phy_enter_critical`/`phy_exit_critical`, `phy_printf`,
+  `ets_delay_us`, `memcpy`/`memset`/`sprintf`, the soft-float helpers, and ROM symbols
+  (`phy_get_romfuncs`, `rom_phy_param_addr`, `rom_rx_gain_force`); `coex_pti_print` (Bluetooth,
+  a stub). The OS table of the MAC libraries is not needed any more.
+
+Replacing it function by function: the build weakens the functions listed in
+`port/esp32s3/wifi/phy/replaced.txt` in its copy of libphy (`objcopy --weaken-symbols`); the own
+definitions (`port/esp32s3/wifi/src/phy_*.cpp`, linked as objects) win and libphy's are dropped
+with their sections. The check for each one: `tools/wifi_trace_diff.py` on QEMU traces of
+`esp32s3_wifi_radio` before and after (the radio model answers deterministically: the same
+sequence of register reads and writes), then the board. The ctest `esp32s3_wifi_phy_trace_qemu`
+does this automatically: it runs `esp32s3_wifi_radio_libphy` (unchanged libphy) and
+`esp32s3_wifi_radio` (own functions) with `ESP32S3_RADIO_FILL=29`, which makes QEMU start the
+PHY's register blocks FE2, AGC, NRX and BB with an address pattern instead of zeros: with zeros a
+wrong read-modify-write mask would not change a single value (checked: clearing bit 9 instead of
+10 in `phy_disable_low_rate` fails the test only with the pattern). Filling FE as well stops
+libphy's start-up (it waits for a bit there), so FE stays zero. Replaced so far: `phy_disable_low_rate`
+(AGC 0x860 bits 10 and 11, AGC 0x87C bit 11 off; `phy_enable_low_rate` sets them).
