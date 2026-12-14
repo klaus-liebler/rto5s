@@ -134,3 +134,59 @@ the QEMU trace of `esp32s3_wifi_radio` exercises it; the other paths were review
 | `force_txrx_off(on)` | FE 0x110 bits 8..11 = 8 then 0xA (on) or 2 then 0, 1 us after each | yes |
 | `stop_tx_tone(path)` | FE 0x040 / 0x044 / 0x04C bit 18 off for path 1 / 2 / 3 (all three otherwise), then FE 0x000 bit 26 on, FE 0x1E4 bit 10 off | path 1 |
 | `pwdet_tone_start` | FE 0x040 bit 18 on, 1 us; regi2c 0x050 bit 1 cleared and set, 2 us; wait for its bits 24..26; bit 18 off | yes |
+
+## ROM function table
+
+libphy's `g_phyFuns` (4 bytes, bss) holds the address of the ROM's PHY function table
+(`g_phyFuns_instance`, 0x3FCEF3D8 in the ROM ELF), which `phy_get_romfunc_addr` gets from
+`phy_get_romfuncs` and into which it writes its 30 newer `ram_*` versions. ROM and libphy call
+PHY functions through it. The table was dumped after the PHY start (QEMU, 2026-12-14) and every
+entry symbolized with the ROM ELF and the image: 165 named entries, offsets 0..656, in
+`port/esp32s3/wifi/include/rtos/port/esp32s3/wifi/phy_rom.hpp` (`phy_rom::Fn`). Own code calls
+through the table too, so that it reaches the same function (ROM or replacement) as the code it
+replaces.
+
+## phy_param
+
+libphy's state (`phy_param`, 740 bytes, data of `phy_init.o`); the ROM reaches the same instance
+(`rom_phy_param_addr`), so the layout is fixed. Fields the own code uses
+(`phy_param.hpp`), from the functions that read and write them:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0x0E0 | int16 | RF frequency correction in kHz (passed to every PLL tuning) |
+| 0x0E6 | u8 | channel 14 spectral mask on (`chan14_mic_cfg` on channel changes) |
+| 0x0EF, 0x0F0 | u8 | 802.11p on, its variant (`phy_11p_set` on channel changes) |
+| 0x0F1 | u8 | the entry written into the RX gain memory on channel changes |
+| 0x0F3 | u8 | crystal code: 1 = 26 MHz, 2 = 32 MHz, else 40 MHz |
+| 0x120 | u32 | flags; bit 5 = the frequency memory is filled (`phy_wakeup_init` sets it) |
+| 0x1F2 | int8 | current channel |
+| 0x1F3 | u8 | 40 MHz (secondary channel set) |
+| 0x1F4 | int8 | secondary channel: 0, +1 or -1 |
+| 0x1F6 | u8 | last index of the RX gain tables |
+| 0x210, 0x26C, 0x290 | tables | RX gain tables written with the channel |
+| 0x2A8 | u8 | set to 1 by every channel change |
+
+## Channel change
+
+`set_chanfreq(mhz, secondary)`: channel = `mhz2ieee(mhz)` (ROM), then `chip_v7_set_chan`, which
+inside the PHY's critical section (`enter_critical_phy`/`exit_critical_phy`):
+
+1. sets AGC 0x130 bit 12 if the channel differs from phy_param's, stores channel, secondary
+   channel, the 40 MHz flag and 0x2A8 = 1;
+2. `disable_wifi_agc`, `force_txrx_off(1)`;
+3. tunes the PLL (`set_channel_rfpll_freq`): frequency = `chan_to_freq` (ROM); once the
+   frequency memory is filled (flags bit 5) through the hardware sequencer
+   (`set_chan_freq_sw_start(mhz - 2400, offset, xtal)`), else directly (`set_rfpll_freq`):
+   I2C block 0x62 register 11 bit 6 off; the divider (`rfpll_set_freq`) into block 0x63
+   (register 0 = 7, registers 3..5 = the bytes, register 0 = 23); calibration restart (block
+   0x62 register 0: bit 6 on, bit 5 low then high, bit 6 off); wait for block 0x62 register 7
+   bit 1 (20 us steps, at most 2 ms); 5 us; `rfpll_cap_init_cal`;
+4. `bb_bss_cbw40(secondary)`; per channel (`chip_v7_set_chan_misc`): RX gain memory
+   (`wr_rx_gain_mem`), `set_chan_reg(1)`, `wifi_set_tx_gain(channel, 0)`;
+5. channel 14 mask and 802.11p if phy_param enables them;
+6. `force_txrx_off(0)`, `enable_wifi_agc`.
+
+All of it is own code except the ROM functions, `rfpll_cap_init_cal`, `wr_rx_gain_mem`,
+`set_chan_freq_sw_start`, `chan14_mic_cfg` and `phy_11p_set` (the last two do not run on the
+bench: phy_param leaves them off).

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+//
+// libphy's state structure `phy_param` (740 bytes, phy_init.o): the fields the own PHY functions
+// use, by offset (docs/esp32s3-wifi-hw/phy.md, "phy_param"). The ROM reaches the same structure
+// (`rom_phy_param_addr`), so its layout is fixed; until rto5s owns the storage, the own code
+// works on libphy's instance.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+extern "C" std::uint8_t phy_param[0x2E4];
+
+namespace rtos::port::esp32s3::wifi::phy_param_field {
+
+inline constexpr std::size_t freq_offset_khz = 0x0E0;  // int16: RF frequency correction
+inline constexpr std::size_t chan14_mic = 0x0E6;       // u8: channel-14 spectral mask (Japan)
+inline constexpr std::size_t p11_enable = 0x0EF;       // u8: 802.11p mode on, 0x0F0 its variant
+inline constexpr std::size_t p11_mode = 0x0F0;
+inline constexpr std::size_t rx_gain_entry = 0x0F1;    // u8: first argument byte of the RX gain memory
+inline constexpr std::size_t xtal_code = 0x0F3;        // u8: crystal (1 = 26, 2 = 32, else 40 MHz)
+inline constexpr std::size_t flags = 0x120;            // u32: bit 5 = frequency memory filled
+inline constexpr std::size_t channel = 0x1F2;          // int8: current channel
+inline constexpr std::size_t ht40 = 0x1F3;             // u8: secondary channel set
+inline constexpr std::size_t secondary = 0x1F4;        // int8: secondary channel (0, +1, -1)
+inline constexpr std::size_t rx_gain_last = 0x1F6;     // u8: last index of the RX gain tables
+inline constexpr std::size_t rx_gain_table_a = 0x210;  // RX gain tables written with the channel
+inline constexpr std::size_t rx_gain_table_b = 0x26C;
+inline constexpr std::size_t rx_gain_table_c = 0x290;
+inline constexpr std::size_t channel_set = 0x2A8;      // u8: set to 1 by every channel change
+
+template <typename T>
+T get(std::size_t offset) noexcept {
+    T v;
+    std::memcpy(&v, phy_param + offset, sizeof v);
+    return v;
+}
+template <typename T>
+void put(std::size_t offset, T v) noexcept {
+    std::memcpy(phy_param + offset, &v, sizeof v);
+}
+
+}  // namespace rtos::port::esp32s3::wifi::phy_param_field

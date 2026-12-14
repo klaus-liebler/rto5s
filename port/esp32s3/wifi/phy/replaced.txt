@@ -19,3 +19,13 @@ rfrx_sat_rst
 force_txrx_off
 stop_tx_tone
 pwdet_tone_start
+write_rfpll_sdm
+restart_cal
+wait_rfpll_cal_end
+set_rfpll_freq
+set_rf_freq_offset
+phy_set_freq
+set_channel_rfpll_freq
+chip_v7_set_chan_misc
+chip_v7_set_chan
+set_chanfreq
