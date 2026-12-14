@@ -101,13 +101,31 @@ whole run:
 | `0x00004000` | 7 |
 | `0x01004020` | 102 |
 
-Bits 5 and 24 come together and dominate while frames arrive: the RX candidates. Bit 7 (11
-times, the scan sent its probe requests) is the TX completion candidate; bit 14 is open. A
-controlled run (TX only, RX only) decides.
+A second run (2026-12-14, 12 access points) separates the causes, one window each:
+
+| Window | MAC 0xC3C | Count |
+|---|---|---|
+| start and scan | `0x00000080` / `0x01004020` / `0x01000020` / `0x00004000` | 11 / 21 / 5 / 5 |
+| idle station (not connected, no scan, 2 s) | none | 0 |
+| monitor mode, channels 1, 6, 11 (177 frames delivered) | `0x01004020` | 177 |
+| 20 probe requests with `esp_wifi_80211_tx`, RX as idle | `0x00000080` | 20 |
+
+- **Bit 7: TX done** (exactly one per frame sent, nothing else in that window).
+- **Bits 5, 14 and 24: a frame received** (one interrupt per delivered frame). Bits 5+24 and 14
+  are separate events that usually arrive together (during the scan each also came alone): which
+  of them means "descriptor done" and which "frame complete" is still open.
+- An idle, unconnected station gets no interrupts: the RX filters drop the beacons.
+- WDEV 0x118 was 0 throughout: the power/TSF interrupt was not used.
+
+The RX ring while monitoring, from MAC 0x088 on: nine descriptors in the MAC's hands (owner 1,
+size and length 1600), buffers 0x650 (1616) bytes apart, the last with next = 0: the ring is a
+list the libraries append to (`wDev_AppendRxBlocks`), not a circle. The first buffer the
+promiscuous callback got (0x3FC97098) is not one of the ring's buffer starts: probably a copy, to
+be checked.
 
 ## Open
 
-- Status bits of MAC 0xC3C: a controlled run (TX only, RX only).
+- MAC 0xC3C bits 5/24 vs. 14 on reception; the TX done bits of the other TX blocks.
 - The RX descriptor after reception: where length, RSSI, rate and the 48-byte RX header (named
   by the esp-wifi-hal S3 PR) are.
 - MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20.
