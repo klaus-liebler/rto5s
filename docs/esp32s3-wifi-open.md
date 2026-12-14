@@ -5,7 +5,8 @@ Goal: replace the binary Wi-Fi libraries (`libnet80211`, `libpp`, `libphy`, `lib
 rto5s code: C++26, MIT, no heap, configuration at compile time, testable on the host and in QEMU.
 This document refines stage 4, step 2 ("reverse engineering, piece by piece") of `docs/esp32s3.md`.
 
-State: 2026-12-14, inventory and plan; no code yet.
+State: 2026-12-14, decisions taken (below); phase 0 under way: QEMU traces the radio registers and
+runs `esp_wifi_start` and a scan of the unmodified libraries to the end (`docs/esp32s3-wifi-hw/`).
 
 ## What the shim carries today
 
@@ -108,8 +109,9 @@ discipline that keeps the new files MIT:
   host tests, compile-time config), never as a translation of a disassembled function. No
   disassembly listings go into the repository; the tools only print symbols, addresses and
   constants.
-- If a sequence cannot be understood (RF calibration), it is not reimplemented: the ROM or
-  `libphy` is called, and the gap is recorded.
+- If a sequence cannot be understood (RF calibration), its code is kept as assembly with the
+  calls to the outside redirected, in an Apache-2.0 file (decision 1 below); ROM functions are
+  called.
 
 ## Plan
 
@@ -152,9 +154,12 @@ until the new one passes the same tests.
 
 **Phase 4: PHY.**
 - First: `libphy` alone behind a minimal adapter (the few OS calls it makes).
-- Then the parts that are configuration (channel table, TX power, init data) in rto5s; the
-  calibration stays a call into the ROM (`rom_*`), whose flash cost is zero. Replacing the
-  calibration itself is out of scope until a measurement setup (spectrum, EVM) exists.
+- Then the parts that are configuration (channel table, TX power, init data, the start-up order
+  of `docs/esp32s3-wifi-hw/phy.md`) in rto5s; the ROM's `rom_*` functions are called (no flash
+  cost). The calibration routines of `libphy` (TX DC, IQ, PLL, power detector) are written from
+  their documented behaviour where the trace explains them, otherwise taken over as assembly
+  (decision 1); the comparison is the register state and, on the board, the calibration results
+  of both versions side by side. `libphy` is then gone.
 
 Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296), BLE.
 
@@ -170,11 +175,30 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
 - Differential: the same test once on the blob path, once on the rto5s path; frames on air
   compared in the capture, register state compared with the golden state.
 
-## Open decisions
+## Decisions (Klaus, 2026-12-14)
 
-1. Scope: replace everything except the RF calibration (ROM calls stay), or stop after phase 2?
-2. Licence discipline as above (spec first, MIT files) instead of translating functions into
-   Apache-2.0 files, as `docs/esp32s3.md` stage 4 step 2 had it.
-3. Test equipment: does the PC have Wi-Fi for the hotspot; is there a monitor-mode USB adapter?
-4. WPA: keep ESP-IDF's supplicant (BSD, already compiled, heap through the adapter) or write an
-   own heap-free EAPOL/4-way handshake on wolfCrypt.
+1. **All of Espressif's libraries go**, `libphy` and its calibration included. Where a part
+   (RF calibration) cannot be understood well enough to be written from a specification, it is
+   taken over as assembly from the disassembly, unchanged in its algorithm, with its calls to the
+   outside redirected to rto5s. Such files are derived from the libraries: they carry the
+   Apache-2.0 notice and a change note (Apache-2.0 § 4) and stay the exception, each listed here.
+   Functions in the chip's ROM are not a library in the image and may still be called.
+2. Everything else follows the method above: specification first, MIT files.
+3. Test equipment: the PC has Wi-Fi (Windows mobile hotspot as WPA2 access point) and a
+   monitor-mode adapter is available.
+4. WPA: an own heap-free EAPOL/4-way handshake on wolfCrypt replaces ESP-IDF's supplicant.
+
+Files derived from the libraries (Apache-2.0): none yet.
+
+## Phase 0 state
+
+- QEMU patch 0037: `ESP32S3_MMIO_TRACE=<file>` logs every CPU access to the radio's registers
+  with pc, caller and virtual time; the digital radio registers keep their values, and the four
+  status bits the start-up waits for are modelled. With it, `esp_wifi_start` and a blocking scan
+  (13 channels, a probe request each) of the unmodified libraries run to the end in QEMU.
+- `tools/wifi_trace.py` symbolizes a trace (firmware ELF and ROM ELF), collapsing polling loops.
+- First facts: `docs/esp32s3-wifi-hw/phy.md` (PHY sequence and status bits), `mac.md` (MAC
+  start-up, 103 registers, probe request TX).
+- Next: the board's golden register dump after `esp_wifi_start` (needs the board, shared with the
+  ESP32-S3 work), the RX/TX DMA descriptor layouts (the descriptors are in RAM: dump them in QEMU
+  at `ppTxPkt` and `mac_rxbuf_init`), the MAC interrupt sources, then phase 1.
