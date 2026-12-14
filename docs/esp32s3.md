@@ -198,6 +198,10 @@ The plan:
    device); host tests for what is pure logic (frame parsing, state machines, rate control).
 4. BLE controller (`libbtdm_app`, VHCI) after Wi-Fi, with the same method.
 
+Step 2 is refined in `docs/esp32s3-wifi-open.md` (2026-12-14): specification first, new code
+MIT and written from the specification instead of translated functions; inventory, prior work
+(esp32-open-mac), legal frame and phases there.
+
 ### State of the shim (step 1)
 
 `esp_wifi_init_internal` returns `ESP_OK` on rto5s in QEMU (test `esp32s3_wifi_init_qemu`, firmware
