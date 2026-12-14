@@ -94,6 +94,12 @@ public:
     /// The UART (line settings, FIFOs empty, no interrupts), UHCI0 attached to it, GDMA, pins.
     static void init() noexcept {
         using namespace uart_detail;
+        if constexpr (!has_rx) {
+            // loopback: tie the RX signal high first - a pad still routed to it from earlier use
+            // and held low would start a frame in the freshly reset UART before loopback takes
+            // over (a garbage byte ahead of the data, measured on the board)
+            gpio::constant_input(static_cast<gpio::InSignal>(12 + 3 * Config.uart), true);
+        }
         uhci::detail::at(hw.clk_en) = uhci::detail::at(hw.clk_en) | hw.bit;
         uhci::detail::at(hw.rst_en) = uhci::detail::at(hw.rst_en) | hw.bit;
         uhci::detail::at(hw.rst_en) = uhci::detail::at(hw.rst_en) & ~hw.bit;

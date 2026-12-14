@@ -1704,6 +1704,14 @@ using Link = s3::Uhci<{.uart = 1, .line = {.baud = 1'000'000, .loopback = true},
     for (std::size_t i = 0; i < out.size(); ++i) {
         out[i] = static_cast<std::byte>(i * 13 + 5);
     }
+    // Regression: UART1's RX input still routed from a pad that an earlier test left low (here
+    // made deterministic: GPIO7 output low feeding U1RXD) - the UART, reset by init(), saw a start
+    // bit there before loopback took over and delivered a garbage byte (0xF8) ahead of the data.
+    // Combination: the matrix routing kept from earlier use + a low pad + loopback set after the
+    // reset. init() now ties the RX signal high in loopback.
+    gpio::configure<std::array{gpio::PinConfig{.pin = {7}, .mode = gpio::Mode::Output, .has_in_signal = true,
+                                               .in_signal = gpio::InSignal::U1RXD}}>();
+    gpio::write({7}, false);
     Link::init();
     Link::receive(in);
     const std::uint32_t t0 = st::now32();
@@ -1723,7 +1731,24 @@ using Link = s3::Uhci<{.uart = 1, .line = {.baud = 1'000'000, .loopback = true},
     con::write_dec(static_cast<std::uint32_t>(n));
     con::write(" bytes back after ");
     con::write_dec(us);
-    con::write(" us\n");
+    con::write(" us, done ");
+    con::write_dec(done ? 1 : 0);
+    con::write(same ? ", same\n" : ", DIFFERENT");
+    if (!same) {
+        std::size_t k = 0;
+        while (k < n && in[k] == out[k]) {
+            ++k;
+        }
+        con::write(" at ");
+        con::write_dec(static_cast<std::uint32_t>(k));
+        for (std::size_t j = k; j < k + 6 && j < n; ++j) {
+            con::write(" ");
+            con::write_hex(static_cast<std::uint32_t>(in[j]));
+            con::write("/");
+            con::write_hex(static_cast<std::uint32_t>(out[j]));
+        }
+        con::write("\n");
+    }
     selftest::report("UHCI: UART1 1 Mbaud loopback, 200 bytes out and in by GDMA, LEN_EOF",
                      done && same && us >= 1'500 && us <= 10'000);
 }

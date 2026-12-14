@@ -330,7 +330,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   software. `usb_net` and `wifi_web` enable it. `crypto_bench` compares software and unit
   results (SHA in odd pieces, GCM with 12- and 16-byte IVs, a wrong tag) and times both; QEMU
   (instruction counts, not cycles): SHA-256 1 KB 257 -> 41 us, AES-128-GCM 1 KB 520 -> 323 us.
-  Board figures: to measure.
+  Board (240 MHz): SHA-256 1 KB 286 -> 61 us, AES-128-GCM 1 KB 584 -> 424 us (GHASH in software
+  is most of the rest), all comparisons equal; HTTPS and SSH of `usb_net` work with it.
 - RNG (`rng.hpp`, `Rng<clocks>`): WDEV_RND_REG with its entropy source switched on (RC_FAST
   clock; the radio adds RF noise while it runs), words at least 16 APB cycles apart as
   `esp_random()`; the SAR ADC noise ESP-IDF adds as insurance is left out (needs the ADC). The web
@@ -400,7 +401,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   on the board (calibration 2272 at 12 dB); QEMU: patch 0017. ADC2: `Adc2<{channel 0..9
   (GPIO11..20), atten}>` the same way, through its arbiter with ESP-IDF's default priorities
   (Wi-Fi first): `read()` gives an empty optional when the conversion was not ours. Self-test:
-  GPIO15 driven high/low (QEMU patch 0035; board: to measure). Not yet: the digital controller
+  GPIO15 driven high/low reads 4095/0, calibration 2266 on the board (QEMU patch 0035). Not yet: the digital controller
   with DMA, voltage curves from eFuse.
 - MCPWM (`mcpwm.hpp`): `Mcpwm<{group, timer, pin_a, pin_b, resolution_hz, frequency_hz}>`, one
   timer counting up with its operator: edge-aligned PWM on A and B, duty per comparator, applied
@@ -409,7 +410,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   (`.dead_time = {rising_ticks, falling_ticks}`): B is A's inverted complement, A's rising edge
   and B's (A's falling) delayed - ESP-IDF's active-high complementary topology for half bridges.
   Self-test: 50 % with 50/80 ticks at 1 kHz, A 450, B 420 permille, both low 130, never both high
-  (QEMU patch 0035 models the dead-time block; board: to measure). Not yet: up-down counting,
+  (board: A 463, B 406, both low 130; QEMU patch 0035 models the dead-time block). Not yet: up-down counting,
   sync, fault, capture, carrier.
 - I2S (`i2s.hpp`): `I2s<{port, sample_rate_hz, bits, mclk_multiple, bck, ws, dout, din, tx_dma,
   rx_dma}>`, standard (Philips) stereo as master, the receiver on the transmitter's clocks
@@ -418,14 +419,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   128 samples in order in 2.67 ms, board and QEMU (patch 0019). TDM (`.slots = 2..16`, Philips:
   WS half a frame, all slots active, at most 128 bits a frame) and slave (`.slave = true`: BCK and
   WS from the pads). Self-test: I2S1 master sends 4-slot TDM frames on GPIO12-14, I2S0 as slave
-  receives them from the same pads, 128 samples in order from slot 0 (QEMU patch 0035; board: to
-  measure). PDM (`I2sPdm<{sample_rate_hz, tx_clk, dout, rx_clk, din, tx_dma, rx_dma}>`, I2S0):
+  receives them from the same pads, 128 samples in order from slot 0, board and QEMU (patch
+  0035). A receive-only slave takes its clocks on its own inputs (I2SnI_BCK/WS, no SIG_LOOPBACK):
+  measured, with the shared clocks of an idle slave transmitter it receives nothing. PDM (`I2sPdm<{sample_rate_hz, tx_clk, dout, rx_clk, din, tx_dma, rx_dma}>`, I2S0):
   16-bit stereo PCM through the PCM-to-PDM converter (ESP-IDF's default PDM TX settings: PDM clock
   128 x sample rate, high-pass 35.5 Hz) and back through the PDM-to-PCM filter (down-sampling 16,
   the same PDM clock), each direction with its own clock pin. Self-test: a 1 kHz sine sent on
   GPIO14 and received from it, fitted over 8 periods (QEMU patch 0036 passes the PCM samples
-  unchanged; the converters' gain and filters on the board: to measure, the test accepts
-  amplitudes 2000..32000 for 8000 sent). Not yet: mono, PCM short frames, raw PDM, continuous
+  unchanged; board: amplitude about 3550 for 8000 sent, 91..100 % of the energy in the fitted
+  sine; the test accepts amplitudes 2000..32000). Not yet: mono, PCM short frames, raw PDM, continuous
   (ring) streaming.
 - Touch sensor (`touch.hpp`): `TouchSensor<{channels, charge_times, limits, speed, timeout}>`,
   one channel at a time by software start (ESP-IDF's oneshot scanning), raw counts, nothing on
@@ -433,8 +435,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   three times on the board, driven low by its output it times out (QEMU: patch 0020). FSM timer
   scanning: `start_scanning()` measures all channels in the background, one every
   `interval_cycles` RTC_SLOW cycles, `scan_done()` after each round, `last(ch)` the latest count.
-  Self-test: T8 and T9 in 30 ms, several rounds, counts near the software start's (QEMU patch
-  0035; board: to measure). Not yet: benchmarks/thresholds/filters, deep-sleep wake-up,
+  Self-test: T8 and T9 in 30 ms, counts near the software start's (board: 4 rounds, T8 23949, T9
+  24376, software 24360; QEMU patch 0035 models the interval plus the measurement time). Not yet: benchmarks/thresholds/filters, deep-sleep wake-up,
   waterproof, proximity.
 - RTC watchdog (`rtc_wdt.hpp`): `RtcWatchdog<{timeout_ms, action, slow_hz}>`, stage 0 on
   RTC_SLOW (RC_SLOW, nominal 136 kHz, uncalibrated) with interrupt, CPU, system or RTC reset.
@@ -451,6 +453,9 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   `receive(buffer)` until `rx_packet` bytes (LEN_EOF) or an idle line, `received()`.
   Self-test 39: UART1 at 1 Mbaud in loopback, 200 bytes out and back in by GDMA after 2.0 ms on
   the board and in QEMU (patch 0023: UHCI model, GDMA reports started lists).
+  In loopback `init()` ties the UART's RX signal high first: a pad still routed to it and held
+  low (an earlier test's output) started a frame in the freshly reset UART, a garbage byte
+  (0xF8/0xFC) ahead of the data on the board; the self-test now holds such a pad low on purpose.
 - Sigma-delta (`sdm.hpp`): `SigmaDelta<{channel, pin, sample_hz}>` (80 MHz / 1..256),
   `start(density)`, `set_density`, `stop`. Self-test 40: 1 MHz on GPIO10, the CPU samples the pad
   for 1 ms: high 498/250/750 permille at density 0/-64/+64 on the board (502/251/748 in QEMU,
@@ -505,7 +510,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   (SLEEP_REJECT_ENA, as ESP-IDF), `Result::reject_cause` says which. Self-test: GPIO7 high and
   UART1 RX (looped back on GPIO6, 0x55 at 9600 Bd) end a 150 ms sleep early; QEMU patch 0034
   (RTC_CNTL looks at the sources every 100 us of a sleep, rejects when one is active at its
-  start; board: to measure).
+  start). Board: GPIO7 high rejects the sleep (377 us), UART1 wakes it after 1.7 ms.
 - Tickless idle (`idle_sleep.hpp`): `IdleSleep<Kernel, clocks, tick_hz, WakeSources,
   min_ms>::install(kernel)` sets the kernel's idle hook (`Kernel::set_idle_hook`): when only the
   idle thread is ready, nothing is pending and the next timeout is at least `min_ms` away
@@ -514,8 +519,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   passed ticks (`Kernel::announce_ticks`: the timeouts on the way expire in order). Any interrupt
   source in `WakeSources` (and the RTC alarm) ends the sleep early; other interrupts wait for it.
   RC_SLOW is calibrated against the systimer at install. Self-test: a 100 ms `kernel.sleep()`
-  becomes one 99 ms light sleep, kernel clock and systimer agree within a tick (QEMU; board: to
-  measure). Not yet: powering domains down in light sleep.
+  becomes one 99 ms light sleep, kernel clock and systimer agree within a tick, board (RC_SLOW
+  calibrated to about 127.4 kHz) and QEMU. Not yet: powering domains down in light sleep.
 - Deep sleep (`sleep.hpp`): `sleep::deep_sleep<clocks>(ticks)` with `esp_deep_sleep_start`'s
   power-down set (digital part, Wi-Fi, RTC peripherals, VDDSDIO, XTAL, 8 MHz oscillator; RTC
   memories and regulator kept, not the ultra-low mode). The wake-up is a reset: the ROM boots the

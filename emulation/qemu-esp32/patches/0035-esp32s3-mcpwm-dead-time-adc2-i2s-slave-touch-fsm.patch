@@ -12,7 +12,8 @@ port's receiver when that is a started slave whose BCK and data inputs come from
 master drives (through the GPIO matrix).
 
 Touch: the FSM timer (TOUCH_SLP_TIMER_EN with TOUCH_START_FORCE 0) measures one channel of the
-scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN_DONE after each.
+scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles plus the measurement time, round
+after round, TOUCH_SCAN_DONE after each.
 
 --- a/hw/misc/esp32s3_mcpwm.c
 +++ b/hw/misc/esp32s3_mcpwm.c
@@ -267,7 +268,7 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
 +};
 --- a/hw/misc/esp32s3_rtc_cntl.c
 +++ b/hw/misc/esp32s3_rtc_cntl.c
-@@ -43,8 +43,12 @@
+@@ -43,8 +43,13 @@
   * channels of TOUCH_SCAN_PAD_MAP [24:10] of TOUCH_SCAN_CTRL at once: a pad that the GPIO matrix
   * drives cannot charge and ends the scan with TOUCH_TIMEOUT [18] in INT_RAW; a free one reads
   * 48.8 RTC_FAST cycles per charge cycle (TOUCH_MEAS_NUM [31:16] of TOUCH_CTRL1: 500 give 24400, as
@@ -275,14 +276,15 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
 - * modelled: the FSM timer, benchmarks, thresholds, filters, the interrupt line.
 + * a free pad of the board) with TOUCH_DONE [6] and TOUCH_SCAN_DONE [4]. INT_CLR clears them. The
 + * FSM timer (TOUCH_SLP_TIMER_EN [13] with TOUCH_START_FORCE [16] 0) measures one channel of the
-+ * map every TOUCH_SLEEP_CYCLES [15:0] of TOUCH_CTRL1 RTC_SLOW cycles, in channel order, round
++ * map every TOUCH_SLEEP_CYCLES [15:0] of TOUCH_CTRL1 RTC_SLOW cycles plus the measurement's time
++ * (48.8 RTC_FAST cycles per charge cycle), in channel order, round
 + * after round: TOUCH_DONE per channel, TOUCH_SCAN_DONE after the last; a driven pad gives
 + * TOUCH_TIMEOUT and the next channel follows. Not modelled: benchmarks, thresholds, filters, the
 + * interrupt line.
   */
  #define TOUCH_REG(a)    (s->touch_regs[((a) - ESP32S3_RTC_CNTL_TOUCH_FIRST) / 4])
  #define TOUCH_INT_MASK  (BIT(4) | BIT(6) | BIT(7) | BIT(8) | BIT(18) | BIT(20))
-@@ -69,6 +73,54 @@
+@@ -69,6 +74,57 @@
      s->touch_meas_done = true;
  }
  
@@ -295,7 +297,10 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
 +{
 +    const uint32_t hz = s->rtc_slowclk_freq ? s->rtc_slowclk_freq : 150000;
 +    const uint32_t cycles = MAX(TOUCH_REG(0x108) & 0xFFFF, 1);
-+    timer_mod(&s->touch_fsm_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++    /* the interval, then the measurement itself: 48.8 RTC_FAST (17.5 MHz) cycles per charge
++     * cycle (board: 500 charges, 150 interval cycles give 4..5 rounds of two channels in 30 ms) */
++    const uint64_t meas_ns = (uint64_t)(TOUCH_REG(0x108) >> 16) * 488 * 1000 / 175;
++    timer_mod(&s->touch_fsm_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)meas_ns +
 +                                   (int64_t)muldiv64(cycles, NANOSECONDS_PER_SECOND, hz));
 +}
 +
@@ -337,7 +342,7 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
  /*
   * RTC watchdog (rto5s): WDTCONFIG0 (0x98) .. WDTCONFIG4 (0xA8) are written only after the key
   * 0x50D83AA1 in WDTWPROTECT (0xB0). With WDT_EN [31] stage 0 expires after twice WDTCONFIG1
-@@ -94,6 +146,8 @@
+@@ -94,6 +150,8 @@
  {
      timer_del(&s->sleep_timer);
      timer_del(&s->wake_poll_timer);
@@ -346,7 +351,7 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
      s->slp_reject_conf = 0;
      s->reject_cause = 0;
      timer_del(&s->wake_poll_timer);
-@@ -506,10 +560,17 @@
+@@ -506,10 +564,17 @@
      }
      if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
          const bool start = addr == 0x10C && (value & BIT(15)) && !(TOUCH_REG(addr) & BIT(15));
@@ -364,7 +369,7 @@ scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles, round after round, TOUCH_SCAN
          return;
      }
      if (addr == 0x4C) {         /* RTC_CNTL_INT_CLR */
-@@ -745,6 +806,7 @@
+@@ -745,6 +810,7 @@
      timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
      timer_init_ns(&s->sleep_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake, s);
      timer_init_ns(&s->wake_poll_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake_poll, s);

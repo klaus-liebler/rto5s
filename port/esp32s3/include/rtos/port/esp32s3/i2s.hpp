@@ -206,20 +206,29 @@ class I2s {
     // same signal numbers both ways, gpio_sig_map.h)
     static constexpr unsigned sig_bck = Config.port == 0 ? 22 : 28, sig_ws = Config.port == 0 ? 24 : 29,
                               sig_sd = Config.port == 0 ? 25 : 30;
+    // I2SnI_BCK / I2SnI_WS: the receiver's own clock inputs (slave without the transmitter)
+    static constexpr unsigned sig_rx_bck = Config.port == 0 ? 26 : 31, sig_rx_ws = Config.port == 0 ? 27 : 32;
+    // the receiver shares the transmitter's BCK/WS (SIG_LOOPBACK) as master, and as slave when
+    // both directions are used (ESP-IDF's full duplex); a receive-only slave runs on its own
+    // inputs (measured: with SIG_LOOPBACK and an idle slave transmitter it receives nothing)
+    static constexpr bool share_clocks = !Config.slave || (has_dout && has_din);
 
     static constexpr auto pins = [] {
         using gpio::OutSignal, gpio::InSignal;
         constexpr bool loop = has_dout && has_din && Config.dout.number == Config.din.number;
-        constexpr std::size_t n = 2 + (has_dout ? 1 : 0) + (has_din && !loop ? 1 : 0);
+        constexpr std::size_t clocks = 2;
+        constexpr std::size_t n = clocks + (has_dout ? 1 : 0) + (has_din && !loop ? 1 : 0);
         std::array<gpio::PinConfig, n> p{};
         if constexpr (Config.slave) {
-            p[0] = gpio::peripheral_input(Config.bck, static_cast<InSignal>(sig_bck));
-            p[1] = gpio::peripheral_input(Config.ws, static_cast<InSignal>(sig_ws));
+            // the transmitter's slave inputs (I2SnO_BCK/WS) when the receiver shares them, else
+            // the receiver's own (I2SnI_BCK/WS)
+            p[0] = gpio::peripheral_input(Config.bck, static_cast<InSignal>(share_clocks ? sig_bck : sig_rx_bck));
+            p[1] = gpio::peripheral_input(Config.ws, static_cast<InSignal>(share_clocks ? sig_ws : sig_rx_ws));
         } else {
             p[0] = gpio::peripheral_output(Config.bck, static_cast<OutSignal>(sig_bck));
             p[1] = gpio::peripheral_output(Config.ws, static_cast<OutSignal>(sig_ws));
         }
-        std::size_t i = 2;
+        std::size_t i = clocks;
         if constexpr (loop) {
             p[i++] = gpio::peripheral_inout(Config.dout, static_cast<InSignal>(sig_sd), static_cast<OutSignal>(sig_sd),
                                             false, gpio::Pull::None);
@@ -274,7 +283,7 @@ public:
         set_clock(tx_clkm_conf, tx_clkm_div_conf, clk_en);
         set_clock(rx_clkm_conf, rx_clkm_div_conf, 0);  // MCLK_SEL 0: MCLK from the transmitter
         constexpr std::uint32_t tx_slave = Config.slave ? slave_mod : 0u;
-        reg(tx_conf) = sig_loopback | tdm_en | left_align | tx_stop_en | pcm_bypass | mono_fst_vld | tx_slave;
+        reg(tx_conf) = (share_clocks ? sig_loopback : 0u) | tdm_en | left_align | tx_stop_en | pcm_bypass | mono_fst_vld | tx_slave;
         reg(tx_conf1) = i2s::conf1(Config.bits, bck_div, true, Config.slots);
         reg(tx_tdm_ctrl) = i2s::tdm_ctrl(Config.slots);
         reg(rx_conf) = tdm_en | left_align | pcm_bypass | slave_mod;
