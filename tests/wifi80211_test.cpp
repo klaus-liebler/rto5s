@@ -195,7 +195,10 @@ TEST(Wifi80211, AuthenticationAndAssociationFrames) {
     const std::size_t n = w::build_association_request(out, sta, ap, "lab", w::rsn_wpa2_psk_ccmp, 6);
     const std::span<const std::uint8_t> f(out.data(), n);
     EXPECT_EQ(f[0], w::subtype::association_request);
-    EXPECT_EQ(w::load_le16(f, 24), 0x0421);  // ESS, short preamble, short slot time
+    // ESS, short preamble, short slot time and Privacy. Regression: without Privacy next to the RSN
+    // element the Windows mobile hotspot refused the association with status 45 (invalid RSNE
+    // capabilities) although the RSN element was the one other APs accept (board, 2026-12-14)
+    EXPECT_EQ(w::load_le16(f, 24), 0x0431);
     EXPECT_EQ(w::load_le16(f, 26), 10);      // listen interval
     const w::Elements e(f.subspan(28));
     EXPECT_EQ(e.find(w::element::ssid)->size(), 3u);
@@ -204,6 +207,10 @@ TEST(Wifi80211, AuthenticationAndAssociationFrames) {
     // what a WPA2 AP reads from it: CCMP pairwise, AKM PSK (the same parser as for beacons)
     EXPECT_EQ(w::detail::rsn_akms(*rsn_element, false).psk, true);
     EXPECT_EQ(rsn_element->size(), 20u);
+
+    const std::size_t o = w::build_association_request(out, sta, ap, "lab", {}, 7);  // an open BSS
+    EXPECT_EQ(w::load_le16(std::span<const std::uint8_t>(out.data(), o), 24), 0x0421);
+    EXPECT_FALSE(w::Elements(std::span<const std::uint8_t>(out.data(), o).subspan(28)).find(w::element::rsn));
 }
 
 TEST(Wifi80211, DataFrames) {

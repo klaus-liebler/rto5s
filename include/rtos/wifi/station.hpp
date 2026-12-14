@@ -52,8 +52,9 @@ public:
         return true;
     }
 
-    /// Takes a received frame. Returns the payload of an unprotected data frame from the BSS
-    /// (with its ethertype) while associated, for the layer above.
+    /// Takes a received frame. Returns a data frame from the BSS to the station or to a group
+    /// while associated, for the layer above (a protected one with is_protected and the
+    /// encrypted body: the caller decrypts it with the pairwise or group key).
     std::optional<DataFrame> on_frame(std::span<const std::uint8_t> f, std::uint32_t now_ms) noexcept {
         if (state_ == State::idle || state_ == State::failed) {
             return std::nullopt;
@@ -86,7 +87,10 @@ public:
             return std::nullopt;
         }
         if (state_ == State::associated) {
-            if (const auto d = parse_data_from_ap(f); d && d->destination == own_ && d->bssid == bss_.bssid) {
+            // to the station or a group address, not the station's own frames the AP repeats
+            if (const auto d = parse_data_from_ap(f);
+                d && (d->destination == own_ || (d->destination[0] & 1) != 0) && d->bssid == bss_.bssid &&
+                d->source != own_) {
                 return d;
             }
         }
@@ -129,6 +133,10 @@ public:
     [[nodiscard]] std::uint16_t aid() const noexcept { return aid_; }
     [[nodiscard]] const Bss& bss() const noexcept { return bss_; }
     [[nodiscard]] const MacAddress& own() const noexcept { return own_; }
+    /// The RSN element of the association request (the 4-way handshake's message 2 repeats it).
+    [[nodiscard]] std::span<const std::uint8_t> own_rsn() const noexcept {
+        return rsn_ ? std::span<const std::uint8_t>(rsn_wpa2_psk_ccmp) : std::span<const std::uint8_t>{};
+    }
 
 private:
     void enter(State s, std::uint32_t now_ms) noexcept {

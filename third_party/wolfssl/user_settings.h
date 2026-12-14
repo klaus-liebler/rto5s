@@ -86,10 +86,12 @@ extern int rtos_tls_seed(unsigned char* output, unsigned int size);
 #define HAVE_ONE_TIME_AUTH
 #define WOLFSSL_ASN_TEMPLATE
 #define WOLFSSL_BASE64_ENCODE        /* WebSocket handshake */
-/* Wi-Fi (rtos/wifi/wpa_crypto.hpp): the WPA2 4-way handshake unwraps the group key with AES Key
- * Wrap (RFC 3394, IEEE 802.11-2020 12.7.2); SHA-1 and HMAC are there already */
+/* Wi-Fi (rtos/wifi/wpa_crypto.hpp, ccmp.hpp): the WPA2 4-way handshake unwraps the group key
+ * with AES Key Wrap (RFC 3394, IEEE 802.11-2020 12.7.2); SHA-1 and HMAC are there already */
 #define HAVE_AES_KEYWRAP
 #define WOLFSSL_AES_DIRECT
+/* ... and CCMP (IEEE 802.11-2020 12.5.3) encrypts data frames with AES-CCM */
+#define HAVE_AESCCM
 /* RSA-2048 only for OPC UA (SecurityPolicy Basic256Sha256: OAEP-SHA1, PKCS#1 v1.5 SHA-256;
  * the only exception to the ECDSA-only rule, see CLAUDE.md). TLS stays ECDSA P-256: the
  * HTTPS server presents its P-256 certificate and requests no client certificate. */

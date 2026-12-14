@@ -256,7 +256,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   channels 1-11, heap high water 38 KB of 96 KB.
 
 - `esp32s3_wifi_connect` (built only when the build tree has `RTOS_WIFI_SSID`/`RTOS_WIFI_PASSWORD`
-  as cache variables: the bench network never goes into the repository) joins that access point
+  as cache variables: the bench network never goes into the repository; CMake writes them into
+  the build tree's `wifi_bench/wifi_bench.h`, so spaces and quotes survive) joins that access point
   with WPA2-Personal. On the board: 12/12, connected (authmode 3, WPA2-PSK) 727 ms after
   `esp_wifi_connect`, still connected 5 s later.
 

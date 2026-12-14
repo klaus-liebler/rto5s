@@ -80,18 +80,26 @@ if(TARGET rtos_esp32s3_wifi)
     set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
     set(RTOS_WIFI_PASSWORD "" CACHE STRING "ESP32-S3 board test: WPA2 passphrase")
     set(RTOS_WIFI_SERVE_MS 30000 CACHE STRING "esp32s3_wifi_connect: how long the stack serves (ping) after DHCP")
+    # SSID and passphrase as a header in the build tree (wifi_bench/wifi_bench.h): a definition on
+    # the command line breaks at a space in either
+    set(bench_ssid "${RTOS_WIFI_SSID}")
+    set(bench_password "${RTOS_WIFI_PASSWORD}")
+    foreach(v bench_ssid bench_password)
+        string(REPLACE "\\" "\\\\" ${v} "${${v}}")
+        string(REPLACE "\"" "\\\"" ${v} "${${v}}")
+    endforeach()
+    file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench/wifi_bench.h
+         CONTENT "#define RTOS_WIFI_SSID \"${bench_ssid}\"\n#define RTOS_WIFI_PASSWORD \"${bench_password}\"\n")
+    set(RTOS_WIFI_BENCH_HEADER ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench/wifi_bench.h)
     if(RTOS_WIFI_SSID)
         rtos_add_firmware(esp32s3_wifi_connect SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
-        target_compile_definitions(esp32s3_wifi_connect PRIVATE RTOS_WIFI_SCAN=1
-                                   "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
-                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\""
-                                   RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
+        target_compile_definitions(esp32s3_wifi_connect PRIVATE RTOS_WIFI_SCAN=1 RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
+        target_compile_options(esp32s3_wifi_connect PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
         # phase 2: joining that access point with the own upper MAC (board only)
         rtos_add_firmware(esp32s3_wifi_join SOURCES wifi_join.cpp LIBRARIES rtos_esp32s3_wifi rtos_wifi
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
-        target_compile_definitions(esp32s3_wifi_join PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
-                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+        target_include_directories(esp32s3_wifi_join PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
     endif()
     # the web device: Wi-Fi, DHCP, mDNS esp32s3.local, HTTPS (built in every tree; without
     # RTOS_WIFI_SSID it reports that and stops). Its certificate (ECDSA P-256, the project CA) lives
@@ -100,14 +108,13 @@ if(TARGET rtos_esp32s3_wifi)
     rtos_add_firmware(esp32s3_wifi_web SOURCES wifi_web.cpp
                       LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
-    target_compile_definitions(esp32s3_wifi_web PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
-                               "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+    target_compile_options(esp32s3_wifi_web PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
     # the same as a weather station: a BME280 on I2C0 (SCL GPIO4, SDA GPIO5), /api/weather, /api/history
     rtos_add_firmware(esp32s3_weather SOURCES wifi_web.cpp
                       LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
-    target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1 "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
-                               "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
+    target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1)
+    target_compile_options(esp32s3_weather PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin

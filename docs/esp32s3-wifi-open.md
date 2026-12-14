@@ -261,5 +261,17 @@ Files derived from the libraries (Apache-2.0): none yet.
   Python. On the board (2026-12-14) against the bench's WPA2 access point: PSK in 186 ms,
   association in 25 ms, the 4-way handshake complete 33 ms after it (group key ID 2), and the
   access point keeps the station: 11 checks pass.
-- Next: CCMP (the TK and GTK into the MAC's key slots or software AES-CCM), then data frames
-  as an rto5s `NetDriver`: DHCP and ping over the own Wi-Fi.
+- CCMP in software: `include/rtos/wifi/ccmp.hpp`, `src/wifi/ccmp.cpp` (IEEE 802.11-2020
+  12.5.3: AAD and nonce from the MAC header, CCMP header with PN and key ID, AES-CCM with an
+  8-byte MIC on wolfCrypt; wolfSSL gains `HAVE_AESCCM`). `CcmpKey` counts the transmit PN up
+  from 1 and keeps one receive replay counter per TID, starting at the handshake's RSC. Host
+  tests: the Annex J.6.4 vector and a QoS frame computed independently in Python (encrypt,
+  decrypt, replay, forged MIC, wrong key ID). The MAC's hardware key slots are not used yet.
+- On the board (2026-12-14) against the notebook's Windows mobile hotspot (2.4 GHz, WPA2-PSK):
+  the keys go in right after message 4, a DHCPDISCOVER encrypted with the pairwise key gets a
+  DHCPOFFER, decrypted with the group key; no frame of the AP fails to decrypt; 13 checks pass,
+  3 of 3 runs. Found on the way: the hotspot refuses an association request whose RSN element
+  is not accompanied by the Privacy capability bit with status 45 ("invalid RSNE
+  capabilities"); the bench's other AP did not care. The request now sets Privacy with an RSN
+  element, as the libraries do (regression check in `wifi80211_test.cpp`).
+- Next: data frames as an rto5s `NetDriver`: DHCP and ping over the own Wi-Fi.

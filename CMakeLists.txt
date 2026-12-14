@@ -128,7 +128,7 @@ if(RTOS_SSH)
 endif()
 
 # ---- Wi-Fi upper MAC: WPA2 primitives on wolfCrypt (include/rtos/wifi, docs/esp32s3-wifi-open.md) ---
-add_library(rtos_wifi STATIC src/wifi/wpa_crypto.cpp)
+add_library(rtos_wifi STATIC src/wifi/wpa_crypto.cpp src/wifi/ccmp.cpp)
 target_link_libraries(rtos_wifi PUBLIC rtos_kernel rtos_wolfssl)
 
 # ---- OPC UA (the FCU's opcua_native library; crypto: wolfCrypt RSA-2048) ----------

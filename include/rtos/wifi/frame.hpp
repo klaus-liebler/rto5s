@@ -319,7 +319,8 @@ inline constexpr std::array<std::uint8_t, 22> rsn_wpa2_psk_ccmp{
     element::rsn, 20, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 2, 0, 0};
 
 /// An association request (9.3.3.6) for `ssid` with the rates of build_probe_request and `rsn`
-/// (an RSN element, empty for an open BSS). Capability: ESS, short preamble, short slot time;
+/// (an RSN element, empty for an open BSS). Capability: ESS, short preamble, short slot time,
+/// Privacy with an RSN element;
 /// listen interval 10 beacons. Returns the length.
 [[nodiscard]] constexpr std::size_t build_association_request(std::span<std::uint8_t> out, const MacAddress& station,
                                                               const MacAddress& bssid, std::string_view ssid,
@@ -332,7 +333,10 @@ inline constexpr std::array<std::uint8_t, 22> rsn_wpa2_psk_ccmp{
     detail::put_header(out, subtype::association_request, bssid, station, bssid, sequence);
     std::size_t n = header_bytes;
     const auto put = [&](std::uint8_t v) { out[n++] = v; };
-    constexpr std::uint16_t capability = 0x0001 | 0x0020 | 0x0400;  // ESS, short preamble, short slot
+    // ESS, short preamble, short slot; Privacy (9.4.1.4) with an RSN element: the Windows mobile
+    // hotspot answers a request with an RSN element but without Privacy with status 45 (board,
+    // 2026-12-14; the libraries set it)
+    const std::uint16_t capability = 0x0001 | 0x0020 | 0x0400 | (rsn.empty() ? 0 : 0x0010);
     put(capability & 0xFF);
     put(capability >> 8);
     put(10);  // listen interval
