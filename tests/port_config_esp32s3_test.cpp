@@ -26,6 +26,7 @@
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
+#include "rtos/port/esp32s3/usb_serial_jtag.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -1002,6 +1003,15 @@ TEST(Esp32s3AssistDebug, EventBits) {
     EXPECT_EQ(ad::sp_below, 1u << 8);
     EXPECT_EQ(ad::sp_above, 1u << 9);
     EXPECT_EQ(ad::irq_source * 4, 0x14Cu);
+}
+
+// USB-Serial-JTAG: interrupt source from USB_DEVICE_INT_MAP (0x180), the INT bits of
+// usb_serial_jtag_reg.h (SOF 1, SERIAL_OUT_RECV_PKT 2, SERIAL_IN_EMPTY 3)
+TEST(Esp32s3UsbSerialJtag, Constants) {
+    namespace usj = rtos::port::esp32s3::usb_serial_jtag;
+    EXPECT_EQ(usj::irq_source * 4, 0x180u);
+    EXPECT_EQ(usj::int_sof | usj::int_out_recv_pkt | usj::int_in_empty, 0xEu);
+    EXPECT_EQ(usj::packet_bytes, 64u);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the

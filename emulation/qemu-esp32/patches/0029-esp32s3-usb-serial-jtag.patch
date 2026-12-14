@@ -1,0 +1,304 @@
+ESP32-S3: USB-Serial-JTAG serial port on a character device.
+
+Replaces the register stub (the ESP32-C3's) at 0x60038000 with a model of the serial side: the
+64-byte IN and OUT FIFOs, WR_DONE, the interrupt flags (SOF, SERIAL_OUT_RECV_PKT, SERIAL_IN_EMPTY)
+on ETS_USB_SERIAL_JTAG_INTR_SOURCE, and the "chardev" property as the host's end of the port.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -77,7 +77,7 @@
+ 
+ #include "cpu_esp32s3.h"
+ 
+-#include "hw/misc/esp32c3_jtag.h"
++#include "hw/char/esp32s3_usb_serial_jtag.h"
+ #include "hw/display/esp_rgb.h"
+ 
+ #define TYPE_ESP32S3_SOC "xtensa.esp32s3"
+@@ -215,7 +215,7 @@
+     ESP32S3TimgState timg[2];
+     ESP32S3SysTimerState systimer;
+ 
+-    ESP32C3UsbJtagState jtag;
++    Esp32s3UsbSerialJtagState jtag;
+     ESPRgbState rgb;
+ 
+     MemoryRegion iomem;
+@@ -954,7 +954,7 @@
+     object_initialize_child(OBJECT(ss), "extmem", &ss->cache, TYPE_ESP32S3_CACHE);
+     object_initialize_child(OBJECT(ss), "spi1", &ss->spi1, TYPE_ESP32S3_SPI);
+     object_initialize_child(OBJECT(ss), "efuse", &ss->efuse, TYPE_ESP32S3_EFUSE);
+-    object_initialize_child(OBJECT(ss), "jtag", &ss->jtag, TYPE_ESP32C3_JTAG);
++    object_initialize_child(OBJECT(ss), "jtag", &ss->jtag, TYPE_ESP32S3_USB_SERIAL_JTAG);
+     object_initialize_child(OBJECT(ss), "gpio", &ss->gpio, TYPE_ESP32S3_GPIO);
+     object_initialize_child(OBJECT(ss), "rng", &ss->rng, TYPE_ESP32S3_RNG);
+     object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32S3_LEDC);
+@@ -1001,11 +1001,14 @@
+     /* Initialize OpenCores Ethernet controller now sicne it requires the interrupt matrix */
+     esp32s3_init_openeth(ss);
+ 
+-    /* USB Serial JTAG realization */
++    /* USB Serial JTAG realization: its serial port on the "chardev" property (-global
++     * driver=misc.esp32s3.usb_serial_jtag,property=chardev,value=<id>), none = no host attached */
+     {
+         sysbus_realize(SYS_BUS_DEVICE(&ss->jtag), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->jtag), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_USB_SERIAL_JTAG_BASE, mr, 0);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->jtag), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_USB_SERIAL_JTAG_INTR_SOURCE));
+     }
+ 
+     /* SPI1 controller (SPI Flash) */
+--- a/hw/char/meson.build
++++ b/hw/char/meson.build
+@@ -35,7 +35,7 @@
+ system_ss.add(when: 'CONFIG_MCHP_PFSOC_MMUART', if_true: files('mchp_pfsoc_mmuart.c'))
+ system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files('esp32_uart.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32C3', if_true: files('esp32_uart.c', 'esp32c3_uart.c'))
+-system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32_uart.c', 'esp32s3_uart.c'))
++system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32_uart.c', 'esp32s3_uart.c', 'esp32s3_usb_serial_jtag.c'))
+ system_ss.add(when: 'CONFIG_HTIF', if_true: files('riscv_htif.c'))
+ system_ss.add(when: 'CONFIG_GOLDFISH_TTY', if_true: files('goldfish_tty.c'))
+ 
+--- /dev/null
++++ b/hw/char/esp32s3_usb_serial_jtag.c
+@@ -0,0 +1,206 @@
++/*
++ * ESP32-S3 USB-Serial-JTAG: the serial side (CDC-ACM data) on a character device
++ *
++ * Registers as ESP-IDF v6.0 describes them (soc/esp32s3/register/soc/usb_serial_jtag_reg.h, base
++ * 0x60038000): EP1 0x00 (RDWR_BYTE), EP1_CONF 0x04 (WR_DONE 0, SERIAL_IN_EP_DATA_FREE 1,
++ * SERIAL_OUT_EP_DATA_AVAIL 2), INT_RAW 0x08, INT_ST 0x0C, INT_ENA 0x10, INT_CLR 0x14 (SOF 1,
++ * SERIAL_OUT_RECV_PKT 2, SERIAL_IN_EMPTY 3), CONF0 0x18 (reset 0x4200), DATE 0x80 (0x2101200).
++ * The "chardev" property is the host's end of the serial port. IN: bytes written to EP1 collect in
++ * the 64-byte IN FIFO; WR_DONE, or the 64th byte, hands the packet to the host (the character
++ * device), and the FIFO is free again (SERIAL_IN_EMPTY). Without a character device no host
++ * fetches it: a full FIFO stays full, as on a board without a host reading. OUT: the host's bytes
++ * arrive in packets of up to 64 into the OUT FIFO, the next one once the firmware read it empty
++ * (SERIAL_OUT_RECV_PKT). SOF is raised whenever INT_RAW is read with a host attached. Not
++ * modelled: the USB enumeration and line coding, the JTAG side, the PHY settings in CONF0
++ * (stored), the endpoint state registers (0).
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/qdev-properties.h"
++#include "hw/qdev-properties-system.h"
++#include "hw/char/esp32s3_usb_serial_jtag.h"
++
++#define R(a)                (s->regs[(a) / 4])
++#define A_EP1               0x00
++#define A_EP1_CONF          0x04
++#define A_INT_RAW           0x08
++#define A_INT_ST            0x0C
++#define A_INT_ENA           0x10
++#define A_INT_CLR           0x14
++#define A_CONF0             0x18
++#define A_DATE              0x80
++#define WR_DONE             BIT(0)
++#define IN_FREE             BIT(1)
++#define OUT_AVAIL           BIT(2)
++#define INT_SOF             BIT(1)
++#define INT_OUT_RECV_PKT    BIT(2)
++#define INT_IN_EMPTY        BIT(3)
++
++static bool usj_host(Esp32s3UsbSerialJtagState *s)
++{
++    return qemu_chr_fe_backend_connected(&s->chr);
++}
++
++static void usj_update_irq(Esp32s3UsbSerialJtagState *s)
++{
++    qemu_set_irq(s->irq, (s->raw & R(A_INT_ENA)) != 0);
++}
++
++/* The host fetches the IN packet */
++static void usj_send(Esp32s3UsbSerialJtagState *s)
++{
++    if (!usj_host(s)) {
++        return;
++    }
++    qemu_chr_fe_write_all(&s->chr, s->in, s->in_len);
++    s->in_len = 0;
++    s->raw |= INT_IN_EMPTY;
++    usj_update_irq(s);
++}
++
++static int usj_can_receive(void *opaque)
++{
++    Esp32s3UsbSerialJtagState *s = opaque;
++    return s->out_pos < s->out_len ? 0 : ESP32S3_USJ_PACKET;
++}
++
++static void usj_receive(void *opaque, const uint8_t *buf, int size)
++{
++    Esp32s3UsbSerialJtagState *s = opaque;
++    size = MIN(size, ESP32S3_USJ_PACKET);
++    memcpy(s->out, buf, size);
++    s->out_len = size;
++    s->out_pos = 0;
++    s->raw |= INT_OUT_RECV_PKT;
++    usj_update_irq(s);
++}
++
++static uint64_t usj_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3UsbSerialJtagState *s = opaque;
++    switch (addr) {
++    case A_EP1:
++        if (s->out_pos < s->out_len) {
++            const uint8_t b = s->out[s->out_pos++];
++            if (s->out_pos == s->out_len) {
++                qemu_chr_fe_accept_input(&s->chr);    /* room for the next packet */
++            }
++            return b;
++        }
++        return 0;
++    case A_EP1_CONF:
++        return (s->in_len < ESP32S3_USJ_PACKET ? IN_FREE : 0) | (s->out_pos < s->out_len ? OUT_AVAIL : 0);
++    case A_INT_RAW:
++        if (usj_host(s)) {
++            s->raw |= INT_SOF;
++        }
++        return s->raw;
++    case A_INT_ST:
++        return s->raw & R(A_INT_ENA);
++    default:
++        return R(addr);
++    }
++}
++
++static void usj_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3UsbSerialJtagState *s = opaque;
++    switch (addr) {
++    case A_EP1:
++        if (s->in_len < ESP32S3_USJ_PACKET) {
++            s->in[s->in_len++] = value & 0xFF;
++            if (s->in_len == ESP32S3_USJ_PACKET) {
++                usj_send(s);
++            }
++        }
++        return;
++    case A_EP1_CONF:
++        if ((value & WR_DONE) && s->in_len > 0) {
++            usj_send(s);
++        }
++        return;
++    case A_INT_RAW:
++    case A_INT_ST:
++        return;
++    case A_INT_CLR:
++        s->raw &= ~(uint32_t)value;
++        break;
++    default:
++        R(addr) = value;
++        break;
++    }
++    usj_update_irq(s);
++}
++
++static const MemoryRegionOps usj_ops = {
++    .read = usj_read,
++    .write = usj_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void usj_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3UsbSerialJtagState *s = ESP32S3_USB_SERIAL_JTAG(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++    R(A_CONF0) = 0x4200;        /* USB_PAD_ENABLE, DP_PULLUP */
++    R(A_DATE) = 0x2101200;
++    s->raw = INT_IN_EMPTY;
++    s->in_len = s->out_len = s->out_pos = 0;
++    usj_update_irq(s);
++}
++
++static void usj_realize(DeviceState *dev, Error **errp)
++{
++    Esp32s3UsbSerialJtagState *s = ESP32S3_USB_SERIAL_JTAG(dev);
++    qemu_chr_fe_set_handlers(&s->chr, usj_can_receive, usj_receive, NULL, NULL, s, NULL, true);
++}
++
++static void usj_init(Object *obj)
++{
++    Esp32s3UsbSerialJtagState *s = ESP32S3_USB_SERIAL_JTAG(obj);
++    memory_region_init_io(&s->iomem, obj, &usj_ops, s, TYPE_ESP32S3_USB_SERIAL_JTAG, 0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static Property usj_properties[] = {
++    DEFINE_PROP_CHR("chardev", Esp32s3UsbSerialJtagState, chr),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void usj_class_init(ObjectClass *klass, void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    dc->realize = usj_realize;
++    rc->phases.hold = usj_reset_hold;
++    device_class_set_props(dc, usj_properties);
++}
++
++static const TypeInfo usj_info = {
++    .name = TYPE_ESP32S3_USB_SERIAL_JTAG,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3UsbSerialJtagState),
++    .instance_init = usj_init,
++    .class_init = usj_class_init,
++};
++
++static void usj_register_types(void)
++{
++    type_register_static(&usj_info);
++}
++
++type_init(usj_register_types)
+--- /dev/null
++++ b/include/hw/char/esp32s3_usb_serial_jtag.h
+@@ -0,0 +1,30 @@
++/*
++ * ESP32-S3 USB-Serial-JTAG: the serial side (CDC-ACM data) on a character device
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "chardev/char-fe.h"
++
++#define TYPE_ESP32S3_USB_SERIAL_JTAG "misc.esp32s3.usb_serial_jtag"
++#define ESP32S3_USB_SERIAL_JTAG(obj) \
++    OBJECT_CHECK(Esp32s3UsbSerialJtagState, (obj), TYPE_ESP32S3_USB_SERIAL_JTAG)
++
++#define ESP32S3_USJ_PACKET  64
++
++typedef struct Esp32s3UsbSerialJtagState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    CharBackend chr;            /* the host's end of the serial port; none: no host attached */
++    uint32_t regs[0x100 / 4];
++    uint32_t raw;               /* INT_RAW */
++    uint8_t in[ESP32S3_USJ_PACKET], out[ESP32S3_USJ_PACKET];
++    uint32_t in_len, out_len, out_pos;
++} Esp32s3UsbSerialJtagState;

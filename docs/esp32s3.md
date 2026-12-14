@@ -456,6 +456,14 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   below SP, a read of a watched buffer leaves it alone, a write is caught. QEMU patch 0028: a
   model that checks SP at every ENTRY and watches the areas with CPU watchpoints (its area PC is
   the next instruction's). Next: the kernel sets the bound per thread at the context switch.
+- USB-Serial-JTAG (`usb_serial_jtag.hpp`): the chip's fixed CDC-ACM serial port on the native USB
+  (303A:1001), two 64-byte FIFOs, no USB stack: `write`/`flush`/`read` never wait,
+  `host_active()` from the start-of-frame flag. Echo app `esp32s3_usj_echo` (RAM image on the
+  board, checked with `tools/usb_echo_check.py 20 303a:1001`). QEMU patch 0029 replaces the stub
+  with a model whose serial port is a character device; `esp32s3_usj_qemu`: run.py
+  (`--usj-echo`) is the host on its socket and runs the check's steps (79, 64, 4000 bytes).
+  Board check open: Windows no longer lists the board's native USB device (it did before the
+  first run; SOFs still arrive), so the echo has not been run on the board yet.
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),
