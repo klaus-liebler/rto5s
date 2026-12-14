@@ -21,6 +21,7 @@
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
+#include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
@@ -903,4 +904,17 @@ TEST(Esp32s3Psram, ClockIdAndWindow) {
     EXPECT_FALSE(p::id_valid(0x1B550D));
     using Ram = rtos::port::esp32s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
     EXPECT_EQ(Ram::base, 0x3DE0'0000u);
+}
+
+// UHCI: CONF0 for a UART and the receive end conditions (CLK_EN, UARTn_CE, LEN_EOF / IDLE_EOF;
+// separator, header and CRC off); a receive chain counts the bytes up to its suc_eof descriptor
+TEST(Esp32s3Uhci, Conf0AndReceivedBytes) {
+    namespace u = rtos::port::esp32s3::uhci;
+    EXPECT_EQ(u::conf0(1, true, false), 1u << 11 | 1u << 3 | 1u << 9);
+    EXPECT_EQ(u::conf0(0, false, true), 1u << 11 | 1u << 2 | 1u << 8);
+    EXPECT_EQ(u::conf0(2, true, true), 1u << 11 | 1u << 4 | 1u << 9 | 1u << 8);
+    static std::array<std::byte, 5000> buffer{};
+    rtos::port::esp32s3::gdma::Chain<5000> chain;
+    chain.link(buffer);
+    EXPECT_EQ(chain.received(), 5000u);  // as linked: 4092 + 908, the last with suc_eof
 }

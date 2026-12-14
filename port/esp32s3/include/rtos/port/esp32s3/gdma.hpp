@@ -75,6 +75,19 @@ public:
         }
         return d_.data();
     }
+    /// After a receive: the bytes the hardware wrote (the descriptors' lengths up to the one it
+    /// marked suc_eof).
+    [[nodiscard]] std::size_t received() const noexcept {
+        std::size_t n = 0;
+        for (const auto& d : d_) {
+            const std::uint32_t w = d.dw0;
+            n += (w >> 12) & 0xFFF;
+            if ((w & suc_eof) != 0 || d.next == nullptr) {
+                break;
+            }
+        }
+        return n;
+    }
 };
 
 namespace detail {

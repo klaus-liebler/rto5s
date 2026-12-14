@@ -23,6 +23,7 @@
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
+#include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/temperature.hpp"
@@ -1376,6 +1377,44 @@ using Ram = s3::Psram<{.size_bytes = 2 * 1024 * 1024}>;
 }
 }  // namespace
 
+namespace {
+// UHCI: UART1 at 1 Mbaud in loopback, 200 bytes out by GDMA and back in by GDMA; the receive ends
+// after rx_packet = 200 bytes (LEN_EOF), took about the line time (2 ms at 10 bits per byte).
+using Link = s3::Uhci<{.uart = 1, .line = {.baud = 1'000'000, .loopback = true}, .tx_dma = 0, .rx_dma = 1,
+                       .dma_max_bytes = 256, .rx_packet = 200}>;
+
+[[gnu::noinline]] void test_uhci() {
+    namespace st = s3::systimer;
+    alignas(4) static std::array<std::byte, 200> out{};
+    alignas(4) static std::array<std::byte, 256> in{};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i] = static_cast<std::byte>(i * 13 + 5);
+    }
+    Link::init();
+    Link::receive(in);
+    const std::uint32_t t0 = st::now32();
+    Link::transmit(out);
+    while (!Link::rx_done() && st::now32() - t0 < 50'000 * (st::hz / 1'000'000)) {
+    }
+    const std::uint32_t us = (st::now32() - t0) / (st::hz / 1'000'000);
+    const bool done = Link::rx_done() && Link::tx_done();
+    const std::size_t n = Link::received();
+    bool same = n == out.size();
+    for (std::size_t i = 0; same && i < n; ++i) {
+        same = in[i] == out[i];
+    }
+    Link::release();
+    namespace con = s3::console;
+    con::write("[selftest] uhci: ");
+    con::write_dec(static_cast<std::uint32_t>(n));
+    con::write(" bytes back after ");
+    con::write_dec(us);
+    con::write(" us\n");
+    selftest::report("UHCI: UART1 1 Mbaud loopback, 200 bytes out and in by GDMA, LEN_EOF",
+                     done && same && us >= 1'500 && us <= 10'000);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1403,6 +1442,7 @@ void selftest::target_tests() {
     test_touch();
     test_rtc_wdt();
     test_lcd_i80();
+    test_uhci();
 }
 
 extern "C" {

@@ -411,6 +411,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   80 MHz / 1..64. Self-test 38: WR, DC and D0 on GPIO10..12 counted by three PCNT units on the
   same pads: 17 WR strobes, 8 D0 edges, one DC edge, then one more strobe (board and QEMU;
   patch 0022 models LCD_CAM's i80 side and plays each strobe through the GPIO matrix).
+- UHCI (`uhci.hpp`): `Uhci<{uart, line, tx, rx, tx_dma, rx_dma, dma_max_bytes, rx_packet,
+  rx_idle_eof}>` sets the UART up and moves its data through GDMA: `transmit(bytes)`,
+  `receive(buffer)` until `rx_packet` bytes (LEN_EOF) or an idle line, `received()`.
+  Self-test 39: UART1 at 1 Mbaud in loopback, 200 bytes out and back in by GDMA after 2.0 ms on
+  the board and in QEMU (patch 0023: UHCI model, GDMA reports started lists).
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),

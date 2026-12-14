@@ -1,0 +1,467 @@
+ESP32-S3: UHCI (a UART's data through GDMA).
+
+GDMA reports started link lists (link_started); UHCI0 sends the bytes of an OUT list connected
+to it through the attached UART, one per byte time, and takes the UART's received bytes into an
+IN list until PKT_THRS bytes (LEN_EOF) or an idle line, then IN_SUC_EOF (esp_gdma_in_suc_eof:
+also for a descriptor that is not full). UARTs gain esp32s3_uart_tx_byte and an rx_divert hook.
+
+--- a/hw/dma/esp_gdma.c
++++ b/hw/dma/esp_gdma.c
+@@ -405,6 +405,13 @@
+  * @brief Write data to the guest RAM pointed by the linked list configured in the given DmaConfigState index.
+  *        `size` bytes from `buffer` will be written to guest machine's RAM.
+  */
++/* rto5s: the peripheral ended the received data (UHCI's packet end): IN_SUC_EOF, also when the
++ * last descriptor was not filled */
++void esp_gdma_in_suc_eof(ESPGdmaState *s, uint32_t chan)
++{
++    esp_gdma_set_status(&s->ch_conf[ESP_GDMA_IN_IDX][chan].int_state, R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
++}
++
+ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size)
+ {
+     DmaConfigState* state = &s->ch_conf[ESP_GDMA_IN_IDX][chan];
+@@ -812,6 +819,9 @@
+             if ((value & start_mask) || (value & restart_mask))
+             {
+                 esp_gdma_check_and_start_mem_transfer(state, chan);
++                if (state->link_started) {
++                    state->link_started(state->link_opaque, dir, chan, s->peripheral);
++                }
+             }
+             break;
+ 
+--- a/include/hw/dma/esp_gdma.h
++++ b/include/hw/dma/esp_gdma.h
+@@ -121,6 +121,10 @@
+     /* Keep a pointer to the SoC DRAM */
+     MemoryRegion* soc_mr;
+     AddressSpace dma_as;
++    /* rto5s: called when a channel's link list is started (IN_LINK/OUT_LINK START or RESTART),
++     * for the peripherals that move data on their own once the list is there (UHCI) */
++    void (*link_started)(void *opaque, int dir, uint32_t chan, uint32_t periph);
++    void *link_opaque;
+ } ESPGdmaState;
+ 
+ 
+@@ -157,6 +161,8 @@
+ 
+ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
+ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
++/* rto5s: the peripheral ended the received data: IN_SUC_EOF */
++void esp_gdma_in_suc_eof(ESPGdmaState *s, uint32_t chan);
+ 
+ 
+ /**
+--- a/hw/char/esp32s3_uart.c
++++ b/hw/char/esp32s3_uart.c
+@@ -45,6 +45,9 @@
+ 
+ void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte)
+ {
++    if (s->rx_divert && s->rx_divert(s->rx_divert_opaque, s, byte)) {
++        return;
++    }
+     if (fifo8_num_free(&s->parent.rx_fifo) > 0) {
+         fifo8_push(&s->parent.rx_fifo, byte);
+     } else {
+@@ -124,6 +127,11 @@
+     }
+ }
+ 
++void esp32s3_uart_tx_byte(ESP32S3UARTState *s, uint8_t byte)
++{
++    esp32s3_uart_write(s, A_UART_FIFO, byte, 4);
++}
++
+ static void esp32s3_uart_realize(DeviceState *dev, Error **errp)
+ {
+     // ESP32S3UARTState* esp32s3 = ESP32S3_UART(dev);
+--- a/include/hw/char/esp32s3_uart.h
++++ b/include/hw/char/esp32s3_uart.h
+@@ -29,10 +29,15 @@
+     unsigned index;                 /* UART0..2: the matrix signals U<n>TXD_OUT / U<n>RXD_IN */
+     ESP32S3UARTRouteTx route_tx;
+     void *route_opaque;
++    /* rto5s: a received byte taken before the RX FIFO (UHCI moving it to GDMA): true if taken */
++    bool (*rx_divert)(void *opaque, ESP32S3UARTState *uart, uint8_t byte);
++    void *rx_divert_opaque;
+ };
+ 
+ /* A byte arrives at the receiver (from the loopback or through the GPIO matrix) */
+ void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte);
++/* A byte to send, as if written to UART_FIFO (loopback, GPIO matrix or character device) */
++void esp32s3_uart_tx_byte(ESP32S3UARTState *s, uint8_t byte);
+ 
+ typedef struct ESP32S3UARTClass {
+     ESP32UARTClass parent_class;
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -173,6 +173,7 @@
+   'esp32s3_mcpwm.c',
+   'esp32s3_i2s.c',
+   'esp32s3_lcd_cam.c',
++  'esp32s3_uhci.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -56,6 +56,7 @@
+ #include "hw/misc/esp32s3_mcpwm.h"
+ #include "hw/misc/esp32s3_i2s.h"
+ #include "hw/misc/esp32s3_lcd_cam.h"
++#include "hw/misc/esp32s3_uhci.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -184,6 +185,7 @@
+     Esp32s3McpwmState mcpwm[2];
+     Esp32s3I2sState i2s[2];
+     Esp32s3LcdCamState lcd_cam;
++    Esp32s3UhciState uhci;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -463,6 +465,20 @@
+     esp32s3_pcnt_inputs_changed(&s->pcnt);
+ }
+ 
++/* GDMA started a link list: UHCI moves the data of its lists on its own */
++static void esp32s3_gdma_link_started(void *opaque, int dir, uint32_t chan, uint32_t periph)
++{
++    Esp32s3SocState *s = opaque;
++    esp32s3_uhci_link_started(&s->uhci, dir, chan, periph);
++}
++
++/* A byte a UART received: to UHCI's GDMA list while one runs for that UART */
++static bool esp32s3_uhci_rx_divert(void *opaque, ESP32S3UARTState *uart, uint8_t byte)
++{
++    Esp32s3SocState *s = opaque;
++    return esp32s3_uhci_rx_byte(&s->uhci, uart->index, byte);
++}
++
+ /* LCD_CAM changed its output signals: the pads follow (and the edge counters see it) */
+ static void esp32s3_lcd_outputs_changed(void *opaque)
+ {
+@@ -906,6 +922,7 @@
+     object_initialize_child(OBJECT(ss), "i2s0", &ss->i2s[0], TYPE_ESP32S3_I2S);
+     object_initialize_child(OBJECT(ss), "i2s1", &ss->i2s[1], TYPE_ESP32S3_I2S);
+     object_initialize_child(OBJECT(ss), "lcd_cam", &ss->lcd_cam, TYPE_ESP32S3_LCD_CAM);
++    object_initialize_child(OBJECT(ss), "uhci", &ss->uhci, TYPE_ESP32S3_UHCI);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1099,6 +1116,18 @@
+             sysbus_connect_irq(SYS_BUS_DEVICE(&ss->i2s[p]), 0,
+                                qdev_get_gpio_in(intmatrix_dev, p ? ETS_I2S1_INTR_SOURCE : ETS_I2S0_INTR_SOURCE));
+         }
++        for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
++            ss->uhci.uart[i] = &ss->uart[i];
++            ss->uart[i].rx_divert = esp32s3_uhci_rx_divert;
++            ss->uart[i].rx_divert_opaque = ss;
++        }
++        ss->uhci.gdma = ESP_GDMA(&ss->gdma);
++        ESP_GDMA(&ss->gdma)->link_started = esp32s3_gdma_link_started;
++        ESP_GDMA(&ss->gdma)->link_opaque = ss;
++        qdev_realize(DEVICE(&ss->uhci), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->uhci, ESP32S3_UHCI_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->uhci), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_UHCI0_INTR_SOURCE));
+         ss->lcd_cam.outputs_changed = esp32s3_lcd_outputs_changed;
+         ss->lcd_cam.opaque = ss;
+         ss->lcd_cam.gdma = ESP_GDMA(&ss->gdma);
+--- /dev/null
++++ b/hw/misc/esp32s3_uhci.c
+@@ -0,0 +1,249 @@
++/*
++ * ESP32-S3 UHCI: a UART's data through GDMA
++ *
++ * CONF0 UART0/1/2_CE [2..4] attaches the UART. When GDMA starts an OUT list connected to UHCI0,
++ * its bytes go to the UART's transmitter one per byte time at the UART's baud rate (10 bits),
++ * as written to UART_FIFO (loopback, GPIO matrix or the character device); OUT_TOTAL_EOF follows
++ * from GDMA. While an IN list connected to UHCI0 is started, the UART's received bytes go to it
++ * instead of the RX FIFO: the receive ends (written to the list, IN_SUC_EOF) after PKT_THRS bytes
++ * with LEN_EOF_EN [9], or with UART_IDLE_EOF_EN [8] when no byte came for two byte times. Not
++ * modelled: separator/escape framing, CRC, the packet header, UHCI's own interrupts.
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "exec/address-spaces.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_uhci.h"
++
++#define R(a)            (s->regs[(a) / 4])
++#define A_CONF0         0x00
++#define A_INT_RAW       0x04
++#define A_INT_ST        0x08
++#define A_INT_ENA       0x0C
++#define A_INT_CLR       0x10
++#define A_PKT_THRES     0x80
++#define A_DATE          0xFC
++
++#define CONF0_IDLE_EOF  BIT(8)
++#define CONF0_LEN_EOF   BIT(9)
++
++static int esp32s3_uhci_uart(Esp32s3UhciState *s)
++{
++    for (int i = 0; i < 3; ++i) {
++        if (R(A_CONF0) & BIT(2 + i)) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++static int64_t esp32s3_uhci_byte_ns(Esp32s3UhciState *s, int uart)
++{
++    const unsigned baud = s->uart[uart]->parent.baud_rate ? s->uart[uart]->parent.baud_rate : 115200;
++    return (int64_t)muldiv64(10, NANOSECONDS_PER_SECOND, baud);
++}
++
++/* The bytes of a GDMA OUT list: the descriptors' lengths up to SUC_EOF or the end */
++static uint32_t esp32s3_uhci_list_bytes(uint32_t addr)
++{
++    uint32_t total = 0;
++    for (int i = 0; i < 256 && addr != 0; ++i) {
++        uint32_t d[3];
++        if (address_space_read(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, d, sizeof(d)) != MEMTX_OK) {
++            break;
++        }
++        const uint32_t dw0 = le32_to_cpu(d[0]);
++        total += (dw0 >> 12) & 0xFFF;
++        if (dw0 & BIT(30)) {
++            break;
++        }
++        addr = le32_to_cpu(d[2]);
++    }
++    return total;
++}
++
++static void esp32s3_uhci_rx_finish(Esp32s3UhciState *s)
++{
++    uint32_t chan = 0;
++    timer_del(&s->idle_timer);
++    if (!s->rx_active) {
++        return;
++    }
++    s->rx_active = false;
++    if (s->gdma && esp_gdma_get_channel_periph(s->gdma, GDMA_UHCI0, ESP_GDMA_IN_IDX, &chan)) {
++        if (esp_gdma_write_channel(s->gdma, chan, s->rx_data, s->rx_len)) {
++            esp_gdma_in_suc_eof(s->gdma, chan);
++        }
++    }
++    s->rx_len = 0;
++}
++
++bool esp32s3_uhci_rx_byte(Esp32s3UhciState *s, unsigned uart, uint8_t byte)
++{
++    if (!s->rx_active || esp32s3_uhci_uart(s) != (int)uart) {
++        return false;
++    }
++    if (s->rx_len < sizeof(s->rx_data)) {
++        s->rx_data[s->rx_len++] = byte;
++    }
++    const uint32_t thres = R(A_PKT_THRES) & 0x1FFF;
++    if ((R(A_CONF0) & CONF0_LEN_EOF) && thres != 0 && s->rx_len >= thres) {
++        esp32s3_uhci_rx_finish(s);
++    } else if (R(A_CONF0) & CONF0_IDLE_EOF) {
++        timer_mod(&s->idle_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 2 * esp32s3_uhci_byte_ns(s, uart));
++    }
++    return true;
++}
++
++static void esp32s3_uhci_idle(void *opaque)
++{
++    esp32s3_uhci_rx_finish(opaque);
++}
++
++static void esp32s3_uhci_tx_next(void *opaque)
++{
++    Esp32s3UhciState *s = opaque;
++    const int uart = esp32s3_uhci_uart(s);
++    if (uart < 0 || s->tx_data == NULL || s->tx_pos >= s->tx_len) {
++        g_free(s->tx_data);
++        s->tx_data = NULL;
++        return;
++    }
++    esp32s3_uart_tx_byte(s->uart[uart], s->tx_data[s->tx_pos++]);
++    if (s->tx_pos < s->tx_len) {
++        timer_mod(&s->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + esp32s3_uhci_byte_ns(s, uart));
++    } else {
++        g_free(s->tx_data);
++        s->tx_data = NULL;
++    }
++}
++
++void esp32s3_uhci_link_started(Esp32s3UhciState *s, int dir, uint32_t chan, uint32_t periph)
++{
++    if (periph != GDMA_UHCI0 || s->gdma == NULL) {
++        return;
++    }
++    if (dir == ESP_GDMA_IN_IDX) {
++        s->rx_active = true;
++        s->rx_len = 0;
++        return;
++    }
++    const int uart = esp32s3_uhci_uart(s);
++    if (uart < 0) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_uhci: OUT list started without a UART attached\n");
++        return;
++    }
++    const uint32_t link = (uint32_t)esp_gdma_read_chan_register(s->gdma, ESP_GDMA_OUT_IDX, chan, GDMA_LINK_REG);
++    const uint32_t n = esp32s3_uhci_list_bytes(((ESP_GDMA_RAM_ADDR >> 20) << 20) | (link & 0xFFFFF));
++    if (n == 0) {
++        return;
++    }
++    g_free(s->tx_data);
++    s->tx_data = g_malloc0(n);
++    esp_gdma_read_channel(s->gdma, chan, s->tx_data, n);
++    s->tx_len = n;
++    s->tx_pos = 0;
++    timer_mod(&s->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + esp32s3_uhci_byte_ns(s, uart));
++}
++
++static uint64_t esp32s3_uhci_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3UhciState *s = opaque;
++    switch (addr) {
++    case A_INT_ST:
++        return R(A_INT_RAW) & R(A_INT_ENA);
++    case A_INT_CLR:
++        return 0;
++    case A_DATE:
++        return 0x2007170;
++    default:
++        return addr < sizeof(s->regs) ? R(addr) : 0;
++    }
++}
++
++static void esp32s3_uhci_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3UhciState *s = opaque;
++    const uint32_t v = (uint32_t)value;
++    switch (addr) {
++    case A_INT_CLR:
++        R(A_INT_RAW) &= ~v;
++        qemu_set_irq(s->irq, (R(A_INT_RAW) & R(A_INT_ENA)) != 0);
++        return;
++    case A_INT_RAW:
++    case A_INT_ST:
++    case A_DATE:
++        return;
++    default:
++        if (addr < sizeof(s->regs)) {
++            R(addr) = v;
++        }
++        return;
++    }
++}
++
++static const MemoryRegionOps esp32s3_uhci_ops = {
++    .read = esp32s3_uhci_read,
++    .write = esp32s3_uhci_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_uhci_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3UhciState *s = ESP32S3_UHCI(obj);
++    timer_del(&s->tx_timer);
++    timer_del(&s->idle_timer);
++    g_free(s->tx_data);
++    s->tx_data = NULL;
++    s->rx_active = false;
++    s->rx_len = 0;
++    memset(s->regs, 0, sizeof(s->regs));
++    R(A_CONF0) = 0x6E0;         /* reset value: ENCODE_CRC_EN, LEN_EOF_EN, CRC_REC_EN, HEAD_EN, SEPER_EN */
++    R(0x18) = 0x33;             /* CONF1 */
++    R(A_PKT_THRES) = 0x80;
++}
++
++static void esp32s3_uhci_init(Object *obj)
++{
++    Esp32s3UhciState *s = ESP32S3_UHCI(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_uhci_ops, s, TYPE_ESP32S3_UHCI, 0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    timer_init_ns(&s->tx_timer, QEMU_CLOCK_VIRTUAL, esp32s3_uhci_tx_next, s);
++    timer_init_ns(&s->idle_timer, QEMU_CLOCK_VIRTUAL, esp32s3_uhci_idle, s);
++    esp32s3_uhci_reset_hold(obj, RESET_TYPE_COLD);
++}
++
++static void esp32s3_uhci_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_uhci_reset_hold;
++}
++
++static const TypeInfo esp32s3_uhci_info = {
++    .name = TYPE_ESP32S3_UHCI,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3UhciState),
++    .instance_init = esp32s3_uhci_init,
++    .class_init = esp32s3_uhci_class_init,
++};
++
++static void esp32s3_uhci_register_types(void)
++{
++    type_register_static(&esp32s3_uhci_info);
++}
++
++type_init(esp32s3_uhci_register_types)
+--- /dev/null
++++ b/include/hw/misc/esp32s3_uhci.h
+@@ -0,0 +1,39 @@
++/*
++ * ESP32-S3 UHCI: a UART's data through GDMA
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/dma/esp_gdma.h"
++#include "hw/char/esp32s3_uart.h"
++
++#define TYPE_ESP32S3_UHCI "misc.esp32s3.uhci"
++#define ESP32S3_UHCI(obj) OBJECT_CHECK(Esp32s3UhciState, (obj), TYPE_ESP32S3_UHCI)
++
++#define ESP32S3_UHCI_BASE   0x60014000
++
++typedef struct Esp32s3UhciState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    QEMUTimer tx_timer, idle_timer;
++    uint32_t regs[0x100 / 4];
++    uint8_t *tx_data;           /* the bytes of the started OUT list, sent one per byte time */
++    uint32_t tx_len, tx_pos;
++    uint8_t rx_data[8192];
++    uint32_t rx_len;
++    bool rx_active;
++    ESP32S3UARTState *uart[3];
++    ESPGdmaState *gdma;
++} Esp32s3UhciState;
++
++/* GDMA started a link list (link_started) */
++void esp32s3_uhci_link_started(Esp32s3UhciState *s, int dir, uint32_t chan, uint32_t periph);
++/* A byte UART `uart` received: true if UHCI takes it */
++bool esp32s3_uhci_rx_byte(Esp32s3UhciState *s, unsigned uart, uint8_t byte);
