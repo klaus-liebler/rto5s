@@ -24,6 +24,9 @@ the RX pcap; otherwise the try ends with status 5 (ACK timeout) in MAC 0x1320 - 
 board (the MAC does not retry by itself).
 The receiver is tuned like the radio: once libphy has written the RF PLL (analog I2C master
 0x0C4 bits 7..0 = (MHz - 2400) x 2), a beacon or probe response is heard only on its channel.
+The MAC starts with the register values the board reads after its reset (MAC 0x084/0x088:
+reception on with a stale RX list, which the set-up must clear; the bits the libraries' masks
+keep); a write to MAC 0x088 with reception off takes effect at once.
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
@@ -71,7 +74,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
  } Esp32s3SocState;
-@@ -755,7 +777,392 @@
+@@ -755,7 +777,411 @@
  }
  
  
@@ -131,9 +134,11 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 + * 0x088 moves to the next one (0 at the end of the list);
 + * MAC 0xC3C bits 5, 14 and 24 are set. MAC 0x084 bit 0 (reload, hal_mac_rx_set_dscr_reload) is
 + * done at once: at the end of the list MAC 0x088 takes the filled descriptor's new next.
-+ * A write to MAC 0x088 while the MAC still has descriptors of a list takes effect only at that
-+ * list's end: the MAC fills the descriptors it has fetched first (board, 2026-12-14: after rto5s
-+ * set its own list, 4 frames still went into the libraries' free descriptors).
++ * A write to MAC 0x088 while the MAC receives and still has descriptors of a list takes effect
++ * only at that list's end: the MAC fills the descriptors it has fetched first (board, 2026-12-14:
++ * after rto5s set its own list, 4 frames still went into the libraries' free descriptors); with
++ * reception off it takes effect at once. After the reset the MAC holds the board's values
++ * (esp32s3_wifi_mac_reset), reception on with a stale list.
 + *
 + * The interrupt (matrix source 0, WIFI_MAC) is level: MAC 0xC3C & MAC 0xC34; writing MAC 0xC40
 + * clears the bits written. WDEV 0x000 reads the virtual time in microseconds. */
@@ -372,7 +377,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +{
 +    switch (a) {
 +    case 0x60033088:  /* the RX descriptor: the register holds the 20-bit DMA offset */
-+        if (*reg != 0) {
++        if (*reg != 0 && (*esp32s3_wifi_mac(s, 0x084) & BIT(31))) {
 +            s->wifi_rx_pending = v & 0xFFFFFu;  /* the MAC finishes its list first */
 +        } else {
 +            *reg = v & 0xFFFFFu;
@@ -417,9 +422,26 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    }
 +}
 +
++/* The MAC's registers after the reset as the board reads them (2026-12-14, after the SYSCON
++ * WIFIMAC reset pulse, the same on two boots): the bits the libraries' masks keep and the stale
++ * RX list in MAC 0x088 (0x3FCC8000) with reception on, which the set-up must clear. */
++static const struct { uint16_t offset; uint32_t value; } esp32s3_wifi_mac_reset[] = {
++    { 0x080, 0x1000000C }, { 0x084, 0x80000000 }, { 0x088, 0x000C8000 }, { 0x09C, 0x00000100 },
++    { 0x0D8, 0x00007960 }, { 0x0DC, 0x00007960 }, { 0x0E0, 0x00007960 }, { 0x0E4, 0x00007960 },
++    { 0x0F4, 0x000000FF }, { 0x0F8, 0x000000FF }, { 0x100, 0x87800000 }, { 0x104, 0x87800000 },
++    { 0x108, 0x87800000 }, { 0x10C, 0x87800000 }, { 0x114, 0x000000FF }, { 0x118, 0x00E00000 },
++    { 0x2A8, 0x00000020 }, { 0x2B8, 0x00000002 }, { 0xC10, 0xC00000F0 }, { 0xC14, 0x800000F0 },
++    { 0xC18, 0x000000F0 }, { 0xC54, 0x0FFF0FFF }, { 0xC5C, 0x000FFFFF }, { 0xC60, 0x00098000 },
++    { 0xC64, 0x3FC00000 }, { 0xC6C, 0xA1481D24 }, { 0xC74, 0x00000018 }, { 0xC88, 0x60124000 },
++    { 0xC94, 0x00000060 },
++};
++
 +static void esp32s3_wifi_init(Esp32s3SocState *s, qemu_irq irq)
 +{
 +    s->wifi_mac_irq = irq;
++    for (size_t i = 0; i < ARRAY_SIZE(esp32s3_wifi_mac_reset); ++i) {
++        *esp32s3_wifi_mac(s, esp32s3_wifi_mac_reset[i].offset) = esp32s3_wifi_mac_reset[i].value;
++    }
 +    const char *tx = getenv("ESP32S3_WIFI_TX_PCAP");
 +    if (tx && *tx) {
 +        s->wifi_tx_pcap = fopen(tx, "wb");
@@ -465,7 +487,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1171,12 @@
+@@ -764,6 +1190,12 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -478,7 +500,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1201,15 @@
+@@ -788,6 +1220,15 @@
          }
          return r;
      }
@@ -494,7 +516,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1217,7 @@
+@@ -795,7 +1236,7 @@
  }
  
  
@@ -503,7 +525,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1265,121 @@
+@@ -843,12 +1284,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -625,7 +647,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1573,7 @@
+@@ -1042,6 +1592,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

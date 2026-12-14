@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 //
 // The Wi-Fi MAC's frame path in rto5s's own code (docs/esp32s3-wifi-open.md, phase 1): after
-// Espressif's libraries have started the radio (PHY, MAC init, channel, filters), take_over()
-// moves the MAC's receive list, its TX queue 0 and the Wi-Fi interrupt to this driver. From then
-// on the libraries see no interrupt and no frame; they keep only what they set up.
+// the radio was started - by Espressif's libraries (PHY, MAC init, channel, filters), or since
+// phase 3 without them (Adapter::start_radio, mac_init.hpp) - take_over() moves the MAC's
+// receive list, its TX queue 0 and the Wi-Fi interrupt to this driver. From then on the
+// libraries, if linked, see no interrupt and no frame; they keep only what they set up.
 //
 // Every register and bit used here is described, with its source, in docs/esp32s3-wifi-hw/dma.md
 // (board runs of apps/esp32s3/wifi_probe.cpp and traces of the libraries in QEMU):
@@ -127,8 +128,8 @@ public:
     Datapath(const Datapath&) = delete;
     Datapath& operator=(const Datapath&) = delete;
 
-    /// Takes the frame path over from the libraries (after esp_wifi_start and the channel and
-    /// filter set-up). `owner` is the one thread that calls transmit()/receive(); the interrupt
+    /// Takes the frame path over (after esp_wifi_start and the libraries' channel and filter
+    /// set-up, or after mac_init::start()). `owner` is the one thread that calls transmit()/receive(); the interrupt
     /// notifies it on `notify_slot` with datapath_event bits. `Adapter` is the application's
     /// RTOS_ESP32S3_WIFI_BIND adapter.
     template <class Adapter>

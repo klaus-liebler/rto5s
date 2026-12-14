@@ -301,5 +301,30 @@ Files derived from the libraries (Apache-2.0): none yet.
   MAC's TX blocks itself and calls libphy's `phy_change_channel` with the frequency in MHz
   (`docs/esp32s3-wifi-hw/phy.md`). The QEMU model now hears a beacon only on its channel
   (regression check `esp32s3_wifi_own_scan_qemu`, host test `Esp32s3WifiMac.ChannelFrequencies`).
-- Open: `esp_wifi_init`/`esp_wifi_start` still start the MAC and the radio (phase 3), libphy
-  tunes (phase 4).
+- Open: libphy starts the PHY and tunes (phase 4).
+
+## Phase 3 state
+
+- The MAC's set-up is rto5s's own (2026-12-14): `mac_init.hpp` replays what `esp_wifi_init`,
+  `esp_wifi_start` and monitor mode leave in the MAC (hal_init, mac_txrx_init, the RX queue
+  policies and classification table, ACK rates, crypto, antenna words, TSF, coexistence
+  priorities, the address filters, the sniffer), each read-modify-write with the masks of the
+  libraries' machine code; `Adapter::start_radio()` starts the PHY in the libraries' order
+  (libphy), pulses the MAC reset and routes the interrupt. Firmware that uses it links
+  `rtos_esp32s3_wifi_radio`: libphy and the adapter only - libnet80211, libpp, libcore,
+  libcoexist, wpa_supplicant and the libraries' heap are not in the image.
+- Checked on the board: the MAC's registers after the own set-up equal those after the
+  libraries' start (whole MAC page, MAC2 and WDEV; what differs are counters, the TSF, the RNG
+  and the RX list); the receiver hears the same beacons at the same RSSI on channels 1, 6 and 11.
+  `esp32s3_wifi_net` without the libraries: scan, WPA2, DHCP, the stack answers pings (9 of 9
+  checks, ping 10 of 10).
+- Found on the way: after the reset the MAC holds a stale RX list (MAC 0x088 = 0x000C8000, with
+  reception on); the own `take_over()` adopted descriptors from that RAM and crashed on the first
+  frame. The set-up clears MAC 0x088. The QEMU model now starts with the board's reset values
+  (regression check `esp32s3_wifi_radio_qemu`, `apps/esp32s3/wifi_radio.cpp`).
+- Size of `esp32s3_wifi_net` (the IP stack with the own MAC and WPA2): flash (text, rodata, data)
+  339 KB -> 116 KB, RAM (data, bss) 211 KB -> 98 KB. What is left of Espressif: libphy (about
+  33 KB) and the ROM's functions.
+- Not taken over: power save, the coexistence scheduler (no Bluetooth), the libraries' periodic
+  noise check (only with power save, `pm_tbtt_process`). Still on the libraries: `wifi_join`,
+  `wifi_own_scan` (compares with the libraries' scan), the web device.

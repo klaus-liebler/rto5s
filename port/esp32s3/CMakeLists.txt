@@ -118,14 +118,25 @@ if(RTOS_ESP_IDF)
     file(COPY_FILE ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT}.tmp ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} ONLY_IF_DIFFERENT)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RTOS_ESP32S3_LINKER_SCRIPT}
                  ${idf}/esp_rom/esp32s3/ld/esp32s3.rom.ld)
-    add_library(rtos_esp32s3_wifi STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
-    target_include_directories(rtos_esp32s3_wifi PUBLIC wifi/include)
-    target_link_libraries(rtos_esp32s3_wifi PUBLIC rtos_esp32s3)
+    # The radio without the MAC libraries (docs/esp32s3-wifi-open.md, phase 3): the adapter, its
+    # stubs and libphy only. No heap: without libnet80211/libpp nothing allocates, and without
+    # the wraps free() stays newlib's (libstdc++'s operator delete would otherwise keep the
+    # libraries' heap in the image).
+    add_library(rtos_esp32s3_wifi_radio STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
+    target_include_directories(rtos_esp32s3_wifi_radio PUBLIC wifi/include)
+    target_link_libraries(rtos_esp32s3_wifi_radio PUBLIC rtos_esp32s3)
+    target_link_directories(rtos_esp32s3_wifi_radio INTERFACE ${idf}/esp_phy/lib/esp32s3)
+    target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group phy
+                          $<TARGET_FILE:rtos_esp32s3_wifi_radio> -Wl,--end-group)
+    # Espressif's whole Wi-Fi stack on the adapter.
+    add_library(rtos_esp32s3_wifi INTERFACE)
+    target_link_libraries(rtos_esp32s3_wifi INTERFACE rtos_esp32s3_wifi_radio)
     target_link_directories(rtos_esp32s3_wifi INTERFACE ${idf}/esp_wifi/lib/esp32s3 ${idf}/esp_phy/lib/esp32s3
                             ${idf}/esp_coex/lib/esp32s3)
     # After the objects, in one group: the libraries and the adapter's stubs refer to each other.
     target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core phy coexist
-                          $<TARGET_FILE:rtos_esp32s3_wifi> $<TARGET_FILE:rtos_esp32s3_wpa_supplicant> -Wl,--end-group)
+                          $<TARGET_FILE:rtos_esp32s3_wifi_radio> $<TARGET_FILE:rtos_esp32s3_wpa_supplicant>
+                          -Wl,--end-group)
     # the heap functions of the libraries and the supplicant: the adapter's heap (stubs.cpp,
     # supplicant_os.cpp); newlib's own allocations (printf) keep its always empty heap
     target_link_options(rtos_esp32s3_wifi INTERFACE -Wl,--wrap=free -Wl,--wrap=malloc -Wl,--wrap=calloc

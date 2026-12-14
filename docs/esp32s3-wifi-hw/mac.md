@@ -26,6 +26,37 @@ PLCP, crypto key table) and `0x60035000` (WDEV: TSF, power, DMA state, RNG at 0x
 The whole trace touches 103 MAC/WDEV registers in 535 accesses: the hardware interface of the
 lower MAC is small; the bulk of `libpp` is queueing, timers and rate control.
 
+## Own set-up and the board's reset values
+
+`port/esp32s3/wifi/include/rtos/port/esp32s3/wifi/mac_init.hpp` replays the sequence above
+without the libraries. Its masks come from the machine code of the functions named (every
+read-modify-write keeps the bits the libraries keep): the board's reset values are not QEMU's
+zeros. Measured on the board after the SYSCON WIFIMAC reset pulse (2026-12-14, the same on two
+boots; the QEMU model starts with them since then):
+
+| MAC offset | Reset value | Note |
+|---|---|---|
+| `0x080` | `1000000C` | mac_rxbuf_init clears bits 7..0 |
+| `0x084` | `80000000` | reception on ... |
+| `0x088` | `000C8000` | ... with a stale RX list at 0x3FCC8000: the set-up writes 0 |
+| `0x09C` | `00000100` | hal_init replaces bits 15..0 |
+| `0x0D8`..`0x0E4` | `00007960` | hal_init clears bits 8 and 11, mac_txrx_init bit 5 |
+| `0x0F4`, `0x0F8` | `000000FF` | |
+| `0x100`..`0x10C` | `87800000` | mac_txrx_init clears bits 31..16 |
+| `0x114` | `000000FF` | mac_txrx_init clears bits 7..4 (the libraries leave `0F`) |
+| `0x118` | `00E00000` | mac_txrx_init replaces bits 27..20 (bit 22 goes) |
+| `0x2A8` | `00000020` | |
+| `0x2B8` | `00000002` | |
+| `0xC10`, `0xC14`, `0xC18` | `C00000F0`, `800000F0`, `000000F0` | |
+| `0xC54` | `0FFF0FFF` | |
+| `0xC5C`, `0xC60`, `0xC64` | `000FFFFF`, `00098000`, `3FC00000` | mac_rxbuf_init replaces the low 20 bits / the high 12 |
+| `0xC6C` | `A1481D24` | |
+| `0xC74` | `00000018` | |
+| `0xC88` | `60124000` | mac_txrx_init clears bits 27..24 |
+| `0xC94` | `00000060` | mac_txrx_init replaces bits 7..4 with 4 |
+
+MAC2 0x100..0x314 (the TX queues' antenna words) are not reset (they read as RAM does).
+
 ## Registers seen
 
 Generated from the trace (values are those of the QEMU run: station MAC 02:00:00:00:53:01).

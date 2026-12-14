@@ -67,6 +67,7 @@ inline constexpr std::uintptr_t wifi_rst_en = 0x6002'6000 + 0x18; // syscon_reg.
 inline constexpr std::uint32_t wifimac_rst = 1u << 2;             // SYSTEM_WIFIMAC_RST
 inline constexpr std::uintptr_t rtc_slow_clk_cal = 0x6000'8000 + 0x54;  // RTC_CNTL_STORE1_REG (RTC_SLOW_CLK_CAL_REG)
 inline constexpr unsigned wifi_cpu_interrupt = 0;  // ETS_WMAC_INUM: level 1 (soc.h)
+inline constexpr unsigned wifi_mac_source = 0;     // ETS_WIFI_MAC_INTR_SOURCE (soc/interrupts.h)
 // Clock gates and resets of the modem (syscon_reg.h; esp_hal_clock/esp32s3 clk_gate_ll.h)
 inline constexpr std::uintptr_t wifi_clk_en = 0x6002'6000 + 0x14;      // SYSCON_WIFI_CLK_EN_REG
 inline constexpr std::uint32_t clk_wifi_bt_common = 0x0078'078F;       // SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M
@@ -356,7 +357,35 @@ public:
 
     /// Takes the Wi-Fi interrupt from the libraries: `h` runs instead of their handler
     /// (datapath.hpp, phase 1 of docs/esp32s3-wifi-open.md); nullptr gives it back.
-    static void set_interrupt_handler(InterruptObserver h) noexcept { handler_ = h; }
+    static void set_interrupt_handler(InterruptObserver h) noexcept {
+        handler_ = h;
+        if (h != nullptr) {  // without the libraries nobody else enables it (_ints_on)
+            xtensa::write_intenable(xtensa::read_intenable() | (1u << hw::wifi_cpu_interrupt));
+        }
+    }
+
+    /// The efuse MAC address of `type` (0 station, 1 SoftAP; esp_read_mac).
+    static std::array<std::uint8_t, 6> mac_address(unsigned type) noexcept {
+        std::array<std::uint8_t, 6> m{};
+        (void)read_mac(m.data(), type);
+        return m;
+    }
+
+    /// Starts the radio without esp_wifi_init/esp_wifi_start (docs/esp32s3-wifi-open.md, phase 3):
+    /// the PHY (libphy until phase 4, as the libraries' esp_phy_enable), the MAC reset
+    /// (wifi_reset_mac) and the Wi-Fi MAC interrupt's route to CPU interrupt 0 (the libraries'
+    /// _set_intr). Then mac_init::start() and Datapath::take_over(). After start().
+    static void start_radio() noexcept {
+        // as the libraries: esp_wifi_init's PHY on (the full calibration) and off at its end,
+        // esp_wifi_start's PHY on (phy_wakeup_init: the RX/AGC settings of the wake-up path,
+        // rx_11b_opt, noise_floor_auto_set; QEMU trace 2026-12-14)
+        phy_enable();
+        phy_disable();
+        phy_enable();
+        hw::reg(hw::wifi_rst_en) = hw::reg(hw::wifi_rst_en) | hw::wifimac_rst;
+        hw::reg(hw::wifi_rst_en) = hw::reg(hw::wifi_rst_en) & ~hw::wifimac_rst;
+        intmatrix::map(hw::wifi_mac_source) = hw::wifi_cpu_interrupt;
+    }
 
 private:
     static Heap& heap() noexcept {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 //
-// ESP32-S3 Wi-Fi, phase 2 of docs/esp32s3-wifi-open.md: IP over rto5s's own upper MAC. The
-// libraries only start the radio and switch channels; the own data path (datapath.hpp) carries
-// the frames, the station (include/rtos/wifi/link.hpp: association, WPA2 handshake, CCMP) is
+// ESP32-S3 Wi-Fi, phases 2 and 3 of docs/esp32s3-wifi-open.md: IP over rto5s's own MAC. libphy
+// starts the PHY and tunes the channels (phase 4 replaces it); everything else is rto5s's own:
+// the MAC set-up (mac_init.hpp, no esp_wifi_init/esp_wifi_start: libnet80211, libpp, libcore,
+// libcoexist, wpa_supplicant and their heap are not in the image), the data path (datapath.hpp)
+// carries the frames, the station (include/rtos/wifi/link.hpp: association, WPA2 handshake, CCMP) is
 // the network driver of rto5s's stack, which takes a DHCP lease and answers pings for
 // RTOS_WIFI_SERVE_MS. SSID and passphrase are cache variables of the build tree
 // (RTOS_WIFI_SSID, RTOS_WIFI_PASSWORD), never in the repository. Board only: QEMU has no
@@ -25,6 +27,7 @@
 #include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
+#include "rtos/port/esp32s3/wifi/mac_init.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/wifi/frame.hpp"
@@ -37,10 +40,6 @@ namespace con = rtos::port::esp32s3::console;
 namespace s3 = rtos::port::esp32s3;
 namespace wifi = rtos::port::esp32s3::wifi;
 
-extern "C" {
-int esp_wifi_set_promiscuous(bool enable);
-}
-
 namespace {
 
 struct Config : rtos::DefaultConfig {
@@ -49,7 +48,7 @@ struct Config : rtos::DefaultConfig {
 using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort, Config>;
 
 struct WifiConfig {
-    static constexpr std::size_t heap_bytes = 96 * 1024;
+    static constexpr std::size_t heap_bytes = 0;  // nothing allocates without the libraries
     static constexpr std::uint8_t base_priority = 4;
     static constexpr std::uint8_t lowest_priority = 15;
     static constexpr unsigned log_level = 2;  // errors, warnings
@@ -178,16 +177,9 @@ alignas(16) std::array<std::byte, 16384> main_stack;
 
 void main_entry(void*) {
     Adapter::start(kernel);
-    const wifi::wpa_crypto_funcs_t crypto{.size = sizeof(wifi::wpa_crypto_funcs_t), .version = wifi::crypto_version};
-    const wifi::wifi_init_config_t config = wifi::default_init_config(&g_wifi_osi_funcs, crypto);
-    report("esp_wifi_init_internal returns ESP_OK", wifi::esp_wifi_init_internal(&config) == 0);
-    (void)wifi::esp_wifi_internal_set_log_level(static_cast<int>(WifiConfig::log_level));
-    report("esp_wifi_set_mode(STA)", wifi::esp_wifi_set_mode(wifi::wifi_mode_sta) == 0);
-    report("esp_wifi_start returns ESP_OK", wifi::esp_wifi_start() == 0);
-    report("monitor mode (libraries)", esp_wifi_set_promiscuous(true) == 0);
-    w::MacAddress own{};
-    (void)g_wifi_osi_funcs._read_mac(own.data(), 0);
-    kernel.sleep(100);
+    Adapter::start_radio();
+    const w::MacAddress own = Adapter::mac_address(0);
+    report("MAC set-up without the libraries", wifi::mac_init::start(own, Adapter::mac_address(1)));
     datapath.take_over<Adapter>(kernel, main_thread, notify_slot);
     Rng::enable();
     w::Pmk pmk{};
