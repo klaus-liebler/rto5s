@@ -59,6 +59,12 @@ rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_
 target_compile_definitions(fcu_net_wsecho PRIVATE FCU_NET_WS_ECHO)
 target_include_directories(fcu_net_wsecho PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
+# The registers of both (Modbus, OPC UA, BACnet, MQTT): the builder generates them from the schema
+# in registers/ (tools/builder/rto5s_builder, Steps.RegisterMaps)
+foreach(target fcu_net fcu_net_wsecho)
+    rtos_generated(${target} apps/net/registers)
+endforeach()
+
 # ---- web assets for fcu_net: brotli-compressed app + 100 KB throughput test blob ----
 find_program(RTOS_BROTLI brotli PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

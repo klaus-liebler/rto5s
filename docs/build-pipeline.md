@@ -28,13 +28,11 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
 1. **One code generator in rto5s.** The three C# libraries move to `tools/builder/` (SPDX MIT,
    with their tests in `tools/test.py`). The FCU references them through its `rto5s` submodule,
    sensact through `C:\repos\rto5s`. `C:\repos\dotnet_libs` goes away once both build from there.
-2. **CMake drives, the builder generates.** rto5s keeps `CMakePresets.json` as the only entry
-   point. Generation steps are CMake custom commands that call the builder and write into the
-   build tree (never into the repository), like `gen_*.py` today:
-   - `rtos_register_map(<target> SCHEMA <dir> PROTOCOLS modbus opcua bacnet ...)`
-   - `rtos_ws_protocol(<target> SCHEMA <dir>)`
-   - `rtos_web_app(<target> DIR <web dir>)`: `vite build` -> `index.html.br` -> `--embed-dir`
-   - `rtos_board_profile(<target>)`: see 4
+2. **The builder drives, CMake compiles** (changed 2026-12-14 on Klaus's request: no generation
+   logic in CMake). `tools/builder/rto5s_builder` generates into the build tree (never into the
+   repository) and then calls `cmake --preset`/`cmake --build`; CMake only adds the generated
+   directories (`rtos_generated()`). Steps: `GenerateRegisterMaps`, later `GenerateWsProtocol`,
+   `BuildWebApp` (`vite build` -> `index.html.br`), `GenerateBoardProfile` (see 4).
    The .NET 10 SDK and Node become required build tools of rto5s (as Python and brotli are now).
    The fonts then move to a build step too and their checked-in output goes.
 3. **Web app base in rto5s.** `web/` becomes an npm workspace: the Vite plugin moves in
@@ -65,9 +63,18 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    `tools/builder/builder.slnx`); `dotnet test` in `tools/test.py`; first tests for `UniversalRegisterAccess`
    (golden files of the FCU schema). FCU and sensact switch their `ProjectReference`; FCU bumps
    its submodule. Nothing in the firmware changes.
-2. **Register maps in rto5s:** `rtos_register_map()`; `apps/net` gets a schema and loses its
-   hand-written OPC UA table; the Modbus/OPC UA host tests and `net_renode` show the same values.
-   Generated comments become English.
+2. **Register maps in rto5s** (done): the builder `tools/builder/rto5s_builder` (`[BuildStep]`
+   methods as in the FCU and sensact builders) generates, CMake only compiles (Klaus,
+   2026-12-14: the logic stays readable in C#). `GenerateRegisterMaps` reads the schema
+   directories listed in `Steps.RegisterMaps` and writes into `<build tree>/generated/<schema
+   dir>`; `Build --preset <p>` = generate + `cmake --preset` + `cmake --build`. CMake's part is
+   `rtos_generated(<target> <dir>)` (`cmake/rtos_generated.cmake`): include path, and a stop with
+   the builder command when the files are missing or a schema file is newer than the last
+   generation. `tools/test.py` runs `Generate` before every `cmake --preset`.
+   `apps/net/registers/FcuNet.cs` replaces the hand-written OPC UA nodes and BACnet points of
+   `fcu_net`; its OPC UA variables now sit in a region folder (`Objects/FCU/Example/Led`,
+   NodeIds unchanged). `net_renode` 63/63 on the H743.
+   Still open: English comments in the generated files (changes the FCU's output too).
 3. **Web base:** npm workspace in `web/`, plugin moved, `rtos_web_app()`, `apps/net` and
    `net_renode` against the built app.
 4. **Board profile pipeline:** `builder board read`, `RTOS_BOARD`, `board_profile.hpp` with the

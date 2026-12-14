@@ -60,6 +60,8 @@ target_compile_options(rtos_kernel INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fcontrac
                                              $<$<COMPILE_LANGUAGE:CXX>:-fcontract-evaluation-semantic=${RTOS_CONTRACT_SEMANTIC}>)
 target_link_options(rtos_kernel INTERFACE -fcontracts)
 
+include(cmake/rtos_generated.cmake)  # files from the builder (docs/build-pipeline.md)
+
 # ---- third party ------------------------------------------------------------
 include(cmake/wolfssl.cmake)
 if(RTOS_SSH)

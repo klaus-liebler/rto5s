@@ -84,6 +84,9 @@
 #include "rtos/opcua/ns0_base.hpp"
 #include "rtos/opcua/ns0_full.hpp"
 #include "rtos/opcua/registers.hpp"
+#include "register_map.hpp"         // generated from registers/*.cs by the builder (tools/builder/rto5s_builder)
+#include "register_map_bacnet.hpp"
+#include "register_map_opcua.hpp"
 #include "board/chip.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/time.hpp"
@@ -310,12 +313,14 @@ net::LogTerminal<Stack, Journal, 2> log_terminal{stack, ssh_context, journal};
 // The register bank is shared with application threads: every access takes the
 // kernel lock (one BASEPRI section per request block, register_bank.hpp).
 void on_registers_written(void*, std::uint16_t start, std::uint16_t count) noexcept;
-using Registers = rtos::modbus::RegisterBank<8, 8, Kernel::Lock>;
+// The addresses come from the schema (registers/*.cs, register_map.hpp).
+using Registers = rtos::modbus::RegisterBank<register_map::holding_count, register_map::input_count, Kernel::Lock>;
 Registers registers{rtos::modbus::WriteHook{nullptr, &on_registers_written}};
 net::ModbusTcpServer<Stack, 2> modbus{stack, registers};
-constexpr std::uint16_t reg_led = 0;
-constexpr std::uint16_t reg_uptime = 0, reg_ws_clients = 2, reg_https_requests = 3, reg_modbus_requests = 4,
-                        reg_opcua_messages = 5;
+constexpr std::uint16_t reg_led = register_map::holding::led;
+constexpr std::uint16_t reg_uptime = register_map::input::uptime;
+static_assert(register_map::input::web_socket_clients == reg_uptime + 2 &&
+              register_map::input::opc_ua_messages == reg_uptime + 5);  // update_input_registers: one block
 
 // ---- MQTT -----------------------------------------------------------------------------
 constexpr std::array<net::MqttVariable, 2> mqtt_variables{{
@@ -327,51 +332,12 @@ net::MqttRegisters<Stack, mqtt_variables.size()> mqtt{stack, dns, registers, mqt
                                                       []() noexcept { return sntp.unix_ms(kernel.now()); }};
 
 // ---- OPC UA ---------------------------------------------------------------------------
-// Objects/FCU: variables backed by the Modbus registers above (rtos/opcua/registers.hpp).
+// Objects/FCU/Example: variables backed by the Modbus registers above (rtos/opcua/registers.hpp),
+// generated from the schema (register_map_opcua.hpp).
 namespace ua = rtos::opcua;
 using rtos::modbus::Table;
-constexpr ua::registers::Register ua_led{Table::Holding, reg_led}, ua_uptime{Table::Input, reg_uptime},
-    ua_ws_clients{Table::Input, reg_ws_clients}, ua_https_requests{Table::Input, reg_https_requests},
-    ua_modbus_requests{Table::Input, reg_modbus_requests}, ua_opcua_messages{Table::Input, reg_opcua_messages};
-constexpr ua::NodeId ua_fcu(1, 1000);
-
-constexpr ua::Node ua_variable(std::uint32_t id, const char* name, std::uint32_t type, const ua::registers::Register& r,
-                               bool writable = false) {
-    return ua::Node{
-        .nodeId = ua::NodeId(1, id),
-        .nodeClass = ua::NodeClass::Variable,
-        .browseName = ua::QualifiedName(1, name),
-        .displayName = ua::LocalizedText("en-US", name),
-        .dataType = ua::NodeId(0, type),
-        .accessLevel = static_cast<ua::Byte>(ua::ns0::ACCESS_LEVEL_CURRENT_READ |
-                                             (writable ? ua::ns0::ACCESS_LEVEL_CURRENT_WRITE : 0)),
-        .readCallback = type == ua::ns0::DataType_UInt32 ? &ua::registers::ReadUInt32 : &ua::registers::ReadUInt16,
-        .writeCallback = writable ? &ua::registers::WriteUInt16 : nullptr,
-        .userContext = ua::registers::Context(r)};
-}
-
-constexpr std::array ua_app_nodes = {
-    ua::Node{.nodeId = ua_fcu, .nodeClass = ua::NodeClass::Object, .browseName = ua::QualifiedName(1, "FCU"),
-             .displayName = ua::LocalizedText("en-US", "FCU")},
-    ua_variable(5000, "Led", ua::ns0::DataType_UInt16, ua_led, true),
-    ua_variable(5001, "Uptime", ua::ns0::DataType_UInt32, ua_uptime),
-    ua_variable(5002, "WebSocketClients", ua::ns0::DataType_UInt16, ua_ws_clients),
-    ua_variable(5003, "HttpsRequests", ua::ns0::DataType_UInt16, ua_https_requests),
-    ua_variable(5004, "ModbusRequests", ua::ns0::DataType_UInt16, ua_modbus_requests),
-    ua_variable(5005, "OpcUaMessages", ua::ns0::DataType_UInt16, ua_opcua_messages),
-};
-
-constexpr auto ua_app_references = [] {
-    std::array<ua::ReferenceEntry, 3 + 2 * (ua_app_nodes.size() - 1)> r{};
-    r[0] = {ua::NodeId(0, ua::ns0::ObjectsFolder), ua::NodeId(0, ua::ns0::Organizes), true, ua_fcu};
-    r[1] = {ua_fcu, ua::NodeId(0, ua::ns0::Organizes), false, ua::NodeId(0, ua::ns0::ObjectsFolder)};
-    r[2] = {ua_fcu, ua::NodeId(0, ua::ns0::HasTypeDefinition), true, ua::NodeId(0, ua::ns0::FolderType)};
-    for (std::size_t i = 1; i < ua_app_nodes.size(); ++i) {
-        r[1 + 2 * i] = {ua_fcu, ua::NodeId(0, ua::ns0::HasComponent), true, ua_app_nodes[i].nodeId};
-        r[2 + 2 * i] = {ua_app_nodes[i].nodeId, ua::NodeId(0, ua::ns0::HasComponent), false, ua_fcu};
-    }
-    return r;
-}();
+constexpr const auto& ua_app_nodes = register_map::opcua::nodes;
+constexpr const auto& ua_app_references = register_map::opcua::references;
 // The full namespace 0 of the specification in flash (ns0_full.hpp: 5477 nodes, compact tables,
 // no RAM); the live Server variables and the FCU's own nodes come first.
 constexpr auto ua_nodes = ua::JoinNodes(ua::kNs0LiveNodes, ua_app_nodes);
@@ -388,15 +354,10 @@ constexpr ua::AddressSpace ua_space(ua_nodes, ua_references, &ua::kNs0Full);
 net::OpcUaServer<Stack, 2> opcua{stack, ua_space, "opc.tcp://fcu.local:4840"};
 
 // ---- BACnet/IP ------------------------------------------------------------------------------
-// The LED as a commandable Binary Output and the uptime as an Analog Input, on the same registers.
+// The LED as a commandable Binary Output and the uptime as an Analog Input, on the same registers
+// ([BacnetObject] in registers/*.cs).
 namespace bn = rtos::bacnet;
-constexpr std::array<bn::PointDef, 2> bacnet_points{{
-    {.type = bn::ObjectType::BinaryOutput, .instance = 1, .name = "Led", .description = "the info LED",
-     .value = {Table::Holding, reg_led}, .inactive_text = "off", .active_text = "on"},
-    {.type = bn::ObjectType::AnalogInput, .instance = 1, .name = "Uptime", .description = "seconds since the start",
-     .value = {Table::Input, reg_uptime, 2, false}, .units = bn::Units::Seconds, .min_value = 0,
-     .max_value = 4.294967e9f, .cov_increment = 5},
-}};
+constexpr const auto& bacnet_points = register_map::bacnet::points;  // from the schema
 static_assert(bn::points_valid(bacnet_points));
 bn::DeviceStorage<bacnet_points.size(), 0, 0, 0, 4, 2> bacnet_storage;
 bn::Device bacnet{{.instance = 7, .name = "fcu", .description = "rtoos network example", .model_name = "fcu_net"},

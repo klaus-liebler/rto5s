@@ -880,8 +880,9 @@ def main() -> int:
             ua_reader = opcua_connect(certs)
             # Browse (TranslateBrowsePathsToNodeIds, asyncua's get_child, is not implemented)
             fcu = next(n for n in ua_reader.nodes.objects.get_children() if n.read_browse_name().Name == "FCU")
-            names = sorted(n.read_browse_name().Name for n in fcu.get_children())
-            check("OPC UA None: browse Objects/FCU", "Led" in names and "Uptime" in names, ", ".join(names))
+            # one folder per region of the register schema (apps/net/registers), the variables in it
+            names = sorted(v.read_browse_name().Name for region in fcu.get_children() for v in region.get_children())
+            check("OPC UA None: browse Objects/FCU/<region>", "Led" in names and "Uptime" in names, ", ".join(names))
             uptime = ua_reader.get_node(OPCUA_UPTIME).read_value()
             check("OPC UA None: read Uptime (Modbus input registers 0..1)", uptime > 0, f"uptime {uptime} s")
             try:

@@ -26,6 +26,14 @@ public static class SchemaCompiler
         return MarkdownGenerator.Generate(regions);
     }
 
+    /// <summary>The BACnet objects of the registers with [BacnetObject] (register_map_bacnet.hpp).</summary>
+    public static string GenerateBacnet(IReadOnlyList<string> sourceFiles)
+    {
+        var regions = SchemaParser.Parse(sourceFiles);
+        AddressAssignment.Assign(regions);
+        return BacnetGenerator.Generate(regions);
+    }
+
     /// <summary>Like <see cref="Generate"/>, but also writes the three results to disk (creating
     /// parent directories as needed). <paramref name="markdownOutputFilePath"/> optionally adds the
     /// Markdown register overview.</summary>

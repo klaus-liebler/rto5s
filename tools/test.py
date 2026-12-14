@@ -80,6 +80,11 @@ def patterns(suite: str, test: str = "*") -> list[str]:
     return [f"{suite}.{test}", f"{suite}/*.{test}", f"*/{suite}.{test}/*"]  # plain, typed, parameterized
 
 
+def generate(preset: str) -> bool:
+    """The builder generates what the build tree compiles in (register maps, ...) before CMake runs."""
+    return run("dotnet", "run", "--project", str(ROOT / "tools/builder/rto5s_builder"), "--", "Generate", "--preset", preset)
+
+
 def run(*cmd: str) -> bool:
     print("$", " ".join(c if len(c) < 200 else c[:200] + "..." for c in cmd), flush=True)
     return subprocess.run(cmd, cwd=ROOT).returncode == 0
@@ -127,11 +132,11 @@ def main() -> int:
         return 0
 
     ok = not builder or run("dotnet", "test", str(ROOT / "tools/builder/builder.slnx"))
-    ok = ok and run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
+    ok = ok and generate("host") and run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
     exe = str(ROOT / "build/host/tests/rtos_tests.exe")
     ok = ok and run(exe, "--gtest_brief=1", *([] if everything else ["--gtest_filter=" + ":".join(selected)]))
     for preset, regex in emulator.items():
-        ok = ok and run("cmake", "--preset", preset) and run("cmake", "--build", "--preset", preset) \
+        ok = ok and generate(preset) and run("cmake", "--preset", preset) and run("cmake", "--build", "--preset", preset) \
             and run("ctest", "--preset", preset, "-R", "|".join(sorted(regex)))
     print("=> passed" if ok else "=> FAILED")
     return 0 if ok else 1

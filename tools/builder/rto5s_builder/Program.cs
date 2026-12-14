@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// The builder of rto5s (docs/build-pipeline.md). It generates what the firmware compiles in and
+// then runs CMake; CMake only compiles. Every step is a [BuildStep] method, called by its name:
+//
+//   dotnet run --project tools/builder/rto5s_builder -- Build --preset arm-h743
+//   dotnet run --project tools/builder/rto5s_builder -- GenerateRegisterMaps --preset arm-h743
+//
+// --preset names a configure preset of CMakePresets.json; --binary-dir overrides its build tree
+// (default build/<preset>). Generated files go to <build tree>/generated, never into the repository.
+using FirmwareBuilder.Common;
+using Rto5s.Builder;
+using UniversalRegisterAccess;
+
+BuildStepRunner.Run(args, a => new Rto5sContext(a), typeof(Steps));
+
+namespace Rto5s.Builder
+{
+    public static class Steps
+    {
+        /// <summary>The register maps of the firmware: one schema directory each (UniversalRegisterAccess:
+        /// classes with [ModbusRegion], fields with [ModbusRegister]) and the name of its OPC UA object
+        /// below Objects. Output: generated/&lt;schema directory&gt;/register_map.hpp, register_map_opcua.hpp,
+        /// register_map_bacnet.hpp; CMake puts that directory on the include path (rtos_generated()).</summary>
+        public static readonly (string SchemaDir, string OpcUaRoot)[] RegisterMaps =
+        [
+            ("apps/net/registers", "FCU"),
+        ];
+
+        [BuildStep]
+        public static void GenerateRegisterMaps(Rto5sContext ctx)
+        {
+            foreach (var (schemaDir, opcUaRoot) in RegisterMaps)
+            {
+                var files = Directory.GetFiles(Path.Combine(ctx.RootDir, schemaDir), "*.cs").Order(StringComparer.Ordinal).ToList();
+                if (files.Count == 0)
+                {
+                    throw new InvalidOperationException($"{schemaDir}: no *.cs schema files");
+                }
+                var outDir = Path.Combine(ctx.GeneratedDir, schemaDir);
+                var (cpp, _, opcUa) = SchemaCompiler.Generate(files, opcUaRoot);
+                Rto5sContext.WriteIfChanged(Path.Combine(outDir, "register_map.hpp"), cpp);
+                Rto5sContext.WriteIfChanged(Path.Combine(outDir, "register_map_opcua.hpp"), opcUa);
+                Rto5sContext.WriteIfChanged(Path.Combine(outDir, "register_map_bacnet.hpp"), SchemaCompiler.GenerateBacnet(files));
+                // CMake compares the schema files with this stamp (cmake/rtos_generated.cmake)
+                File.WriteAllText(Path.Combine(outDir, "generated.stamp"), DateTimeOffset.Now.ToString("O"));
+                Console.WriteLine($"{schemaDir}: {files.Count} schema file(s) -> {outDir}");
+            }
+        }
+
+        /// <summary>Everything the build tree needs before CMake compiles.</summary>
+        [BuildStep]
+        public static void Generate(Rto5sContext ctx)
+        {
+            BuildStepRunner.Invoke(ctx, GenerateRegisterMaps);
+        }
+
+        /// <summary>Generate, then configure and build with CMake.</summary>
+        [BuildStep]
+        public static void Build(Rto5sContext ctx)
+        {
+            BuildStepRunner.Invoke(ctx, Generate);
+            BuildStepRunner.Invoke(ctx, Compile);
+        }
+
+        /// <summary>cmake --preset and cmake --build (in --binary-dir, if given).</summary>
+        [BuildStep]
+        public static void Compile(Rto5sContext ctx)
+        {
+            List<string> configure = ["--preset", ctx.Preset];
+            if (ctx.BinaryDirOverride is not null) configure.AddRange(["-B", ctx.BinaryDir]);
+            ProcessRunner.RunInherit("cmake", configure, ctx.RootDir);
+            if (ctx.BinaryDirOverride is not null)
+            {
+                // "cmake --build <dir>" does not get the preset's PATH: the compiler would miss its DLLs
+                ctx.PutToolchainOnPath();
+            }
+            List<string> build = ctx.BinaryDirOverride is null ? ["--build", "--preset", ctx.Preset] : ["--build", ctx.BinaryDir];
+            ProcessRunner.RunInherit("cmake", build, ctx.RootDir);
+        }
+    }
+
+    public sealed class Rto5sContext(string[] args)
+    {
+        public IReadOnlyList<string> Args { get; } = args;
+
+        /// <summary>The rto5s checkout (this file is tools/builder/rto5s_builder/Program.cs).</summary>
+        public string RootDir { get; } = FindRoot();
+
+        public string Preset => Cli.GetRequiredArgValue(Args, "--preset");
+        public string? BinaryDirOverride => Cli.GetOptionalArgValue(Args, "--binary-dir");
+        public string BinaryDir => Path.GetFullPath(BinaryDirOverride ?? Path.Combine("build", Preset), RootDir);
+        public string GeneratedDir => Path.Combine(BinaryDir, "generated");
+
+        private static string FindRoot()
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "CMakePresets.json")) && Directory.Exists(Path.Combine(dir.FullName, "tools", "builder")))
+                {
+                    return dir.FullName;
+                }
+            }
+            for (var dir = new DirectoryInfo(Environment.CurrentDirectory); dir is not null; dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "CMakePresets.json")) && Directory.Exists(Path.Combine(dir.FullName, "tools", "builder")))
+                {
+                    return dir.FullName;
+                }
+            }
+            throw new InvalidOperationException("rto5s checkout not found (CMakePresets.json next to tools/builder)");
+        }
+
+        /// <summary>The build tree's toolchain (RTOS_GCC_ROOT in its CMakeCache.txt) first on PATH, as
+        /// the presets do.</summary>
+        public void PutToolchainOnPath()
+        {
+            var cache = File.ReadLines(Path.Combine(BinaryDir, "CMakeCache.txt")).FirstOrDefault(l => l.StartsWith("RTOS_GCC_ROOT:", StringComparison.Ordinal));
+            if (cache is null)
+            {
+                return;
+            }
+            var bin = Path.Combine(cache[(cache.IndexOf('=') + 1)..], "bin");
+            Environment.SetEnvironmentVariable("PATH", bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+        }
+
+        /// <summary>Unchanged content is not written again: its time stamp stays, and CMake compiles
+        /// nothing again because of it.</summary>
+        public static void WriteIfChanged(string path, string content)
+        {
+            if (File.Exists(path) && File.ReadAllText(path) == content)
+            {
+                return;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+    }
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- The builder of rto5s: generates what the firmware compiles in, then runs CMake (Program.cs,
+       docs/build-pipeline.md). dotnet run - -project tools/builder/rto5s_builder - - <step> ... -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>rto5s-builder</AssemblyName>
+    <RootNamespace>Rto5s.Builder</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\firmware_builder_common\src\FirmwareBuilder.Common\FirmwareBuilder.Common.csproj" />
+  </ItemGroup>
+</Project>
