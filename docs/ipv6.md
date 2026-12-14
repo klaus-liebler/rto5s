@@ -11,7 +11,22 @@ Redirects, source fragmentation and reassembly. Phase 5: the DNS resolver asks f
 sets O. `fcu_net` runs dual stack: +20.7 KB flash and
 +2.2 KB RAM for two interfaces (H563 build, `arm-none-eabi-size`). `emulation/net_test.py` has
 the PC ping the firmware in Renode over its link-local address and fetch its web page over
-HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Next: phase 6 (the conformance tooling).
+HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Phase 6 so far: the AFL++ harness
+`tests/fuzz/ipv6.cpp` and the scapy suite `emulation/conformance/ipv6/core.py`, 28 cases of the
+Core test specification (Host) by RFC section; all pass against `fcu_net` of the FCU revision 3 in
+Renode over TAP (14.12.2026). Open in phase 6: the Linux TAP target `apps/net_tap` (written, built
+in the `rto5s-fuzz` image), TAHI, ipv6toolkit/THC.
+
+Running the scapy suite (Python with scapy; on Windows Npcap, as administrator):
+
+    python emulation/net_test.py --browser build/arm-h743/apps/stm32h743/net/fcu_net.elf C:/opt/renode/renode.exe --resc fcu_rev3-net.resc --mcu STM32H743 --mhz 400
+    python emulation/conformance/ipv6/core.py --iface rtoos-tap --tcp-port 443 --each [--slow]
+
+The suite plays two hosts and a router with link-local addresses of its own and answers the
+target's neighbor solicitations itself; what the target keeps from a run (path MTU, prefix,
+redirect) is per run, so it can run again against the same target. Renode 1.17's TAP bridge
+dies on a short UDP datagram to port 7 or 9 (PacketDotNet parses it as Wake-on-LAN), so no case
+sends one.
 
 Deviations from the plan, open points:
 - `Stack::headroom` is 76, not 80: Ethernet + IPv6 + TCP = 74, and 76 + MSS 1460 fills a
