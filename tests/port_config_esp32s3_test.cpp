@@ -25,6 +25,7 @@
 #include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
+#include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -988,6 +989,19 @@ TEST(Esp32s3DedicGpio, PinList) {
     EXPECT_EQ(pins[2].mode, g::Mode::Input);
     EXPECT_FALSE(pins[2].has_out_signal);
     EXPECT_EQ(static_cast<unsigned>(pins[2].in_signal), 222u);
+}
+
+// Debug assistant event bits (assist_debug_reg.h CORE_0_INTERRUPT_ENA): area n read 2n, write
+// 2n + 1, SP_SPILL_MIN 8, SP_SPILL_MAX 9; the interrupt source from ASSIST_DEBUG_INTR_MAP (0x14C)
+TEST(Esp32s3AssistDebug, EventBits) {
+    namespace ad = rtos::port::esp32s3::assist_debug;
+    static_assert(ad::area_bits(ad::Area::dram0_0, true, true) == (ad::dram0_0_read | ad::dram0_0_write));
+    EXPECT_EQ(ad::area_bits(ad::Area::dram0_1, false, true), 1u << 3);
+    EXPECT_EQ(ad::area_bits(ad::Area::pif_1, true, false), 1u << 6);
+    EXPECT_EQ(ad::area_bits(ad::Area::pif_0, false, false), 0u);
+    EXPECT_EQ(ad::sp_below, 1u << 8);
+    EXPECT_EQ(ad::sp_above, 1u << 9);
+    EXPECT_EQ(ad::irq_source * 4, 0x14Cu);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the

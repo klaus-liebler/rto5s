@@ -1,0 +1,371 @@
+ESP32-S3: debug assistant (ASSIST_DEBUG) with its stack pointer and area monitors.
+
+A model at 0x600CE000 on ETS_ASSIST_DEBUG_INTR_SOURCE: the PRO CPU's stack pointer monitor,
+checked at every ENTRY (SP_SPILL_MIN/MAX, SP_PC of the first event), and the two DRAM0 and two
+PIF areas as CPU watchpoints (read/write events, AREA_PC/AREA_SP). The CPU gets two hooks for it:
+ENTRY reports the new stack pointer, and a BP_CPU watchpoint that is not a DBREAK goes to the SoC.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -58,6 +58,7 @@
+ #include "hw/misc/esp32s3_lcd_cam.h"
+ #include "hw/misc/esp32s3_uhci.h"
+ #include "hw/sd/dwc_sdmmc.h"
++#include "hw/misc/esp32s3_assist_debug.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -188,6 +189,7 @@
+     Esp32s3LcdCamState lcd_cam;
+     Esp32s3UhciState uhci;
+     DWCSDMMCState sdmmc;
++    Esp32s3AssistDebugState assist_debug;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -483,6 +485,23 @@
+     return v;
+ }
+ 
++/* The debug assistant watches the PRO CPU: its ENTRY stack pointers and its area watchpoints */
++static Esp32s3SocState *esp32s3_assist_debug_soc;
++
++static void esp32s3_entry_hook(CPUXtensaState *env, uint32_t pc, uint32_t sp)
++{
++    Esp32s3SocState *s = esp32s3_assist_debug_soc;
++    if (env == &s->cpu[0].env) {
++        esp32s3_assist_debug_sp(&s->assist_debug, pc, sp);
++    }
++}
++
++static bool esp32s3_watchpoint_hook(CPUXtensaState *env, CPUWatchpoint *wp)
++{
++    Esp32s3SocState *s = esp32s3_assist_debug_soc;
++    return env == &s->cpu[0].env && esp32s3_assist_debug_watch_hit(&s->assist_debug, wp, env->pc, env->regs[1]);
++}
++
+ /* The matrix's pad inputs changed: the edge counters */
+ static void esp32s3_inputs_changed(void *opaque)
+ {
+@@ -950,6 +969,7 @@
+     object_initialize_child(OBJECT(ss), "lcd_cam", &ss->lcd_cam, TYPE_ESP32S3_LCD_CAM);
+     object_initialize_child(OBJECT(ss), "uhci", &ss->uhci, TYPE_ESP32S3_UHCI);
+     object_initialize_child(OBJECT(ss), "sdmmc", &ss->sdmmc, TYPE_DWC_SDMMC);
++    object_initialize_child(OBJECT(ss), "assist_debug", &ss->assist_debug, TYPE_ESP32S3_ASSIST_DEBUG);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1157,6 +1177,15 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->uhci, ESP32S3_UHCI_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->uhci), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_UHCI0_INTR_SOURCE));
++        /* Debug assistant: the PRO CPU's stack pointer and area monitors */
++        ss->assist_debug.cpu = CPU(&ss->cpu[0]);
++        esp32s3_assist_debug_soc = ss;
++        xtensa_entry_hook = esp32s3_entry_hook;
++        xtensa_watchpoint_hook = esp32s3_watchpoint_hook;
++        sysbus_realize(SYS_BUS_DEVICE(&ss->assist_debug), &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->assist_debug, ESP32S3_ASSIST_DEBUG_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->assist_debug), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_ASSIST_DEBUG_INTR_SOURCE));
+         /* SD/MMC host (Espressif's DesignWare model, as on the ESP32): no card on its bus */
+         qdev_realize(DEVICE(&ss->sdmmc), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->sdmmc, DR_REG_SDMMC_BASE);
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -174,6 +174,7 @@
+   'esp32s3_i2s.c',
+   'esp32s3_lcd_cam.c',
+   'esp32s3_uhci.c',
++  'esp32s3_assist_debug.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/target/xtensa/cpu.h
++++ b/target/xtensa/cpu.h
+@@ -621,6 +621,11 @@
+ void xtensa_translate_init(void);
+ void **xtensa_get_regfile_by_name(const char *name, int entries, int bits);
+ void xtensa_breakpoint_handler(CPUState *cs);
++/* rto5s: the SoC's view of the CPU for the ESP32-S3 debug assistant. xtensa_entry_hook: ENTRY
++ * set the stack pointer `sp` at `pc`; xtensa_watchpoint_hook: a BP_CPU watchpoint that is not a
++ * DBREAK hit at `pc` (the next instruction), true if the SoC took it */
++extern void (*xtensa_entry_hook)(CPUXtensaState *env, uint32_t pc, uint32_t sp);
++extern bool (*xtensa_watchpoint_hook)(CPUXtensaState *env, CPUWatchpoint *wp);
+ void xtensa_register_core(XtensaConfigList *node);
+ void xtensa_sim_open_console(Chardev *chr);
+ void check_interrupts(CPUXtensaState *s);
+--- a/target/xtensa/helper.c
++++ b/target/xtensa/helper.c
+@@ -224,11 +224,18 @@
+     return 0;
+ }
+ 
++bool (*xtensa_watchpoint_hook)(CPUXtensaState *env, CPUWatchpoint *wp);
++
+ void xtensa_breakpoint_handler(CPUState *cs)
+ {
+     CPUXtensaState *env = cpu_env(cs);
+ 
+     if (cs->watchpoint_hit) {
++        if ((cs->watchpoint_hit->flags & BP_CPU) && xtensa_watchpoint_hook &&
++            xtensa_watchpoint_hook(env, cs->watchpoint_hit)) {
++            cs->watchpoint_hit = NULL;
++            cpu_loop_exit_noexc(cs);
++        }
+         if (cs->watchpoint_hit->flags & BP_CPU) {
+             uint32_t cause;
+ 
+--- a/target/xtensa/win_helper.c
++++ b/target/xtensa/win_helper.c
+@@ -101,11 +101,16 @@
+     xtensa_rotate_window_abs(env, env->windowbase_next);
+ }
+ 
++void (*xtensa_entry_hook)(CPUXtensaState *env, uint32_t pc, uint32_t sp);
++
+ void HELPER(entry)(CPUXtensaState *env, uint32_t pc, uint32_t s, uint32_t imm)
+ {
+     int callinc = (env->sregs[PS] & PS_CALLINC) >> PS_CALLINC_SHIFT;
+ 
+     env->regs[(callinc << 2) | (s & 3)] = env->regs[s] - imm;
++    if (xtensa_entry_hook) {
++        xtensa_entry_hook(env, pc, env->regs[s] - imm);
++    }
+     env->windowbase_next = env->sregs[WINDOW_BASE] + callinc;
+     env->sregs[WINDOW_START] |= windowstart_bit(env->windowbase_next, env);
+ }
+--- /dev/null
++++ b/hw/misc/esp32s3_assist_debug.c
+@@ -0,0 +1,195 @@
++/*
++ * ESP32-S3 debug assistant (ASSIST_DEBUG): the PRO CPU's stack pointer and area monitors
++ *
++ * Registers of core 0 as ESP-IDF v6.0 describes them (soc/esp32s3/register/soc/assist_debug_reg.h,
++ * base 0x600CE000): INTERRUPT_ENA 0x00, RAW 0x04, RLS 0x08, CLR 0x0C (bits: DRAM0_0/1 RD/WR 0..3,
++ * PIF_0/1 RD/WR 4..7, SP_SPILL_MIN 8, SP_SPILL_MAX 9), the areas' MIN/MAX 0x10..0x2C, AREA_SP 0x30,
++ * AREA_PC 0x34, SP_MIN 0x3C, SP_MAX 0x40 (reset ~0), SP_PC 0x44, DATE 0x1FC (0x2003040).
++ * Stack pointer: checked when ENTRY sets a new one (every windowed call; MOVSP and direct writes
++ * to a1 are not seen); below SP_MIN sets SP_SPILL_MIN, above SP_MAX SP_SPILL_MAX, SP_PC = the
++ * PC of the ENTRY that raised the event first (the board keeps the first one: in the rto5s
++ * self-test the outermost call that crossed the bound, not the deeper ones after it). Areas: CPU
++ * watchpoints over [MIN, MAX] for the enabled reads/writes; the first hit sets AREA_PC/AREA_SP.
++ * QEMU reports the hit after the access, so AREA_PC is the PC of the next instruction (the
++ * board's is at the access, a MEMW before the store included). An event latches only while
++ * enabled, until CLR; the interrupt (source ASSIST_DEBUG_INTR, level) is RAW & ENA. Core 1's
++ * registers, the exception monitors and the PC/bus logging keep what is written.
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/main-loop.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_assist_debug.h"
++
++#define R(a)            (s->regs[(a) / 4])
++#define A_ENA           0x00
++#define A_RAW           0x04
++#define A_CLR           0x0C
++#define A_AREA0_MIN     0x10
++#define A_AREA_SP       0x30
++#define A_AREA_PC       0x34
++#define A_SP_MIN        0x3C
++#define A_SP_MAX        0x40
++#define A_SP_PC         0x44
++#define A_DATE          0x1FC
++#define SP_SPILL_MIN    BIT(8)
++#define SP_SPILL_MAX    BIT(9)
++
++static void esp32s3_assist_debug_update_irq(Esp32s3AssistDebugState *s)
++{
++    qemu_set_irq(s->irq, (s->raw & R(A_ENA)) != 0);
++}
++
++static void esp32s3_assist_debug_event(Esp32s3AssistDebugState *s, uint32_t bits)
++{
++    bits &= R(A_ENA) & ~R(A_CLR);
++    if (bits) {
++        s->raw |= bits;
++        esp32s3_assist_debug_update_irq(s);
++    }
++}
++
++/* The areas' watchpoints for what ENA watches now */
++static void esp32s3_assist_debug_watch(Esp32s3AssistDebugState *s)
++{
++    if (!s->cpu) {
++        return;
++    }
++    for (unsigned i = 0; i < 4; ++i) {
++        if (s->wp[i]) {
++            cpu_watchpoint_remove_by_ref(s->cpu, s->wp[i]);
++            s->wp[i] = NULL;
++        }
++        const uint32_t ena = R(A_ENA) >> (2 * i) & 3;
++        const uint32_t lo = R(A_AREA0_MIN + 8 * i), hi = R(A_AREA0_MIN + 8 * i + 4);
++        if (ena && lo <= hi) {
++            const int flags = BP_CPU | (ena & 1 ? BP_MEM_READ : 0) | (ena & 2 ? BP_MEM_WRITE : 0);
++            cpu_watchpoint_insert(s->cpu, lo, (vaddr)hi - lo + 1, flags, &s->wp[i]);
++        }
++    }
++}
++
++void esp32s3_assist_debug_sp(Esp32s3AssistDebugState *s, uint32_t pc, uint32_t sp)
++{
++    if (!(R(A_ENA) & (SP_SPILL_MIN | SP_SPILL_MAX))) {
++        return;
++    }
++    const uint32_t ev = sp < R(A_SP_MIN) ? SP_SPILL_MIN : sp > R(A_SP_MAX) ? SP_SPILL_MAX : 0;
++    if (ev & R(A_ENA) & ~s->raw) {
++        BQL_LOCK_GUARD();
++        R(A_SP_PC) = pc;
++        esp32s3_assist_debug_event(s, ev);
++    }
++}
++
++bool esp32s3_assist_debug_watch_hit(Esp32s3AssistDebugState *s, CPUWatchpoint *wp, uint32_t pc, uint32_t sp)
++{
++    for (unsigned i = 0; i < 4; ++i) {
++        if (s->wp[i] && s->wp[i] == wp) {
++            const uint32_t ev = (wp->flags & BP_WATCHPOINT_HIT_READ ? 1u : 0u) |
++                                (wp->flags & BP_WATCHPOINT_HIT_WRITE ? 2u : 0u);
++            wp->flags &= ~BP_WATCHPOINT_HIT;
++            BQL_LOCK_GUARD();
++            if ((ev << (2 * i)) & R(A_ENA) & ~s->raw) {
++                R(A_AREA_PC) = pc;
++                R(A_AREA_SP) = sp;
++            }
++            esp32s3_assist_debug_event(s, ev << (2 * i));
++            return true;
++        }
++    }
++    return false;
++}
++
++static uint64_t esp32s3_assist_debug_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3AssistDebugState *s = opaque;
++    return addr == A_RAW ? s->raw : R(addr);
++}
++
++static void esp32s3_assist_debug_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3AssistDebugState *s = opaque;
++    switch (addr) {
++    case A_RAW:
++    case A_SP_PC:
++    case A_AREA_SP:
++    case A_AREA_PC:
++        return;                 /* read only */
++    case A_CLR:
++        R(addr) = value;
++        s->raw &= ~(uint32_t)value;
++        esp32s3_assist_debug_update_irq(s);
++        return;
++    case A_DATE:
++        R(addr) = value & 0x0FFFFFFF;
++        return;
++    default:
++        R(addr) = value;
++        break;
++    }
++    if (addr == A_ENA || (addr >= A_AREA0_MIN && addr < A_AREA_SP)) {
++        esp32s3_assist_debug_watch(s);
++        esp32s3_assist_debug_update_irq(s);
++    }
++}
++
++static const MemoryRegionOps esp32s3_assist_debug_ops = {
++    .read = esp32s3_assist_debug_read,
++    .write = esp32s3_assist_debug_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_assist_debug_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3AssistDebugState *s = ESP32S3_ASSIST_DEBUG(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->raw = 0;
++    R(A_SP_MAX) = 0xFFFFFFFF;
++    R(0x80) = R(0x8C) = 0xFFFFFFFF;     /* DRAM0_RECORDING_PC_0/1 */
++    R(0x90 + A_SP_MAX) = 0xFFFFFFFF;    /* core 1 */
++    R(A_DATE) = 0x2003040;
++    esp32s3_assist_debug_watch(s);
++    esp32s3_assist_debug_update_irq(s);
++}
++
++static void esp32s3_assist_debug_init(Object *obj)
++{
++    Esp32s3AssistDebugState *s = ESP32S3_ASSIST_DEBUG(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_assist_debug_ops, s, TYPE_ESP32S3_ASSIST_DEBUG, 0x200);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static void esp32s3_assist_debug_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_assist_debug_reset_hold;
++}
++
++static const TypeInfo esp32s3_assist_debug_info = {
++    .name = TYPE_ESP32S3_ASSIST_DEBUG,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3AssistDebugState),
++    .instance_init = esp32s3_assist_debug_init,
++    .class_init = esp32s3_assist_debug_class_init,
++};
++
++static void esp32s3_assist_debug_register_types(void)
++{
++    type_register_static(&esp32s3_assist_debug_info);
++}
++
++type_init(esp32s3_assist_debug_register_types)
+--- /dev/null
++++ b/include/hw/misc/esp32s3_assist_debug.h
+@@ -0,0 +1,33 @@
++/*
++ * ESP32-S3 debug assistant (ASSIST_DEBUG): the PRO CPU's stack pointer and area monitors
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/core/cpu.h"
++
++#define TYPE_ESP32S3_ASSIST_DEBUG "misc.esp32s3.assist_debug"
++#define ESP32S3_ASSIST_DEBUG(obj) OBJECT_CHECK(Esp32s3AssistDebugState, (obj), TYPE_ESP32S3_ASSIST_DEBUG)
++
++#define ESP32S3_ASSIST_DEBUG_BASE   0x600CE000
++
++typedef struct Esp32s3AssistDebugState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[0x200 / 4];
++    uint32_t raw;               /* CORE_0_INTERRUPT_RAW */
++    CPUState *cpu;              /* the PRO CPU, whose accesses the areas watch (set by the SoC) */
++    CPUWatchpoint *wp[4];       /* the watchpoints of DRAM0_0, DRAM0_1, PIF_0, PIF_1 */
++} Esp32s3AssistDebugState;
++
++/* The PRO CPU set its stack pointer to `sp` at `pc` (ENTRY) */
++void esp32s3_assist_debug_sp(Esp32s3AssistDebugState *s, uint32_t pc, uint32_t sp);
++/* A watchpoint hit at `pc` with stack pointer `sp`: true if it is one of the areas' */
++bool esp32s3_assist_debug_watch_hit(Esp32s3AssistDebugState *s, CPUWatchpoint *wp, uint32_t pc, uint32_t sp);

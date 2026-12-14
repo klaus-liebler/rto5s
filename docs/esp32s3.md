@@ -447,6 +447,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   the matrix (PRO_ALONEGPIO 221..228). Self-test 44: GPIO10/11 driven and read back, a masked
   write; 1000 writes in a loop: board 30 ns each, QEMU 20 (instructions, not cycles). QEMU patch
   0027: the channels go through the matrix model (before, `ee.get_gpio_in` read the outputs).
+- Debug assistant (`assist_debug.hpp`): the PRO CPU's stack pointer monitor (`watch_stack(lo, hi)`:
+  an event when SP leaves the range, with the PC that moved it: a hardware stack bound, the S3's
+  PSPLIM) and four watched areas (two DRAM0, two peripheral bus; read and/or write events, with
+  PC and SP of the access); raw flags and interrupt source 83. ESP-IDF does not use them on the
+  S3, so the behaviour is the board's: the stack PC is the first event's (the outermost call that
+  crossed), the area PC that of the access. Self-test 45: a call chain crosses a bound 128 bytes
+  below SP, a read of a watched buffer leaves it alone, a write is caught. QEMU patch 0028: a
+  model that checks SP at every ENTRY and watches the areas with CPU watchpoints (its area PC is
+  the next instruction's). Next: the kernel sets the bound per thread at the context switch.
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),

@@ -27,6 +27,7 @@
 #include "rtos/port/esp32s3/sdm.hpp"
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
+#include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1628,6 +1629,67 @@ using Dedic = s3::DedicatedGpio<{.outputs = 2, .out = {{{10}, {11}}}, .inputs = 
 }
 }  // namespace
 
+namespace {
+// Debug assistant: the stack pointer monitor with a lower bound 128 bytes below the current SP
+// (three nested calls with 64-byte frames, about 300 bytes in the runner's 1 KB stack, cross it: SP_SPILL_MIN with its PC, nothing before), and
+// a DRAM0 write area over a static buffer (a read leaves it alone, a write sets it).
+[[gnu::noinline]] std::uint32_t stack_depth(unsigned n) {
+    volatile std::uint8_t frame[64];
+    frame[0] = static_cast<std::uint8_t>(n);
+    return n == 0 ? frame[0] : stack_depth(n - 1) + frame[0];
+}
+volatile std::uint32_t watched[8];
+
+[[gnu::noinline]] void test_assist_debug() {
+    namespace ad = s3::assist_debug;
+    std::uint32_t sp;
+    asm volatile("mov %0, a1" : "=r"(sp));
+    ad::enable();
+    const std::uint32_t version = ad::version();
+    ad::watch_stack(sp - 128, sp + 0x1'0000);
+    ad::clear(~0u);
+    const std::uint32_t before = ad::raw();
+    (void)stack_depth(2);
+    const std::uint32_t after = ad::raw();
+    const std::uint32_t pc = ad::stack_pc();
+    ad::disable(ad::sp_below | ad::sp_above);
+    ad::clear(~0u);
+
+    const auto lo = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&watched[0]));
+    ad::watch_area(ad::Area::dram0_0, lo, lo + sizeof(watched) - 1, false, true);
+    ad::clear(~0u);
+    const std::uint32_t r0 = watched[3];
+    const std::uint32_t on_read = ad::raw();
+    watched[3] = r0 + 1;
+    const std::uint32_t on_write = ad::raw();
+    const std::uint32_t apc = ad::area_pc();
+    ad::disable(~0u);
+    ad::clear(~0u);
+
+    namespace con = s3::console;
+    con::write("[selftest] assist debug: version ");
+    con::write_hex(version);
+    con::write(", stack raw ");
+    con::write_hex(before);
+    con::write(" -> ");
+    con::write_hex(after);
+    con::write(" at pc ");
+    con::write_hex(pc);
+    con::write(", area raw read ");
+    con::write_hex(on_read);
+    con::write(" write ");
+    con::write_hex(on_write);
+    con::write(" at pc ");
+    con::write_hex(apc);
+    con::write("\n");
+    const auto in_flash = [](std::uint32_t a) { return a >= 0x4200'0000u && a < 0x4400'0000u; };
+    selftest::report("Debug assistant: SP below its bound and a write to a watched area are caught",
+                     version == 0x2003040 && (before & ad::sp_below) == 0 && (after & ad::sp_below) != 0 &&
+                         in_flash(pc) && (on_read & ad::dram0_0_write) == 0 &&
+                         (on_write & ad::dram0_0_write) != 0 && in_flash(apc));
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1661,6 +1723,7 @@ void selftest::target_tests() {
     test_efuse();
     test_sdmmc();
     test_dedic_gpio();
+    test_assist_debug();
 }
 
 extern "C" {
