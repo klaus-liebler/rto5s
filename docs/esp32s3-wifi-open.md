@@ -209,3 +209,18 @@ Files derived from the libraries (Apache-2.0): none yet.
   unmodified libraries find a simulated access point and complete their frames
   (`esp32s3_wifi_probe_qemu`). Next: phase 1, the own TX/RX data path on top of the libraries'
   start-up.
+
+## Phase 1 state
+
+- `port/esp32s3/wifi/include/rtos/port/esp32s3/wifi/datapath.hpp` (MIT, heap-free): after the
+  libraries' start-up, `Datapath::take_over()` moves the RX list (own static descriptors and
+  buffers), TX queue 0 and the Wi-Fi interrupt (`Adapter::set_interrupt_handler`) to rto5s;
+  `transmit()` sends a raw frame at 1 Mb/s, `receive()` hands over received frames with RSSI and
+  timestamp, the interrupt notifies the owning thread. Every register comes from `dma.md`.
+- `apps/esp32s3/wifi_datapath.cpp`, test `esp32s3_wifi_datapath_qemu`: 20 own probe requests,
+  each with a TX done interrupt, beacons in the own list, no frame reaches the libraries any more.
+- On the board (2026-12-14): the same 7 checks pass; access points answer the own probe requests
+  (11 probe responses), beacons arrive in the own list (`dma.md`). The MAC leaves the owner bit
+  of a filled RX descriptor set; the QEMU model follows the board there.
+- Open: auto-ACK and rates other than 1 Mb/s; the `RawWifi` interface with a compile-time
+  config; host tests of the descriptor encodings.

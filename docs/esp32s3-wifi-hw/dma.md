@@ -123,6 +123,22 @@ list the libraries append to (`wDev_AppendRxBlocks`), not a circle. The first bu
 promiscuous callback got (0x3FC97098) is not one of the ring's buffer starts: probably a copy, to
 be checked.
 
+## The own data path on the board (2026-12-14, `esp32s3_wifi_datapath`)
+
+After the libraries' start-up (station, monitor mode, channel 6) rto5s's driver
+(`datapath.hpp`) took the RX list, TX queue 0 and the interrupt. Result: 20 probe requests, each
+with a TX done interrupt; 82 frames received in about 3 s, 13 beacons and 11 probe responses to
+the station's address: the own frames went out over the air and access points answered.
+
+- A filled RX descriptor keeps the owner bit (bit 31) set: the MAC marks it with end of frame
+  (bit 30) and the length only (seen: `0xC0228640`, `0xC01A0640`, ...). A driver that waits for
+  owner 0 never sees a frame. The QEMU model does the same since then
+  (`esp32s3_wifi_datapath_qemu` failed with the owner check).
+- The empty descriptors the MAC accepts: `0x80640640` (owner, length = size = 1600), as the
+  libraries' own; a new list is taken by writing MAC 0x088 with reception off (MAC 0x084 bit 31).
+- MAC 0x090 read `0x010AB538`: bit 24 set above the 20-bit offset of the last filled
+  descriptor (meaning open).
+
 ## What the libraries expect from a received frame
 
 From the instructions in `wDev_ProcessRxSucData` and `wdevProcessRxSucDataAll` (libpp and ROM)
@@ -169,4 +185,4 @@ simulated beacons in QEMU.
 - MAC 0xC3C bits 5/24 vs. 14 on reception; the TX done bits of the other TX blocks.
 - The BSSID and frame-type filters that keep an idle station free of foreign beacons
   (MAC 0x0E4 and the RX policy).
-- MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20.
+- MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20, MAC 0x090 bit 24, MAC2 0x2F8 bit 29.

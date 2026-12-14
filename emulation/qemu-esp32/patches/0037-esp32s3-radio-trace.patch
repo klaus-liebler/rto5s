@@ -63,7 +63,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
  } Esp32s3SocState;
-@@ -755,7 +776,304 @@
+@@ -755,7 +776,306 @@
  }
  
  
@@ -112,10 +112,11 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 + * RX: the frames of the pcap file ESP32S3_WIFI_RX_PCAP are received one after another, every
 + * 10 ms of virtual time, round and round, while reception is on (MAC 0x084 bit 31) and the
 + * descriptor at MAC 0x088 (20-bit offset from 0x3FC00000) belongs to the MAC: its buffer gets the
-+ * 48-byte RX header (wifi_pkt_rx_ctrl_t: RSSI -40 dBm, 1 Mb/s, the channel (below), timestamp from WDEV 0x000, noise
-+ * floor -97 dBm, length with FCS twice in word 11) and the frame with a zero FCS; word 0 gets
-+ * owner 0, end of frame, length; MAC 0x090 gets the filled descriptor (the libraries'
-+ * wdevProcessRxSucDataAll reads it), MAC 0x088 moves to the next one (0 at the end of the list);
++ * 48-byte RX header (wifi_pkt_rx_ctrl_t: RSSI -40 dBm, 1 Mb/s, the channel (below), timestamp
++ * from WDEV 0x000, noise floor -97 dBm, length with FCS twice in word 11) and the frame with a
++ * zero FCS; word 0 gets end of frame and the length, the owner bit stays set (as on the board);
++ * MAC 0x090 gets the filled descriptor (the libraries' wdevProcessRxSucDataAll reads it), MAC
++ * 0x088 moves to the next one (0 at the end of the list);
 + * MAC 0xC3C bits 5, 14 and 24 are set. MAC 0x084 bit 0 (reload, hal_mac_rx_set_dscr_reload) is
 + * done at once: at the end of the list MAC 0x088 takes the filled descriptor's new next.
 + *
@@ -272,7 +273,8 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +            esp32s3_wifi_st(buf, esp32s3_wifi_ld(buf) | BIT(28 + slot));
 +        }
 +    }
-+    esp32s3_wifi_st(d, BIT(30) | (ESP32S3_WIFI_RX_HEADER + sig_len) << 12 | size);
++    /* end of frame and the length; the owner bit stays set, as on the board */
++    esp32s3_wifi_st(d, (w0 & BIT(31)) | BIT(30) | (ESP32S3_WIFI_RX_HEADER + sig_len) << 12 | size);
 +    *esp32s3_wifi_mac(s, 0x090) = d & 0xFFFFFu;
 +    *esp32s3_wifi_mac(s, 0x088) = esp32s3_wifi_ld(d + 8) & 0xFFFFFu;
 +    *esp32s3_wifi_mac(s, 0xC3C) |= BIT(5) | BIT(14) | BIT(24);
@@ -369,7 +371,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1082,12 @@
+@@ -764,6 +1084,12 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -382,7 +384,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1112,15 @@
+@@ -788,6 +1114,15 @@
          }
          return r;
      }
@@ -398,7 +400,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1128,7 @@
+@@ -795,7 +1130,7 @@
  }
  
  
@@ -407,7 +409,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1176,121 @@
+@@ -843,12 +1178,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -529,7 +531,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1484,7 @@
+@@ -1042,6 +1486,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

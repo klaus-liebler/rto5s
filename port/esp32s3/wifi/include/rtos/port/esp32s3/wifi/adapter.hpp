@@ -305,7 +305,9 @@ public:
         if (observer_ != nullptr) {
             observer_();
         }
-        if (isr_ != nullptr) {
+        if (handler_ != nullptr) {
+            handler_();
+        } else if (isr_ != nullptr) {
             isr_(isr_arg_);
         }
     }
@@ -351,6 +353,10 @@ public:
     /// status the libraries are about to handle (apps/esp32s3/wifi_probe.cpp, docs/esp32s3-wifi-hw).
     using InterruptObserver = void (*)() noexcept;
     static void set_interrupt_observer(InterruptObserver o) noexcept { observer_ = o; }
+
+    /// Takes the Wi-Fi interrupt from the libraries: `h` runs instead of their handler
+    /// (datapath.hpp, phase 1 of docs/esp32s3-wifi-open.md); nullptr gives it back.
+    static void set_interrupt_handler(InterruptObserver h) noexcept { handler_ = h; }
 
 private:
     static Heap& heap() noexcept {
@@ -757,6 +763,7 @@ private:
     static inline std::array<ThreadSem, 16> thread_sems_{};
     static inline EventHandler event_handler_ = nullptr;
     static inline InterruptObserver observer_ = nullptr;
+    static inline InterruptObserver handler_ = nullptr;
     alignas(PpQueue) static inline std::byte pp_queue_storage_[sizeof(PpQueue)];
     static inline PpQueue* pp_queue_ = nullptr;
     static inline std::array<void*, 2> pp_queue_handle_{};

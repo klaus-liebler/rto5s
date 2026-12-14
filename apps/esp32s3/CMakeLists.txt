@@ -69,6 +69,9 @@ if(TARGET rtos_esp32s3_wifi)
     # dumps, interrupt status, TX/RX descriptors; on the board, and in QEMU without a radio
     rtos_add_firmware(esp32s3_wifi_probe SOURCES wifi_probe.cpp LIBRARIES rtos_esp32s3_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    # phase 1: the libraries start the radio, rto5s's own driver sends and receives
+    rtos_add_firmware(esp32s3_wifi_datapath SOURCES wifi_datapath.cpp LIBRARIES rtos_esp32s3_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     # ... and a WPA2 connection to an access point of the bench: only with the network given as
     # cache variables of the build tree (never in the repository)
     set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
@@ -114,5 +117,12 @@ if(TARGET rtos_esp32s3_wifi)
         set_tests_properties(esp32s3_wifi_probe_qemu PROPERTIES
             FIXTURES_REQUIRED esp32s3_wifi_frames
             ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_probe_tx.pcap")
+        # the own data path (datapath.hpp) after the libraries' start-up, against the same model
+        add_test(NAME esp32s3_wifi_datapath_qemu
+                 COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_datapath>/esp32s3_wifi_datapath.flash.bin
+                         --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
+        set_tests_properties(esp32s3_wifi_datapath_qemu PROPERTIES
+            FIXTURES_REQUIRED esp32s3_wifi_frames
+            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_datapath_tx.pcap")
     endif()
 endif()

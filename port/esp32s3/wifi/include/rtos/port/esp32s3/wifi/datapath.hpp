@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MIT
+//
+// The Wi-Fi MAC's frame path in rto5s's own code (docs/esp32s3-wifi-open.md, phase 1): after
+// Espressif's libraries have started the radio (PHY, MAC init, channel, filters), take_over()
+// moves the MAC's receive list, its TX queue 0 and the Wi-Fi interrupt to this driver. From then
+// on the libraries see no interrupt and no frame; they keep only what they set up.
+//
+// Every register and bit used here is described, with its source, in docs/esp32s3-wifi-hw/dma.md
+// (board runs of apps/esp32s3/wifi_probe.cpp and traces of the libraries in QEMU):
+//
+//   RX   a list of lldesc descriptors (word 0: size 11..0, length 23..12, end of frame 30, owner
+//        31; word 1 buffer; word 2 next) at MAC 0x088 (20-bit offset from 0x3FC00000); MAC 0x084
+//        bit 31 receives, bit 0 reloads the list after descriptors were appended at its end. A
+//        filled descriptor has end of frame set (the owner bit stays set); its buffer starts with
+//        the 48-byte RX header, word 11 bits 11..0 the length with FCS.
+//   TX   queue 0: slot MAC 0xD08 (descriptor offset, bits 31/30 start), its PLCP words MAC2 0x2F8
+//        (length with the 4 FCS bytes), 0x2FC, 0x310 (length again), 0x318 (duration); done
+//        queues MAC 0xCB0, cleared through MAC 0xCAC.
+//   IRQ  status MAC 0xC3C, clear MAC 0xC40: bit 7 TX done, bits 5, 14, 24 frame received.
+//
+// No heap: the buffers are members (RxBuffers x 1600 bytes + one TX buffer). One thread owns the
+// driver; the interrupt only notifies it (Kernel::notify_from_isr).
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+#include "rtos/config.hpp"
+#include "rtos/port/esp32s3/wifi/adapter.hpp"
+
+namespace rtos::port::esp32s3::wifi {
+
+namespace mac_hw {
+inline constexpr std::uintptr_t rx_control = 0x6003'3084;     // bit 31 RX on, bit 0 reload
+inline constexpr std::uintptr_t rx_descriptor = 0x6003'3088;  // the next descriptor to fill
+inline constexpr std::uintptr_t int_status = 0x6003'3C3C;
+inline constexpr std::uintptr_t int_clear = 0x6003'3C40;
+inline constexpr std::uintptr_t txq_clear = 0x6003'3CAC;
+inline constexpr std::uintptr_t txq_done = 0x6003'3CB0;
+inline constexpr std::uintptr_t tx_slot0 = 0x6003'3D08;   // queue q: 0xD08 - 8q
+inline constexpr std::uintptr_t tx_plcp1 = 0x6003'42F8;   // queue 0's PLCP words (MAC2 page)
+inline constexpr std::uintptr_t tx_plcp1_b = 0x6003'42FC;
+inline constexpr std::uintptr_t tx_htsig = 0x6003'4310;
+inline constexpr std::uintptr_t tx_duration = 0x6003'4318;
+inline constexpr std::uint32_t rx_on = 1u << 31;
+inline constexpr std::uint32_t rx_reload = 1u << 0;
+inline constexpr std::uint32_t tx_start = (1u << 31) | (1u << 30);
+inline constexpr std::uint32_t irq_tx_done = 1u << 7;
+inline constexpr std::uint32_t irq_rx = (1u << 5) | (1u << 14) | (1u << 24);
+// MAC2 0x2F8 as esp_wifi_80211_tx writes it for a 1 Mb/s management frame: bit 29 and the length
+inline constexpr std::uint32_t plcp1_raw_frame = 1u << 29;
+inline constexpr std::uint32_t dma_window = 0x3FC0'0000;  // DMA addresses: 20-bit offsets from here
+inline constexpr std::uint32_t desc_owner = 1u << 31;
+inline constexpr std::uint32_t desc_eof = 1u << 30;
+inline constexpr std::size_t rx_header = 48;
+inline constexpr std::size_t fcs = 4;
+inline constexpr std::size_t buffer_bytes = 1600;  // the libraries' RX buffer size (0x640)
+}  // namespace mac_hw
+
+/// What the RX header says about a received frame (docs/esp32s3-wifi-hw/dma.md).
+struct RxInfo {
+    std::int8_t rssi_dbm;      // word 0 bits 7..0
+    std::uint32_t timestamp_us;  // word 3: the MAC's microsecond clock (WDEV 0x000)
+    std::int8_t noise_floor_dbm;  // word 5 bits 7..0
+};
+
+/// Events take_over()'s thread is notified with (bits of the notification value).
+namespace datapath_event {
+inline constexpr std::uint32_t tx_done = mac_hw::irq_tx_done;
+inline constexpr std::uint32_t rx = mac_hw::irq_rx;
+}  // namespace datapath_event
+
+template <class K, std::size_t RxBuffers = 8>
+class Datapath {
+    static_assert(RxBuffers >= 2);
+
+public:
+    static constexpr std::size_t max_frame = mac_hw::buffer_bytes - mac_hw::rx_header - mac_hw::fcs;
+
+    Datapath() = default;
+    Datapath(const Datapath&) = delete;
+    Datapath& operator=(const Datapath&) = delete;
+
+    /// Takes the frame path over from the libraries (after esp_wifi_start and the channel and
+    /// filter set-up). `owner` is the one thread that calls transmit()/receive(); the interrupt
+    /// notifies it on `notify_slot` with datapath_event bits. `Adapter` is the application's
+    /// RTOS_ESP32S3_WIFI_BIND adapter.
+    template <class Adapter>
+    void take_over(K& kernel, typename K::Thread& owner, std::size_t notify_slot) noexcept {
+        contract_assert(notify_slot < K::notify_slots);
+        kernel_ = &kernel;
+        owner_ = &owner;
+        slot_ = notify_slot;
+        for (std::size_t i = 0; i < RxBuffers; ++i) {
+            rx_desc_[i] = {rx_ready, address(rx_buffer_[i].data()),
+                           i + 1 < RxBuffers ? address(&rx_desc_[i + 1]) : 0};
+        }
+        head_ = 0;
+        tail_ = RxBuffers - 1;
+        typename K::Lock lock;
+        instance_ = this;
+        Adapter::set_interrupt_handler(&Datapath::on_interrupt);
+        write(mac_hw::rx_control, read(mac_hw::rx_control) & ~mac_hw::rx_on);
+        write(mac_hw::rx_descriptor, address(&rx_desc_[0]));
+        write(mac_hw::int_clear, mac_hw::irq_tx_done | mac_hw::irq_rx);
+        write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_on);
+    }
+
+    /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at 1 Mb/s. False
+    /// while the previous frame is still on the air or when the frame does not fit.
+    bool transmit(std::span<const std::uint8_t> frame) noexcept {
+        if (tx_busy_.load(std::memory_order_acquire) || frame.size() < 24 || frame.size() > max_frame) {
+            return false;
+        }
+        for (std::size_t i = 0; i < frame.size(); ++i) {
+            tx_buffer_[i] = frame[i];
+        }
+        const std::uint32_t length = static_cast<std::uint32_t>(frame.size() + mac_hw::fcs);
+        tx_desc_ = {mac_hw::desc_owner | mac_hw::desc_eof | length << 12 | ((length + 3) & ~3u),
+                    address(tx_buffer_.data()), 0};
+        tx_busy_.store(true, std::memory_order_release);
+        const std::uint32_t slot = address(&tx_desc_) & 0xFFFFFu;
+        write(mac_hw::tx_slot0, slot);
+        write(mac_hw::tx_plcp1, mac_hw::plcp1_raw_frame | length);
+        write(mac_hw::tx_plcp1_b, 0);
+        write(mac_hw::tx_duration, 0);
+        write(mac_hw::tx_htsig, (read(mac_hw::tx_htsig) & ~0xFFFu) | length);
+        write(mac_hw::tx_slot0, slot | mac_hw::tx_start);
+        return true;
+    }
+
+    /// Wi-Fi interrupts since take_over() (diagnostics).
+    [[nodiscard]] std::uint32_t interrupts() const noexcept { return interrupts_; }
+
+    /// Word w of RX descriptor i (diagnostics).
+    [[nodiscard]] std::uint32_t rx_descriptor_word(std::size_t i, std::size_t w) const noexcept {
+        const std::uint32_t* p = &rx_desc_[i].word0;
+        return load(p[w]);
+    }
+    [[nodiscard]] const void* rx_descriptor_address(std::size_t i) const noexcept { return &rx_desc_[i]; }
+
+    [[nodiscard]] bool tx_busy() const noexcept { return tx_busy_.load(std::memory_order_acquire); }
+
+    /// Hands every received frame to `on_frame(const RxInfo&, std::span<const std::uint8_t>)`
+    /// (802.11 header and body, without FCS) and gives its buffer back to the MAC. Returns the
+    /// number of frames.
+    template <class F>
+    std::size_t receive(F&& on_frame) noexcept {
+        std::size_t n = 0;
+        while (true) {
+            Descriptor& d = rx_desc_[head_];
+            const std::uint32_t w0 = load(d.word0);
+            // The MAC marks a filled descriptor with end of frame and its length; it leaves the
+            // owner bit set (board, 2026-12-14; the libraries test only bit 30 as well).
+            if ((w0 & mac_hw::desc_eof) == 0) {
+                break;
+            }
+            const auto* header = reinterpret_cast<const volatile std::uint32_t*>(rx_buffer_[head_].data());
+            const std::uint32_t with_fcs = header[11] & 0xFFFu;
+            if (with_fcs > mac_hw::fcs && with_fcs - mac_hw::fcs <= max_frame) {
+                const RxInfo info{static_cast<std::int8_t>(header[0] & 0xFF), header[3],
+                                  static_cast<std::int8_t>(header[5] & 0xFF)};
+                on_frame(info, std::span<const std::uint8_t>(rx_buffer_[head_].data() + mac_hw::rx_header,
+                                                             with_fcs - mac_hw::fcs));
+            }
+            give_back(head_);
+            head_ = head_ + 1 == RxBuffers ? 0 : head_ + 1;
+            ++n;
+        }
+        return n;
+    }
+
+    /// Waits for interrupt events (datapath_event bits) up to `timeout` ticks.
+    std::uint32_t wait(rtos::Tick timeout) noexcept { return kernel_->notify_wait(slot_, timeout).value_or(0); }
+
+private:
+    struct Descriptor {
+        std::uint32_t word0;
+        std::uint32_t buffer;
+        std::uint32_t next;
+    };
+
+    // An empty RX descriptor as the libraries hand it to the MAC: owner, length = size = buffer
+    static constexpr std::uint32_t rx_ready =
+        mac_hw::desc_owner | static_cast<std::uint32_t>(mac_hw::buffer_bytes) << 12 | mac_hw::buffer_bytes;
+
+    static std::uint32_t address(const void* p) noexcept {
+        return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));
+    }
+    static std::uint32_t read(std::uintptr_t a) noexcept { return *reinterpret_cast<volatile std::uint32_t*>(a); }
+    static void write(std::uintptr_t a, std::uint32_t v) noexcept { *reinterpret_cast<volatile std::uint32_t*>(a) = v; }
+    static std::uint32_t load(const std::uint32_t& w) noexcept { return *static_cast<const volatile std::uint32_t*>(&w); }
+    static void store(std::uint32_t& w, std::uint32_t v) noexcept { *static_cast<volatile std::uint32_t*>(&w) = v; }
+
+    /// Puts descriptor i back at the end of the list (as the libraries' wDev_AppendRxBlocks does:
+    /// append, then reload).
+    void give_back(std::size_t i) noexcept {
+        Descriptor& d = rx_desc_[i];
+        store(d.next, 0);
+        store(d.word0, rx_ready);
+        typename K::Lock lock;
+        store(rx_desc_[tail_].next, address(&d));
+        tail_ = i;
+        write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_reload);
+    }
+
+    static void on_interrupt() noexcept {
+        Datapath* self = instance_;
+        const std::uint32_t status = read(mac_hw::int_status);
+        write(mac_hw::int_clear, status);
+        self->interrupts_ = self->interrupts_ + 1;
+        std::uint32_t events = status & mac_hw::irq_rx;
+        if ((status & mac_hw::irq_tx_done) != 0) {
+            write(mac_hw::txq_clear, read(mac_hw::txq_done));
+            self->tx_busy_.store(false, std::memory_order_release);
+            events |= mac_hw::irq_tx_done;
+        }
+        if (events != 0) {
+            self->kernel_->notify_from_isr(*self->owner_, self->slot_, events);
+        }
+    }
+
+    alignas(4) std::array<Descriptor, RxBuffers> rx_desc_{};
+    alignas(4) std::array<std::array<std::uint8_t, mac_hw::buffer_bytes>, RxBuffers> rx_buffer_{};
+    alignas(4) Descriptor tx_desc_{};
+    alignas(4) std::array<std::uint8_t, mac_hw::buffer_bytes> tx_buffer_{};
+    std::size_t head_ = 0;
+    std::size_t tail_ = 0;
+    std::atomic<bool> tx_busy_{false};
+    volatile std::uint32_t interrupts_ = 0;
+    K* kernel_ = nullptr;
+    typename K::Thread* owner_ = nullptr;
+    std::size_t slot_ = 0;
+    static inline Datapath* instance_ = nullptr;
+};
+
+}  // namespace rtos::port::esp32s3::wifi
