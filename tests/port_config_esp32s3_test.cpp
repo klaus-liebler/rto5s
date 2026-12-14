@@ -16,6 +16,7 @@
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/camera.hpp"
+#include "rtos/port/esp32s3/efuse.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/lcd_i80.hpp"
@@ -942,4 +943,17 @@ TEST(Esp32s3Camera, ControlRegisters) {
     EXPECT_EQ(c::ctrl_value, 3u << 29 | 2u << 9);
     EXPECT_EQ(c::ctrl1_value(20), 19u);
     EXPECT_EQ(c::ctrl1_value(65536), 0xFFFFu);
+}
+
+// eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the
+// package, BLOCK2's version; the MAC address with the field's most significant byte first
+TEST(Esp32s3Efuse, Fields) {
+    namespace e = rtos::port::esp32s3::efuse;
+    // the board's chip: v0.2, QFN56, BLOCK2 v1.2
+    constexpr std::uint32_t sys3 = 2u << 18 | 0u << 21 | 2u << 24, sys5 = 0u << 23 | 0u << 24, part1_4 = 1;
+    static_assert(e::chip_version(sys3, sys5) == e::ChipVersion{0, 2});
+    EXPECT_EQ(e::chip_version(1u << 18, 1u << 23 | 1u << 24), (e::ChipVersion{1, 9}));
+    EXPECT_EQ(e::package(1u << 21), 1u);
+    EXPECT_EQ(e::block_version(sys3, part1_4), (e::ChipVersion{1, 2}));
+    static_assert(e::mac_from_words(0xE2D25D64, 0x4827) == std::array<std::uint8_t, 6>{0x48, 0x27, 0xE2, 0xD2, 0x5D, 0x64});
 }

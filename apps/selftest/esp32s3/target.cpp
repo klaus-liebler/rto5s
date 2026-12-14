@@ -10,6 +10,7 @@
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/camera.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
+#include "rtos/port/esp32s3/efuse.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/rng.hpp"
@@ -1522,6 +1523,41 @@ void cam_clock_byte(std::uint32_t byte) {
 }
 }  // namespace
 
+namespace {
+// eFuse: the factory MAC address (unicast, not all zero; the board's is universal, QEMU's locally
+// administered by design: emulation/run.py) and the chip's identity, as esptool reports them
+// (board: 48:27:e2:d2:5d:64, v0.2, QFN56; QEMU's eFuse file: v0.2 too).
+[[gnu::noinline]] void test_efuse() {
+    namespace e = rtos::port::esp32s3::efuse;
+    const auto mac = e::mac();
+    const auto rev = e::chip_version();
+    const auto blk = e::block_version();
+    namespace con = s3::console;
+    con::write("[selftest] efuse: mac ");
+    for (std::size_t i = 0; i < mac.size(); ++i) {
+        constexpr char digits[] = "0123456789abcdef";
+        const char pair[3] = {digits[mac[i] >> 4], digits[mac[i] & 15], 0};
+        con::write(pair);
+        con::write(i + 1 < mac.size() ? ":" : "");
+    }
+    con::write(", chip v");
+    con::write_dec(rev.major);
+    con::write(".");
+    con::write_dec(rev.minor);
+    con::write(", package ");
+    con::write_dec(e::package());
+    con::write(", block2 v");
+    con::write_dec(blk.major);
+    con::write(".");
+    con::write_dec(blk.minor);
+    con::write("\n");
+    const bool unicast = (mac[0] & 1u) == 0;
+    const bool nonzero = (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0;
+    selftest::report("eFuse: factory MAC (unicast) and chip version v0.2 read",
+                     unicast && nonzero && rev == e::ChipVersion{0, 2});
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1552,6 +1588,7 @@ void selftest::target_tests() {
     test_uhci();
     test_sdm();
     test_camera();
+    test_efuse();
 }
 
 extern "C" {

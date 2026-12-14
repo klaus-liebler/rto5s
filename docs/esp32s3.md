@@ -428,6 +428,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   VSYNC held high starts nothing. The LCD i80 side driving the same pads is not captured (the
   CPU plays the sensor instead). Self-test 41: 20 bytes in order, board and QEMU (patch 0025).
   `lcd::enable()` now resets LCD_CAM only the first time, so the two sides keep their settings.
+- eFuse, read only (`efuse.hpp`): `mac()`, `chip_version()`, `package()`, `block_version()`
+  (the Wi-Fi MAC mapping uses its decoding). Nothing is programmed: burning cannot be undone.
+  Self-test 42: board 48:27:e2:d2:5d:64, v0.2, package 0, BLOCK2 v1.2 (as esptool reports);
+  QEMU's eFuse file (run.py) now has the board's wafer version v0.2 next to its locally
+  administered MAC.
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),

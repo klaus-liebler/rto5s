@@ -60,11 +60,14 @@ ESP32S3_QEMU_MAC = bytes([0x02, 0x00, 0x00, 0x00, 0x53, 0x01])
 def esp32s3_efuse_file() -> Path:
     """The eFuse array (QEMU's ESPEfuseBlocks, from EFUSE_RD_WR_DIS on) with the MAC in BLOCK1:
     EFUSE_RD_MAC_SPI_SYS_0 (offset 0x18) holds MAC bytes 2..5, _SYS_1 (0x1C) bytes 0..1 in 15:0,
-    most significant byte of the address in the highest bits (esp_efuse_table.csv MAC_FACTORY)."""
+    most significant byte of the address in the highest bits (esp_efuse_table.csv MAC_FACTORY).
+    The wafer version is the board's, v0.2 (EFUSE_RD_MAC_SPI_SYS_3 at offset 0x24:
+    WAFER_VERSION_MINOR_LO 20:18); BLOCK2 stays blank (block version 0: no calibration data)."""
     m = ESP32S3_QEMU_MAC
     fuses = bytearray(1024)
     fuses[0x18:0x1C] = int.from_bytes(m[2:6], "big").to_bytes(4, "little")
     fuses[0x1C:0x20] = int.from_bytes(m[0:2], "big").to_bytes(4, "little")
+    fuses[0x24:0x28] = (2 << 18).to_bytes(4, "little")
     f = tempfile.NamedTemporaryFile(prefix="rto5s-efuse-", suffix=".bin", delete=False)
     f.write(fuses)
     f.close()
