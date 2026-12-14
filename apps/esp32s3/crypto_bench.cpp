@@ -9,16 +9,21 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/chacha20_poly1305.h>
+#include <wolfssl/wolfcrypt/cryptocb.h>
 #include <wolfssl/wolfcrypt/curve25519.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/memory.h>
 #include <wolfssl/wolfcrypt/random.h>
+#include <wolfssl/wolfcrypt/sha.h>
 #include <wolfssl/wolfcrypt/sha256.h>
+#include <wolfssl/wolfcrypt/sha512.h>
 
 #include "rtos/net/tls.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
@@ -27,6 +32,7 @@
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
+#include "rtos/port/esp32s3/wolfcrypt_accel.hpp"
 #include "rtos/port/xtensa/core.hpp"
 
 namespace con = rtos::port::esp32s3::console;
@@ -199,6 +205,100 @@ int main() {
                check(wc_ChaCha20Poly1305_Encrypt(cc_key.data(), iv.data(), nullptr, 0, data.data(), data.size(),
                                                  out.data(), tag.data()));
            }));
+
+    // ---- the same through wolfCrypt with the units as its callback device --------------------
+    // Known answers: each result equals the software's above (odd piece sizes cross the blocks).
+    std::array<byte, 64> sw_digest{}, hw_digest{};
+    const auto hash_both = [&](auto init, auto upd, auto fin, auto* obj, std::size_t n, const char* name) {
+        for (int pass = 0; pass < 2; ++pass) {
+            auto& d = pass == 0 ? sw_digest : hw_digest;
+            if (pass == 1 && !s3::wolfcrypt::enable_accelerators()) {
+                ++errors;
+            }
+            check(init(obj, heap, INVALID_DEVID));
+            std::size_t at = 0;
+            for (std::size_t piece : {1u, 63u, 130u, 7u, 300u, 523u}) {
+                check(upd(obj, data.data() + at, static_cast<word32>(piece)));
+                at += piece;
+            }
+            check(fin(obj, d.data()));
+            if (pass == 0) {
+                wc_CryptoCb_UnRegisterDevice(s3::wolfcrypt::device_id);
+            }
+        }
+        if (sw_digest != hw_digest) {
+            ++errors;
+            con::write("[bench] MISMATCH ");
+            con::write(name);
+            con::put('\n');
+        }
+        (void)n;
+    };
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<byte>(i * 31 + (i >> 8));
+    }
+    wc_CryptoCb_UnRegisterDevice(s3::wolfcrypt::device_id);
+    {
+        static wc_Sha s1;
+        hash_both(wc_InitSha_ex, wc_ShaUpdate, wc_ShaFinal, &s1, 20, "SHA-1");
+        static wc_Sha256 s256;
+        hash_both(wc_InitSha256_ex, wc_Sha256Update, wc_Sha256Final, &s256, 32, "SHA-256");
+        static wc_Sha512 s512;
+        hash_both(wc_InitSha512_ex, wc_Sha512Update, wc_Sha512Final, &s512, 64, "SHA-512");
+    }
+    report("SHA-256 1 KB, wolfCrypt on the unit", best(8, [&] {
+               wc_Sha256 sha;
+               check(wc_InitSha256_ex(&sha, heap, INVALID_DEVID));
+               check(wc_Sha256Update(&sha, data.data(), data.size()));
+               check(wc_Sha256Final(&sha, hash.data()));
+           }));
+    {
+        // AES-GCM: software result first (device unregistered), then the unit's
+        std::array<byte, 32> k32{};
+        for (std::size_t i = 0; i < k32.size(); ++i) {
+            k32[i] = static_cast<byte>(i * 7 + 1);
+        }
+        std::array<byte, 13> aad{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+        static std::array<byte, 1024> sw_out, hw_out, back;
+        std::array<byte, 16> sw_tag{}, hw_tag{};
+        for (std::size_t key_size : {16u, 32u}) {
+            for (std::size_t iv_size : {12u, 16u}) {
+                std::array<byte, 16> iv16{};
+                iv16.fill(0xA5);
+                const word32 n = 1000;  // not a multiple of 16
+                wc_CryptoCb_UnRegisterDevice(s3::wolfcrypt::device_id);
+                check(wc_AesGcmSetKey(&aes, k32.data(), static_cast<word32>(key_size)));
+                check(wc_AesGcmEncrypt(&aes, sw_out.data(), data.data(), n, iv16.data(), static_cast<word32>(iv_size),
+                                       sw_tag.data(), 16, aad.data(), aad.size()));
+                if (!s3::wolfcrypt::enable_accelerators()) {
+                    ++errors;
+                }
+                check(wc_AesGcmSetKey(&aes, k32.data(), static_cast<word32>(key_size)));
+                check(wc_AesGcmEncrypt(&aes, hw_out.data(), data.data(), n, iv16.data(), static_cast<word32>(iv_size),
+                                       hw_tag.data(), 16, aad.data(), aad.size()));
+                check(wc_AesGcmDecrypt(&aes, back.data(), hw_out.data(), n, iv16.data(), static_cast<word32>(iv_size),
+                                       hw_tag.data(), 16, aad.data(), aad.size()));
+                hw_tag[3] ^= 1;
+                if (wc_AesGcmDecrypt(&aes, back.data() + 0, hw_out.data(), n, iv16.data(),
+                                     static_cast<word32>(iv_size), hw_tag.data(), 16, aad.data(),
+                                     aad.size()) != AES_GCM_AUTH_E) {
+                    ++errors;
+                    con::write("[bench] GCM accepted a wrong tag\n");
+                }
+                hw_tag[3] ^= 1;
+                if (std::memcmp(sw_out.data(), hw_out.data(), n) != 0 || sw_tag != hw_tag ||
+                    std::memcmp(back.data(), data.data(), n) != 0) {
+                    ++errors;
+                    con::write("[bench] MISMATCH AES-GCM\n");
+                }
+            }
+        }
+        check(wc_AesGcmSetKey(&aes, aes_key.data(), aes_key.size()));
+        report("AES-128-GCM 1 KB, wolfCrypt on the unit", best(8, [&] {
+                   check(wc_AesGcmEncrypt(&aes, out.data(), data.data(), data.size(), iv.data(), iv.size(),
+                                          tag.data(), tag.size(), nullptr, 0));
+               }));
+    }
 
     con::write("BENCH DONE (errors: ");
     con::write_dec(errors);

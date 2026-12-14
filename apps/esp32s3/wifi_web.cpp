@@ -42,6 +42,7 @@
 #include "rtos/port/esp32s3/i2c.hpp"
 #endif
 #include "rtos/port/esp32s3/rng.hpp"
+#include "rtos/port/esp32s3/wolfcrypt_accel.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/station.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -610,6 +611,9 @@ void net_main(void*) {
             []() noexcept { return s3::systimer::now32(); })) {
         con::write("[tls] library init failed\n");
         return;
+    }
+    if (!s3::wolfcrypt::enable_accelerators()) {  // SHA and AES-GCM on the units
+        con::write("[tls] accelerators not registered\n");
     }
     net::tls_pool_tracking_start();
     if (const auto r = tls_context.init(tls_memory, {as_span(server_certificate), as_span(server_private_key)},

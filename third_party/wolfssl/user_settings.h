@@ -111,6 +111,14 @@ extern int rtos_tls_seed(unsigned char* output, unsigned int size);
 #define WOLFSSL_SP_NO_MALLOC
 #define SP_INT_BITS 2048
 
+#if defined(__XTENSA__)
+    /* ESP32-S3: SHA and AES-GCM on the chip's units through a crypto callback device
+     * (rtos/port/esp32s3/wolfcrypt_accel.hpp). FIND routes every object to it, whatever devId
+     * it was made with; without the device registered everything stays software. */
+    #define WOLF_CRYPTO_CB
+    #define WOLF_CRYPTO_CB_FIND
+#endif
+
 #if defined(__arm__)
     /* Cortex-M33 (ARMv8-M Mainline, Thumb-2, DSP) */
     #define WOLFSSL_SP_ASM

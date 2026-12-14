@@ -17,12 +17,12 @@ rtos_add_firmware(esp32s3_usb_echo_qemu SOURCES usb_echo.cpp LIBRARIES rtos_esp3
 # HTTPS, SSH shell; usb_net.cpp). Certificate (192.168.7.1, esp32s3.local) and SSH keys in the build
 # tree: development keys never go into version control.
 rtos_certificates(esp32s3_usb_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-usb HOST esp32s3.local IP 192.168.7.1)
-rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls esp32s3_usb_certs)
+rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls rtos_esp32s3_wolfcrypt esp32s3_usb_certs)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)
 rtos_add_firmware(esp32s3_usj_echo_qemu SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
-rtos_add_firmware(esp32s3_crypto_bench RAM SOURCES crypto_bench.cpp LIBRARIES rtos_esp32s3 rtos_tls)
+rtos_add_firmware(esp32s3_crypto_bench RAM SOURCES crypto_bench.cpp LIBRARIES rtos_esp32s3 rtos_tls rtos_esp32s3_wolfcrypt)
 # wolfSSL's settings.h warns (#warning) on Xtensa that it falls back to its small, constant-time
 # Curve25519/Ed25519 code; that is what the benchmark measures
 target_compile_options(esp32s3_crypto_bench PRIVATE -Wno-cpp)
@@ -83,13 +83,13 @@ if(TARGET rtos_esp32s3_wifi)
     # in the build tree: development keys never go into version control.
     rtos_certificates(esp32s3_web_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3 HOST esp32s3.local)
     rtos_add_firmware(esp32s3_wifi_web SOURCES wifi_web.cpp
-                      LIBRARIES rtos_esp32s3_wifi rtos_tls esp32s3_web_certs
+                      LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_wifi_web PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
                                "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
     # the same as a weather station: a BME280 on I2C0 (SCL GPIO4, SDA GPIO5), /api/weather, /api/history
     rtos_add_firmware(esp32s3_weather SOURCES wifi_web.cpp
-                      LIBRARIES rtos_esp32s3_wifi rtos_tls esp32s3_web_certs
+                      LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1 "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
                                "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")

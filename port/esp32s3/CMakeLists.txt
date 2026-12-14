@@ -15,6 +15,12 @@ target_link_libraries(rtos_esp32s3_startup PRIVATE rtos_esp32s3)
 add_library(rtos_esp32s3_spi_flash STATIC src/spi_flash.cpp)
 target_link_libraries(rtos_esp32s3_spi_flash PUBLIC rtos_esp32s3)
 
+# wolfCrypt on the SHA and AES units (wolfcrypt_accel.hpp). wolfSSL's settings.h warns (#warning)
+# on Xtensa about its small Curve25519 code: not this file's concern.
+add_library(rtos_esp32s3_wolfcrypt STATIC src/wolfcrypt_accel.cpp)
+target_link_libraries(rtos_esp32s3_wolfcrypt PUBLIC rtos_esp32s3 rtos_wolfssl)
+target_compile_options(rtos_esp32s3_wolfcrypt PRIVATE -Wno-cpp)
+
 # PSRAM (psram.hpp): the bring-up that runs with the caches suspended, in IRAM.
 add_library(rtos_esp32s3_psram STATIC src/psram.cpp)
 target_link_libraries(rtos_esp32s3_psram PUBLIC rtos_esp32s3)
