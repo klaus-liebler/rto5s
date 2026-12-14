@@ -1,0 +1,169 @@
+ESP32-S3: touch sensor measurements.
+
+RTC_CNTL keeps the touch registers (TOUCH_CTRL1..TOUCH_DAC1); a software start measures the
+channels of TOUCH_SCAN_PAD_MAP at once: a pad that the GPIO matrix drives times out
+(TOUCH_TIMEOUT in INT_RAW), a free one reads 48.8 cycles per charge cycle (TOUCH_DONE,
+TOUCH_SCAN_DONE). SENS SAR_TOUCH_CHN_ST and SAR_TOUCH_STATUSn return the result.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -148,6 +148,9 @@
+ #define ESP32S3_ADC_INIT_CODE_ZERO  2272
+ 
+ #define ESP32S3_SENS_TSENS_CTRL     0x60008850
++/* SENS SAR_TOUCH_CHN_ST (0x9C: MEAS_DONE [31]) and SAR_TOUCH_STATUS0..14 (0xA0 + 4n: channel n's
++ * raw data [21:0]): the touch measurement of the RTC_CNTL model */
++#define ESP32S3_SENS_TOUCH_CHN_ST   0x6000889C
+ #define ESP32S3_TSENS_DUMP_OUT      BIT(24)
+ #define ESP32S3_TSENS_READY         BIT(8)
+ 
+@@ -470,6 +473,13 @@
+     return pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, ESP32S3_RMT_SIG0 + m, pad);
+ }
+ 
++/* A touch pad that the GPIO matrix drives (GPIO_ENABLE): it cannot be charged */
++static bool esp32s3_touch_pad_driven(void *opaque, int pad)
++{
++    Esp32s3SocState *s = opaque;
++    return (s->gpio.enable >> pad) & 1;
++}
++
+ /* I2Sn's receive data (gpio_sig_map.h I2S0I_SD_IN_IDX 25, I2S1I_SD_IN_IDX 30): from the pad that the
+  * port's transmit data (I2S0O_SD_OUT_IDX 25, I2S1O_SD_OUT_IDX 30) drives, or a constant level */
+ static int esp32s3_i2s_rx_source(void *opaque, int port)
+@@ -568,6 +578,8 @@
+     qdev_realize(DEVICE(&s->intmatrix), &s->periph_bus, &error_fatal);
+ 
+ 
++    s->rtc_cntl.touch_pad_driven = esp32s3_touch_pad_driven;
++    s->rtc_cntl.touch_opaque = s;
+     qdev_realize(DEVICE(&s->rtc_cntl), &s->rtc_bus, &error_fatal);
+     esp32s3_soc_add_periph_device(sys_mem, &s->rtc_cntl, DR_REG_RTCCNTL_BASE);
+ 
+@@ -637,6 +649,14 @@
+         ESP32S3_IO_START_ADDR + addr < ESP32S3_SENS_BASE + ESP32S3_SENS_ADC_SIZE) {
+         return s->sens_adc[(ESP32S3_IO_START_ADDR + addr - ESP32S3_SENS_BASE) / 4];
+     }
++    if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TOUCH_CHN_ST) {
++        return s->rtc_cntl.touch_meas_done ? BIT(31) : 0;
++    }
++    if (ESP32S3_IO_START_ADDR + addr > ESP32S3_SENS_TOUCH_CHN_ST &&
++        ESP32S3_IO_START_ADDR + addr <= ESP32S3_SENS_TOUCH_CHN_ST + 4 + 4 * 14) {
++        const unsigned ch = (ESP32S3_IO_START_ADDR + addr - ESP32S3_SENS_TOUCH_CHN_ST - 4) / 4;
++        return ch == 0 ? 0 : s->rtc_cntl.touch_data[ch];
++    }
+     if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TSENS_CTRL) {
+         uint32_t r = s->tsens_ctrl & ~(ESP32S3_TSENS_READY | 0xFFu);
+         if (r & ESP32S3_TSENS_DUMP_OUT) {
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -24,10 +24,47 @@
+ static void esp32s3_rtc_update_cpu_stall(Esp32s3RtcCntlState* s);
+ static void esp32s3_rtc_update_clk(Esp32s3RtcCntlState* s);
+ 
++/*
++ * Touch sensor (rto5s): a software start (TOUCH_START_EN [15] of TOUCH_CTRL2 rising) measures the
++ * channels of TOUCH_SCAN_PAD_MAP [24:10] of TOUCH_SCAN_CTRL at once: a pad that the GPIO matrix
++ * drives cannot charge and ends the scan with TOUCH_TIMEOUT [18] in INT_RAW; a free one reads
++ * 48.8 RTC_FAST cycles per charge cycle (TOUCH_MEAS_NUM [31:16] of TOUCH_CTRL1: 500 give 24400, as
++ * a free pad of the board) with TOUCH_DONE [6] and TOUCH_SCAN_DONE [4]. INT_CLR clears them. Not
++ * modelled: the FSM timer, benchmarks, thresholds, filters, the interrupt line.
++ */
++#define TOUCH_REG(a)    (s->touch_regs[((a) - ESP32S3_RTC_CNTL_TOUCH_FIRST) / 4])
++#define TOUCH_INT_MASK  (BIT(4) | BIT(6) | BIT(7) | BIT(8) | BIT(18) | BIT(20))
++
++static void esp32s3_rtc_touch_measure(Esp32s3RtcCntlState *s)
++{
++    const uint32_t map = (TOUCH_REG(0x110) >> 10) & 0x7FFF;
++    const uint32_t charges = TOUCH_REG(0x108) >> 16;
++    s->touch_meas_done = false;
++    for (int ch = 1; ch < 15; ++ch) {
++        if (!(map & BIT(ch))) {
++            continue;
++        }
++        if (s->touch_pad_driven && s->touch_pad_driven(s->touch_opaque, ch)) {
++            s->touch_int_raw |= BIT(18);
++            return;
++        }
++        s->touch_data[ch] = (uint32_t)(charges * 488 / 10) & 0x3FFFFF;
++        s->touch_int_raw |= BIT(6);
++    }
++    s->touch_int_raw |= BIT(4);
++    s->touch_meas_done = true;
++}
++
+ static uint64_t esp32s3_rtc_cntl_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(opaque);
+     uint64_t r = 0;
++    if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
++        return TOUCH_REG(addr);
++    }
++    if (addr == 0x44) {         /* RTC_CNTL_INT_RAW */
++        return s->touch_int_raw;
++    }
+     switch (addr) {
+     case A_RTC_CNTL_OPTIONS0:
+         r = s->options0_reg;
+@@ -80,6 +117,18 @@
+                                  unsigned int size)
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(opaque);
++    if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
++        const bool start = addr == 0x10C && (value & BIT(15)) && !(TOUCH_REG(addr) & BIT(15));
++        TOUCH_REG(addr) = (uint32_t)value;
++        if (start) {
++            esp32s3_rtc_touch_measure(s);
++        }
++        return;
++    }
++    if (addr == 0x4C) {         /* RTC_CNTL_INT_CLR */
++        s->touch_int_raw &= ~((uint32_t)value & TOUCH_INT_MASK);
++        return;
++    }
+     switch (addr) {
+     case A_RTC_CNTL_OPTIONS0:
+         if (value & R_RTC_CNTL_OPTIONS0_SW_SYS_RESET_MASK) {
+@@ -182,6 +231,15 @@
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(obj);
+ 
+     s->time_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    memset(s->touch_regs, 0, sizeof(s->touch_regs));
++    TOUCH_REG(0x108) = 0x10000100;      /* TOUCH_CTRL1: MEAS_NUM 0x1000, SLEEP_CYCLES 0x100 */
++    TOUCH_REG(0x10C) = 0x000840CC;      /* TOUCH_CTRL2: XPD_WAIT 4, START_FSM_EN, DREFH 3, DRANGE 3 */
++    TOUCH_REG(0x110) = 0xF0000102;      /* TOUCH_SCAN_CTRL: OUT_RING 15, INACTIVE_CONNECTION, DENOISE_RES 2 */
++    TOUCH_REG(0x114) = 0x78000000;      /* TOUCH_SLP_THRES: SLP_PAD 15 */
++    TOUCH_REG(0x124) = 0x007FFFFF;      /* TOUCH_TIMEOUT_CTRL: EN, NUM 0x3FFFFF */
++    s->touch_int_raw = 0;
++    s->touch_meas_done = false;
++    memset(s->touch_data, 0, sizeof(s->touch_data));
+ }
+ 
+ static void esp32s3_rtc_cntl_realize(DeviceState *dev, Error **errp)
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -58,6 +58,9 @@
+     ESP32_SLOW_CLK_8MD256 = 2
+ } Esp32s3SlowClkSel;
+ 
++#define ESP32S3_RTC_CNTL_TOUCH_FIRST 0x108     /* RTC_CNTL_TOUCH_CTRL1 */
++#define ESP32S3_RTC_CNTL_TOUCH_COUNT ((0x154 - 0x108) / 4)
++
+ typedef struct Esp32s3RtcCntlState {
+     SysBusDevice parent_obj;
+ 
+@@ -84,6 +87,14 @@
+     uint32_t scratch_reg[ESP32S3_RTC_CNTL_SCRATCH_REG_COUNT];
+     Esp32s3ResetCause reset_cause[ESP32S3_CPU_COUNT];
+     bool stat_vector_sel[ESP32S3_CPU_COUNT];
++    /* Touch sensor (rto5s): TOUCH_CTRL1..TOUCH_DAC1 kept, the touch bits of INT_RAW, the raw data
++     * per channel (read through SENS SAR_TOUCH_STATUSn by the SoC), whether a pad is driven */
++    uint32_t touch_regs[ESP32S3_RTC_CNTL_TOUCH_COUNT];
++    uint32_t touch_int_raw;
++    uint32_t touch_data[15];
++    bool touch_meas_done;
++    bool (*touch_pad_driven)(void *opaque, int pad);
++    void *touch_opaque;
+ } Esp32s3RtcCntlState;
+ 
+ REG32(RTC_CNTL_OPTIONS0, 0x00)

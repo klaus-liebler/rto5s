@@ -210,6 +210,15 @@ inline void set_drive(Pin p, Drive d) noexcept {
     r = (r & ~(3u << field::fun_drv_shift)) | static_cast<std::uint32_t>(d) << field::fun_drv_shift;
 }
 
+/// A pad for an analog function (touch, ADC): GPIO function without input, pulls or output
+/// driver, as ESP-IDF's gpio_config_as_analog (its RTC IO part is the analog driver's).
+inline void analog(Pin p) noexcept {
+    detail::set_bit(reg::enable_w1tc, reg::enable1_w1tc, p.number);
+    detail::r(reg::func_out_sel(p.number)) = field::out_sel_gpio;
+    detail::r(reg::io_mux_pad(p.number)) = field::pin_func_gpio << field::mcu_sel_shift |
+                                           static_cast<std::uint32_t>(Drive::mA20) << field::fun_drv_shift;
+}
+
 /// Pad interrupts pending for this CPU (GPIO_PCPU_INT/INT1), as a 64-bit pad mask.
 [[nodiscard]] inline std::uint64_t pending() noexcept {
     return static_cast<std::uint64_t>(detail::r(reg::pcpu_int1)) << 32 | detail::r(reg::pcpu_int);

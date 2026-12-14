@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/temperature.hpp"
@@ -1199,6 +1200,43 @@ alignas(4) std::array<std::uint16_t, 256> i2s_rx{};
 }
 }  // namespace
 
+namespace {
+// Touch sensor on T9 (GPIO9, nothing connected): a free pad measures within the timeout, the
+// same pad held low by its digital output driver cannot charge and times out.
+using Touch = s3::TouchSensor<{.channels = 1u << 9}>;
+
+[[gnu::noinline]] void test_touch() {
+    Touch::init();
+    std::array<std::uint32_t, 3> free{};
+    bool all = true;
+    for (auto& v : free) {
+        const auto r = Touch::read(9);
+        all = all && r.has_value();
+        v = r.value_or(0);
+    }
+    constexpr auto low = std::array{gpio::output({9})};
+    gpio::configure<low>();
+    const auto driven = Touch::read(9);
+    gpio::analog({9});
+    const auto again = Touch::read(9);
+    namespace con = s3::console;
+    con::write("[selftest] touch: T9 free ");
+    for (const auto v : free) {
+        con::write_dec(v);
+        con::write(" ");
+    }
+    con::write(driven ? "driven " : "driven timeout");
+    if (driven) {
+        con::write_dec(*driven);
+    }
+    con::write(", free again ");
+    con::write_dec(again.value_or(0));
+    con::write("\n");
+    selftest::report("Touch: T9 measures when free, times out when its pad is driven low",
+                     all && free[0] > 0 && !driven && again.has_value());
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1222,6 +1260,7 @@ void selftest::target_tests() {
     test_adc();
     test_mcpwm();
     test_i2s();
+    test_touch();
 }
 
 extern "C" {

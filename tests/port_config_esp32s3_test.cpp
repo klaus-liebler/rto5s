@@ -17,6 +17,7 @@
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
@@ -838,4 +839,18 @@ TEST(Esp32s3I2s, MclkDivision) {
     EXPECT_EQ(i::clkm_div_conf({.integer = 4, .numerator = 3, .denominator = 5}), 1u << 27 | 1u << 18 | 1u << 9 | 2u);
     // TX_CONF1 for 16 bits, BCK divider 8: BCK_NO_DLY, MSB_SHIFT, 15 in the three widths, 7, WS 15
     EXPECT_EQ(i::conf1(16, 8, true), 1u << 30 | 1u << 29 | 15u << 24 | 15u << 18 | 15u << 13 | 7u << 7 | 15u);
+}
+
+// Touch sensor fields (touch_sensor_ll.h): the upper voltage limit index splits into DREFH (its
+// two low bits, at 6) and DRANGE (the rest, at 2); the charge speed of channel n sits at 29 - 3n
+// in TOUCH_DAC (0..9) or TOUCH_DAC1 (10..14)
+TEST(Esp32s3Touch, Fields) {
+    namespace t = rtos::port::esp32s3::touch;
+    EXPECT_EQ(t::high_limit_bits(11), 3u << 6 | 2u << 2);   // 2.2 V
+    EXPECT_EQ(t::high_limit_bits(0), 0u);                   // 0.9 V
+    EXPECT_EQ(t::high_limit_bits(15), 3u << 6 | 3u << 2);   // 2.7 V: the reset value
+    EXPECT_EQ(t::speed_shift(0), 29u);
+    EXPECT_EQ(t::speed_shift(9), 2u);
+    EXPECT_EQ(t::speed_shift(10), 29u);
+    EXPECT_EQ(t::speed_shift(14), 17u);
 }

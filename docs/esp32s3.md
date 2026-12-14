@@ -396,6 +396,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   compile time as ESP-IDF does. Self-test 34: 48 kHz 16-bit, data out and back in on GPIO14,
   128 samples in order in 2.67 ms, board and QEMU (patch 0019). Not yet: slave mode, TDM, PDM,
   mono, continuous (ring) streaming.
+- Touch sensor (`touch.hpp`): `TouchSensor<{channels, charge_times, limits, speed, timeout}>`,
+  one channel at a time by software start (ESP-IDF's oneshot scanning), raw counts, nothing on
+  timeout; `gpio::analog(pin)` frees the pad. Self-test 35: T9 (GPIO9) free reads about 24400
+  three times on the board, driven low by its output it times out (QEMU: patch 0020). Not yet: FSM
+  timer scanning, benchmarks/thresholds/filters, deep-sleep wake-up, waterproof, proximity.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT
