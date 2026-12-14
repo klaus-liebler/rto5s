@@ -463,8 +463,18 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   which the sleep state machine powers down); the template's literal pool goes into IRAM by a rule
   in `esp32s3.ld`. Self-test 46: board 2080 RTC ticks for 2000 requested, 16.2 ms (RC_SLOW about
   128 kHz; the systimer keeps counting, XTAL stays on), cause RTC timer, 240 MHz again; QEMU patch
-  0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Not yet: GPIO/UART wake-up, deep sleep,
-  powering domains down, the kernel's idle hook.
+  0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Not yet: GPIO/UART wake-up, powering
+  domains down in light sleep, the kernel's idle hook.
+- Deep sleep (`sleep.hpp`): `sleep::deep_sleep<clocks>(ticks)` with `esp_deep_sleep_start`'s
+  power-down set (digital part, Wi-Fi, RTC peripherals, VDDSDIO, XTAL, 8 MHz oscillator; RTC
+  memories and regulator kept, not the ultra-low mode). The wake-up is a reset: the ROM boots the
+  image again (STORE6 cleared: no wake stub), `reset_cause()` is `deep_sleep_reset`,
+  `wakeup_cause()` the timer, and objects marked `RTOS_RTC_NOINIT` (`.rtc_noinit` in the RTC fast
+  memory, 8 KB at 0x600FE000, never initialised) kept their values. Self-test: the first boot
+  marks the RTC memory and sleeps 2000 ticks before the kernel tests, test 47 checks the wake-up
+  (board: 3348 ticks = about 25 ms past the alarm for the ROM's boot). QEMU patch 0031: SLEEP_EN
+  with DIG_PWC.DG_WRAP_PD_EN stalls both cores, the alarm resets the system with DEEPSLEEP_RESET,
+  and the RTC timer and wake-up cause survive that reset (the RTC domain stays powered).
 - AMP on the APP CPU (`app_cpu.hpp`): `app_cpu::start(entry, stack)` opens core 1's cache buses,
   takes it out of stall, clock gate and reset and hands the ROM the entry
   (`rtos_esp32s3_entry_core1` in `startup.cpp`, as ESP-IDF's `start_other_core` /
@@ -475,7 +485,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   and measured values, the network core's OPC UA / Modbus servers read snapshots, and one more
   Seqlock for the set points the other way), `rtos::SpinLock` where both cores write, `SpscRing`
   for streams. Cross-core interrupts: FROM_CPU_INTR0..3 through the other core's interrupt
-  matrix (`intmatrix::map(source, 1)`). Self-test 47: core 1 publishes an image every tick of
+  matrix (`intmatrix::map(source, 1)`). Self-test 48: core 1 publishes an image every tick of
   its kernel, core 0 reads ~90000 snapshots in 50 ms without a torn one, five requests through
   FROM_CPU_INTR3 are answered by a thread on core 1 (board and QEMU, which already models core 1's
   reset and the second matrix).

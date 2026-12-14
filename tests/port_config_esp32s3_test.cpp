@@ -1026,6 +1026,12 @@ TEST(Esp32s3Sleep, WaitTimesAndFields) {
     EXPECT_EQ(sl::reg::wakeup_cause - sl::reg::base, 0x130u);
     EXPECT_EQ(sl::dig_reg_ext_rtc_dreg_sleep.reg, 5);
     EXPECT_EQ(sl::dig_reg_ext_dig_dreg_sleep.reg, 7);
+    // deep sleep: PD_CUR/BIAS_SLEEP deep and monitor 1, DBG_ATTEN_DEEP_SLP 14, DBG_ATTEN_MONITOR 0
+    EXPECT_EQ(sl::bias_conf_deep, 0x003B'C000u);
+    EXPECT_EQ(sl::bias_conf_deep & ~sl::reg::bias_conf_sleep_mask, 0u);
+    EXPECT_EQ(sl::reg::reset_state - sl::reg::base, 0x38u);
+    EXPECT_EQ(sl::reg::store6 - sl::reg::base, 0xC8u);
+    EXPECT_EQ(sl::reg::dig_iso - sl::reg::base, 0x94u);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the

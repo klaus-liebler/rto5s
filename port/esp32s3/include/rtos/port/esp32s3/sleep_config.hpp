@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// ESP32-S3 light sleep (sleep.hpp): the RTC_CNTL registers and values it writes, and the wait-time
+// ESP32-S3 light and deep sleep (sleep.hpp): the RTC_CNTL registers and values it writes, and the wait-time
 // computation, apart from the run-time code (host tests: tests/port_config_esp32s3_test.cpp).
 // Register fields: components/soc/esp32s3/register/soc/rtc_cntl_reg.h; values: ESP-IDF v6.0
 // esp_hw_support/port/esp32s3/include/soc/rtc.h, regi2c_dig_reg.h.
@@ -20,7 +20,18 @@ inline constexpr std::uintptr_t options0 = base + 0x00, slp_timer0 = base + 0x04
                                 wakeup_state = base + 0x3C, int_raw = base + 0x44, int_clr = base + 0x4C,
                                 slp_reject_conf = base + 0x68, clk_conf = base + 0x74, sdio_conf = base + 0x7C,
                                 bias_conf = base + 0x80, rtc = base + 0x84, pwc = base + 0x88,
-                                regulator_drv_ctrl = base + 0x8C, dig_pwc = base + 0x90, wakeup_cause = base + 0x130;
+                                regulator_drv_ctrl = base + 0x8C, dig_pwc = base + 0x90, wakeup_cause = base + 0x130,
+                                ana_conf = base + 0x34, reset_state = base + 0x38, dig_iso = base + 0x94,
+                                store6 = base + 0xC8;
+// OPTIONS0: BB_I2C_FORCE_PU [7]
+inline constexpr std::uint32_t bb_i2c_force_pu = 1u << 7;
+// ANA_CONF
+inline constexpr std::uint32_t txrf_i2c_pu = 1u << 27, rfrx_pbus_pu = 1u << 28, ckgen_i2c_pu = 1u << 30,
+                               pll_i2c_pu = 1u << 31;
+// RESET_STATE: RESET_CAUSE_PROCPU [5:0]
+inline constexpr std::uint32_t reset_cause_procpu_mask = 0x3F;
+// DIG_ISO: WIFI_FORCE_NOISO [29]
+inline constexpr std::uint32_t wifi_force_noiso = 1u << 29;
 // OPTIONS0
 inline constexpr std::uint32_t xtl_force_pu = 1u << 13;
 // SLP_TIMER1
@@ -52,11 +63,12 @@ inline constexpr std::uint32_t bias_conf_sleep_mask = 0xFu << 14 | 0xFu << 18 | 
 // RTC (RTC_CNTL_REG)
 inline constexpr std::uint32_t regulator_force_pu = 1u << 31;
 // PWC
-inline constexpr std::uint32_t fastmem_force_lpu = 1u << 8, slowmem_force_lpu = 1u << 11, pd_en = 1u << 20;
+inline constexpr std::uint32_t fastmem_force_lpu = 1u << 8, slowmem_force_lpu = 1u << 11, pd_en = 1u << 20,
+                               pwc_force_iso = 1u << 4, pwc_force_noiso = 1u << 5, pwc_force_pu = 1u << 19;
 // REGULATOR_DRV_CTRL: DG_VDD_DRV_B_SLP [19:12]
 inline constexpr std::uint32_t dg_vdd_drv_b_slp_shift = 12, dg_vdd_drv_b_slp_mask = 0xFFu << 12;
 // DIG_PWC
-inline constexpr std::uint32_t lslp_mem_force_pu = 1u << 4, dg_peri_pd_en = 1u << 28, cpu_top_pd_en = 1u << 29,
+inline constexpr std::uint32_t lslp_mem_force_pu = 1u << 4, wifi_force_pu = 1u << 18, dg_peri_pd_en = 1u << 28, cpu_top_pd_en = 1u << 29,
                                wifi_pd_en = 1u << 30, dg_wrap_pd_en = 1u << 31;
 }  // namespace reg
 
@@ -66,6 +78,18 @@ inline constexpr std::uint32_t dg_vdd_drv_b_slp_default = 0xF;
 inline constexpr std::uint32_t pll_buf_wait_slp_cycles = 1, ck8m_wait_slp_cycles = 4, xtl_buf_wait_slp_us = 250;
 inline constexpr std::uint32_t touch_start_wait_in_sleep = 0xFF, touch_start_wait_default = 0x10;
 inline constexpr std::uint32_t rtc_timer_trig_en = 1u << 3;  // RTC_TIMER_TRIG_EN
+// deep sleep (rtc_sleep_get_default_config with esp_deep_sleep_start's flags: digital part, VDDSDIO,
+// 8 MHz oscillator, XTAL, Wi-Fi and RTC peripherals powered down; RTC memories kept; not the
+// ultra-low mode: the RTC regulator stays on)
+inline constexpr std::uint32_t dbg_atten_deepsleep_default = 14;  // RTC_CNTL_DBG_ATTEN_DEEPSLEEP_DEFAULT
+inline constexpr std::uint32_t biasslp_default = 1, pd_cur_default = 1;  // *_SLEEP_DEFAULT, *_MONITOR_DEFAULT
+inline constexpr std::uint32_t pll_buf_wait_default = 20, xtl_buf_wait_default = 100, ck8m_wait_default = 20;
+/// BIAS_CONF for deep sleep: PD_CUR_DEEP_SLP, PD_CUR_MONITOR, BIAS_SLEEP_DEEP_SLP,
+/// BIAS_SLEEP_MONITOR = 1 (default: off), DBG_ATTEN_DEEP_SLP 14, DBG_ATTEN_MONITOR 0.
+inline constexpr std::uint32_t bias_conf_deep = pd_cur_default << 14 | pd_cur_default << 15 | biasslp_default << 16 |
+                                                biasslp_default << 17 | dbg_atten_deepsleep_default << 18;
+/// RTC_CNTL_RESET_STATE.RESET_CAUSE_PROCPU after a deep sleep (DEEPSLEEP_RESET, esp_rom reset reasons).
+inline constexpr std::uint32_t deep_sleep_reset = 5;
 // the analog bus (regi2c_dig_reg.h): the core LDOs' sleep voltages
 inline constexpr clock::regi2c::Field dig_reg_ext_rtc_dreg_sleep{0x6D, 1, 5, 4, 0};
 inline constexpr clock::regi2c::Field dig_reg_ext_dig_dreg_sleep{0x6D, 1, 7, 4, 0};

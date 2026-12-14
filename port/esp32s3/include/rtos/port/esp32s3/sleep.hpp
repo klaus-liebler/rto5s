@@ -17,6 +17,13 @@
 // The sequence runs from IRAM (flatten: nothing it calls is left in flash; the analog bus is the
 // ROM's), with interrupts off: the flash clock comes from the PLL, which the sleep state machine
 // powers down, until step 5 has configured it again.
+// Deep sleep (deep_sleep): the same steps with esp_deep_sleep_start's power-down flags
+// (rtc_sleep_init with deep_slp: the digital part, Wi-Fi, RTC peripherals, VDDSDIO, XTAL and the
+// 8 MHz oscillator off, the RTC memories and the RTC regulator kept; rtc_sleep_low_init with the
+// deep sleep wait times). The wake-up is a reset: the ROM boots the image again, reset_cause()
+// says deep_sleep_reset, wakeup_cause() why, and objects marked RTOS_RTC_NOINIT (RTC fast memory,
+// not initialised by the start-up) kept their values. No wake stub: STORE6 (the ROM's stub entry)
+// is cleared, so the ROM boots normally.
 // Registers and values: sleep_config.hpp.
 #pragma once
 
@@ -26,6 +33,10 @@
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/sleep_config.hpp"
 #include "rtos/port/xtensa/core.hpp"
+
+/// Objects in the RTC fast memory (esp32s3.ld .rtc_noinit, 0x600FE000, 8 KB): kept across deep
+/// sleep, any value after power-on - check a magic word before trusting them.
+#define RTOS_RTC_NOINIT [[gnu::section(".rtc_noinit")]]
 
 namespace rtos::port::esp32s3::sleep {
 
@@ -43,6 +54,11 @@ inline void field(std::uintptr_t a, std::uint32_t mask, std::uint32_t v) noexcep
     const std::uint64_t lo = detail::read(reg::time0);
     return lo | static_cast<std::uint64_t>(detail::read(reg::time1) & 0xFFFF) << 32;
 }
+
+/// Why the PRO CPU was reset last (RESET_CAUSE_PROCPU: deep_sleep_reset after a deep sleep).
+[[nodiscard]] inline std::uint32_t reset_cause() noexcept { return detail::read(reg::reset_state) & reg::reset_cause_procpu_mask; }
+/// What ended the last sleep (SLP_WAKEUP_CAUSE: rtc_timer_trig_en for the timer).
+[[nodiscard]] inline std::uint32_t wakeup_cause() noexcept { return detail::read(reg::wakeup_cause) & 0x1FFFF; }
 
 struct Result {
     bool rejected;            ///< the sleep was refused (SLP_REJECT), never with no reject source
@@ -101,7 +117,7 @@ template <clock::ClockTree T>
     const bool rejected = (read(int_raw) & slp_reject_int) != 0;
     write(int_clr, slp_reject_int | slp_wakeup_int);
     field(timer2, touch_start_wait_mask, touch_start_wait_default << touch_start_wait_shift);
-    const Result r{rejected, read(wakeup_cause) & 0x1FFFF};
+    const Result r{rejected, read(reg::wakeup_cause) & 0x1FFFF};
 
     // 5. the clock tree again (the PLL was powered down while asleep)
     clock::configure<T>();
@@ -109,6 +125,76 @@ template <clock::ClockTree T>
     return r;
 }
 }  // namespace detail
+
+namespace detail {
+/// Deep sleep: steps 1-4 with the deep sleep configuration; returns only if the sleep was rejected
+/// (then after step 5).
+template <clock::ClockTree T>
+[[gnu::section(".iram1.sleep"), gnu::noinline, gnu::flatten]] Result enter_deep(std::uint32_t ticks) noexcept {
+    using namespace reg;
+    std::uint32_t ps;
+    __asm volatile("rsil %0, 15" : "=r"(ps)::"memory");
+    const std::uint64_t alarm = rtc_time() + ticks;
+    clock::detail::cpu_to_xtal(0);
+    ets_update_cpu_frequency(clock::xtal_mhz);
+    write(store6, 0);  // no wake stub
+
+    // rtc_sleep_init: Wi-Fi and RTC peripherals powered down, CPU and digital peripherals with the
+    // digital wrap (DG_WRAP_PD_EN)
+    clear(dig_iso, wifi_force_noiso);
+    clear(dig_pwc, wifi_force_pu | cpu_top_pd_en | dg_peri_pd_en);
+    set(dig_pwc, wifi_pd_en);
+    clear(pwc, pwc_force_noiso | pwc_force_iso | pwc_force_pu);
+    set(pwc, pd_en);
+    clock::detail::write(dig_reg_ext_rtc_dreg_sleep, static_cast<std::uint8_t>(dbias_1v10));
+    clock::detail::write(dig_reg_ext_dig_dreg_sleep, 0);
+    field(bias_conf, bias_conf_sleep_mask, bias_conf_deep);
+    set(dig_pwc, dg_wrap_pd_en);
+    clear(ana_conf, ckgen_i2c_pu | pll_i2c_pu | rfrx_pbus_pu | txrf_i2c_pu);
+    clear(options0, bb_i2c_force_pu);
+    set(dig_pwc, lslp_mem_force_pu);
+    set(pwc, fastmem_force_lpu | slowmem_force_lpu);
+    set(rtc, regulator_force_pu);
+    clear(clk_conf, ck8m_force_pu);
+    clear(sdio_conf, sdio_force);
+    set(sdio_conf, sdio_pd_en);
+    set(slp_reject_conf, light_slp_reject_en | deep_slp_reject_en);
+    field(timer2, touch_start_wait_mask, touch_start_wait_in_sleep << touch_start_wait_shift);
+    clear(options0, xtl_force_pu);
+    clear(clk_conf, xtal_global_force_nogating);
+
+    // rtc_sleep_low_init (deep sleep), the alarm
+    field(timer1, pll_buf_wait_mask | xtl_buf_wait_mask | ck8m_wait_mask,
+          pll_buf_wait_default << pll_buf_wait_shift | xtl_buf_wait_default << xtl_buf_wait_shift |
+              ck8m_wait_default << ck8m_wait_shift);
+    write(slp_timer0, static_cast<std::uint32_t>(alarm));
+    write(slp_timer1, static_cast<std::uint32_t>(alarm >> 32) & 0xFFFF);
+    write(int_clr, main_timer_int);
+    set(slp_timer1, main_timer_alarm_en);
+
+    // rtc_sleep_start: the wake-up is a reset; only a reject comes back here
+    field(wakeup_state, wakeup_ena_mask, rtc_timer_trig_en << wakeup_ena_shift);
+    field(slp_reject_conf, sleep_reject_ena_mask, 0);
+    write(int_clr, slp_reject_int | slp_wakeup_int);
+    set(state0, slp_reject_cause_clr);
+    set(state0, sleep_en);
+    while ((read(int_raw) & slp_reject_int) == 0) {
+    }
+    write(int_clr, slp_reject_int | slp_wakeup_int);
+    clear(dig_pwc, dg_wrap_pd_en);
+    const Result r{true, 0};
+    clock::configure<T>();
+    __asm volatile("wsr %0, ps\n rsync" ::"r"(ps) : "memory");
+    return r;
+}
+}  // namespace detail
+
+/// Deep sleep for `ticks` RTC_SLOW ticks; the wake-up is a reset (see the top). Flush the
+/// console and stop the APP CPU's work first. Returns only if the chip refused the sleep.
+template <clock::ClockTree T>
+Result deep_sleep(std::uint32_t ticks) noexcept {
+    return detail::enter_deep<T>(ticks);
+}
 
 /// Light sleep for `ticks` RTC_SLOW ticks (about 7.4 us each on RC_SLOW). Interrupts are off for
 /// the whole call; the console should be flushed before (its clock changes). Returns how it ended.

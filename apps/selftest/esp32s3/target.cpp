@@ -102,6 +102,44 @@ void spare_sources(unsigned cpu_int) noexcept {
         }
     }
 }
+
+// ---- deep sleep (target::init and test_deep_sleep) ----
+// The first boot marks the RTC fast memory and sleeps deeply for deep_sleep_ticks; the wake-up
+// boots the image again, and init() finds the mark and the reset cause. The kernel tests then run
+// once, after the wake-up.
+constexpr std::uint32_t deep_sleep_magic = 0xD5EE'9A11u;
+constexpr std::uint32_t deep_sleep_ticks = 2000;
+struct DeepSleepMark {
+    std::uint32_t magic;
+    std::uint32_t alarm_lo;  // RTC time the sleep should end at
+    std::uint32_t alarm_hi;
+};
+RTOS_RTC_NOINIT DeepSleepMark deep_mark;
+struct {
+    bool woke;
+    bool rejected;
+    std::uint32_t cause;
+    std::uint64_t alarm;
+    std::uint64_t now;
+} deep_result;
+
+void deep_sleep_stage() noexcept {
+    namespace sl = s3::sleep;
+    if (sl::reset_cause() == sl::deep_sleep_reset && deep_mark.magic == deep_sleep_magic) {
+        deep_result.woke = true;
+        deep_result.cause = sl::wakeup_cause();
+        deep_result.alarm = static_cast<std::uint64_t>(deep_mark.alarm_hi) << 32 | deep_mark.alarm_lo;
+        deep_result.now = sl::rtc_time();
+        deep_mark.magic = 0;
+        return;
+    }
+    const std::uint64_t alarm = sl::rtc_time() + deep_sleep_ticks;
+    deep_mark = {deep_sleep_magic, static_cast<std::uint32_t>(alarm), static_cast<std::uint32_t>(alarm >> 32)};
+    s3::console::write("\n[selftest] deep sleep for 2000 RTC ticks\n");
+    s3::console::flush();
+    deep_result.rejected = sl::deep_sleep<target::clocks>(deep_sleep_ticks).rejected;
+    deep_mark.magic = 0;
+}
 }  // namespace
 
 namespace target {
@@ -109,6 +147,7 @@ namespace target {
 void init() noexcept {
     rtos::port::esp32s3::clock::configure<clocks>();
     s3::systimer::enable();
+    deep_sleep_stage();
 }
 
 void trigger(unsigned index, IrqClass irq_class) noexcept {
@@ -1818,6 +1857,25 @@ void core1_main() noexcept {
     kernel1.start();
 }
 
+// Deep sleep (deep_sleep_stage, before the kernel tests): this boot is the wake-up from it - reset
+// cause DEEPSLEEP_RESET, wake-up cause RTC timer, the RTC fast memory kept the mark, and the RTC
+// time is past the alarm (by the ROM's boot, less than a second).
+[[gnu::noinline]] void test_deep_sleep() {
+    namespace con = s3::console;
+    const auto& d = deep_result;
+    const std::uint64_t late = d.now - d.alarm;
+    con::write("[selftest] deep sleep: ");
+    con::write(d.woke ? "woke" : (d.rejected ? "rejected" : "no wake-up seen"));
+    con::write(", cause ");
+    con::write_hex(d.cause);
+    con::write(", RTC time ");
+    con::write_dec(static_cast<std::uint32_t>(late));
+    con::write(" ticks past the alarm\n");
+    selftest::report("Deep sleep: the RTC timer wakes the chip, RTC memory and time are kept",
+                     d.woke && (d.cause & s3::sleep::rtc_timer_trig_en) != 0 && d.now >= d.alarm &&
+                         late < s3::sleep::rc_slow_hz);
+}
+
 [[gnu::noinline]] void test_amp() {
     namespace con = s3::console;
     s3::intmatrix::map(target::spare_irqs[amp_ipi_index]) = s3::intmatrix::disabled;  // core 0 stays out
@@ -1901,6 +1959,7 @@ void selftest::target_tests() {
     test_dedic_gpio();
     test_assist_debug();
     test_light_sleep();
+    test_deep_sleep();
     test_amp();
 }
 

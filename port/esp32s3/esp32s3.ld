@@ -114,6 +114,16 @@ SECTIONS
     }
     ASSERT(_rtos_ext_ram_bss_end <= 0x3E000000, "RTOS_EXT_RAM objects exceed the 2 MB PSRAM window")
 
+    /* RTC fast memory (rtos/port/esp32s3/sleep.hpp, RTOS_RTC_NOINIT): kept across deep sleep, never
+     * initialised (the ROM does not load it) */
+    .rtc_noinit 0x600FE000 (NOLOAD) :
+    {
+        *(.rtc_noinit .rtc_noinit.*)
+        . = ALIGN(4);
+        _rtos_rtc_noinit_end = ABSOLUTE(.);
+    }
+    ASSERT(_rtos_rtc_noinit_end <= 0x60100000, "RTOS_RTC_NOINIT objects exceed the 8 KB RTC fast memory")
+
     .flash.text ORIGIN(irom) :
     {
         *(.literal .text .literal.* .text.* .stub .gnu.linkonce.literal.* .gnu.linkonce.t.*.literal .gnu.linkonce.t.*)
