@@ -138,3 +138,40 @@ TEST(Esp32s3WifiPhy, RfPllDivider) {
     EXPECT_EQ(pf::rfpll_divider(2400, 0, 30), (std::array<std::uint8_t, 3>{48, 0, 65}));
     EXPECT_EQ(pf::rfpll_divider(2412, 1, 0)[0], static_cast<std::uint8_t>(4 * 2412000 / 78000 - 32));
 }
+
+// The TX gain steps (libphy's tx_gain_set): powers relative to the reference step, which is 0
+// (docs/esp32s3-wifi-hw/phy.md, "Gain tables").
+TEST(Esp32s3WifiPhy, TxGainSteps) {
+    namespace pf = rtos::port::esp32s3::wifi::phy_format;
+    constexpr auto t = pf::tx_gain_steps(false);
+    static_assert(t.reference == 8 && t.power[8] == 0);
+    EXPECT_EQ(t.power[0], 55);    // 48 - (-7)
+    EXPECT_EQ(t.power[17], -141);  // -148 - (-7)
+    EXPECT_EQ(t.code[0], 127);
+    EXPECT_EQ(t.word[0], 160);
+    constexpr auto p1 = pf::tx_gain_steps(true);
+    static_assert(p1.reference == 6 && p1.power[6] == 0);
+    EXPECT_EQ(p1.power[0], 40);
+    EXPECT_EQ(p1.word[1], 256);
+    EXPECT_EQ(p1.code[17], 2);
+}
+
+// The RX gain tables (libphy's gen_rx_gain_table on libphy's stage tables): first and last
+// entries, the restart at each stage end and the number of entries (docs/esp32s3-wifi-hw/phy.md,
+// "Gain tables").
+TEST(Esp32s3WifiPhy, RxGainTables) {
+    namespace pf = rtos::port::esp32s3::wifi::phy_format;
+    constexpr auto t1 = pf::rx_gain_table(pf::rx_stages_1, 22);
+    static_assert(t1.entries == 80);
+    auto entry = [](const pf::RxGainTable& t, unsigned k) {
+        return static_cast<std::uint16_t>(t.words[k / 2] >> (16 * (k % 2)));
+    };
+    EXPECT_EQ(entry(t1, 0), 0xA000u);  // stage 0, gain 0
+    EXPECT_EQ(entry(t1, 6), 0xA008u);  // gain 6: VGA step 1 (code 1 * 8), fine step 0
+    EXPECT_EQ(entry(t1, 7), 0x8400u);  // gain 7 = stage 0's end: stage 1 from its start 0
+    EXPECT_EQ(entry(t1, 80), 0xFE6Du);
+    constexpr auto t0 = pf::rx_gain_table(pf::rx_stages_0, 25);
+    static_assert(t0.entries == 87);
+    EXPECT_EQ(entry(t0, 19), 0x8428u);  // gain 12: VGA step 2 (code 5 * 8), fine step 0
+    EXPECT_EQ(entry(t0, 87), 0xFEEAu);
+}

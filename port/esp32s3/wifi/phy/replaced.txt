@@ -36,3 +36,5 @@ phy_wakeup_init
 phy_close_rf
 rf_init
 bb_init
+tx_gain_set
+set_rx_gain_table

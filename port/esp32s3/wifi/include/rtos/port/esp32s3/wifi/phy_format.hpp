@@ -27,4 +27,88 @@ constexpr std::array<std::uint8_t, 3> rfpll_divider(std::uint32_t mhz, std::uint
     return out;
 }
 
+/// The TX gain steps libphy puts into phy_param at the start (tx_gain_set): per step a gain
+/// code byte (phy_param 0x0E + i), a 16-bit gain word (0x20 + 2 i) and the step's power in
+/// 0.25 dB relative to the reference step (0x44 + 2 i; reference index at 0x20C). Two sets:
+/// chip package version 1, and all others. Values from libphy's rodata (phy_tx_gain.o).
+struct TxGainSteps {
+    std::array<std::uint8_t, 18> code;
+    std::array<std::uint16_t, 18> word;
+    std::array<std::int16_t, 18> power;  // relative to power[reference]
+    std::uint8_t reference;
+};
+
+consteval TxGainSteps tx_gain_steps(bool package1) {
+    constexpr std::array<std::uint8_t, 18> code_pkg1 = {127, 127, 127, 127, 111, 95, 79, 75, 71,
+                                                       55,  54,  67,  51,  50,  19, 6,  3,  2};
+    constexpr std::array<std::uint8_t, 18> code = {127, 127, 127, 127, 127, 111, 95, 107, 119,
+                                                  87,  115, 82,  81,  49,  48,  32, 16,  0};
+    constexpr std::array<std::uint16_t, 18> word_pkg1 = {32, 256, 128};
+    constexpr std::array<std::uint16_t, 18> word = {160, 32, 256, 128};
+    constexpr std::array<std::int16_t, 18> power_pkg1 = {40, 32,  24,  16,  12,  6,   0,    -10,  -24,
+                                                         -31, -40, -47, -55, -64, -79, -88, -103, -112};
+    constexpr std::array<std::int16_t, 18> power = {48,  40,  32,  24,  16,  12,   6,    0,    -7,
+                                                    -16, -30, -53, -63, -78, -99, -110, -124, -148};
+    TxGainSteps t{package1 ? code_pkg1 : code, package1 ? word_pkg1 : word, package1 ? power_pkg1 : power,
+                  static_cast<std::uint8_t>(package1 ? 6 : 8)};
+    const std::int16_t ref = t.power[t.reference];
+    for (auto& p : t.power) {
+        p = static_cast<std::int16_t>(p - ref);
+    }
+    return t;
+}
+
+/// An RX gain table (libphy's gen_rx_gain_table): 16-bit entries, two per word (even entry in the
+/// low half), for the gains `first`..`max` in 1 dB steps. Each entry: the LNA/mixer code of the
+/// current stage in bits 8..15, the VGA's coarse step (gain / 6, a code from `vga`) times 8 plus
+/// the fine step (gain % 6) below. The gain restarts at the next stage's start when it reaches the
+/// current stage's end (stage start + stage span), skipping stages with span 0. `entries` is the
+/// index of the last entry written (85 if the table would exceed 127 entries).
+struct RxGainTable {
+    std::array<std::uint32_t, 64> words;
+    std::uint8_t entries;
+};
+
+struct RxGainStages {
+    std::array<std::uint8_t, 9> code;   // LNA/mixer code per stage
+    std::array<std::int8_t, 15> span;   // gain span per stage (0: skip)
+    std::array<std::uint8_t, 15> start;  // first gain per stage
+};
+
+consteval RxGainTable rx_gain_table(const RxGainStages& s, unsigned max) {
+    constexpr std::array<std::uint16_t, 5> vga = {0, 1, 5, 13, 29};
+    constexpr unsigned stages = 9;
+    RxGainTable t{};
+    unsigned g = s.start[0];
+    unsigned j = 0;
+    for (unsigned k = 0;; ++k, ++g) {
+        if (static_cast<int>(g) == s.span[j] + static_cast<std::int8_t>(s.start[j]) && j < stages - 1) {
+            do {
+                ++j;
+            } while (s.span[j] == 0 && j < stages - 1);
+            g = s.start[j];
+        }
+        const unsigned q = g / 6;
+        const auto entry = static_cast<std::uint16_t>((s.code[j] << 8) + ((vga[q] * 8) & 0xFFFF) + g - 6 * q);
+        t.words[k / 2] |= k % 2 == 0 ? entry : static_cast<std::uint32_t>(entry) << 16;
+        if (g > max) {
+            t.entries = static_cast<std::uint8_t>(k);
+            return t;
+        }
+        if (k + 1 == 127) {
+            t.entries = 85;
+            return t;
+        }
+    }
+}
+
+/// The two RX gain tables of the start (libphy's set_rx_gain_table, values from libphy's rodata,
+/// phy_rx_gain.o): table 1 up to gain 22, table 0 up to gain 25.
+inline constexpr RxGainStages rx_stages_1 = {{0xA0, 0x84, 0x86, 0xE2, 0xE8, 0xD0, 0xF4, 0xF8, 0xFE},
+                                             {7, 9, 8, 5, 8, 12, 11, 7},
+                                             {0, 0, 0, 0, 0, 0, 4, 8, 10}};
+inline constexpr RxGainStages rx_stages_0 = {{0xA0, 0x84, 0x8E, 0xE8, 0xEE, 0xD2, 0xF2, 0xF8, 0xFE},
+                                             {7, 13, 10, 5, 12, 8, 5, 9},
+                                             {0, 0, 0, 0, 0, 0, 4, 4, 8}};
+
 }  // namespace rtos::port::esp32s3::wifi::phy_format

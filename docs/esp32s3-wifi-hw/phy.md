@@ -242,3 +242,26 @@ The trace check also compares phy_param: `esp32s3_wifi_radio` prints a hash of e
 after the start and after the scan ("PHYPARAM" lines), and both runs must agree. The bench
 exercises the full calibration (first start) and the second start; mode "none" is reviewed
 only.
+
+## Gain tables
+
+Computed at compile time from libphy's constants (`phy_format.hpp`, host tests
+`Esp32s3WifiPhy.TxGainSteps` and `Esp32s3WifiPhy.RxGainTables`); at run time only copied.
+
+`tx_gain_set`: 18 TX gain steps into phy_param: a code byte each (0x00E + i), a 16-bit word
+(0x020 + 2 i) and the step's power in 0.25 dB (0x044 + 2 i) relative to a reference step
+(index at 0x20C: 6 for package version 1, else 8). Two sets from libphy's rodata, by package
+version (phy_param 0x20D).
+
+`set_rx_gain_table(mhz, stage)`: phy_param 0x0F1 = the code of table 0's stage `9 - stage`
+(from the end). Once (flags bit 9): two RX gain tables (`gen_rx_gain_table`: 16-bit entries
+for the gains from the first stage's start upward in 1 dB steps; entry = stage code << 8 |
+VGA coarse code (gain / 6, codes 0 1 5 13 29) * 8 + gain % 6; when the gain reaches a stage's
+start + span, the next stage with a span begins at its own start; the table ends after the
+first entry above the maximum, 22 for table 1, 25 for table 0, giving 81 and 88 entries);
+phy_param 0x1F5 and 0x1F6 = the last entry, at most 76 and 82; both tables calibrated at `mhz`
+(`set_rx_gain_param`, libphy) and written into the gain memory (`wr_rx_gain_mem`, libphy);
+flags bit 9 set. Always: AGC 0x02C bits 8..14 = last entry of table 0, AGC 0x13C bits 18..24 =
+the same at most 76, AGC 0x0D0 bits 17..24 = 0x53, 0x60011848 bits 16..23 = 0x53, AGC 0x0A4
+bits 15..21 = last entry of table 1, FE 0x07C bits 11, 12, 27, 28 set; if phy_param 0x2DA,
+phy_param 0x0D4 and 0x2DC = the last entries minus 5 in each byte.

@@ -139,7 +139,7 @@ if(RTOS_ESP_IDF)
     add_dependencies(rtos_esp32s3_wifi_radio rtos_esp32s3_libphy)
     add_library(rtos_esp32s3_phy OBJECT wifi/src/phy_feature.cpp wifi/src/phy_rf.cpp
                 wifi/src/phy_reg.cpp wifi/src/phy_channel.cpp
-                wifi/src/phy_init.cpp)
+                wifi/src/phy_init.cpp wifi/src/phy_gain.cpp)
     target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
     target_include_directories(rtos_esp32s3_phy PRIVATE wifi/include)
     target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)

@@ -175,20 +175,24 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the channel and the start-up sequence (`rfpll`, `phy_init`, `phy_api`) with `phy_param` as an
   own structure, then the calibrations (`rx_cal`, `tx_cal`, `analog_cal`, `pwdet`, `track`):
   from their behaviour where the trace explains it, else as assembly (decision 1).
-- Board profile (Klaus, 2026-12-14), optional per build tree: a step before compiling reads the
-  board's eFuse trims (package version, bias, temperature sensor and ADC trims, MAC as the chip's
-  identity) and, if asked, runs the full calibration on the board (a small calibration firmware
-  that prints the calibration data and the phy_param fields it fills). A generator turns both
-  into a header in the build tree (never in the repository: board data, like the Wi-Fi
-  credentials), with the values as constexpr. With a profile the firmware starts in the mode
+- Board profile (Klaus, 2026-12-14), optional per build tree. The frame is the build pipeline's
+  (`docs/build-pipeline.md`, "Board profile": `builder board read`, the board archive with
+  `board_info.json`, the cache variable `RTOS_BOARD`, `board_profile.hpp` in the build tree);
+  this plan defines the ESP32-S3 PHY content: the eFuse fields (package version, bias, temperature
+  sensor and ADC trims; the MAC is the profile's identity), a calibration firmware that runs the
+  full calibration on the board and prints the calibration data and the phy_param fields it
+  fills, its output stored by the builder as `esp32s3_phy.json` next to `board_info.json`, and
+  the generator that renders it into the constexpr structure the PHY code reads (never in the
+  repository: board data, like the Wi-Fi credentials). With a profile the firmware starts in the mode
   "use stored data" from the compiled-in values: no eFuse decoding, no calibration at start, no
   calibration data in flash, and the calibration code can be left out of the image; at run time
   only the temperature tracking (`phy_track`) remains. The firmware compares the chip's MAC with
   the profile's at start; on a different chip it calibrates at run time if the calibration code
   is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
   parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
-- Replaced: 34 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
-  PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start"), on libphy's `phy_param` (layout in
+- Replaced: 36 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+  PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start") and the gain tables as
+  compile-time tables ("Gain tables"), on libphy's `phy_param` (layout in
   the same file) and through the ROM's function table (`phy_rom.hpp`).
 
 ## Testing without a Wi-Fi network
