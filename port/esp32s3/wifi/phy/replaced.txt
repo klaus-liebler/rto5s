@@ -38,3 +38,12 @@ rf_init
 bb_init
 tx_gain_set
 set_rx_gain_table
+get_tone_sar_dout
+get_sar_sig_ref
+get_fm_sar_dout
+txtone_linear_pwr
+get_power_db
+ram_read_sar2_code
+txcal_work_mode
+txcal_debuge_mode
+save_pbus_reg

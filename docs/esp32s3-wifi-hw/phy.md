@@ -265,3 +265,26 @@ flags bit 9 set. Always: AGC 0x02C bits 8..14 = last entry of table 0, AGC 0x13C
 the same at most 76, AGC 0x0D0 bits 17..24 = 0x53, 0x60011848 bits 16..23 = 0x53, AGC 0x0A4
 bits 15..21 = last entry of table 1, FE 0x07C bits 11, 12, 27, 28 set; if phy_param 0x2DA,
 phy_param 0x0D4 and 0x2DC = the last entries minus 5 in each byte.
+
+## Power detector
+
+The TX calibrations and the power control measure the transmitted tone with the power detector,
+read through the SAR ADC (`phy_pwdet.cpp`).
+
+- `get_tone_sar_dout(n)`: n times `pwdet_tone_start` and ROM `read_sar_dout` (the eight result
+  words at 0x6000E080..0x6000E09C, 13 bits each); returns the mean of word 1.
+- `get_sar_sig_ref(dout, &signal, &reference)`: signal = dout + 50, reference = phy_param 0x0DC,
+  each minus the detector's zero (phy_param 0x0DA), 0 if below.
+- `get_fm_sar_dout`: the same with the mean of 2 measurements.
+- `txtone_linear_pwr`: twice signal * 1024 / reference (reference 0 counts as 1), summed.
+- `get_power_db(offset)`: offset + ROM `linear_to_db(signal, 3)` - `linear_to_db(reference, 3)`.
+- `ram_read_sar2_code`: ROM `pkdet_vol_start`, then word 1 of the SAR results.
+- `txcal_debuge_mode`: TX clock on, pbus debug mode, TX on at the reference gain step (code and
+  word from phy_param 0x00E/0x020 at index 0x20C), its DC correction (phy_param 0x124 + 8 *
+  ROM `txbbgain_to_index(word)`) through ROM `pbus_set_dco`, ROM `en_pwdet`.
+- `txcal_work_mode`: `stop_tx_tone(1)`, TX clock off, ROM `pbus_xpd_rx_on(0)`, pbus work mode.
+- `save_pbus_reg`: FE 0x0E0..0x0F4 into phy_param 0x2AC..0x2C0.
+
+The QEMU model returns a fixed pseudo-random sequence from the SAR result words when
+`ESP32S3_RADIO_FILL` has bit 5 (the trace check uses 61), so the comparison of phy_param also
+checks the arithmetic on the measurements.

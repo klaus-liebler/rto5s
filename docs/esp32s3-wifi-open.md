@@ -190,9 +190,9 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the profile's at start; on a different chip it calibrates at run time if the calibration code
   is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
   parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
-- Replaced: 36 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+- Replaced: 45 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
   PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start") and the gain tables as
-  compile-time tables ("Gain tables"), on libphy's `phy_param` (layout in
+  compile-time tables ("Gain tables"), the power detector's measurements ("Power detector"), on libphy's `phy_param` (layout in
   the same file) and through the ROM's function table (`phy_rom.hpp`).
 
 ## Testing without a Wi-Fi network

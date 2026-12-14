@@ -167,8 +167,9 @@ if(TARGET rtos_esp32s3_wifi)
             ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_radio_tx.pcap")
         # phase 4: the own PHY functions (port/esp32s3/wifi/phy/replaced.txt) access the radio's
         # registers exactly as libphy's (the same reads and writes in the same order); the PHY's
-        # register blocks FE2, AGC, NRX and BB start with a pattern instead of zeros, so that a
-        # different read-modify-write mask shows (FE filled stops libphy's start-up)
+        # register blocks FE2, AGC, NRX and BB start with a pattern instead of zeros and the power
+        # detector's SAR results vary (bit 5), so that a different read-modify-write mask or
+        # computation shows (FE filled stops libphy's start-up)
         add_test(NAME esp32s3_wifi_phy_trace_qemu
                  COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_phy_trace_check.py
                          $<TARGET_FILE_DIR:esp32s3_wifi_radio_libphy>/esp32s3_wifi_radio_libphy.flash.bin
@@ -176,6 +177,6 @@ if(TARGET rtos_esp32s3_wifi)
                          ${RTOS_QEMU_ESP32} ${CMAKE_CURRENT_BINARY_DIR}/phy_trace)
         set_tests_properties(esp32s3_wifi_phy_trace_qemu PROPERTIES
             FIXTURES_REQUIRED esp32s3_wifi_frames
-            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_RADIO_FILL=29")
+            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_RADIO_FILL=61")
     endif()
 endif()

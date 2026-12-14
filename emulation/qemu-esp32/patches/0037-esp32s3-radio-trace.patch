@@ -57,7 +57,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  
  typedef struct Esp32s3SocState {
      /*< private >*/
-@@ -231,6 +243,16 @@
+@@ -231,8 +243,20 @@
       * 8-bit registers (BBPLL, digital LDOs, ...), addressed by block id and register */
      uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
      uint8_t ana_slave[256][256];
@@ -73,8 +73,12 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    uint32_t wifi_rx_pending;  /* MAC 0x088 written while the MAC still had a list */
      uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
++    uint32_t radio_fill;        /* ESP32S3_RADIO_FILL: bit 5 = varying SAR results */
++    uint32_t sar_seq;           /* their sequence (a linear congruential generator) */
  } Esp32s3SocState;
-@@ -755,7 +777,429 @@
+ 
+ 
+@@ -755,7 +779,430 @@
  }
  
  
@@ -448,6 +452,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    const char *fill = getenv("ESP32S3_RADIO_FILL");
 +    if (fill && *fill) {
 +        const uint32_t blocks = strtoul(fill, NULL, 0); /* bit 0 FE2, 1 FE, 2 AGC, 3 NRX, 4 BB */
++        s->radio_fill = blocks;  /* bit 5: the power detector's SAR results vary (see the read) */
 +        static const uint32_t from[] = { 0x0000, 0x1000, 0x2000, 0x2C00, 0x3000 };
 +        static const uint32_t to[] = { 0x1000, 0x2000, 0x2C00, 0x3000, 0x4000 };
 +        for (int b = 0; b < 5; ++b) {
@@ -505,7 +510,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1208,12 @@
+@@ -764,6 +1211,19 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -515,10 +520,17 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +        if (ana == ESP32S3_ANA_SAR2_STATUS) {
 +            r |= ESP32S3_ANA_SAR2_IDLE;
 +        }
++        /* ESP32S3_RADIO_FILL bit 5: the SAR result words (0x080..0x09C, 13 bits) read a
++         * deterministic sequence instead of 0, so that code computing with the power detector's
++         * results is checked (tools/wifi_phy_trace_check.py) */
++        if ((s->radio_fill & 0x20) && ana >= 0x080 && ana < 0x0A0) {
++            s->sar_seq = s->sar_seq * 1103515245u + 12345u;
++            r = (r & ~0x1FFFu) | ((s->sar_seq >> 16) & 0x1FFFu);
++        }
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1238,15 @@
+@@ -788,6 +1248,15 @@
          }
          return r;
      }
@@ -534,7 +546,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1254,7 @@
+@@ -795,7 +1264,7 @@
  }
  
  
@@ -543,7 +555,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1302,121 @@
+@@ -843,12 +1312,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -665,7 +677,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1610,7 @@
+@@ -1042,6 +1620,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
