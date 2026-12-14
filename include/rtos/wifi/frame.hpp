@@ -6,7 +6,10 @@
 // (rtos::port::esp32s3::wifi::Datapath).
 //
 // Source: IEEE Std 802.11-2020, 9.2.4 (frame control, sequence control), 9.3.3.3 (beacon),
-// 9.3.3.10 (probe request), 9.3.3.11 (probe response), 9.4.1.4 (capability information),
+// 9.3.3.5 (disassociation), 9.3.3.6/9.3.3.7 (association request/response), 9.3.3.10 (probe
+// request), 9.3.3.11 (probe response), 9.3.3.12 (authentication), 9.3.3.13 (deauthentication),
+// 9.4.1.1 (authentication algorithm), 9.4.1.4 (capability information), 9.4.1.7 (reason code),
+// 9.4.1.9 (status code),
 // 9.4.2 (elements: SSID 0, Supported Rates 1, DSSS Parameter Set 3, RSN 48, Extended Supported
 // Rates 50, HT Operation 61, Vendor Specific 221), 9.4.2.24 (RSNE: cipher and AKM suite
 // selectors 00-0F-AC); the WPA (version 1) element is the vendor element 00-50-F2 type 1.
@@ -255,6 +258,172 @@ struct Akms {
         b.security = (b.capability & privacy) != 0 ? Security::wep : Security::open;
     }
     return b;
+}
+
+namespace detail {
+/// Writes a management header (frame control, duration 0, addresses, sequence) at out[0..23].
+constexpr void put_header(std::span<std::uint8_t> out, std::uint8_t subtype, const MacAddress& to,
+                          const MacAddress& from, const MacAddress& bssid, std::uint16_t sequence) noexcept {
+    out[0] = subtype;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    std::copy(to.begin(), to.end(), out.begin() + 4);
+    std::copy(from.begin(), from.end(), out.begin() + 10);
+    std::copy(bssid.begin(), bssid.end(), out.begin() + 16);
+    out[22] = static_cast<std::uint8_t>(sequence << 4);
+    out[23] = static_cast<std::uint8_t>(sequence >> 4);
+}
+}  // namespace detail
+
+inline constexpr std::uint16_t status_success = 0;
+
+/// Open System authentication, transaction 1 (9.3.3.12, 12.3.3.2): 30 bytes.
+[[nodiscard]] constexpr std::size_t build_authentication(std::span<std::uint8_t> out, const MacAddress& station,
+                                                         const MacAddress& bssid, std::uint16_t sequence) noexcept {
+    contract_assert(out.size() >= header_bytes + 6);
+    detail::put_header(out, subtype::authentication, bssid, station, bssid, sequence);
+    constexpr std::array<std::uint8_t, 6> body{0, 0, 1, 0, 0, 0};  // algorithm 0, transaction 1, status 0
+    std::copy(body.begin(), body.end(), out.begin() + header_bytes);
+    return header_bytes + body.size();
+}
+
+/// An authentication frame's fixed fields.
+struct Authentication {
+    std::uint16_t algorithm;
+    std::uint16_t transaction;
+    std::uint16_t status;
+};
+
+[[nodiscard]] constexpr std::optional<Authentication> parse_authentication(std::span<const std::uint8_t> f) noexcept {
+    const auto h = parse_management(f);
+    if (!h || h->subtype != subtype::authentication || f.size() < header_bytes + 6) {
+        return std::nullopt;
+    }
+    return Authentication{load_le16(f, header_bytes), load_le16(f, header_bytes + 2), load_le16(f, header_bytes + 4)};
+}
+
+/// The RSN element a WPA2-PSK station sends (9.4.2.24): version 1, group and pairwise CCMP-128
+/// (00-0F-AC:4), AKM PSK (00-0F-AC:2), RSN capabilities 0.
+inline constexpr std::array<std::uint8_t, 22> rsn_wpa2_psk_ccmp{
+    element::rsn, 20, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 4, 1, 0, 0x00, 0x0F, 0xAC, 2, 0, 0};
+
+/// An association request (9.3.3.6) for `ssid` with the rates of build_probe_request and `rsn`
+/// (an RSN element, empty for an open BSS). Capability: ESS, short preamble, short slot time;
+/// listen interval 10 beacons. Returns the length.
+[[nodiscard]] constexpr std::size_t build_association_request(std::span<std::uint8_t> out, const MacAddress& station,
+                                                              const MacAddress& bssid, std::string_view ssid,
+                                                              std::span<const std::uint8_t> rsn,
+                                                              std::uint16_t sequence) noexcept {
+    constexpr std::array<std::uint8_t, 8> rates{0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24};
+    constexpr std::array<std::uint8_t, 4> more_rates{0x30, 0x48, 0x60, 0x6C};
+    contract_assert(ssid.size() <= max_ssid);
+    contract_assert(out.size() >= header_bytes + 4 + 2 + ssid.size() + 2 + rates.size() + 2 + more_rates.size() + rsn.size());
+    detail::put_header(out, subtype::association_request, bssid, station, bssid, sequence);
+    std::size_t n = header_bytes;
+    const auto put = [&](std::uint8_t v) { out[n++] = v; };
+    constexpr std::uint16_t capability = 0x0001 | 0x0020 | 0x0400;  // ESS, short preamble, short slot
+    put(capability & 0xFF);
+    put(capability >> 8);
+    put(10);  // listen interval
+    put(0);
+    put(element::ssid);
+    put(static_cast<std::uint8_t>(ssid.size()));
+    for (const char c : ssid) put(static_cast<std::uint8_t>(c));
+    put(element::supported_rates);
+    put(rates.size());
+    for (const std::uint8_t r : rates) put(r);
+    put(element::extended_rates);
+    put(more_rates.size());
+    for (const std::uint8_t r : more_rates) put(r);
+    for (const std::uint8_t b : rsn) put(b);
+    return n;
+}
+
+/// An association response's fixed fields (9.3.3.7).
+struct AssociationResponse {
+    std::uint16_t capability;
+    std::uint16_t status;
+    std::uint16_t aid;  // association ID, bits 13..0
+};
+
+[[nodiscard]] constexpr std::optional<AssociationResponse> parse_association_response(
+    std::span<const std::uint8_t> f) noexcept {
+    const auto h = parse_management(f);
+    if (!h || h->subtype != subtype::association_response || f.size() < header_bytes + 6) {
+        return std::nullopt;
+    }
+    return AssociationResponse{load_le16(f, header_bytes), load_le16(f, header_bytes + 2),
+                               static_cast<std::uint16_t>(load_le16(f, header_bytes + 4) & 0x3FFF)};
+}
+
+/// The reason code of a deauthentication or disassociation (9.4.1.7).
+[[nodiscard]] constexpr std::optional<std::uint16_t> parse_leave(std::span<const std::uint8_t> f) noexcept {
+    const auto h = parse_management(f);
+    if (!h || (h->subtype != subtype::deauthentication && h->subtype != subtype::disassociation) ||
+        f.size() < header_bytes + 2) {
+        return std::nullopt;
+    }
+    return load_le16(f, header_bytes);
+}
+
+/// A deauthentication (9.3.3.13) with `reason` (3: the station leaves).
+[[nodiscard]] constexpr std::size_t build_deauthentication(std::span<std::uint8_t> out, const MacAddress& station,
+                                                           const MacAddress& bssid, std::uint16_t reason,
+                                                           std::uint16_t sequence) noexcept {
+    contract_assert(out.size() >= header_bytes + 2);
+    detail::put_header(out, subtype::deauthentication, bssid, station, bssid, sequence);
+    out[header_bytes] = static_cast<std::uint8_t>(reason);
+    out[header_bytes + 1] = static_cast<std::uint8_t>(reason >> 8);
+    return header_bytes + 2;
+}
+
+// ---- data frames (9.3.2.1, 9.2.4.1: type 2; subtype 0 data, 8 QoS data) ------------------------
+inline constexpr std::array<std::uint8_t, 6> llc_snap{0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00};  // RFC 1042
+inline constexpr std::uint16_t ethertype_eapol = 0x888E;
+
+/// What a data frame from the AP to a station carries (FromDS 1, ToDS 0).
+struct DataFrame {
+    MacAddress destination;  // address 1
+    MacAddress bssid;        // address 2
+    MacAddress source;       // address 3
+    bool is_protected;       // frame control bit 14
+    std::uint16_t ethertype; // from the LLC/SNAP header; 0 if the frame is protected or has none
+    std::span<const std::uint8_t> payload;  // behind LLC/SNAP (or the whole body when protected)
+};
+
+[[nodiscard]] constexpr std::optional<DataFrame> parse_data_from_ap(std::span<const std::uint8_t> f) noexcept {
+    if (f.size() < header_bytes || (f[0] & 0x0C) != 0x08 || (f[1] & 0x03) != 0x02) {
+        return std::nullopt;
+    }
+    const bool qos = (f[0] & 0x80) != 0;
+    const bool has_body = (f[0] & 0x40) == 0;  // the "null" subtypes carry none
+    const std::size_t body = header_bytes + (qos ? 2 : 0);
+    if (!has_body || f.size() < body) {
+        return std::nullopt;
+    }
+    DataFrame d{address_at(f, 4), address_at(f, 10), address_at(f, 16), (f[1] & 0x40) != 0, 0, f.subspan(body)};
+    if (!d.is_protected && d.payload.size() >= 8 && std::equal(llc_snap.begin(), llc_snap.end(), d.payload.begin())) {
+        d.ethertype = static_cast<std::uint16_t>(d.payload[6] << 8 | d.payload[7]);
+        d.payload = d.payload.subspan(8);
+    }
+    return d;
+}
+
+/// An unprotected data frame from the station to the AP (ToDS 1) with LLC/SNAP and `ethertype`.
+[[nodiscard]] constexpr std::size_t build_data_to_ap(std::span<std::uint8_t> out, const MacAddress& station,
+                                                     const MacAddress& bssid, const MacAddress& destination,
+                                                     std::uint16_t ethertype, std::span<const std::uint8_t> payload,
+                                                     std::uint16_t sequence) noexcept {
+    contract_assert(out.size() >= header_bytes + 8 + payload.size());
+    detail::put_header(out, 0x08, bssid, station, destination, sequence);
+    out[1] = 0x01;  // ToDS
+    std::size_t n = header_bytes;
+    for (const std::uint8_t b : llc_snap) out[n++] = b;
+    out[n++] = static_cast<std::uint8_t>(ethertype >> 8);
+    out[n++] = static_cast<std::uint8_t>(ethertype);
+    for (const std::uint8_t b : payload) out[n++] = b;
+    return n;
 }
 
 /// A probe request (9.3.3.10) from `station` for `ssid` (empty: any), with the rates 1, 2, 5.5

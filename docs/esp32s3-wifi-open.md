@@ -245,5 +245,11 @@ Files derived from the libraries (Apache-2.0): none yet.
   every one the libraries heard above -85 dBm; 10 checks pass. Found on the way: after the
   take-over the MAC still fills the libraries' fetched descriptors (`dma.md`); the driver takes
   them, the QEMU model reproduces it.
-- Next: authentication and association with an open access point, then the own 4-way handshake
-  (WPA2-PSK, heap-free).
+- Joining: `include/rtos/wifi/station.hpp` (Open System authentication, association with the
+  RSN element of a WPA2-PSK CCMP station, retries, deauthentication/disassociation, data frames
+  to and from the AP; host tests with a fake radio). `apps/esp32s3/wifi_join.cpp` (board only,
+  built when the build tree has `RTOS_WIFI_SSID`): on the board (2026-12-14) the bench's WPA2
+  access point answered authentication and association within 11 ms (AID 1) and sent 4-way
+  handshake message 1 (key information 0x008A) twice, one second apart; no frame of the AP to
+  the station carried the retry bit, so the MAC acknowledges in monitor mode.
+- Next: the own 4-way handshake (PMK, PTK, MIC, GTK unwrap; heap-free), then CCMP.

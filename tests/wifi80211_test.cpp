@@ -2,7 +2,7 @@
 //
 // IEEE 802.11 management frames (include/rtos/wifi): parsing beacons and probe responses
 // (IEEE Std 802.11-2020 9.3.3, 9.4.2), the security from the RSN/WPA elements, building probe
-// requests, and the heap-free scan table.
+// requests, the heap-free scan table, and joining a BSS (authentication, association: 11.3).
 #include <gtest/gtest.h>
 
 #include <array>
@@ -12,6 +12,7 @@
 
 #include "rtos/wifi/frame.hpp"
 #include "rtos/wifi/scan.hpp"
+#include "rtos/wifi/station.hpp"
 
 namespace {
 
@@ -153,6 +154,158 @@ TEST(Wifi80211, ScanTableKeepsOneEntryPerBssidAndTheStrongest) {
     EXPECT_EQ(s[0].rssi_dbm, -50);
     EXPECT_EQ(s[1].bssid, a);
     EXPECT_EQ(s[1].rssi_dbm, -60);
+}
+
+// ---- joining a BSS ---------------------------------------------------------------------------
+
+struct FakeRadio {
+    std::vector<std::vector<std::uint8_t>> sent;
+    bool transmit(std::span<const std::uint8_t> f) {
+        sent.emplace_back(f.begin(), f.end());
+        return true;
+    }
+};
+
+constexpr w::MacAddress sta{0x02, 0x00, 0x00, 0x00, 0x53, 0x01};
+
+/// A management frame from the AP to the station with `body`.
+std::vector<std::uint8_t> from_ap(std::uint8_t subtype, const std::vector<std::uint8_t>& body) {
+    std::vector<std::uint8_t> f{subtype, 0, 0, 0};
+    f.insert(f.end(), sta.begin(), sta.end());
+    f.insert(f.end(), ap.begin(), ap.end());
+    f.insert(f.end(), ap.begin(), ap.end());
+    f.insert(f.end(), {0, 0});
+    f.insert(f.end(), body.begin(), body.end());
+    return f;
+}
+
+w::Bss wpa2_bss() {
+    auto b = *w::parse_bss(beacon(ap, 0x0411, with(ssid_rates_ds6, rsn({2}))));
+    EXPECT_EQ(b.security, w::Security::wpa2_psk);
+    return b;
+}
+
+TEST(Wifi80211, AuthenticationAndAssociationFrames) {
+    std::array<std::uint8_t, 128> out{};
+    const std::size_t a = w::build_authentication(out, sta, ap, 5);
+    const std::vector<std::uint8_t> auth{0xB0, 0, 0, 0, 0x02, 0, 0, 0, 0xA9, 0x01, 0x02, 0, 0, 0, 0x53, 0x01,
+                                         0x02, 0, 0, 0, 0xA9, 0x01, 0x50, 0x00, 0, 0, 1, 0, 0, 0};
+    EXPECT_EQ(std::vector<std::uint8_t>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(a)), auth);
+
+    const std::size_t n = w::build_association_request(out, sta, ap, "lab", w::rsn_wpa2_psk_ccmp, 6);
+    const std::span<const std::uint8_t> f(out.data(), n);
+    EXPECT_EQ(f[0], w::subtype::association_request);
+    EXPECT_EQ(w::load_le16(f, 24), 0x0421);  // ESS, short preamble, short slot time
+    EXPECT_EQ(w::load_le16(f, 26), 10);      // listen interval
+    const w::Elements e(f.subspan(28));
+    EXPECT_EQ(e.find(w::element::ssid)->size(), 3u);
+    const auto rsn_element = e.find(w::element::rsn);
+    ASSERT_TRUE(rsn_element);
+    // what a WPA2 AP reads from it: CCMP pairwise, AKM PSK (the same parser as for beacons)
+    EXPECT_EQ(w::detail::rsn_akms(*rsn_element, false).psk, true);
+    EXPECT_EQ(rsn_element->size(), 20u);
+}
+
+TEST(Wifi80211, DataFrames) {
+    // EAPOL-Key from the AP in a QoS data frame (FromDS)
+    std::vector<std::uint8_t> f{0x88, 0x02, 0, 0};
+    f.insert(f.end(), sta.begin(), sta.end());
+    f.insert(f.end(), ap.begin(), ap.end());
+    f.insert(f.end(), ap.begin(), ap.end());
+    f.insert(f.end(), {0x10, 0x00, 0x07, 0x00});  // sequence, QoS control (TID 7)
+    f.insert(f.end(), {0xAA, 0xAA, 0x03, 0, 0, 0, 0x88, 0x8E, 2, 3, 0, 0x5F});
+    const auto d = w::parse_data_from_ap(f);
+    ASSERT_TRUE(d);
+    EXPECT_EQ(d->destination, sta);
+    EXPECT_EQ(d->bssid, ap);
+    EXPECT_FALSE(d->is_protected);
+    EXPECT_EQ(d->ethertype, w::ethertype_eapol);
+    EXPECT_EQ(d->payload.size(), 4u);
+    f[1] = 0x42;  // protected: no LLC/SNAP visible
+    EXPECT_EQ(w::parse_data_from_ap(f)->ethertype, 0);
+    f[1] = 0x01;  // ToDS: not from the AP
+    EXPECT_FALSE(w::parse_data_from_ap(f));
+
+    std::array<std::uint8_t, 64> out{};
+    const std::array<std::uint8_t, 2> payload{1, 2};
+    const std::size_t n = w::build_data_to_ap(out, sta, ap, ap, w::ethertype_eapol, payload, 1);
+    EXPECT_EQ(n, 24u + 8u + 2u);
+    EXPECT_EQ(out[0], 0x08);
+    EXPECT_EQ(out[1], 0x01);
+    EXPECT_EQ(w::address_at(out, 4), ap);
+    EXPECT_EQ(w::address_at(out, 10), sta);
+    EXPECT_EQ(out[30], 0x88);
+    EXPECT_EQ(out[31], 0x8E);
+}
+
+TEST(Wifi80211, StationJoinsAWpa2Bss) {
+    FakeRadio radio;
+    w::Station<FakeRadio> station(radio, sta);
+    using S = w::Station<FakeRadio>::State;
+    ASSERT_TRUE(station.join(wpa2_bss(), 1000));
+    EXPECT_EQ(station.state(), S::authenticating);
+    ASSERT_EQ(radio.sent.size(), 1u);
+    EXPECT_EQ(radio.sent[0][0], w::subtype::authentication);
+
+    // a frame for someone else changes nothing
+    auto other = from_ap(w::subtype::authentication, {0, 0, 2, 0, 0, 0});
+    other[9] = 0x99;
+    (void)station.on_frame(other, 1010);
+    EXPECT_EQ(station.state(), S::authenticating);
+
+    (void)station.on_frame(from_ap(w::subtype::authentication, {0, 0, 2, 0, 0, 0}), 1020);
+    EXPECT_EQ(station.state(), S::associating);
+    ASSERT_EQ(radio.sent.size(), 2u);
+    EXPECT_EQ(radio.sent[1][0], w::subtype::association_request);
+    EXPECT_TRUE(w::Elements(std::span<const std::uint8_t>(radio.sent[1]).subspan(28)).find(w::element::rsn));
+
+    (void)station.on_frame(from_ap(w::subtype::association_response, {0x11, 0x04, 0, 0, 0x01, 0xC0}), 1030);
+    EXPECT_EQ(station.state(), S::associated);
+    EXPECT_EQ(station.aid(), 1);
+
+    // the first EAPOL-Key message comes through
+    std::vector<std::uint8_t> eapol{0x08, 0x02, 0, 0};
+    eapol.insert(eapol.end(), sta.begin(), sta.end());
+    eapol.insert(eapol.end(), ap.begin(), ap.end());
+    eapol.insert(eapol.end(), ap.begin(), ap.end());
+    eapol.insert(eapol.end(), {0, 0, 0xAA, 0xAA, 3, 0, 0, 0, 0x88, 0x8E, 2, 3, 0, 0});
+    const auto d = station.on_frame(eapol, 1040);
+    ASSERT_TRUE(d);
+    EXPECT_EQ(d->ethertype, w::ethertype_eapol);
+    EXPECT_TRUE(station.send_data(w::ethertype_eapol, d->payload));
+    EXPECT_EQ(radio.sent.back()[1], 0x01);
+
+    // the AP throws the station out
+    (void)station.on_frame(from_ap(w::subtype::deauthentication, {15, 0}), 1050);
+    EXPECT_EQ(station.state(), S::failed);
+    EXPECT_EQ(station.status(), 15);  // 4-way handshake timeout
+}
+
+TEST(Wifi80211, StationRetriesAndGivesUp) {
+    FakeRadio radio;
+    w::Station<FakeRadio> station(radio, sta);
+    using S = w::Station<FakeRadio>::State;
+    ASSERT_TRUE(station.join(wpa2_bss(), 0xFFFF'FF00));  // across the counter's wrap
+    station.poll(0xFFFF'FF00 + 199);
+    EXPECT_EQ(radio.sent.size(), 1u);
+    for (unsigned i = 1; i < w::Station<FakeRadio>::attempts; ++i) {
+        station.poll(0xFFFF'FF00 + 200 * i);
+        EXPECT_EQ(radio.sent.size(), i + 1);
+    }
+    station.poll(0xFFFF'FF00 + 200 * w::Station<FakeRadio>::attempts);
+    EXPECT_EQ(station.state(), S::failed);
+
+    // a refused association
+    ASSERT_TRUE(station.join(wpa2_bss(), 0));
+    (void)station.on_frame(from_ap(w::subtype::authentication, {0, 0, 2, 0, 0, 0}), 1);
+    (void)station.on_frame(from_ap(w::subtype::association_response, {0x11, 0x04, 17, 0, 0, 0}), 2);
+    EXPECT_EQ(station.state(), S::failed);
+    EXPECT_EQ(station.status(), 17);  // AP cannot handle more stations
+
+    // WPA3-only and enterprise BSSs are not joined (yet)
+    auto sae = wpa2_bss();
+    sae.security = w::Security::wpa3_sae;
+    EXPECT_FALSE(station.join(sae, 0));
 }
 
 }  // namespace
