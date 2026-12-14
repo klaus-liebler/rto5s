@@ -1,0 +1,74 @@
+# MAC DMA, TX slot and interrupts (ESP32-S3)
+
+Source: trace of `esp32s3_wifi_scan` in QEMU with descriptor dumps (QEMU patch 0037: a value
+written to a radio register that points into SRAM is followed), 2026-12-14, ESP-IDF v6.0
+libraries. Interrupt source numbers: ESP-IDF `soc/esp32s3/include/soc/interrupts.h`.
+
+## Descriptors
+
+RX and TX use the same three-word linked descriptor (the layout of ESP-IDF's `lldesc_t`):
+
+| Word | Bits | Meaning | Seen |
+|---|---|---|---|
+| 0 | 11..0 | buffer size | RX 0x640 (1600), TX 0x050 |
+| 0 | 23..12 | length (bytes valid) | RX 0x640, TX 0x031 (49-byte probe request) |
+| 0 | 30 | end of frame | TX 1 |
+| 0 | 31 | owner: 1 = the MAC | RX 1 (handed to the MAC), TX 1 |
+| 1 | | buffer address | |
+| 2 | | next descriptor (0 = end) | RX: the next one 12 bytes on, TX 0 |
+
+The TX buffer holds the 802.11 frame as it goes on air, starting with the frame control field
+(no extra header in front: the probe request's buffer starts `40 00 00 00 ff ff ...`). The RX
+buffers are pre-filled with `0xDEADBEEF` in their first word by the libraries.
+
+The DMA reaches internal SRAM through 20-bit offsets: MAC 0xC64 = 0x3FC00000 (the base,
+`mac_rxbuf_init`), MAC 0xC5C = 0x000F8000 and 0xC60 = 0x00084000 (written next to it: a window,
+meaning not confirmed yet).
+
+## RX
+
+- `mac_rxbuf_init`: MAC 0x088 = the first RX descriptor (full address), MAC 0x080 = 0.
+- `ic_enable_rx`: MAC 0x084 bit 31 = 1 (receive on); `wifi_reset_mac` and `mac_txrx_init` clear
+  it.
+- `mac_last_rxbuf_init` sets up six classification entries, value / pattern / mask at MAC
+  0x120+4n / 0x13C+4n / 0x158+4n (n = 0..5), and enables them in MAC 0x11C (0x3F7E). The patterns
+  are recognizable: 0x0608 (ARP, EtherType byte-swapped), 0x0808, 0x8E88 (EAPOL 0x888E), the
+  UDP ports 0x4400/0x4300 and 0x4300/0x4400 (DHCP 68/67 both ways), 0x0001. Probably the frames
+  that may use the reserved last RX buffer when the ring is full (the name), to be confirmed on
+  the board.
+- MAC 0x09C: 0x08000000 (`mac_last_rxbuf_init`), then bits 0, 9, 20 set by `hal_init`.
+
+## TX
+
+One frame in the trace (the first probe request; the others wait for a TX completion that the
+QEMU model does not produce yet):
+
+1. `hal_mac_tx_config_timeout`: MAC 0xD04 = 0x0A.
+2. `mac_tx_set_plcp0`: MAC 0xD08 = 0x00696C40: bits 19..0 the descriptor's 20-bit offset
+   (0x3FC96C40), bits 23..20 = 6 (not decoded yet).
+3. `mac_tx_set_plcp1`: MAC2 0x2F8 (0x600342F8) = 0x31: the length; MAC2 0x2FC.
+4. `mac_tx_set_plcp2`, `mac_tx_set_duration` (MAC2 0x318), `mac_tx_set_htsig` (MAC2 0x310 =
+   0x00400031, MAC2 0x314 bit 22), `mac_tx_set_txop_q`, `hal_set_tx_pti` (MAC2 0x2FC bit 20).
+5. `hal_mac_txq_enable`: MAC 0xD08 bits 31 and 30 set: the slot starts.
+
+The slot registers sit at MAC 0xD04/0xD08 and MAC2 0x2F8..0x318 for this queue; which registers
+the other queues (access categories) use is open.
+
+## Interrupts
+
+| Source (interrupt matrix) | Registers | Code |
+|---|---|---|
+| 0 `WIFI_MAC` (level) | MAC 0xC34 enable mask (0 at start of `hal_init`, then 0x19A879E0), MAC 0xC3C status (`hal_mac_interrupt_get_event`), MAC 0xC40 clear (`hal_mac_interrupt_clr_event`; `hal_init` writes 0xFFFFFFFF) | `wDev_ProcessFiq` |
+| 2 `WIFI_PWR` | WDEV 0x110 enable, 0x118 status, 0x11C clear (`hal_pwr_interrupt_*`, `tsf_hal_set_timer_intr_*`) | TSF timers, power save |
+| 3 `WIFI_BB` | | baseband |
+
+The meaning of the status bits (RX done, TX done per queue, errors) comes from the board: the
+QEMU model raises none yet.
+
+## Open
+
+- Status bits of MAC 0xC3C; what the MAC writes back into a TX descriptor and which bit reports
+  completion (board: dump after a TX).
+- The RX descriptor after reception: where length, RSSI, rate and the 48-byte RX header (named
+  by the esp-wifi-hal S3 PR) are.
+- MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20.

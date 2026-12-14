@@ -7,7 +7,8 @@
 
 Each trace line is "<R|W> <address> <value> <size> <pc> <a0> <ns>" (QEMU patch 0037). The output
 names the function at pc and its caller (a0), the register's block and offset, and collapses runs
-of identical accesses (polling loops) into one line with a count.
+of identical accesses (polling loops) into one line with a count. "D" lines (memory a written
+value points to: descriptors and their buffers) are printed under the access as they are.
 """
 import bisect
 import subprocess
@@ -77,6 +78,13 @@ def main() -> int:
     with open(args[1]) as trace:
         for line in trace:
             f = line.split()
+            if not f or (f[0] != "D" and len(f) < 7):  # the last line of a killed run may be cut
+                continue
+            if f[0] == "D":  # memory a register value points to (descriptor or buffer)
+                flush()
+                previous, count = None, 0
+                print(f"    mem {f[1]}: {' '.join(f[2:])}")
+                continue
             key = (f[0], int(f[1], 16), int(f[2], 16), f[3], int(f[4], 16), int(f[5], 16))
             if key == previous:
                 count += 1

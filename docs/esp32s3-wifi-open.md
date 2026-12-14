@@ -199,6 +199,9 @@ Files derived from the libraries (Apache-2.0): none yet.
 - `tools/wifi_trace.py` symbolizes a trace (firmware ELF and ROM ELF), collapsing polling loops.
 - First facts: `docs/esp32s3-wifi-hw/phy.md` (PHY sequence and status bits), `mac.md` (MAC
   start-up, 103 registers, probe request TX).
-- Next: the board's golden register dump after `esp_wifi_start` (needs the board, shared with the
-  ESP32-S3 work), the RX/TX DMA descriptor layouts (the descriptors are in RAM: dump them in QEMU
-  at `ppTxPkt` and `mac_rxbuf_init`), the MAC interrupt sources, then phase 1.
+- `docs/esp32s3-wifi-hw/dma.md`: RX/TX descriptors (lldesc layout, 20-bit DMA offsets from
+  0x3FC00000), the TX slot registers of a probe request, the RX classification entries (ARP,
+  EAPOL, DHCP), the interrupt registers.
+- Next on the board (shared with the ESP32-S3 work): register dump after `esp_wifi_start`, the MAC
+  interrupt status bits and the TX/RX descriptors after completion and reception (the QEMU model
+  does not complete a TX yet); with those, a QEMU model of TX completion and RX, then phase 1.
