@@ -18,6 +18,7 @@ inline constexpr std::size_t tx_gain_code = 0x00E;     // u8[18]: TX gain steps 
 inline constexpr std::size_t tx_gain_word = 0x020;     // u16[18]
 inline constexpr std::size_t tx_gain_power = 0x044;    // int16[18]: 0.25 dB, relative to the reference
 inline constexpr std::size_t tsens_range = 0x0AA;      // u8: temperature sensor range (tsens_read_init_new)
+inline constexpr std::size_t txiq_attenuation = 0x0D8; // i8: start attenuation of the TX IQ calibration
 inline constexpr std::size_t sar_zero = 0x0DA;         // u16: power detector reading without signal
 inline constexpr std::size_t sar_reference = 0x0DC;    // u16: power detector reference reading
 inline constexpr std::size_t freq_offset_khz = 0x0E0;  // int16: RF frequency correction
@@ -31,6 +32,8 @@ inline constexpr std::size_t chan_offset = 0x11E;      // u8: apply the channel 
 inline constexpr std::size_t flags = 0x120;            // u32: bit 5 = frequency memory filled,
                                                        // bit 16 = pbus memory set, bit 19 = TX DC calibrated
 inline constexpr std::size_t txdc_table = 0x124;       // TX DC calibration results (txdc_cal_init)
+inline constexpr std::size_t txiq_result = 0x14C;    // u16: TX IQ correction (phase << 6 | gain)
+inline constexpr std::size_t txiq_result_alt = 0x162; // u16: the same with the loopback (mode 2)
 inline constexpr std::size_t power_ref_a = 0x164;      // int16: -384 after bb_init (power reference)
 inline constexpr std::size_t channel = 0x1F2;          // int8: current channel
 inline constexpr std::size_t ht40 = 0x1F3;             // u8: secondary channel set

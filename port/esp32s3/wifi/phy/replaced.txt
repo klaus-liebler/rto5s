@@ -47,3 +47,10 @@ ram_read_sar2_code
 txcal_work_mode
 txcal_debuge_mode
 save_pbus_reg
+txdc_cal_v70
+txdc_cal_init
+get_power_atten
+txiq_get_mis_pwr
+txiq_cover
+rfcal_txiq
+txiq_cal_init

@@ -510,12 +510,17 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1211,19 @@
+@@ -764,6 +1211,24 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
 +        if (ana == ESP32S3_ANA_TXDC_CAL && (r & ESP32S3_ANA_TXDC_CAL_START)) {
 +            r |= ESP32S3_ANA_TXDC_CAL_DONE;
++            /* ESP32S3_RADIO_FILL bit 5: the TX DC comparators (bits 31 I, 30 Q) vary too */
++            if (s->radio_fill & 0x20) {
++                s->sar_seq = s->sar_seq * 1103515245u + 12345u;
++                r = (r & ~0xC0000000u) | (s->sar_seq & 0xC0000000u);
++            }
 +        }
 +        if (ana == ESP32S3_ANA_SAR2_STATUS) {
 +            r |= ESP32S3_ANA_SAR2_IDLE;
@@ -530,7 +535,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1248,15 @@
+@@ -788,6 +1253,15 @@
          }
          return r;
      }
@@ -546,7 +551,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1264,7 @@
+@@ -795,7 +1269,7 @@
  }
  
  
@@ -555,7 +560,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1312,121 @@
+@@ -843,12 +1317,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -677,7 +682,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1620,7 @@
+@@ -1042,6 +1625,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

@@ -288,3 +288,48 @@ read through the SAR ADC (`phy_pwdet.cpp`).
 The QEMU model returns a fixed pseudo-random sequence from the SAR result words when
 `ESP32S3_RADIO_FILL` has bit 5 (the trace check uses 61), so the comparison of phy_param also
 checks the arithmetic on the measurements.
+
+## TX calibrations
+
+`phy_tx_cal.cpp`. The comparator and the test registers are reached through the ROM's pbus
+functions (`pbus_force_test(block, path, value)`, block 2 = I DC, 3 = Q DC, 1 = baseband gain,
+4 = test level).
+
+TX DC (`txdc_cal_v70(out)`): both DC corrections of path 2 to 0x100; per path 1 and 2 a successive
+approximation of I and Q (9 bits, start 0x100, step 124, then step / 2 + 1, from 2 to 1; 12 steps):
+set Q and I, wait 2 µs, start the comparator at 0x6000E04C (bits 0..23 = 0x113CF1, then 0x113CF3,
+bits 24..31 kept), wait for bit 24, bit 31 set lowers I by the step (at least 0), else raises it (at
+most 0x1FF); bit 30 likewise for Q (each sign from its own read). The mean of steps 8..11 ((sum +
+2) / 4) is set and stored (I, Q per path); finally 0x113CF0. `txdc_cal_init(out, code, word,
+force)`: pbus debug mode, TX on at `code`/`word`, `force` sets bit 1 of test register 1 path 1;
+for the baseband gains `index_to_txbbgain(0..4)` one `txdc_cal_v70` each (four values per gain);
+RX on, pbus work mode.
+
+TX IQ (`txiq_cal_init`, once, flags bit 14): `rfcal_txiq` with the TX DC table (phy_param 0x124)
+at the attenuation phy_param 0x0D8 (at least 0) into phy_param 0x14C, and in loopback (mode 2,
+its own TX DC calibration) 20 less (at least 0) into 0x162.
+
+- `rfcal_txiq(bb_gain, dc, result, level, attenuation, mode)`: FE 0x07C bit 11 set, bit 12
+  cleared; `txcal_debuge_mode`; baseband gain; mode 1: bit 1 of test register 1 path 1, test
+  register 4 path 2 = 24, apply `dc`; mode 2: ROM `loopback_mode_en(1)`, `txdc_cal_v70(dc)`;
+  otherwise apply `dc` (ROM `pbus_set_dco`). FE 0x040 saved; `get_power_atten(level,
+  attenuation, 56, 224)`; `txiq_cover`; `txcal_work_mode`; phase limited to +-15, gain to +-31,
+  result = phase << 6 | gain (5 and 6 bits); FE 0x040 restored, loopback off (mode 2), FE 0x07C
+  bit 12 set.
+- `get_power_atten(level, start, target, offset)`: up to six times `start_tx_tone_step(1, level,
+  attenuation)`, 2 µs, power = `get_power_db(offset)` / 4; if attenuation and power both rose
+  since the previous step, the attenuation goes back to the previous one minus 20; done when the
+  power is within +-3 of `target`; next attenuation = attenuation + (power - target), 3/4 of it
+  (towards zero) when the power is too low; limited to 0..120.
+- `txiq_get_mis_pwr(path, attenuation, level, first, second)`: FE 0x040 bits 0..27 = level / 4
+  | 0x2C0000 | path << 26 | (-attenuation & 0xFF) << 10, FE 0x050 bits 0..1 = level % 4; 2 µs;
+  `txtone_linear_pwr` into `first`; FE 0x040 bits 24..27 = path << 3 | !path; 2 µs; the second.
+- `txiq_cover(attenuation, level, out)`: seven rounds: set the corrections (ROM-side clamping
+  in `txiq_set_reg`), measure path 1 at attenuation - 12 (at least 0): e0 = ((m2 - m1) << 11) /
+  min(m1, m2) (0 counts as 1), rounded / 32; path 0 at the attenuation: e1 = ((m1 - m2) << 12) /
+  (m1 + m2), rounded / 32. Rounds 0..2: phase -= e0, gain -= e1. From round 3 the errors are
+  summed and both below 2 (ROM `abs_temp`) end the search; after round 6 phase and gain go
+  down by the rounded mean of the sums. The final values are set and returned.
+
+The QEMU model returns pseudo-random comparator signs (bits 30, 31 of 0x6000E04C) with
+`ESP32S3_RADIO_FILL` bit 5, so the successive approximation is checked by the trace comparison.
