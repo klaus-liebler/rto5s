@@ -7,7 +7,7 @@ Small displays with one button: `rtos/display` draws, `rtos/devices/ssd1306.hpp`
 ## Fonts (`rtos/display/font.hpp`)
 
 Fonts are generated before the build by FirmwareBuilder.DisplayFonts (C#, in
-`dotnet_libs/firmware_builder_common`) from a `display_fonts.json` (see `fonts/README.md`):
+`tools/builder/firmware_builder_common`) from a `display_fonts.json` (see `fonts/README.md`):
 
 - text from a TTF/OTF font in the code point ranges asked for, with kerning (HarfBuzz),
 - symbols from icon libraries, only those named: SVG directories (pixelarticons) or icon fonts
