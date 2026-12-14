@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using Microsoft.Extensions.Configuration;
 
 namespace FirmwareBuilder.Common;

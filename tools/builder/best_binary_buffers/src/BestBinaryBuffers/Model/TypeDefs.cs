@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Model;
 
 public sealed record EnumValue(string Name, long Value);

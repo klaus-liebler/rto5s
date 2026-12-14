@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Build pipeline: board profile, code generation, web app (plan)
 
-Status 2026-12-14: plan, nothing moved yet. Goal: what the FCU and sensact builders do before
+Status 2026-12-14: decisions taken (Klaus: C#, .NET 10 and Node required, MIT, Vite plugin moves in); step 1 done. Goal: what the FCU and sensact builders do before
 compiling becomes part of rto5s, so that every rto5s firmware gets it from one place.
 
 ## What exists today
 
 | Part | Where | Size | State |
 |---|---|---|---|
-| `FirmwareBuilder.Common` (build steps, board archive, STM32 and ESP32 identity, certificates, git info, web build, display fonts, terminal catalog) | `C:\repos\dotnet_libs\firmware_builder_common` (C#, net10.0) | ~5.6k lines | **not under version control**, no licence file |
-| `UniversalRegisterAccess` (register schema as C# classes -> C++ register map, OPC UA address space, BACnet, EtherCAT, CANopen, TypeScript, Markdown) | `C:\repos\dotnet_libs\universal_register_access` | ~2.5k lines | not under version control, **no tests** |
-| `BestBinaryBuffers` (WebSocket protocol schema -> C++ and TypeScript) | `C:\repos\dotnet_libs\best_binary_buffers` | ~4k lines incl. tests | not under version control |
+| `FirmwareBuilder.Common` (build steps, board archive, STM32 and ESP32 identity, certificates, git info, web build, display fonts, terminal catalog) | `C:\repos\dotnet_libs\firmware_builder_common` (C#, net10.0) | ~5.6k lines | own git repository (GitHub `klaus-liebler/firmware_builder_common`), no licence file |
+| `UniversalRegisterAccess` (register schema as C# classes -> C++ register map, OPC UA address space, BACnet, EtherCAT, CANopen, TypeScript, Markdown) | `C:\repos\dotnet_libs\universal_register_access` | ~2.5k lines | own git repository, **no tests** |
+| `BestBinaryBuffers` (WebSocket protocol schema -> C++ and TypeScript) | `C:\repos\dotnet_libs\best_binary_buffers` | ~4k lines incl. tests | own git repository |
 | FCU builder (`[BuildStep]` methods, pipelines, labels, DFU, Renode board) | `factory_in_a_box/firmware_factory_control_unit/builder` | ~2k lines | git (factory_in_a_box) |
 | sensact builder (house model, station packages, ESP-IDF build/flash) | `sensact/sensact_firmware/builder` | ~1.4k lines | git (sensact) |
 | Vite plugin: inline JS/CSS, minify (Lit-aware), Brotli -> `index.html.br` | `npm-packages/@klaus-liebler/vite-firmware-single-file` | 3 files | git (npm-packages), ISC |
@@ -61,8 +61,8 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
 
 ## Steps (each one builds and passes its tests)
 
-1. **Move the C# libraries** into `tools/builder/` unchanged apart from SPDX headers and
-   namespaces; `dotnet test` in `tools/test.py`; first tests for `UniversalRegisterAccess`
+1. **Move the C# libraries** into `tools/builder/` (done: history merged, SPDX headers,
+   `tools/builder/builder.slnx`); `dotnet test` in `tools/test.py`; first tests for `UniversalRegisterAccess`
    (golden files of the FCU schema). FCU and sensact switch their `ProjectReference`; FCU bumps
    its submodule. Nothing in the firmware changes.
 2. **Register maps in rto5s:** `rtos_register_map()`; `apps/net` gets a schema and loses its
@@ -76,10 +76,11 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    from the project CA, git/version constants, web credentials) become `rtos_*` functions; the
    FCU builder keeps only what is FCU-specific (labels, DFU, Renode board, flashing).
 
-## Open decisions
+## Decisions (Klaus, 2026-12-14)
 
-- Builder stays C# (recommended: the schemas are C# classes parsed with Roslyn; a rewrite in
-  Python would redo ~12k lines for no gain) and .NET 10 becomes a required rto5s build tool.
-- Licence: the libraries carry no licence today; in rto5s they become MIT.
-- The Vite plugin moves into rto5s and sensact/labathome reference it there, or it stays in
-  `npm-packages` and rto5s depends on that repository (recommended: move, rto5s must build alone).
+- The builder stays C#; .NET 10 and Node become required build tools of rto5s.
+- The libraries move to rto5s under MIT; `C:\repos\dotnet_libs` goes once FCU, sensact and
+  labathome build from rto5s and rto5s is pushed (the local `firmware_builder_common` had one
+  commit not on GitHub; it is in rto5s's history now).
+- The Vite plugin moves into rto5s; sensact and labathome take it from there. Both move to rto5s
+  completely in the week after 2026-12-14, so the pipeline must serve ESP32-S3 firmware directly.

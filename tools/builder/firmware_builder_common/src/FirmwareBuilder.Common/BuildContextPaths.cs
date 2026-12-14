@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Die "vom AppContext.BaseDirectory aufwaerts bis zum Projekt-Wurzelverzeichnis"-Logik. Merkmal: ein

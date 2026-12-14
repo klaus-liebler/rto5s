@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // Einziger sanktionierter Einstiegspunkt fuer STM32-Konsumenten am Build-Anfang (s. Program.cs

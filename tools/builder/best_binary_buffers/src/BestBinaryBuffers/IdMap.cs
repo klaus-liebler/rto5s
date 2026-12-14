@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers;
 
 // Persistent, hand-readable name->id lookup table for namespaces/messages/classes. Schema files never

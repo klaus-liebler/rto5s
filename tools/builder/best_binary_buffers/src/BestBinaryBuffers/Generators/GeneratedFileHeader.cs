@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Generators;
 
 internal static class GeneratedFileHeader

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // Prozessorspezifischer Aufruf in die Buildercommons (s. BuilderConsoleReport.WriteBoardInfo) --

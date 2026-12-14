@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Der einzige Parametertyp, den [BuildStep]-Methoden entgegennehmen (bzw. IBuildContextEsp32/

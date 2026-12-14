@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // vite-Aufruf + Ergebnis-Verifikation ist in beiden Konsumenten (STM32/factory_control_unit,

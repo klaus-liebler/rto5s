@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using UniversalRegisterAccess.Generators;
 using UniversalRegisterAccess.Model;
 using UniversalRegisterAccess.Parsing;

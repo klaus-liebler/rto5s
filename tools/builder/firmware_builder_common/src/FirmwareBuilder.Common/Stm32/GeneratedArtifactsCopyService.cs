@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // STM32-only in der Praxis (sensact_firmware ruft dies nie auf), deshalb hier unter Stm32/ statt im

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Gemeinsame IBuildContext-Basisimplementierung fuer alle Konsumenten (aktuell sensact_firmware,

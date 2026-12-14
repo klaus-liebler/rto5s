@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // Zentralisiert (vorher projekt-lokal in firmware_factory_control_unit/builder/BuilderSettings.cs) --

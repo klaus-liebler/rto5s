@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // Chip-generische IBuildContextStm32-Basisimplementierung -- alles, was zwischen JEDEM STM32-

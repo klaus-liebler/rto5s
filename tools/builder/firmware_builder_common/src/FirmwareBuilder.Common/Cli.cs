@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Kleine, wiederverwendbare argv-Hilfsfunktionen -- zuvor in beiden Projekten unabhaengig als

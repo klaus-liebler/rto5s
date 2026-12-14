@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace UniversalRegisterAccess;
 
 /// <summary>Thrown for any schema problem UniversalRegisterAccess itself detects -- both real C# syntax

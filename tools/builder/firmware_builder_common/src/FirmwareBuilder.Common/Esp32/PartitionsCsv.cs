@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 public sealed record PartitionEntry(string Name, string Type, string SubType, long? Offset, long Size, string? Flags);

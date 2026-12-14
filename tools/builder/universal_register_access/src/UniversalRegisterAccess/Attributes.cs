@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace UniversalRegisterAccess;
 
 // These attributes are recognized by SchemaParser purely by NAME (syntax-only Roslyn parsing, no

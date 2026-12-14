@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers;
 
 /// <summary>Kind of a <see cref="BinaryMessageAttribute"/>-marked message -- mirrors the wire-level

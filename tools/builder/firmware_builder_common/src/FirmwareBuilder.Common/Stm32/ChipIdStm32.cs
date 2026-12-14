@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // STM32-seitige Umrechnung zwischen der 96-Bit-Unique-ID und dem chip-neutralen ChipId-

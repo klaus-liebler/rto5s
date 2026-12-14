@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.DisplayFonts;
 
 /// <summary>One glyph as the firmware stores it. Advance in 1/16 pixel; box and offsets in text direction,

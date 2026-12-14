@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // Die ESP-IDF-Werkzeuge (esptool, idf.py, das Python der IDF) stehen nur in einer Konsole bereit, in der

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // Generisches ESP-IDF-Flashen (Sektionen aus flasher_args.json, optionaler NVS-Partition-Reset) --

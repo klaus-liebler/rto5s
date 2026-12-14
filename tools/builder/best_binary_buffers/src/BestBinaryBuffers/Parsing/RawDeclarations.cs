@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace BestBinaryBuffers.Parsing;

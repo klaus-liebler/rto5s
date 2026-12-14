@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Markiert eine Methode als per CLI (ueber ihren Methodennamen) aufrufbaren Build-Schritt, s.

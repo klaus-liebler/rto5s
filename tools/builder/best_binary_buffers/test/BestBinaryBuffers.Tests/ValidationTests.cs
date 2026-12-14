@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using BestBinaryBuffers.Parsing;
 
 namespace BestBinaryBuffers.Tests;

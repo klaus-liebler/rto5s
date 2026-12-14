@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Benannte Konstanten fuer die wohlbekannten IBuildContext.BoardSettings-Schluessel -- ersetzt lose,

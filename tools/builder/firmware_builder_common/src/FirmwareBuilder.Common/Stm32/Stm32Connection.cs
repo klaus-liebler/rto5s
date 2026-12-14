@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // How STM32_Programmer_CLI connects to the board: first while the firmware runs (no reset of a

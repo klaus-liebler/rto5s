@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // Reine Mac-Hex-Formatierung fuer Konsolen-/Log-Ausgaben (unveraendert aus dem alten TS-Tooling

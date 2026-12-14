@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Stm32;
 
 // IBuildContext-Erweiterung fuer STM32/ThreadX-Projekte: Chip-spezifische Pfade/Werte, insbesondere

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using System.Text.RegularExpressions;
 
 namespace FirmwareBuilder.Common.Stm32;

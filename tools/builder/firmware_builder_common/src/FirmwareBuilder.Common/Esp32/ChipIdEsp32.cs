@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // ESP32-seitige Umrechnung zwischen der 48-Bit-MAC-Adresse und dem chip-neutralen ChipId-

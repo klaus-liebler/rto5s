@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Tests;
 
 public class IdMapTests

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using BestBinaryBuffers;
 
 namespace FirmwareBuilder.Common;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using FirmwareBuilder.DisplayFonts;
 
 namespace FirmwareBuilder.DisplayFonts.Tests;

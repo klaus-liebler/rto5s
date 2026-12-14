@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // ESP32-Pendant zu CmakeFirmwareBuildService (STM32) -- ESP-IDFs eigenes Build-System (idf.py)

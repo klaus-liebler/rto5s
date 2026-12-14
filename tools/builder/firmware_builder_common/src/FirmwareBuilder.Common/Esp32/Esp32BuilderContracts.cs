@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // Analog zu IBuilderAppSettingsStm32 (s. Stm32/Stm32BuilderContracts.cs), fuer Esp32BuildContextBase.

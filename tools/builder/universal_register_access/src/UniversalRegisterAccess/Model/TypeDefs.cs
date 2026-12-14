@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace UniversalRegisterAccess.Model;
 
 public sealed record BitValue(string Name, int Bit);

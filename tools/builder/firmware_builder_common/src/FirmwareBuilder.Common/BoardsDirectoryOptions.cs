@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Zentralisierte, konkrete Implementierung von IBoardsDirectoryOptions -- vorher in beiden

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers;
 
 /// <summary>Thrown for any schema problem BestBinaryBuffers itself detects -- both real C# syntax

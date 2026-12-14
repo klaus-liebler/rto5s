@@ -61,6 +61,9 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),
     "dwc2": (r"port/dwc2/", ["usb_otg_fs"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),  # the shared DWC2 USB core
 }
+# The C# code generators (tools/builder): dotnet test, fully when they changed or with --all. Their
+# output is checked by the C++ tests of what they generate, so unchanged they run nothing here.
+BUILDER = r"tools/builder/"
 NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git|web/"
 
 
@@ -115,12 +118,16 @@ def main() -> int:
             selected += [p for s in dict.fromkeys(s for s, _ in found) for p in patterns(s)]
         elif found:
             selected += patterns(*found[0])
+    builder = args.all or any(re.match(BUILDER, f) for f in changed)
+    if builder:
+        packages.append("builder")
     print("changed packages:", ", ".join(packages) or "none")
     print("emulator tests:", ", ".join(f"{p}: {'|'.join(sorted(r))}" for p, r in emulator.items()) or "none")
     if args.dry_run:
         return 0
 
-    ok = run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
+    ok = not builder or run("dotnet", "test", str(ROOT / "tools/builder/builder.slnx"))
+    ok = ok and run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
     exe = str(ROOT / "build/host/tests/rtos_tests.exe")
     ok = ok and run(exe, "--gtest_brief=1", *([] if everything else ["--gtest_filter=" + ":".join(selected)]))
     for preset, regex in emulator.items():

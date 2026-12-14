@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Best-Binary-Buffers-Protokollgenerierung: erzeugt C++-Header, TS-Modul und ein minimales
@@ -25,7 +26,7 @@ public static class WsProtocolBuildService
             CppOutputFilePath: Path.Combine(cppOutputDir, "ws_protocol.hh"),
             TsOutputFilePath: Path.Combine(tsOutputDir, "ws-protocol.ts"),
             TsPackageJsonOutputPath: tsPackageName is null ? null : Path.Combine(tsOutputDir, "package.json"),
-            TsPackageJsonContent: tsPackageName is null ? null : $$"""{"name":"{{tsPackageName}}","version":"1.0.0","main":"ws-protocol.ts","author":"BestBinaryBuffers","license":"No License","description":"Generated during build from BestBinaryBuffers (s. C:\\repos\\dotnet_libs\\best_binary_buffers)."}"""));
+            TsPackageJsonContent: tsPackageName is null ? null : $$"""{"name":"{{tsPackageName}}","version":"1.0.0","main":"ws-protocol.ts","author":"BestBinaryBuffers","license":"No License","description":"Generated during build from BestBinaryBuffers (rto5s: tools/builder/best_binary_buffers)."}"""));
 
         var sourcesLabel = string.Join(", ", sourceDirs);
         Console.WriteLine($"{files.Count} Datei(en) aus {sourceDirs.Count} Quelle(n) ({sourcesLabel}) -> {cppOutputDir} / {tsOutputDir}");

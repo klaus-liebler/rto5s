@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Generisches Board-Zertifikat-Provisioning: lazy-Check, Root-CA sicherstellen, SAN-DNS-Eintraege

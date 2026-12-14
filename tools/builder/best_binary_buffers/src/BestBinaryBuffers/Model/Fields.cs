@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Model;
 
 // Field hierarchy instead of one record with many optional properties -- makes codegen (switch/pattern

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using HarfBuzzSharp;
 using SkiaSharp;
 using Svg.Skia;

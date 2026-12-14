@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace TerminalSchema;
 
 // The attributes of a terminal schema (C# files, see TerminalCatalog). TerminalCatalog recognizes them purely by NAME (syntax-only

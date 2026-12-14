@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace UniversalRegisterAccess.Generators;
 
 internal static class GeneratedFileHeader

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 using FirmwareBuilder.DisplayFonts;
 
 // display-fonts <display_fonts.json> <C++ output dir> [--preview <dir>]

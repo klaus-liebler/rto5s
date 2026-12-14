@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Tests;
 
 // One schema exercising every field kind BestBinaryBuffers supports, shared by several test files so

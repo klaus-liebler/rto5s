@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common;
 
 // Gemeinsame Chip-Identitaets-Speicherung fuer ESP32 (48-bit MAC-Adresse) und STM32 (96-bit

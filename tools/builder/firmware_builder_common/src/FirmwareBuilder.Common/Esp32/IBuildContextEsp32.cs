@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // IBuildContext-Erweiterung fuer ESP-IDF-Projekte: Chip-spezifische Pfade/Werte, insbesondere die

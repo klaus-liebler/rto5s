@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace FirmwareBuilder.Common.Esp32;
 
 // Einziger sanktionierter Einstiegspunkt fuer ESP32-Konsumenten am Build-Anfang (s. Program.cs

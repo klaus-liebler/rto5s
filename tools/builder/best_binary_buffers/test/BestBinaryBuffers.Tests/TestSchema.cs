@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 namespace BestBinaryBuffers.Tests;
 
 // Writes one or more C# snippets to real temp .cs files (SchemaParser reads from disk, no in-memory
