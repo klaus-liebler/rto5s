@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Display fonts for rto5s (rtos/display): TTF/OTF text, TTF and SVG symbols -> constexpr C++ headers with
+       glyph bitmaps prepared for the display's memory layout and mounting orientation. Successor of the
+       TypeScript glyph extractor (espidf-components-lcd/lcd_common/g2b). Own assembly: SkiaSharp and
+       HarfBuzzSharp bring native libraries that builders without a display do not need. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>FirmwareBuilder.DisplayFonts</RootNamespace>
+    <AssemblyName>FirmwareBuilder.DisplayFonts</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HarfBuzzSharp" Version="15.0.0.100" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="Svg.Skia" Version="5.2.5" />
+  </ItemGroup>
+</Project>
