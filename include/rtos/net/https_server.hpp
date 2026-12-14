@@ -105,7 +105,7 @@ public:
         std::string_view query;  ///< after '?', may be empty
         std::string_view body;
         const Request* http = nullptr;  ///< headers (Cookie, ...)
-        Ipv4Address peer{};
+        IpAddress peer{};
         InterfaceId interface = any_interface;  ///< where the connection came in
         [[nodiscard]] std::optional<std::string_view> header(std::string_view name) const noexcept {
             return http != nullptr ? http->header(name) : std::nullopt;
@@ -919,7 +919,7 @@ private:
             const std::string_view target = parsed ? request().target() : std::string_view{};
             owner_->trace_({.error = code >= 400,
                             .interface = conn_->arrival_interface(),
-                            .peer = conn_->remote_address().value,
+                            .peer = conn_->remote_address(),
                             .status = code,
                             .text = target.substr(0, target.find('?')),
                             .detail = parsed ? request().method() : std::string_view{}});

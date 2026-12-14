@@ -37,7 +37,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
     "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",
-            ["net", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
+            ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),
     "modbus": (r"include/rtos/modbus/", ["modbus"], NET),
     "json": (r"include/rtos/json/|tests/json_suite", ["json", "mqtt"], {}),

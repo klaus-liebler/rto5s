@@ -108,9 +108,9 @@ public:
     void* user = nullptr;  ///< free for the application (e.g. its session object)
 
     [[nodiscard]] TcpState state() const noexcept { return state_; }
-    [[nodiscard]] Ipv4Address remote_address() const noexcept { return remote_ip_; }
+    [[nodiscard]] IpAddress remote_address() const noexcept { return remote_ip_; }
     /// Our address of this connection (the destination of the SYN).
-    [[nodiscard]] Ipv4Address local_address() const noexcept { return local_ip_; }
+    [[nodiscard]] IpAddress local_address() const noexcept { return local_ip_; }
     [[nodiscard]] std::uint16_t remote_port() const noexcept { return remote_port_; }
     [[nodiscard]] std::uint16_t local_port() const noexcept { return local_port_; }
     /// The interface the connection's SYN arrived on (e.g. to tell a USB host from the LAN:
@@ -233,8 +233,8 @@ protected:
 
     TcpState state_ = TcpState::Closed;
     bool discard_input_ = false;
-    Ipv4Address remote_ip_{};
-    Ipv4Address local_ip_{};
+    IpAddress remote_ip_{};
+    IpAddress local_ip_{};
     std::uint16_t remote_port_ = 0;
     std::uint16_t local_port_ = 0;
     std::uint16_t mss_ = 536;
@@ -268,11 +268,11 @@ protected:
 
 /// TCP for stack `Ip`. `Ip` provides:
 ///   PacketRef allocate()                       buffer with full TX headroom
-///   bool send_ipv4(PacketRef, Ipv4Address dst, std::uint8_t protocol, Ipv4Address src)
+///   bool send_ip(PacketRef, IpAddress dst, std::uint8_t protocol, IpAddress src)
 ///                                              (through the interface owning src)
 ///   std::uint32_t now_ms()
 ///   std::uint32_t random32()
-///   InterfaceId route(Ipv4Address), Ipv4Address local_address(InterfaceId)   (connect())
+///   InterfaceId route(IpAddress), IpAddress source_address(InterfaceId, IpAddress dst)   (connect())
 template <class Ip, class Cfg>
 class Tcp {
 public:
@@ -438,7 +438,7 @@ public:
     /// SynSent - set its `user` now; the handler reports accepted() or closed() later, never from
     /// here. nullptr: no route, no free connection or no buffer. The SYN is retransmitted for minutes:
     /// a client that does not want to wait aborts. The handler must outlive the connection.
-    [[nodiscard]] Connection* connect(Ipv4Address remote, std::uint16_t port, const TcpHandler& handler) noexcept {
+    [[nodiscard]] Connection* connect(IpAddress remote, std::uint16_t port, const TcpHandler& handler) noexcept {
         const InterfaceId interface = ip_.route(remote);
         if (interface == any_interface) {
             return nullptr;
@@ -460,11 +460,11 @@ public:
         c->state_ = TcpState::SynSent;
         c->opened_ms_ = ip_.now_ms();
         c->remote_ip_ = remote;
-        c->local_ip_ = ip_.local_address(interface);
+        c->local_ip_ = ip_.source_address(interface, remote);
         c->remote_port_ = port;
         c->local_port_ = local_port;
         c->interface_ = interface;
-        c->mss_ = local_mss;  // until the SYN-ACK: the receive window we offer
+        c->mss_ = mss_for(remote);  // until the SYN-ACK: the receive window we offer
         c->iss_ = c->snd_una_ = c->snd_nxt_ = ip_.random32();
         queue_syn(*c, std::move(p), tcp_flag::syn);
         return c;
@@ -491,7 +491,7 @@ public:
     // ---- called by the stack ----------------------------------------------------
 
     /// A TCP segment for us. `segment` starts at the TCP header.
-    void input(PacketRef segment, Ipv4Address src, Ipv4Address dst, InterfaceId arrived) noexcept {
+    void input(PacketRef segment, const IpAddress& src, const IpAddress& dst, InterfaceId arrived) noexcept {
         PacketBuffer& b = *segment;
         if (b.size() < tcp_header_size) {
             return;
@@ -501,7 +501,7 @@ public:
         if (header_len < tcp_header_size || header_len > b.size()) {
             return;
         }
-        if (checksum_finish(checksum_add(b.bytes(), pseudo_header_sum(src, dst, b.size()))) != 0) {
+        if (checksum_finish(checksum_add(b.bytes(), pseudo_header_sum(src, dst, ip_proto_tcp, b.size()))) != 0) {
             ++checksum_errors_;
             return;
         }
@@ -574,9 +574,9 @@ public:
     /// Bulk connections with data in flight right now (see set_bulk()).
     [[nodiscard]] std::uint32_t bulk_active() const noexcept { return bulk_.active; }
 
-    static std::uint32_t pseudo_header_sum(Ipv4Address src, Ipv4Address dst, std::size_t length) noexcept {
-        return (src.value >> 16) + (src.value & 0xFFFF) + (dst.value >> 16) + (dst.value & 0xFFFF) +
-               ip_proto_tcp + static_cast<std::uint32_t>(length);
+    /// Our MSS towards `peer`: Cfg::tcp_mss is for IPv4, the IPv6 header is 20 bytes longer.
+    [[nodiscard]] static constexpr std::uint16_t mss_for(const IpAddress& peer) noexcept {
+        return peer.is_v4() ? local_mss : static_cast<std::uint16_t>(local_mss - 20);
     }
 
 private:
@@ -590,8 +590,8 @@ private:
     };
 
     struct Incoming {
-        Ipv4Address src;
-        Ipv4Address dst;
+        IpAddress src;
+        IpAddress dst;
         InterfaceId interface;
         std::uint16_t src_port, dst_port;
         std::uint32_t seq, ack;
@@ -631,7 +631,7 @@ private:
         return 536;  // RFC 1122 default
     }
 
-    Connection* find(Ipv4Address ip, std::uint16_t remote_port, std::uint16_t local_port) noexcept {
+    Connection* find(const IpAddress& ip, std::uint16_t remote_port, std::uint16_t local_port) noexcept {
         for (auto& c : connections_) {
             if (c.state_ != TcpState::Closed && c.remote_ip_ == ip && c.remote_port_ == remote_port &&
                 c.local_port_ == local_port) {
@@ -708,7 +708,7 @@ private:
         c.remote_port_ = seg.src_port;
         c.local_port_ = seg.dst_port;
         c.interface_ = seg.interface;
-        c.mss_ = std::clamp(seg.mss, min_peer_mss, local_mss);
+        c.mss_ = std::clamp(seg.mss, min_peer_mss, mss_for(seg.src));
         c.tx_window_limit_ = static_cast<std::uint32_t>(tx_segments) * c.mss_;
         c.rcv_nxt_ = seg.seq + 1;
         c.iss_ = ip_.random32();
@@ -729,7 +729,7 @@ private:
         std::byte* opt = p->append(4);
         opt[0] = std::byte{2};
         opt[1] = std::byte{4};
-        store_be16(opt + 2, local_mss);
+        store_be16(opt + 2, mss_for(c.remote_ip_));
         queue_segment(c, std::move(p), flags, 1, 4);
     }
 
@@ -752,7 +752,7 @@ private:
             return;
         }
         c.rcv_nxt_ = seg.seq + 1;
-        c.mss_ = std::clamp(seg.mss, min_peer_mss, local_mss);
+        c.mss_ = std::clamp(seg.mss, min_peer_mss, mss_for(c.remote_ip_));
         c.tx_window_limit_ = static_cast<std::uint32_t>(tx_segments) * c.mss_;
         c.snd_wnd_ = seg.window;
         c.state_ = TcpState::Established;
@@ -977,7 +977,7 @@ private:
             write_header(c, *p, c.snd_nxt_ - 1, tcp_flag::ack, tcp_header_size);  // already acked: elicits an ACK
             c.ack_pending_ = false;
             c.window_update_pending_ = false;
-            ip_.send_ipv4(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
+            ip_.send_ip(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
         }
         c.persist_interval_ms_ = std::min(c.persist_interval_ms_ * 2, rto_max_ms);
         c.persist_ms_ = now + c.persist_interval_ms_;
@@ -1044,7 +1044,7 @@ private:
         }
         c.ack_pending_ = false;  // piggybacked
         c.window_update_pending_ = false;
-        ip_.send_ipv4(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
+        ip_.send_ip(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
     }
 
     std::uint16_t receive_window(const Connection& c) const noexcept {
@@ -1065,7 +1065,7 @@ private:
         store_be16(h + 16, 0);
         store_be16(h + 18, 0);
         const std::uint16_t sum =
-            checksum_finish(checksum_add(b.bytes(), pseudo_header_sum(c.local_ip_, c.remote_ip_, b.size())));
+            checksum_finish(checksum_add(b.bytes(), pseudo_header_sum(c.local_ip_, c.remote_ip_, ip_proto_tcp, b.size())));
         store_be16(h + 16, sum);
     }
 
@@ -1085,7 +1085,7 @@ private:
         s.retransmitted = true;
         s.sent_ms = ip_.now_ms();
         c.ack_pending_ = false;
-        ip_.send_ipv4(s.packet, c.remote_ip_, ip_proto_tcp, c.local_ip_);
+        ip_.send_ip(s.packet, c.remote_ip_, ip_proto_tcp, c.local_ip_);
     }
 
     void expire(Connection& c) noexcept {
@@ -1157,7 +1157,7 @@ private:
         write_header(c, *p, c.snd_nxt_, flags, tcp_header_size);
         c.ack_pending_ = false;
         c.window_update_pending_ = false;
-        ip_.send_ipv4(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
+        ip_.send_ip(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
     }
 
     /// RST for a segment without connection (RFC 793 "reset generation").
@@ -1177,8 +1177,8 @@ private:
         store_be16(h + 14, 0);
         store_be16(h + 16, 0);
         store_be16(h + 18, 0);
-        store_be16(h + 16, checksum_finish(checksum_add(p->bytes(), pseudo_header_sum(seg.dst, seg.src, p->size()))));
-        ip_.send_ipv4(std::move(p), seg.src, ip_proto_tcp, seg.dst);
+        store_be16(h + 16, checksum_finish(checksum_add(p->bytes(), pseudo_header_sum(seg.dst, seg.src, ip_proto_tcp, p->size()))));
+        ip_.send_ip(std::move(p), seg.src, ip_proto_tcp, seg.dst);
     }
 
     Ip& ip_;

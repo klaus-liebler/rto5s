@@ -369,7 +369,7 @@ private:
             trace_({.code = code,
                     .error = error != MqttError::None,
                     .interface = connection_ != nullptr ? connection_->arrival_interface() : any_interface,
-                    .peer = connection_ != nullptr ? connection_->remote_address().value : 0,
+                    .peer = connection_ != nullptr ? connection_->remote_address() : net::IpAddress{},
                     .status = static_cast<std::uint32_t>(error),
                     .text = m.topic,
                     .detail = m.payload});

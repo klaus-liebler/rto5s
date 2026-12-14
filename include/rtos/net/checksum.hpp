@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/net/address.hpp"
 #include "rtos/net/bytes.hpp"
 
 namespace rtos::net {
@@ -42,6 +43,19 @@ namespace rtos::net {
 
 [[nodiscard]] constexpr std::uint16_t checksum(std::span<const std::byte> data) noexcept {
     return checksum_finish(checksum_add(data));
+}
+
+/// Unfolded sum of the pseudo header of a transport checksum: IPv4 (RFC 793 3.1) when both
+/// addresses are IPv4, else IPv6 (RFC 8200 8.1: 32-bit length, next header).
+[[nodiscard]] constexpr std::uint32_t pseudo_header_sum(const IpAddress& src, const IpAddress& dst,
+                                                        std::uint8_t protocol, std::size_t length) noexcept {
+    const auto len = static_cast<std::uint32_t>(length);
+    std::uint32_t sum = protocol + (len >> 16) + (len & 0xFFFF);
+    const std::size_t from = src.is_v4() && dst.is_v4() ? 6 : 0;  // the IPv4 address: the last two groups
+    for (std::size_t i = from; i < 8; ++i) {
+        sum += src.address.group(i) + dst.address.group(i);
+    }
+    return sum;
 }
 
 }  // namespace rtos::net

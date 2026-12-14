@@ -280,7 +280,7 @@ TEST_F(BacnetIpTest, TracesRequestsWithObjectPropertyAndValue) {
     const auto e = log.take();
     ASSERT_EQ(e.size(), 3u);
     EXPECT_EQ(e[0].op.code, 12);
-    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.peer, rtos::net::IpAddress{peer_ip});
     EXPECT_EQ(e[0].op.interface, 0);
     EXPECT_EQ(e[0].op.item, 98u);
     EXPECT_FALSE(e[0].text.empty()) << "the object's name";

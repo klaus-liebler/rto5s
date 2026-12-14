@@ -177,7 +177,7 @@ private:
             if (owner->trace_) {
                 trace::Operation op = modbus::describe(request.subspan(mbap_size), std::span(tx).subspan(mbap_size, length));
                 op.interface = c.arrival_interface();
-                op.peer = c.remote_address().value;
+                op.peer = c.remote_address();
                 owner->trace_(op);
             }
             std::copy_n(request.begin(), 4, tx.begin());  // transaction id, protocol id

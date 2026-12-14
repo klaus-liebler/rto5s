@@ -33,6 +33,7 @@ add_executable(rtos_tests
     sync_foreign_test.cpp
     foreign_heap_test.cpp
     net_test.cpp
+    ipv6_test.cpp
     net_services_test.cpp
     dhcp_dns_test.cpp
     tcp_server_test.cpp

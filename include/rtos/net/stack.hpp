@@ -101,9 +101,9 @@ struct DefaultStackConfig {
 
 /// A received datagram; `payload` is a view into the receive buffer.
 struct UdpDatagram {
-    Ipv4Address source;
+    IpAddress source;
     std::uint16_t source_port;
-    Ipv4Address destination;
+    IpAddress destination;
     std::uint16_t destination_port;
     InterfaceId interface;
     std::span<const std::byte> payload;
@@ -253,7 +253,21 @@ public:
     }
 
     /// Interface a packet to `destination` leaves through (any_interface: no route).
-    [[nodiscard]] InterfaceId route(Ipv4Address destination) const noexcept {
+    [[nodiscard]] InterfaceId route(const IpAddress& destination) const noexcept {
+        if (!destination.is_v4()) {
+            return any_interface;
+        }
+        return route_v4(destination.v4());
+    }
+    [[nodiscard]] bool routable(const IpAddress& destination) const noexcept { return route(destination) != any_interface; }
+
+    /// Our address on interface `id` for packets to `destination` (connect()).
+    [[nodiscard]] IpAddress source_address(InterfaceId id, const IpAddress& destination) const noexcept {
+        static_cast<void>(destination);
+        return local_address(id);
+    }
+
+    [[nodiscard]] InterfaceId route_v4(Ipv4Address destination) const noexcept {
         for (std::size_t n = 0; n < interface_count_; ++n) {
             const Interface& i = interfaces_[n];
             if (i.config.address != Ipv4Address::any() && i.config.on_link(destination)) {
@@ -268,7 +282,6 @@ public:
         }
         return any_interface;
     }
-    [[nodiscard]] bool routable(Ipv4Address destination) const noexcept { return route(destination) != any_interface; }
 
     /// Receive IPv4 traffic for multicast `group` on interface `id`.
     bool join(InterfaceId id, Ipv4Address group) noexcept {
@@ -349,7 +362,7 @@ public:
     }
 
     /// Send `payload` (at data(), headroom reserved) as one datagram, routed.
-    bool udp_send(PacketRef payload, Ipv4Address destination, std::uint16_t destination_port,
+    bool udp_send(PacketRef payload, const IpAddress& destination, std::uint16_t destination_port,
                   std::uint16_t source_port) noexcept {
         const InterfaceId id = route(destination);
         if (id == any_interface) {
@@ -360,8 +373,12 @@ public:
     }
 
     /// Send through interface `id` (broadcast, multicast, DHCP before an address).
-    bool udp_send_on(InterfaceId id, PacketRef payload, Ipv4Address destination, std::uint16_t destination_port,
+    bool udp_send_on(InterfaceId id, PacketRef payload, const IpAddress& destination, std::uint16_t destination_port,
                      std::uint16_t source_port) noexcept {
+        if (!destination.is_v4()) {
+            ++stats_.tx_dropped;  // no IPv6 yet
+            return false;
+        }
         contract_assert(payload && payload->headroom() >= udp_header_size + ipv4_header_size + ethernet_header_size);
         PacketBuffer& b = *payload;
         std::byte* h = b.push_front(udp_header_size);
@@ -372,14 +389,24 @@ public:
         const std::uint32_t pseudo = pseudo_sum(local_address(id), destination, ip_proto_udp, b.size());
         std::uint16_t sum = checksum_finish(checksum_add(b.bytes(), pseudo));
         store_be16(h + 6, sum == 0 ? 0xFFFF : sum);  // 0 means "no checksum"
-        return send_ipv4_on(id, std::move(payload), destination, ip_proto_udp);
+        return send_ipv4_on(id, std::move(payload), destination.v4(), ip_proto_udp);
     }
 
     // ---- TCP ----------------------------------------------------------------------
 
     [[nodiscard]] TcpLayer& tcp() noexcept { return tcp_; }
 
-    // ---- IPv4 output (also used by TCP) -------------------------------------------
+    // ---- IP output (also used by TCP) -------------------------------------------
+
+    /// Prepend the IP header of `destination`'s family and send (see send_ipv4).
+    bool send_ip(PacketRef packet, const IpAddress& destination, std::uint8_t protocol,
+                 const IpAddress& source = {}) noexcept {
+        if (!destination.is_v4()) {
+            ++stats_.tx_dropped;  // no IPv6 yet
+            return false;
+        }
+        return send_ipv4(std::move(packet), destination.v4(), protocol, source.v4());
+    }
 
     /// Prepend the IPv4 header to `packet` (transport header at data()) and send it:
     /// from `source` through the interface that owns it, or routed if `source` is any.
@@ -393,7 +420,7 @@ public:
                 }
             }
         } else {
-            id = route(destination);
+            id = route_v4(destination);
         }
         if (id == any_interface) {
             ++stats_.tx_dropped;  // address gone or no route
@@ -436,9 +463,9 @@ public:
         return resolve_and_send(id, std::move(packet), next_hop);
     }
 
-    static std::uint32_t pseudo_sum(Ipv4Address src, Ipv4Address dst, std::uint8_t protocol, std::size_t length) noexcept {
-        return (src.value >> 16) + (src.value & 0xFFFF) + (dst.value >> 16) + (dst.value & 0xFFFF) + protocol +
-               static_cast<std::uint32_t>(length);
+    static std::uint32_t pseudo_sum(const IpAddress& src, const IpAddress& dst, std::uint8_t protocol,
+                                    std::size_t length) noexcept {
+        return pseudo_header_sum(src, dst, protocol, length);
     }
 
 private:

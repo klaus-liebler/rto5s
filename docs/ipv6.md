@@ -1,0 +1,148 @@
+# IPv6 - plan and state
+
+State (14.12.2026): the stack is IPv4 only (`stack.hpp`: "Not implemented: ... IPv6"). Every
+layer above it carries `Ipv4Address` (TCP connections, `UdpDatagram`, DHCP, DNS, mDNS, SNTP,
+MQTT, BACnet/IP). This document is the plan for dual stack; it is updated as phases land.
+
+## Goals
+
+- Dual stack, selectable per build: `Cfg::ipv4`, `Cfg::ipv6` (`if constexpr`; an IPv4-only
+  build such as the F103's pays nothing in code, IPv6-only becomes possible).
+- Heap-free with fixed tables (sizes in the stack `Cfg`), zero copy as today, one network thread.
+- Conformance to the IPv6 Ready Logo Phase-2 **Core Protocols, Host** profile as the target: the
+  test specification of the IPv6 Forum / UNH-IOL / TAHI (sections 1 RFC 8200, 2 RFC 4861,
+  3 RFC 4862, 4 RFC 8201, 5 RFC 4443) is the checklist for features and tests.
+- Hardened defaults where the RFCs allow a choice (as with ARP), each with a `Cfg` switch.
+
+## Design
+
+### Addresses (`address.hpp`)
+
+- `Ipv6Address`: 16 bytes, network order; scope (link-local, unique-local, global, multicast
+  and its scope), solicited-node group, multicast MAC (33:33 + low 32 bits, RFC 2464).
+- `IpAddress`: one 16-byte value for both families, IPv4 as IPv4-mapped (`::ffff:a.b.c.d`,
+  RFC 4291 2.5.5.2). No variant, no family tag to keep in sync; `is_v4()` / `v4()` / `v6()`.
+  TCP connections, `UdpDatagram`, listeners, DNS results and the services carry `IpAddress`.
+- Text: `parse_ipv6` (RFC 4291 2.2, incl. embedded IPv4, zone index `%n` = InterfaceId) and
+  `format` in the RFC 5952 canonical form; `constexpr`, host tests with the RFC 5952 examples.
+- Per interface (`Cfg::ipv6_addresses`, default 4): link-local + SLAAC/static/DHCPv6 addresses,
+  each with state (tentative, preferred, deprecated), lifetimes and prefix length.
+
+### IPv6 layer (`stack.hpp`, new `ipv6.hpp` / `ndp.hpp` / `mld.hpp` for the parts)
+
+- Input: version, payload length, hop limit; extension header chain (Hop-by-Hop with Router
+  Alert and PadN/Pad1, Destination Options, Routing type 0 refused (RFC 5095), Fragment);
+  unknown option types act on their two high bits (RFC 8200 4.2), unknown next header ->
+  ICMPv6 Parameter Problem. Atomic fragments (RFC 6946) are accepted.
+- Reassembly: `Cfg::ipv6_reassembly` slots (default 1) of fixed size (e.g. 3 KB, from the
+  block pool, not the packet pool); overlapping fragments drop the whole datagram (RFC 5722),
+  60 s timeout with Time Exceeded. The logo requires reassembly; IPv4 stays without.
+- Output: 40-byte header, flow label 0 or a hash of the 5-tuple (RFC 6437), source address
+  selection (RFC 6724, reduced to: same scope, preferred over deprecated, longest prefix).
+  `Stack::headroom` grows from 64 to 80 (14 + 40 + 20 + 4, aligned); TCP MSS 1440 over IPv6.
+- ICMPv6 (RFC 4443): echo, Destination Unreachable, Packet Too Big, Time Exceeded, Parameter
+  Problem; token-bucket rate limit for errors; never an error for an error or a multicast
+  (except Packet Too Big / Parameter Problem code 2).
+- Path MTU (RFC 8201): `Cfg::pmtu_entries` destinations, minimum 1280, aged after 10 min.
+
+### Neighbor Discovery (RFC 4861) and SLAAC (RFC 4862)
+
+- Neighbor cache per interface (`Cfg::neighbor_entries`, default 8) with the states INCOMPLETE,
+  REACHABLE, STALE, DELAY, PROBE, one parked packet per entry (like ARP today), reachable
+  time from the RA with the random factor, NUD confirmed by TCP progress.
+- Router discovery: Router Solicitation at link-up (with delay and retries), default router
+  list (`Cfg::default_routers`, 2), prefix list (`Cfg::prefixes`, 4), on-link determination,
+  Redirect, MTU option, RDNSS/DNSSL (RFC 8106) for the DNS resolver.
+- Addresses: link-local at link-up, DAD for every address (RFC 4862 5.4, Optimistic DAD not
+  implemented), SLAAC from Prefix Information with `A` flag, the 2-hour rule for valid
+  lifetimes. Interface identifiers: stable and opaque (RFC 7217, RFC 8064) from a per-device
+  secret (the board's unique ID) instead of EUI-64; temporary addresses (RFC 8981) are not
+  needed by a server and are left out.
+- Events: `address_changed` gets the IPv6 address set; DAD failure -> `address_conflict`.
+- Hardening (decision, see below): solicited Neighbor Advertisements are always learned; NS and
+  unsolicited NA may create/update STALE entries only with `Cfg::nd_trust_unsolicited`.
+
+### MLD (RFC 3810, MLDv2 listener; MLDv1 compatibility mode RFC 3810 8)
+
+- Reports for the solicited-node groups of every address, all-nodes is implicit, plus the
+  joined groups (mDNS `ff02::fb`). Unsolicited reports at join, answers to queries with the
+  random delay. Needed so that MLD-snooping switches forward NS to us.
+- Drivers: the STM32 Ethernet passes all multicast (`MACPFR.PM`), USB CDC-NCM carries
+  everything; the ESP32-S3 Wi-Fi station must pass 33:33:xx (to check when it is attached).
+
+### Transport and services
+
+- UDP: checksum mandatory over IPv6 (zero checksum dropped), pseudo header RFC 8200 8.1.
+  `udp_bind` unchanged; `udp_send` takes an `IpAddress`.
+- TCP: connections and the listeners are family-independent (a listener accepts both);
+  pseudo header, MSS per family; ISN (RFC 6528) over the full addresses.
+- `TcpServer`, HTTPS, WebSocket, SSH, Modbus TCP, OPC UA: listen dual stack without change of
+  their code beyond the address type; logs and UI print RFC 5952 text.
+- DNS resolver: AAAA queries, server addresses from RDNSS/DHCPv6, RFC 6724 order of results.
+- mDNS: `ff02::fb`, AAAA records for the host name, answers over the family they came in on.
+- SNTP and the MQTT client: server as `IpAddress` or name.
+- DHCPv6 (RFC 8415): phase 1 stateless (Information-Request, when the RA sets `O`); stateful
+  IA_NA (`M` flag) later and only if a network needs it. The DHCPv4 server stays IPv4.
+- BACnet/IP stays IPv4; BACnet/IPv6 (Annex U, its own BVLC) is a separate project.
+
+### TLS certificates (decision, see below)
+
+The rtoosCA is name-constrained to `.local` and private IPv4 nets. A server certificate with an
+IPv6 address in its SAN is outside every permitted iPAddress subtree and is refused by RFC
+5280 clients. Access by name (`fcu.local` over IPv6) works unchanged.
+
+## Tests
+
+Host tests (GoogleTest, `tests/ipv6_test.cpp`, `net_fixture.hpp` with the MockDriver), named
+after the section of the IPv6 Ready Core test specification they cover:
+
+- address parsing/formatting (RFC 5952 examples), scopes, solicited-node, multicast MAC;
+- header and extension header processing incl. every Parameter Problem case, Hop limit 0/1;
+- fragments: in-order, reverse, overlapping, timeout, too many, atomic fragment;
+- ICMPv6 errors and rate limit, echo with maximal payload, no error for errors/multicast;
+- NDP: every neighbor cache transition of RFC 4861 Appendix C, router/prefix lists, lifetimes,
+  Redirect, RA option validation (hop limit 255, link-local source, ICMP code 0);
+- SLAAC + DAD incl. collisions, the 2-hour rule, RFC 7217 stability;
+- MLDv2 reports and query handling, MLDv1 fallback;
+- TCP/UDP over IPv6, dual-stack listener, PMTU;
+- AFL++ harness `tests/fuzz/ipv6.cpp` (Linux preset) for the input path.
+
+External, independent of our own reading of the RFCs:
+
+| Suite | What | How it reaches the stack |
+|---|---|---|
+| TAHI v6eval + Core scripts (IPv6 Ready Logo Phase-2 Core, ~450 tests) | the logo's conformance tests | a Linux build of the stack on a TAP device (new `apps/net_tap`, `linux-asan` Docker image), later the FCU |
+| own scapy suite `emulation/conformance/ipv6/` | the Core test spec's cases we can script, runs without TAHI's FreeBSD-era setup | same TAP target, and `net_renode` targets in Renode over TAP |
+| SI6 ipv6toolkit (ns6, na6, ra6, frag6, flow6, tcp6) | robustness: floods, fragment attacks, RA floods (fixed tables must degrade cleanly) | TAP target |
+| THC-IPv6 (`dos-new-ip6`, `fake_router6`, `flood_router26`) | DAD-DoS, rogue RAs | TAP target |
+| Linux/Windows peers | interop: ping -6, curl -6, ssh -6, OPC UA client over IPv6 | Renode over TAP, real FCU |
+
+The IPv6 Ready Logo itself is an application at an accredited lab (UNH-IOL, BII); the TAHI
+tool lets us run the same tests before that.
+
+## Phases and estimate
+
+Rough sizes (code without tests, from comparable parts of `stack.hpp`/`dhcp.hpp`):
+
+| Phase | Content | Size |
+|---|---|---|
+| 1 | `Ipv6Address`/`IpAddress`, parse/format, checksum, headroom 80; `IpAddress` through TCP, UDP and all services (IPv4 behaviour unchanged, all tests green) | ~800 lines, mostly mechanical |
+| 2 | IPv6 input/output, extension headers, ICMPv6, neighbor cache, link-local + DAD, MLDv2, static IPv6 config; ping and TCP over link-local | ~1500 lines |
+| 3 | Router discovery, prefixes, SLAAC (RFC 7217), PMTU, Redirect, RDNSS | ~800 lines |
+| 4 | Fragment reassembly | ~300 lines |
+| 5 | DNS AAAA, mDNS v6, SNTP/MQTT over v6, stateless DHCPv6 | ~600 lines |
+| 6 | Linux TAP target, scapy suite, TAHI run, ipv6toolkit/THC robustness, AFL harness, Renode test | ~1500 lines of tests and tooling |
+
+RAM per interface with the defaults: ~1 KB (addresses, neighbor cache, routers, prefixes, MLD
+state); TCP connections grow by 24 bytes each (two 16-byte addresses instead of 4-byte ones).
+Flash on Cortex-M: estimated +15-20 KB for phases 2-5 (to be measured, `size` of `fcu_net`).
+
+## Open decisions
+
+1. NDP learning: RFC 4861 creates STALE entries from every NS and unsolicited NA (spoofable
+   like ARP). Proposal: same default as ARP (only solicited NAs, `Cfg::nd_trust_unsolicited`
+   false) and the conformance build with `true`; the logo tests the configuration submitted.
+2. Certificates: either IPv6 only by name (no change), or a new rtoosCA generation with
+   `fd00::/8` and `fe80::/10` added to the name constraints (needs a new trust anchor on the
+   PCs).
+3. DHCPv6 stateful (IA_NA): only if a target network needs it.

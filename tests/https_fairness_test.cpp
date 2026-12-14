@@ -681,7 +681,7 @@ struct FakeApi {
     int begins = 0, steps = 0, cancels = 0;
     std::string body, method, cookie;
     InterfaceId interface = any_interface;
-    Ipv4Address peer{};
+    IpAddress peer{};
 
     static Server::ApiResult begin(void* ctx, const Server::ApiRequest& r, Server::ApiResponse& out) noexcept {
         auto& self = *static_cast<FakeApi*>(ctx);
@@ -769,7 +769,7 @@ TEST_F(HttpsApi, TracesRequestsWithoutQueryAndBody) {
     const auto e = log.take();
     ASSERT_EQ(e.size(), 2u);
     EXPECT_EQ(e[0].op.interface, eth);
-    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.peer, rtos::net::IpAddress{peer_ip});
     EXPECT_EQ(e[0].detail, "GET");
     EXPECT_EQ(e[0].text, "/nothing");
     EXPECT_EQ(e[1].detail, "POST");

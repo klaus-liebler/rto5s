@@ -181,9 +181,9 @@ private:
 
     void input(const UdpDatagram& d) noexcept {
         const auto msg = d.payload;
-        if (msg.size() < dns::header_size || d.interface >= stack_.interface_count() ||
+        if (msg.size() < dns::header_size || d.interface >= stack_.interface_count() || !d.source.is_v4() ||
             d.source == stack_.local_address(d.interface)) {
-            return;  // malformed, or our own packet looped back
+            return;  // malformed, IPv6 (not served yet), or our own packet looped back
         }
         const std::uint16_t flags = load_be16(msg.data() + 2);
         if (((flags >> 11) & 0xF) != 0) {
@@ -293,9 +293,9 @@ private:
                 ++answered_;
                 const bool legacy = d.source_port != mdns_port;
                 if (legacy) {
-                    send_answer(d.interface, d.source, d.source_port, true, id, msg.subspan(pos, *after + 4 - pos));
+                    send_answer(d.interface, d.source.v4(), d.source_port, true, id, msg.subspan(pos, *after + 4 - pos));
                 } else if ((klass & 0x8000) != 0) {  // QU
-                    send_answer(d.interface, d.source, mdns_port, false, 0, {});
+                    send_answer(d.interface, d.source.v4(), mdns_port, false, 0, {});
                 } else {
                     send_answer(d.interface, mdns_group, mdns_port, false, 0, {});
                 }
