@@ -1,0 +1,165 @@
+ESP32-S3: light sleep with the RTC timer as wake-up source.
+
+RTC_CNTL: SLEEP_EN in STATE0 stalls the PRO CPU until the RTC timer reaches SLP_TIMER0/1 (when
+WAKEUP_ENA has the timer and MAIN_TIMER_ALARM_EN is set); then SLP_WAKEUP is raised in INT_RAW
+and SLP_WAKEUP_CAUSE says timer. WAKEUP_STATE and SLP_TIMER0/1 are kept.
+
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -25,6 +25,14 @@
+ static void esp32s3_rtc_update_clk(Esp32s3RtcCntlState* s);
+ 
+ /*
++ * Light sleep (rto5s): SLEEP_EN [31] of STATE0 (0x18) stalls the PRO CPU until a wake-up source
++ * enabled in WAKEUP_ENA [31:15] of WAKEUP_STATE (0x3C) fires. Modelled source: the RTC timer
++ * (RTC_TIMER_TRIG_EN, bit 3), whose alarm is SLP_TIMER0/1 (0x04/0x08, MAIN_TIMER_ALARM_EN [16] of
++ * SLP_TIMER1) in RTC_SLOW ticks of the RTC time (TIME_UPDATE). At the alarm the CPU runs again,
++ * SLP_WAKEUP [0] is set in INT_RAW and the timer bit in SLP_WAKEUP_CAUSE (0x130); an alarm already
++ * past wakes at once. Not modelled: the other wake-up sources, sleep rejection (never), deep sleep,
++ * what powering down domains would lose (light sleep keeps everything here).
++ *
+  * Touch sensor (rto5s): a software start (TOUCH_START_EN [15] of TOUCH_CTRL2 rising) measures the
+  * channels of TOUCH_SCAN_PAD_MAP [24:10] of TOUCH_SCAN_CTRL at once: a pad that the GPIO matrix
+  * drives cannot charge and ends the scan with TOUCH_TIMEOUT [18] in INT_RAW; a free one reads
+@@ -64,6 +72,39 @@
+  */
+ #define WDT_KEY 0x50D83AA1u
+ 
++#define SLP_WAKEUP_INT      BIT(0)
++#define SLP_REJECT_INT      BIT(1)
++#define RTC_TIMER_TRIG_EN   BIT(3)
++
++static uint64_t esp32s3_rtc_time_now(Esp32s3RtcCntlState *s)
++{
++    return muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->time_base_ns, s->rtc_slowclk_freq,
++                    NANOSECONDS_PER_SECOND);
++}
++
++static void esp32s3_rtc_wake(void *opaque)
++{
++    Esp32s3RtcCntlState *s = opaque;
++    s->light_sleep = false;
++    s->wakeup_cause = RTC_TIMER_TRIG_EN;
++    s->touch_int_raw |= SLP_WAKEUP_INT;
++    esp32s3_rtc_update_cpu_stall(s);
++}
++
++static void esp32s3_rtc_sleep(Esp32s3RtcCntlState *s)
++{
++    const uint32_t ena = s->wakeup_state >> 15;
++    s->light_sleep = true;
++    esp32s3_rtc_update_cpu_stall(s);
++    if ((ena & RTC_TIMER_TRIG_EN) && (s->slp_timer[1] & BIT(16))) {
++        const uint64_t alarm = (uint64_t)(s->slp_timer[1] & 0xFFFF) << 32 | s->slp_timer[0];
++        const uint64_t now = esp32s3_rtc_time_now(s);
++        const uint64_t ticks = alarm > now ? alarm - now : 0;
++        timer_mod(&s->sleep_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                                   (int64_t)muldiv64(ticks, NANOSECONDS_PER_SECOND, s->rtc_slowclk_freq));
++    }
++}
++
+ static void esp32s3_rtc_wdt_arm(Esp32s3RtcCntlState *s)
+ {
+     if (!(s->wdt_config[0] & BIT(31)) || ((s->wdt_config[0] >> 28) & 7) == 0) {
+@@ -101,6 +142,9 @@
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(opaque);
+     uint64_t r = 0;
++    if (addr == 0x130) {        /* RTC_CNTL_SLP_WAKEUP_CAUSE (inside the touch block's range) */
++        return s->wakeup_cause;
++    }
+     if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
+         return TOUCH_REG(addr);
+     }
+@@ -110,6 +154,12 @@
+     if (addr == 0x40) {         /* RTC_CNTL_INT_ENA */
+         return s->int_ena;
+     }
++    if (addr == 0x04 || addr == 0x08) {
++        return s->slp_timer[(addr - 0x04) / 4];
++    }
++    if (addr == 0x3C) {
++        return s->wakeup_state;
++    }
+     if (addr >= 0x98 && addr <= 0xA8) {
+         return s->wdt_config[(addr - 0x98) / 4];
+     }
+@@ -177,7 +227,21 @@
+         return;
+     }
+     if (addr == 0x4C) {         /* RTC_CNTL_INT_CLR */
+-        s->touch_int_raw &= ~((uint32_t)value & (TOUCH_INT_MASK | BIT(3)));
++        s->touch_int_raw &= ~((uint32_t)value & (TOUCH_INT_MASK | BIT(3) | SLP_WAKEUP_INT | SLP_REJECT_INT));
++        return;
++    }
++    if (addr == 0x04 || addr == 0x08) {
++        s->slp_timer[(addr - 0x04) / 4] = (uint32_t)value;
++        return;
++    }
++    if (addr == 0x3C) {
++        s->wakeup_state = (uint32_t)value;
++        return;
++    }
++    if (addr == 0x18) {         /* RTC_CNTL_STATE0: SLEEP_EN [31] */
++        if ((value & BIT(31)) && !s->light_sleep) {
++            esp32s3_rtc_sleep(s);
++        }
+         return;
+     }
+     if (addr == 0x40) {
+@@ -228,9 +292,7 @@
+ 
+     case A_RTC_CNTL_TIME_UPDATE:
+         if (value & R_RTC_CNTL_TIME_UPDATE_UPDATE_MASK) {
+-            s->time_reg = muldiv64(
+-                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->time_base_ns,
+-                s->rtc_slowclk_freq, NANOSECONDS_PER_SECOND);
++            s->time_reg = esp32s3_rtc_time_now(s);
+         }
+         break;
+ 
+@@ -279,7 +341,7 @@
+ 
+     const uint32_t stall_magic_val = 0x86;
+ 
+-    s->cpu_stall_state[0] = procpu_stall == stall_magic_val;
++    s->cpu_stall_state[0] = procpu_stall == stall_magic_val || s->light_sleep;
+     s->cpu_stall_state[1] = appcpu_stall == stall_magic_val;
+ 
+     qemu_set_irq(s->cpu_stall_req[0], s->cpu_stall_state[0]);
+@@ -322,6 +384,11 @@
+     s->wdt_config[4] = 0xFFF;
+     s->wdt_wprotect = 0;
+     s->int_ena = 0;
++    timer_del(&s->sleep_timer);
++    s->slp_timer[0] = s->slp_timer[1] = 0;
++    s->wakeup_state = 0xC << 15;        /* WAKEUP_ENA reset value 0b1100 (rtc_cntl_reg.h) */
++    s->wakeup_cause = 0;
++    s->light_sleep = false;
+     s->touch_meas_done = false;
+     memset(s->touch_data, 0, sizeof(s->touch_data));
+ }
+@@ -350,6 +417,7 @@
+     }
+ 
+     timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
++    timer_init_ns(&s->sleep_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake, s);
+     s->rtc_slowclk = ESP32_SLOW_CLK_RC;
+     s->rtc_fastclk = ESP32_FAST_CLK_8M;
+     s->soc_clk = ESP32_SOC_CLK_XTAL;
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -100,6 +100,13 @@
+     uint32_t wdt_wprotect;
+     uint32_t int_ena;
+     QEMUTimer wdt_timer;
++    /* Light sleep (rto5s): SLP_TIMER0/1 (the RTC timer's alarm), WAKEUP_STATE, the wake-up cause,
++     * whether the PRO CPU sleeps, the alarm's QEMU timer */
++    uint32_t slp_timer[2];
++    uint32_t wakeup_state;
++    uint32_t wakeup_cause;
++    bool light_sleep;
++    QEMUTimer sleep_timer;
+ } Esp32s3RtcCntlState;
+ 
+ REG32(RTC_CNTL_OPTIONS0, 0x00)

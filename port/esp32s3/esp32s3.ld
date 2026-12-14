@@ -72,6 +72,9 @@ SECTIONS
         *startup.cpp.obj(.literal .text .literal.* .text.*)
         *vectors.S.obj(.literal .text .literal.* .text.*)
         *interrupts.S.obj(.literal .text .literal.* .text.*)
+        /* literals of IRAM templates (comdat: their own .literal.<name>, not .iram1.*; l32r reads
+         * backwards, so before the code): sleep.hpp */
+        *(.literal._ZN4rtos4port7esp32s35sleep6detail*)
         *(.iram1 .iram1.*)
         . = ALIGN(16);
         _iram_end = ABSOLUTE(.);

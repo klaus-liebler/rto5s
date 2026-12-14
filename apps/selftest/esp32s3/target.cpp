@@ -28,6 +28,7 @@
 #include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
+#include "rtos/port/esp32s3/sleep.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1688,6 +1689,39 @@ volatile std::uint32_t watched[8];
                          in_flash(pc) && (on_read & ad::dram0_0_write) == 0 &&
                          (on_write & ad::dram0_0_write) != 0 && in_flash(apc));
 }
+
+// Light sleep: 2000 RTC_SLOW ticks (about 15 ms) with the RTC timer as the wake-up source; the RTC
+// time has moved on by them (less than twice), the cause is the timer, and the CPU runs at its
+// configured clock again afterwards (CCOUNT against the systimer's 16 MHz).
+[[gnu::noinline]] void test_light_sleep() {
+    namespace sl = s3::sleep;
+    namespace con = s3::console;
+    constexpr std::uint32_t ticks = 2000;
+    con::flush();
+    const std::uint64_t rtc0 = sl::rtc_time();
+    const std::uint32_t sys0 = s3::systimer::now32();
+    const sl::Result r = sl::light_sleep<target::clocks>(ticks);
+    const std::uint32_t sys1 = s3::systimer::now32();
+    const std::uint64_t rtc1 = sl::rtc_time();
+    const auto slept = static_cast<std::uint32_t>(rtc1 - rtc0);
+    const std::uint32_t c0 = xt::read_ccount(), t0 = s3::systimer::now32();
+    while (s3::systimer::now32() - t0 < 1600) {
+    }
+    const std::uint32_t mhz = (xt::read_ccount() - c0) / 100;  // cycles per 100 us
+    con::write("[selftest] light sleep: ");
+    con::write_dec(slept);
+    con::write(" RTC ticks, systimer ");
+    con::write_dec((sys1 - sys0) / 16);
+    con::write(" us, cause ");
+    con::write_hex(r.cause);
+    con::write(r.rejected ? ", rejected" : "");
+    con::write(", CPU ");
+    con::write_dec(mhz);
+    con::write(" MHz after\n");
+    selftest::report("Light sleep: the RTC timer wakes the CPU, the clock tree comes back",
+                     !r.rejected && (r.cause & sl::rtc_timer_trig_en) != 0 && slept >= ticks && slept < 2 * ticks &&
+                         mhz + 2 >= target::clocks.cpu_mhz && mhz <= target::clocks.cpu_mhz + 2);
+}
 }  // namespace
 
 void selftest::target_tests() {
@@ -1724,6 +1758,7 @@ void selftest::target_tests() {
     test_sdmmc();
     test_dedic_gpio();
     test_assist_debug();
+    test_light_sleep();
 }
 
 extern "C" {

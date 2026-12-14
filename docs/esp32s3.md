@@ -456,6 +456,15 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   below SP, a read of a watched buffer leaves it alone, a write is caught. QEMU patch 0028: a
   model that checks SP at every ENTRY and watches the areas with CPU watchpoints (its area PC is
   the next instruction's). Next: the kernel sets the bound per thread at the context switch.
+- Light sleep (`sleep.hpp`): `sleep::light_sleep<clocks>(ticks)` sleeps for RTC_SLOW ticks with
+  the RTC timer as the wake-up source, nothing powered down, as ESP-IDF's `esp_sleep_start` /
+  `rtc_sleep_init` / `rtc_sleep_start` do: CPU to XTAL, sleep configuration, alarm, SLEEP_EN, then
+  the clock tree again. All of it runs from IRAM with interrupts off (the flash clock is the PLL's,
+  which the sleep state machine powers down); the template's literal pool goes into IRAM by a rule
+  in `esp32s3.ld`. Self-test 46: board 2080 RTC ticks for 2000 requested, 16.2 ms (RC_SLOW about
+  128 kHz; the systimer keeps counting, XTAL stays on), cause RTC timer, 240 MHz again; QEMU patch
+  0030 (RTC_CNTL: SLEEP_EN stalls the CPU until the alarm). Not yet: GPIO/UART wake-up, deep sleep,
+  powering domains down, the kernel's idle hook.
 - USB-Serial-JTAG (`usb_serial_jtag.hpp`): the chip's fixed CDC-ACM serial port on the native USB
   (303A:1001), two 64-byte FIFOs, no USB stack: `write`/`flush`/`read` never wait,
   `host_active()` from the start-of-frame flag. Echo app `esp32s3_usj_echo` (RAM image on the

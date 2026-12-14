@@ -132,10 +132,16 @@ def start_renode(exe: Path, elf: Path, platform: str) -> tuple[subprocess.Popen,
     return proc, sock.makefile("rb")
 
 
-def usj_echo(port: int, report) -> None:
-    """The host of the USB-Serial-JTAG echo (tools/usb_echo_check.py's steps) on the model's socket."""
+def usj_echo(port: int, report, ready: threading.Event) -> None:
+    """The host of the USB-Serial-JTAG echo (tools/usb_echo_check.py's steps) on the model's socket.
+
+    It connects once the app's banner is on the console (`ready`): the chip's ROM writes its boot
+    messages to the USB-Serial-JTAG too, and a host already connected would receive them."""
     sys.path.insert(0, str(HERE.parent / "tools"))
     from usb_echo_check import STEPS  # noqa: E402 (needs pyserial only for its own main)
+    if not ready.wait(30):
+        report("USJ ECHO RESULT: FAIL the app did not start")
+        return
     deadline = time.monotonic() + 30
     while True:
         try:
@@ -206,6 +212,8 @@ def main() -> int:
         lines: list[bytes] = []
         done = threading.Event()
 
+        usj_ready = threading.Event()  # --usj-echo: the app's banner seen
+
         def pump() -> None:
             try:
                 for raw in iter(stream.readline, b""):
@@ -213,6 +221,8 @@ def main() -> int:
                     text = raw.decode("utf-8", "replace")
                     sys.stdout.write(text.replace("\r", ""))
                     sys.stdout.flush()
+                    if "USB-Serial-JTAG echo" in text:
+                        usj_ready.set()
                     if result_line.search(text):
                         break
             except (OSError, ValueError):
@@ -228,7 +238,7 @@ def main() -> int:
                 done.set()
             def host() -> None:
                 try:
-                    usj_echo(usj_port, report)
+                    usj_echo(usj_port, report, usj_ready)
                 except Exception as e:  # noqa: BLE001 - any failure of the host side fails the test
                     report(f"USJ ECHO RESULT: FAIL host: {e!r}")
             threading.Thread(target=host, daemon=True).start()

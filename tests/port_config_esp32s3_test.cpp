@@ -27,6 +27,7 @@
 #include "rtos/port/esp32s3/dedic_gpio.hpp"
 #include "rtos/port/esp32s3/assist_debug.hpp"
 #include "rtos/port/esp32s3/usb_serial_jtag.hpp"
+#include "rtos/port/esp32s3/sleep_config.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -1012,6 +1013,19 @@ TEST(Esp32s3UsbSerialJtag, Constants) {
     EXPECT_EQ(usj::irq_source * 4, 0x180u);
     EXPECT_EQ(usj::int_sof | usj::int_out_recv_pkt | usj::int_in_empty, 0xEu);
     EXPECT_EQ(usj::packet_bytes, 64u);
+}
+
+// Light sleep: the XTAL buffer wait in RTC_SLOW ticks (rtc_time_us_to_slowclk, rounded up), the
+// TIMER1 fields of rtc_cntl_reg.h, the sleep LDO fields of regi2c_dig_reg.h
+TEST(Esp32s3Sleep, WaitTimesAndFields) {
+    namespace sl = rtos::port::esp32s3::sleep;
+    EXPECT_EQ(sl::us_to_slow_ticks(250, sl::rc_slow_hz), 34u);  // 250 us at 136 kHz: 34.0
+    EXPECT_EQ(sl::us_to_slow_ticks(1, 136'000), 1u);
+    EXPECT_EQ(sl::us_to_slow_ticks(0, 136'000), 0u);
+    EXPECT_EQ(sl::reg::pll_buf_wait_mask | sl::reg::xtl_buf_wait_mask | sl::reg::ck8m_wait_mask, 0xFFFF'FFC0u);
+    EXPECT_EQ(sl::reg::wakeup_cause - sl::reg::base, 0x130u);
+    EXPECT_EQ(sl::dig_reg_ext_rtc_dreg_sleep.reg, 5);
+    EXPECT_EQ(sl::dig_reg_ext_dig_dreg_sleep.reg, 7);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the
