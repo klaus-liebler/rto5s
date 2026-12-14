@@ -65,6 +65,10 @@ if(TARGET rtos_esp32s3_wifi)
     rtos_add_firmware(esp32s3_wifi_scan SOURCES wifi_init.cpp LIBRARIES rtos_esp32s3_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_wifi_scan PRIVATE RTOS_WIFI_SCAN=1)
+    # register probe for replacing the libraries (docs/esp32s3-wifi-open.md, phase 0): register
+    # dumps, interrupt status, TX/RX descriptors; on the board, and in QEMU without a radio
+    rtos_add_firmware(esp32s3_wifi_probe SOURCES wifi_probe.cpp LIBRARIES rtos_esp32s3_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     # ... and a WPA2 connection to an access point of the bench: only with the network given as
     # cache variables of the build tree (never in the repository)
     set(RTOS_WIFI_SSID "" CACHE STRING "ESP32-S3 board test: SSID for esp32s3_wifi_connect")
@@ -97,5 +101,10 @@ if(TARGET rtos_esp32s3_wifi)
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin
                          --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+        # the libraries' PHY and MAC start-up, a scan and monitor mode in the QEMU radio model
+        # (QEMU patch 0037: status bits the start-up waits for; no frames)
+        add_test(NAME esp32s3_wifi_probe_qemu
+                 COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_probe>/esp32s3_wifi_probe.flash.bin
+                         --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
     endif()
 endif()

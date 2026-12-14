@@ -302,6 +302,9 @@ public:
 
     /// The Wi-Fi CPU interrupt (level 1): the handler the libraries registered with _set_isr.
     static void on_interrupt() noexcept {
+        if (observer_ != nullptr) {
+            observer_();
+        }
         if (isr_ != nullptr) {
             isr_(isr_arg_);
         }
@@ -343,6 +346,11 @@ public:
     /// Where the libraries' events go (esp_event_post): the application sets it.
     using EventHandler = void (*)(const char* base, std::int32_t id, const void* data, std::size_t size);
     static void set_event_handler(EventHandler h) noexcept { event_handler_ = h; }
+
+    /// Called in the Wi-Fi interrupt before the libraries' handler: for reading the interrupt
+    /// status the libraries are about to handle (apps/esp32s3/wifi_probe.cpp, docs/esp32s3-wifi-hw).
+    using InterruptObserver = void (*)() noexcept;
+    static void set_interrupt_observer(InterruptObserver o) noexcept { observer_ = o; }
 
 private:
     static Heap& heap() noexcept {
@@ -748,6 +756,7 @@ private:
     static inline Semaphore<K>* timer_wake_ = nullptr;
     static inline std::array<ThreadSem, 16> thread_sems_{};
     static inline EventHandler event_handler_ = nullptr;
+    static inline InterruptObserver observer_ = nullptr;
     alignas(PpQueue) static inline std::byte pp_queue_storage_[sizeof(PpQueue)];
     static inline PpQueue* pp_queue_ = nullptr;
     static inline std::array<void*, 2> pp_queue_handle_{};
