@@ -480,6 +480,27 @@ def tls_connect(ca: Path) -> ssl.SSLSocket:
     return ctx.wrap_socket(raw, server_hostname="fcu.local")
 
 
+def dns_records(m: bytes) -> list[tuple[int, bytes]]:
+    """(type, rdata) of every resource record of a DNS message (answers, authority, additional)."""
+    def skip(pos: int) -> int:
+        while m[pos] != 0:
+            if m[pos] & 0xC0 == 0xC0:
+                return pos + 2
+            pos += 1 + m[pos]
+        return pos + 1
+    _, _, qd, an, ns, ar = struct.unpack(">HHHHHH", m[:12])
+    pos = 12
+    for _ in range(qd):
+        pos = skip(pos) + 4
+    out = []
+    for _ in range(an + ns + ar):
+        pos = skip(pos)
+        rtype, _, _, length = struct.unpack(">HHIH", m[pos:pos + 10])
+        out.append((rtype, m[pos + 10:pos + 10 + length]))
+        pos += 10 + length
+    return out
+
+
 def http_request(sock: ssl.SSLSocket, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
     h = {"Host": "fcu.local", "Accept-Encoding": "gzip, deflate, br"}
     h.update(headers or {})
@@ -673,11 +694,29 @@ def main() -> int:
             m.sendto(q, ("224.0.0.251", 5353))
             try:
                 data, _ = m.recvfrom(512)
-                answer = socket.inet_ntoa(data[-4:])
+                answer = next((socket.inet_ntoa(d) for t, d in dns_records(data) if t == 1), None)
                 break
             except socket.timeout:
                 pass
         check("mDNS fcu.local", answer == DEVICE_IP, f"answer {answer}")
+        if ll:
+            q6 = struct.pack(">HHHHHH", 0x4343, 0, 1, 0, 0, 0) + b"\x03fcu\x05local\x00" + struct.pack(">HH", 28, 1)
+            m6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            m6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, index)
+            m6.bind(("::", 0))
+            m6.settimeout(2)
+            answer6 = None
+            for _ in range(3):
+                m6.sendto(q6, ("ff02::fb", 5353, 0, index))
+                try:
+                    data, _ = m6.recvfrom(512)
+                    answer6 = [socket.inet_ntop(socket.AF_INET6, d) for t, d in dns_records(data) if t == 28]
+                    break
+                except socket.timeout:
+                    pass
+            m6.close()
+            check("mDNS fcu.local AAAA over IPv6 (ff02::fb)", answer6 is not None and ll.group(1) in answer6,
+                  f"answer {answer6}")
         check("SNTP synchronized", console.wait_for("sntp synchronized", 15))
 
         # HTTPS: web app, keep-alive, blob

@@ -483,7 +483,7 @@ protected:
         resolver.service();
     }
 
-    static void done(void* self, std::string_view, std::optional<Ipv4Address> a) noexcept {
+    static void done(void* self, std::string_view, std::optional<IpAddress> a) noexcept {
         auto& t = *static_cast<DnsTest*>(self);
         t.result = a;
         ++t.callbacks;
@@ -538,7 +538,7 @@ protected:
     }
 
     Resolver resolver{stack};
-    std::optional<Ipv4Address> result;
+    std::optional<IpAddress> result;
     int callbacks = 0;
 };
 
@@ -623,7 +623,7 @@ TEST_F(DnsTest, RetriesBothServersThenFails) {
 }
 
 TEST_F(DnsTest, NothingToAskWithoutServers) {
-    resolver.set_servers({});
+    resolver.set_servers(std::span<const IpAddress>{});
     EXPECT_FALSE(resolve("pool.ntp.org"));
 }
 

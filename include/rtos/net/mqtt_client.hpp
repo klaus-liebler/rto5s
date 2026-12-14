@@ -216,7 +216,7 @@ private:
     // ---- connecting --------------------------------------------------------------------------------
 
     void open() noexcept {
-        if (const auto address = parse_ipv4(config_.host)) {
+        if (const auto address = parse_ip(config_.host)) {
             connect(*address);
             return;
         }
@@ -226,7 +226,7 @@ private:
         }
     }
 
-    static void resolved(void* self, std::string_view name, std::optional<Ipv4Address> address) noexcept {
+    static void resolved(void* self, std::string_view name, std::optional<IpAddress> address) noexcept {
         auto& client = *static_cast<MqttClient*>(self);
         if (client.state_ != MqttState::Resolving || name != client.config_.host) {
             return;  // stopped, or started with another host since
@@ -238,7 +238,7 @@ private:
         }
     }
 
-    void connect(Ipv4Address address) noexcept {
+    void connect(const IpAddress& address) noexcept {
         connection_ = stack_.tcp().connect(address, config_.port, tcp_);
         if (connection_ == nullptr) {
             lost(MqttError::NoNetwork);

@@ -18,7 +18,7 @@ The firmware embeds them with `#embed` from a directory given by `--embed-dir`. 
 [tools/make_ca.py](../tools/make_ca.py) creates the two CAs once:
 
 ```
-python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory>           # rtoosCA
+python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory>           # rtoosCA2
 python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory> --rsa     # rtoosOpcUaCA
 ```
 

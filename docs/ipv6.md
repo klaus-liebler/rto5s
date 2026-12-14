@@ -1,14 +1,17 @@
 # IPv6 - plan and state
 
-State (14.12.2026): phases 1 to 4 are done. `IpAddress` runs through TCP, UDP and the services;
+State (14.12.2026): phases 1 to 5 are done. `IpAddress` runs through TCP, UDP and the services;
 `include/rtos/net/ipv6.hpp` (`Cfg::ipv6`) has the IPv6 header with its extension headers,
 ICMPv6, Neighbor Discovery, link-local addresses with RFC 7217 identifiers and DAD, router
 discovery, SLAAC with lifetimes and the two-hour rule, RDNSS, static addresses and routers, and
 the MLDv2 listener (with MLDv1 compatibility), a destination cache with Path MTU (RFC 8201) and
-Redirects, source fragmentation and reassembly. `fcu_net` runs dual stack: +15.8 KB flash and
-+1.9 KB RAM for two interfaces (H563 build, `arm-none-eabi-size`). `emulation/net_test.py` has
+Redirects, source fragmentation and reassembly. Phase 5: the DNS resolver asks for AAAA and A
+(`DnsFamily`), SNTP and MQTT take IPv6 servers, mDNS answers A and AAAA over both families
+(ff02::fb), and the stateless DHCPv6 client (`dhcpv6.hpp`) fetches DNS and SNTP servers when an RA
+sets O. `fcu_net` runs dual stack: +20.7 KB flash and
++2.2 KB RAM for two interfaces (H563 build, `arm-none-eabi-size`). `emulation/net_test.py` has
 the PC ping the firmware in Renode over its link-local address and fetch its web page over
-HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Next: the services (phase 5).
+HTTPS/TCP/IPv6. Host tests: `tests/ipv6_test.cpp`. Next: phase 6 (the conformance tooling).
 
 Deviations from the plan, open points:
 - `Stack::headroom` is 76, not 80: Ethernet + IPv6 + TCP = 74, and 76 + MSS 1460 fills a
@@ -115,9 +118,11 @@ Deviations from the plan, open points:
 
 ### TLS certificates (decision, see below)
 
-The rtoosCA is name-constrained to `.local` and private IPv4 nets. A server certificate with an
-IPv6 address in its SAN is outside every permitted iPAddress subtree and is refused by RFC
-5280 clients. Access by name (`fcu.local` over IPv6) works unchanged.
+Decided (Klaus, 14.12.2026): a new CA generation. `rtoosCA2` (`tools/make_ca.py`, CN "rto5s FCU
+development CA G2") permits `fd00::/8` (unique local) and `fe80::/10` (link-local) next to
+`.local` and the private IPv4 nets; `CMakePresets.json` uses it. `make_certs.py --ip6` (CMake:
+`rtos_certificates(... IP6 <address>...)`) puts IPv6 addresses into the HTTPS certificate. The PCs
+need rtoosCA2 as a new trust anchor. Access by name (`fcu.local` over IPv6) needs no IPv6 SAN.
 
 ## Tests
 
@@ -158,19 +163,16 @@ Rough sizes (code without tests, from comparable parts of `stack.hpp`/`dhcp.hpp`
 | 2 | IPv6 input/output, extension headers, ICMPv6, neighbor cache, link-local + DAD, MLDv2, static IPv6 config, headroom 76; ping and TCP over link-local | ~1500 lines (done) |
 | 3 | Router discovery, prefixes, SLAAC (RFC 7217), lifetimes, RDNSS | ~500 lines (done) |
 | 4 | Destination cache, Path MTU (RFC 8201) with source fragmentation, fragment reassembly, Redirect | ~600 lines (done) |
-| 5 | DNS AAAA, mDNS v6, SNTP/MQTT over v6, stateless DHCPv6 | ~600 lines |
+| 5 | DNS AAAA, mDNS v6, SNTP/MQTT over v6, stateless DHCPv6 | ~600 lines (done) |
 | 6 | Linux TAP target, scapy suite, TAHI run, ipv6toolkit/THC robustness, AFL harness, Renode test | ~1500 lines of tests and tooling |
 
 RAM per interface with the defaults: ~1 KB (addresses, neighbor cache, routers, prefixes, MLD
 state); TCP connections grow by 24 bytes each (two 16-byte addresses instead of 4-byte ones).
 Flash on Cortex-M: estimated +15-20 KB for phases 2-5 (to be measured, `size` of `fcu_net`).
 
-## Open decisions
+## Decisions (Klaus, 14.12.2026)
 
-1. NDP learning: RFC 4861 creates STALE entries from every NS and unsolicited NA (spoofable
-   like ARP). Proposal: same default as ARP (only solicited NAs, `Cfg::nd_trust_unsolicited`
-   false) and the conformance build with `true`; the logo tests the configuration submitted.
-2. Certificates: either IPv6 only by name (no change), or a new rtoosCA generation with
-   `fd00::/8` and `fe80::/10` added to the name constraints (needs a new trust anchor on the
-   PCs).
-3. DHCPv6 stateful (IA_NA): only if a target network needs it.
+1. NDP learning like ARP: only solicited NAs create entries by default
+   (`Cfg::nd_trust_unsolicited` false); the conformance build sets it to `true`.
+2. Certificates: a new CA generation `rtoosCA2` with `fd00::/8` and `fe80::/10` (see above).
+3. DHCPv6: SLAAC and stateless DHCPv6; stateful (IA_NA) only if a target network needs it.

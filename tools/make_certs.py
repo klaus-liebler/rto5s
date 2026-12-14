@@ -45,6 +45,7 @@ configure is cheap. FOR DEVELOPMENT AND
 TESTS ONLY: the server key is stored unencrypted in the output directory (git-ignored).
 """
 import argparse
+import ipaddress
 import base64
 import pathlib
 import secrets
@@ -70,12 +71,27 @@ def ok(openssl: str, *args: str) -> bool:
     return subprocess.run([openssl, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def server_cert_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, host: str, ip: str) -> bool:
+def ipv6_text(address: str) -> str:
+    """An IPv6 address as openssl prints it in a subjectAltName (FD00:77:0:0:0:0:0:2)."""
+    return ":".join(f"{int(g, 16):X}" for g in ipaddress.IPv6Address(address).exploded.split(":"))
+
+
+def has_ips(openssl: str, crt: pathlib.Path, ip6: list[str]) -> bool:
+    text = subprocess.run([openssl, "x509", "-in", str(crt), "-noout", "-ext", "subjectAltName"],
+                          capture_output=True, text=True).stdout
+    found = {t.strip().removeprefix("IP Address:") for t in text.replace("\n", ",").split(",")}
+    return all(ipv6_text(a) in found for a in ip6)
+
+
+def server_cert_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, host: str, ip: str,
+                      ip6: list[str]) -> bool:
     crt = out / "server.crt"
     if not all((out / f).exists() for f in ("server.crt", "server.der", "server.key.der")):
         return False
     if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), "-purpose", "sslserver",
               "-verify_hostname", host, "-verify_ip", ip, str(crt)):
+        return False
+    if not has_ips(openssl, crt, ip6):
         return False
     return ok(openssl, "x509", "-in", str(crt), "-noout", "-checkend", str(30 * 24 * 3600))
 
@@ -157,15 +173,17 @@ def main() -> None:
     ap.add_argument("out", type=pathlib.Path)
     ap.add_argument("--ca-cert", type=pathlib.Path)
     ap.add_argument("--ca-key", type=pathlib.Path)
-    ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA)")
-    ap.add_argument("--ip", default=DEFAULT_IP, help="IPv4 address in the certificates (private range for rtoosCA)")
+    ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA2)")
+    ap.add_argument("--ip", default=DEFAULT_IP, help="IPv4 address in the certificates (private range for rtoosCA2)")
+    ap.add_argument("--ip6", action="append", default=[],
+                    help="IPv6 address in the HTTPS certificate (repeatable; fd00::/8 or fe80::/10 for rtoosCA2)")
     ap.add_argument("--opcua-uri", default=DEFAULT_OPCUA_URI, help="OPC UA ApplicationUri of the server")
     ap.add_argument("--opcua-ca-cert", type=pathlib.Path, help="the OPC UA CA (make_ca.py --rsa)")
     ap.add_argument("--opcua-ca-key", type=pathlib.Path)
     args = ap.parse_args()
     openssl, out = args.openssl, args.out
     host, ip = args.host, args.ip
-    san = f"DNS:{host},IP:{ip}"
+    san = f"DNS:{host},IP:{ip}" + "".join(f",IP:{ipaddress.IPv6Address(a).compressed}" for a in args.ip6)
     opcua_san = f"URI:{args.opcua_uri},DNS:{host},IP:{ip}"
     out.mkdir(parents=True, exist_ok=True)
     ca_crt = out / "ca.crt"
@@ -227,7 +245,7 @@ def main() -> None:
 
     ssh_keys(openssl, out)
 
-    if server_cert_valid(openssl, out, ca_crt, host, ip):
+    if server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6):
         return
     key, csr, crt, ext = out / "server.key", out / "server.csr", out / "server.crt", out / "server.ext"
     ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
@@ -242,7 +260,7 @@ def main() -> None:
     run(openssl, "ec", "-in", str(key), "-outform", "DER", "-out", str(out / "server.key.der"))
     for f in (csr, ext, key):
         f.unlink()
-    if not server_cert_valid(openssl, out, ca_crt, host, ip):
+    if not server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6):
         raise SystemExit("make_certs: issued certificate does not verify strictly against the CA")
     print(f"make_certs: issued server certificate for {san}")
 

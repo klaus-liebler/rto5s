@@ -161,6 +161,8 @@ public:
     static_assert(headroom + Cfg::tcp_mss <= PacketBuffer::capacity);
     static constexpr std::size_t rx_reserve = Cfg::rx_reserve;
     static constexpr std::size_t max_interfaces = Cfg::interfaces;
+    static constexpr bool has_ipv6 = Cfg::ipv6;
+    static constexpr std::size_t ipv6_address_slots = Cfg::ipv6_addresses;
     static constexpr std::uint32_t arp_timeout_ms = 300'000;
     static constexpr std::uint32_t arp_retry_ms = 1000;
     // RFC 5227 timing (ms)

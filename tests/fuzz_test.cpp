@@ -239,7 +239,7 @@ protected:
             }
         }
         query_name = "q" + std::to_string(queries) + ".example";
-        if (resolver.resolve(query_name, [](void*, std::string_view, std::optional<Ipv4Address>) noexcept {}, nullptr)) {
+        if (resolver.resolve(query_name, [](void*, std::string_view, std::optional<IpAddress>) noexcept {}, nullptr)) {
             ++queries;
         }
         services();

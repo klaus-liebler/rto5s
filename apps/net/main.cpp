@@ -62,6 +62,7 @@
 #include "fcu_net_config.hpp"
 #include "rtos/auth/pbkdf2.hpp"
 #include "rtos/net/dhcp.hpp"
+#include "rtos/net/dhcpv6.hpp"
 #include "rtos/net/dns_resolver.hpp"
 #include "rtos/log/log.hpp"
 #include "rtos/bacnet/device.hpp"
@@ -460,6 +461,14 @@ void print_ip(net::Ipv4Address a) {
     }
 }
 
+void print_ip(const net::IpAddress& a) {
+    if (a.is_v4()) {
+        print_ip(a.v4());
+    } else {
+        board::print(net::to_text(a).view());
+    }
+}
+
 void print_mac(const net::MacAddress& m) {
     constexpr const char* hex = "0123456789abcdef";
     for (std::size_t i = 0; i < 6; ++i) {
@@ -503,7 +512,7 @@ void print_utc(std::uint64_t unix_ms) {
 
 // ---- addressing: DHCP, DNS, SNTP server ---------------------------------------------
 
-void on_sntp_host(void*, std::string_view name, std::optional<net::Ipv4Address> address) noexcept {
+void on_sntp_host(void*, std::string_view name, std::optional<net::IpAddress> address) noexcept {
     board::print("dns: ");
     board::print(name);
     if (!address) {
@@ -547,6 +556,23 @@ void on_dhcp_bound(void*, const net::DhcpLease& lease, bool renewed) noexcept {
 
 void on_dhcp_lost(void*) noexcept { board::print("dhcp: lease lost\n"); }
 
+/// Stateless DHCPv6 (router advertisement with the O flag): DNS and SNTP servers over IPv6,
+/// used where DHCPv4 gave none.
+void on_dhcpv6(void*, net::InterfaceId, const net::Dhcpv6Info& info) noexcept {
+    board::print("dhcpv6: dns ");
+    print_ip(net::IpAddress{info.dns[0]});
+    board::print(", sntp ");
+    print_ip(net::IpAddress{info.sntp[0]});
+    board::print("\n");
+    if (dns.servers() == 0) {
+        const std::array<net::IpAddress, 2> servers{info.dns[0], info.dns[1]};
+        dns.set_servers(servers);
+    }
+    if (sntp.server().is_unspecified() && !info.sntp[0].is_unspecified()) {
+        sntp.set_server(info.sntp[0], sntp_port);
+    }
+}
+
 void on_dhcp_declined(void*, net::Ipv4Address address) noexcept {
     board::print("dhcp: ");
     print_ip(address);
@@ -561,6 +587,7 @@ void on_mdns_renamed(void*, std::string_view name) noexcept {
 
 const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_dhcp_bound, &on_dhcp_lost, &on_dhcp_declined};
 net::DhcpClient<Stack> dhcp{stack, eth_if, "fcu", dhcp_handler};
+net::Dhcpv6Client<Stack> dhcpv6{stack};
 
 // ---- application ---------------------------------------------------------------------
 
@@ -924,6 +951,7 @@ void net_main(void*) {
 
     mdns.start(net::InterfaceSet::all(), &on_mdns_renamed);
     dhcp.start();
+    dhcpv6.start(&on_dhcpv6, nullptr);
     sntp.start();
     server.set_api(api_handler);
     server.start(443);  // all interfaces (a list: net::InterfaceSet::of({...}))
@@ -937,6 +965,7 @@ void net_main(void*) {
     // more add().
     runtime.add(app_tasks, "app");
     runtime.add(dhcp, "dhcp");
+    runtime.add(dhcpv6, "dhcpv6");
     runtime.add(dns, "dns");
     runtime.add(mdns, "mdns");
     runtime.add(sntp, "sntp");

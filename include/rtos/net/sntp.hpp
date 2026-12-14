@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// SNTP client (RFC 4330, version 4, client mode).
+// SNTP client (RFC 4330, version 4, client mode), over IPv4 or IPv6.
 //
 //   * request every `interval_ms`; up to 3 retries 2 s apart without an answer
 //   * a reply is accepted only if its originate timestamp equals our transmit
@@ -28,7 +28,7 @@ public:
     static constexpr std::uint32_t retry_ms = 2000;
     static constexpr std::uint8_t max_retries = 3;
 
-    SntpClient(Stack& stack, Ipv4Address server, std::uint16_t server_port = 123,
+    SntpClient(Stack& stack, IpAddress server, std::uint16_t server_port = 123,
                std::uint32_t interval_ms = 64'000, std::uint16_t local_port = 12'300) noexcept
         : stack_(stack), server_(server), server_port_(server_port), interval_ms_(interval_ms), local_port_(local_port) {}
 
@@ -60,14 +60,14 @@ public:
     [[nodiscard]] std::uint32_t next_deadline() const noexcept { return active() ? next_ms_ : 0; }
 
     /// Use another server (e.g. from DHCP option 42 or a DNS lookup); asks it at once.
-    void set_server(Ipv4Address server, std::uint16_t port) noexcept {
+    void set_server(const IpAddress& server, std::uint16_t port) noexcept {
         server_ = server;
         server_port_ = port;
         awaiting_ = false;
         retries_ = 0;
         next_ms_ = stack_.now_ms();
     }
-    [[nodiscard]] Ipv4Address server() const noexcept { return server_; }
+    [[nodiscard]] IpAddress server() const noexcept { return server_; }
     [[nodiscard]] bool synchronized() const noexcept { return synchronized_; }
 
     /// Milliseconds since 1970-01-01 UTC for the local tick `now_ms` (0 if unsynchronized).
@@ -76,7 +76,7 @@ public:
     }
 
 private:
-    [[nodiscard]] bool active() const noexcept { return server_ != Ipv4Address::any() && stack_.routable(server_); }
+    [[nodiscard]] bool active() const noexcept { return !server_.is_unspecified() && stack_.routable(server_); }
 
     /// 64-bit NTP timestamp <-> milliseconds (unix epoch)
     static std::uint64_t ntp_to_unix_ms(std::uint32_t seconds, std::uint32_t fraction) noexcept {
@@ -141,7 +141,7 @@ private:
     }
 
     Stack& stack_;
-    Ipv4Address server_;
+    IpAddress server_;
     std::uint16_t server_port_;
     std::uint32_t interval_ms_;
     std::uint16_t local_port_;

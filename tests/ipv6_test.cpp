@@ -12,6 +12,9 @@
 
 #include "rtos/net/address.hpp"
 #include "rtos/net/checksum.hpp"
+#include "rtos/net/dhcpv6.hpp"
+#include "rtos/net/dns_resolver.hpp"
+#include "rtos/net/mdns.hpp"
 #include "net_fixture.hpp"
 
 namespace {
@@ -1231,4 +1234,322 @@ TEST_F(Ipv6Router, Redirect) {
     deliver(redirect(router_ll, 255, better));
     EXPECT_EQ(reply_mac(), better_mac);
     EXPECT_EQ(stack.ipv6().neighbor_state(eth, better), S::Ipv6Layer::NeighborState::Delay);
+}
+
+// RFC 3596 over IPv6: the resolver asks a server reachable over IPv6 for AAAA first when global
+// IPv6 destinations have a route, falls back to A on NODATA (but not on NXDOMAIN), and asks
+// for A only with DnsFamily::v4.
+TEST_F(Ipv6Router, DnsAaaa) {
+    bring_up();
+    const Ipv6Address prefix = *parse_ipv6("2001:db8:5::");
+    deliver(ra(1800, {prefix_option(prefix, 64, ip6::prefix_on_link | ip6::prefix_autonomous, 86400, 14400)}));
+    poll(1000);
+    poll(1000);
+    (void)sent();
+    const Ipv6Address server = *parse_ipv6("2001:db8:99::53");
+    DnsResolver<S> resolver{stack};
+    const std::array<IpAddress, 1> servers{IpAddress{server}};
+    resolver.set_servers(servers);
+    std::vector<std::optional<IpAddress>> results;
+    const auto resolve = [&](std::string_view name, DnsFamily family = DnsFamily::any) {
+        return resolver.resolve(
+            name,
+            [](void* r, std::string_view, std::optional<IpAddress> a) noexcept {
+                static_cast<std::vector<std::optional<IpAddress>>*>(r)->push_back(a);
+            },
+            &results, family);
+    };
+    struct Query {
+        std::uint16_t port, id, type;
+    };
+    const auto query = [&]() -> Query {
+        const auto frames = sent();
+        EXPECT_EQ(frames.size(), 1u);
+        if (frames.size() != 1 || frames[0].next_header() != ip6::udp) {
+            return {};
+        }
+        const Frame6& f = frames[0];
+        EXPECT_EQ(f.dst(), server);
+        EXPECT_EQ(f.dst_mac(), router_mac);
+        EXPECT_TRUE(f.checksum_ok());
+        const std::byte* u = f.l4();
+        return {load_be16(u), load_be16(u + 8), load_be16(u + f.l4_size() - 4)};
+    };
+    // A reply to `q` for `name` with an optional answer record.
+    const auto reply = [&](const Query& q, std::string_view name, std::uint16_t rcode,
+                           std::span<const std::byte> rdata = {}) {
+        std::vector<std::byte> m(12);
+        store_be16(m.data(), q.id);
+        store_be16(m.data() + 2, static_cast<std::uint16_t>(0x8180 | rcode));
+        store_be16(m.data() + 4, 1);
+        store_be16(m.data() + 6, rdata.empty() ? 0 : 1);
+        std::array<std::byte, 64> n{};
+        m.insert(m.end(), n.begin(), n.begin() + static_cast<std::ptrdiff_t>(dns::write_name(n.data(), n.size(), name)));
+        const std::size_t t = m.size();
+        m.resize(t + 4);
+        store_be16(m.data() + t, q.type);
+        store_be16(m.data() + t + 2, dns::class_in);
+        if (!rdata.empty()) {
+            const std::size_t a = m.size();
+            m.resize(a + 12);
+            store_be16(m.data() + a, 0xC00C);
+            store_be16(m.data() + a + 2, q.type);
+            store_be16(m.data() + a + 4, dns::class_in);
+            store_be32(m.data() + a + 6, 300);
+            store_be16(m.data() + a + 10, static_cast<std::uint16_t>(rdata.size()));
+            m.insert(m.end(), rdata.begin(), rdata.end());
+        }
+        std::vector<std::byte> u(8 + m.size());
+        store_be16(u.data(), 53);
+        store_be16(u.data() + 2, q.port);
+        store_be16(u.data() + 4, static_cast<std::uint16_t>(u.size()));
+        std::memcpy(u.data() + 8, m.data(), m.size());
+        const Ipv6Address dst = slaac(prefix);
+        store_be16(u.data() + 6,
+                   checksum_finish(checksum_add(u, pseudo_header_sum(server, dst, ip6::udp, u.size()))));
+        deliver(ipv6(ip6::udp, u, dst, server, 64, router_mac));
+    };
+
+    const Ipv6Address host6 = *parse_ipv6("2001:db8:77::1");
+    ASSERT_TRUE(resolve("host.example"));
+    Query q = query();
+    EXPECT_EQ(q.type, dns::type_aaaa);
+    std::array<std::byte, 16> a6{};
+    host6.store(a6.data());
+    reply(q, "host.example", 0, a6);
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0], IpAddress{host6});
+    EXPECT_EQ(resolver.lookup("host.example"), IpAddress{host6});
+
+    ASSERT_TRUE(resolve("v4only.example"));
+    q = query();
+    EXPECT_EQ(q.type, dns::type_aaaa);
+    reply(q, "v4only.example", 0);  // NODATA
+    q = query();
+    EXPECT_EQ(q.type, dns::type_a);
+    const std::array<std::byte, 4> a4{std::byte{192}, std::byte{0}, std::byte{2}, std::byte{7}};
+    reply(q, "v4only.example", 0, a4);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[1], IpAddress{Ipv4Address::from(192, 0, 2, 7)});
+    ASSERT_TRUE(resolve("v4only.example"));  // both answers cached
+    EXPECT_TRUE(sent().empty());
+    ASSERT_EQ(results.size(), 3u);
+    EXPECT_EQ(results[2], IpAddress{Ipv4Address::from(192, 0, 2, 7)});
+
+    ASSERT_TRUE(resolve("nothing.example"));
+    q = query();
+    reply(q, "nothing.example", 3);  // NXDOMAIN: no A query
+    EXPECT_TRUE(sent().empty());
+    ASSERT_EQ(results.size(), 4u);
+    EXPECT_FALSE(results[3]);
+
+    ASSERT_TRUE(resolve("legacy.example", DnsFamily::v4));
+    EXPECT_EQ(query().type, dns::type_a);
+}
+
+// RFC 6762 over IPv6: the responder joins ff02::fb, probes and announces with its AAAA records
+// once the link-local address passed DAD, answers AAAA queries to the IPv6 group (the A record
+// as additional record, 6.2) and QU queries by unicast.
+TEST_F(Ipv6Stack, MdnsOverIpv6) {
+    MdnsResponder<S> mdns{stack, "fcu"};
+    ASSERT_TRUE(mdns.start());
+    std::vector<Frame6> v6;
+    for (int i = 0; i < 60; ++i) {
+        poll(250);
+        mdns.service();
+        for (auto& f : sent()) {
+            if (f.ethertype() == ethertype_ipv6 && f.next_header() == ip6::udp) {
+                v6.push_back(f);
+            }
+        }
+    }
+    ll = stack.ipv6().link_local(eth);
+    ASSERT_FALSE(ll.is_unspecified());
+    ASSERT_TRUE(mdns.ready(eth));
+    std::array<std::byte, 16> ll_bytes{};
+    ll.store(ll_bytes.data());
+    const auto payload = [](const Frame6& f) { return std::span<const std::byte>(f.l4() + 8, f.l4_size() - 8); };
+    // The AAAA records of a message (all sections).
+    const auto aaaa = [](std::span<const std::byte> m) {
+        std::vector<std::array<std::byte, 16>> out;
+        std::size_t pos = dns::header_size;
+        for (std::uint16_t q = 0; q < load_be16(m.data() + 4); ++q) {
+            pos = *dns::skip_name(m, pos) + 4;
+        }
+        const std::size_t records = load_be16(m.data() + 6) + load_be16(m.data() + 8) + load_be16(m.data() + 10);
+        for (std::size_t r = 0; r < records; ++r) {
+            pos = *dns::skip_name(m, pos);
+            const std::size_t length = load_be16(m.data() + pos + 8);
+            if (load_be16(m.data() + pos) == dns::type_aaaa && length == 16) {
+                std::array<std::byte, 16> a{};
+                std::memcpy(a.data(), m.data() + pos + 10, 16);
+                out.push_back(a);
+            }
+            pos += 10 + length;
+        }
+        return out;
+    };
+    std::size_t probes = 0, announcements = 0;
+    for (const auto& f : v6) {
+        if (f.dst() != mdns_group6 || load_be16(f.l4() + 2) != mdns_port) {
+            continue;
+        }
+        EXPECT_EQ(f.src(), ll);
+        EXPECT_TRUE(f.checksum_ok());
+        const auto m = payload(f);
+        const bool response = (load_be16(m.data() + 2) & dns::flag_qr) != 0;
+        (response ? announcements : probes) += 1;
+        const auto records = aaaa(m);
+        EXPECT_TRUE(std::ranges::find(records, ll_bytes) != records.end());
+    }
+    EXPECT_EQ(probes, 3u);
+    EXPECT_EQ(announcements, 2u);
+
+    const auto query = [&](std::uint16_t type, bool qu) {
+        std::vector<std::byte> m(12);
+        store_be16(m.data() + 4, 1);
+        std::array<std::byte, 32> n{};
+        m.insert(m.end(), n.begin(), n.begin() + static_cast<std::ptrdiff_t>(dns::write_name(n.data(), n.size(), "FCU.local")));
+        const std::size_t t = m.size();
+        m.resize(t + 4);
+        store_be16(m.data() + t, type);
+        store_be16(m.data() + t + 2, static_cast<std::uint16_t>(dns::class_in | (qu ? 0x8000 : 0)));
+        std::vector<std::byte> u(8 + m.size());
+        store_be16(u.data(), mdns_port);
+        store_be16(u.data() + 2, mdns_port);
+        store_be16(u.data() + 4, static_cast<std::uint16_t>(u.size()));
+        std::memcpy(u.data() + 8, m.data(), m.size());
+        store_be16(u.data() + 6,
+                   checksum_finish(checksum_add(u, pseudo_header_sum(peer_ll, mdns_group6, ip6::udp, u.size()))));
+        deliver(ipv6(ip6::udp, u, mdns_group6, peer_ll, 255));
+        mdns.service();
+    };
+    query(dns::type_aaaa, false);
+    auto frames = sent();
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0].dst(), mdns_group6);
+    auto m = payload(frames[0]);
+    EXPECT_EQ(load_be16(m.data() + 6), 1u) << "AAAA answer";
+    EXPECT_EQ(load_be16(m.data() + 10), 1u) << "A as additional record";
+    EXPECT_EQ(aaaa(m), (std::vector{ll_bytes}));
+
+    query(dns::type_a, true);  // QU over IPv6: unicast to the querier
+    frames = sent();
+    answer_ns(frames);
+    frames = sent();
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0].dst(), peer_ll);
+    m = payload(frames[0]);
+    EXPECT_EQ(load_be16(m.data() + 6), 1u);
+    EXPECT_EQ(load_be16(m.data() + 10), 1u);
+    EXPECT_TRUE(frames[0].checksum_ok());
+}
+
+// RFC 8415 18.2.6 (stateless DHCPv6): an RA with the O flag starts an Information-Request from
+// the link-local address to ff02::1:2 with our DUID-LL; retransmissions double; only a Reply with
+// our transaction ID, a Server Identifier and our Client Identifier is taken; refresh after the
+// Information Refresh Time.
+TEST_F(Ipv6Router, StatelessDhcpv6) {
+    bring_up();
+    Dhcpv6Client<S> client{stack};
+    std::vector<Dhcpv6Info> infos;
+    ASSERT_TRUE(client.start(
+        [](void* c, InterfaceId, const Dhcpv6Info& i) noexcept {
+            static_cast<std::vector<Dhcpv6Info>*>(c)->push_back(i);
+        },
+        &infos));
+    const auto step = [&](std::uint32_t ms) {
+        poll(ms);
+        client.service();
+        std::vector<Frame6> out;
+        for (auto& f : sent()) {
+            if (f.ethertype() == ethertype_ipv6 && f.next_header() == ip6::udp && load_be16(f.l4() + 2) == 547) {
+                out.push_back(f);
+            }
+        }
+        return out;
+    };
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_TRUE(step(1000).empty()) << "no O flag yet";
+    }
+    deliver(ra(1800, {}, 0, 255, router_ll, ip6::ra_other));
+    std::vector<Frame6> requests;
+    std::vector<std::uint32_t> times;
+    for (std::uint32_t t = 0; t < 8000; t += 100) {
+        for (auto& f : step(100)) {
+            requests.push_back(f);
+            times.push_back(now);
+        }
+    }
+    ASSERT_GE(requests.size(), 3u);
+    const Frame6& r = requests[0];
+    EXPECT_EQ(r.dst(), dhcp6::all_servers);
+    EXPECT_EQ(r.src(), ll);
+    EXPECT_TRUE(r.checksum_ok());
+    const std::byte* m = r.l4() + 8;
+    EXPECT_EQ(m[0], std::byte{dhcp6::msg_information_request});
+    EXPECT_EQ(load_be16(m + 4), dhcp6::opt_client_id);
+    EXPECT_EQ(load_be16(m + 8), 3) << "DUID-LL";
+    EXPECT_EQ(MacAddress::load(m + 12), test::device_mac);
+    const std::uint32_t xid = load_be32(m) & 0xFFFFFF;
+    EXPECT_EQ(load_be32(requests[1].l4() + 8) & 0xFFFFFF, xid) << "one exchange";
+    EXPECT_GT(load_be16(requests[1].l4() + 8 + 22), 0) << "elapsed time";
+    const std::uint32_t gap1 = times[1] - times[0], gap2 = times[2] - times[1];
+    EXPECT_GE(gap1, 900u);
+    EXPECT_LE(gap1, 1200u);
+    EXPECT_GE(gap2, 1600u) << "doubled";
+    EXPECT_LE(gap2, 2600u);
+
+    const Ipv6Address dns6 = *parse_ipv6("2001:db8::53"), sntp6 = *parse_ipv6("2001:db8::123");
+    const auto reply = [&](std::uint32_t id, bool with_client_id, bool with_server_id, std::uint16_t status = 0) {
+        std::vector<std::byte> o(4);
+        store_be32(o.data(), static_cast<std::uint32_t>(dhcp6::msg_reply) << 24 | id);
+        const auto option = [&](std::uint16_t code, std::span<const std::byte> v) {
+            const std::size_t at = o.size();
+            o.resize(at + 4);
+            store_be16(o.data() + at, code);
+            store_be16(o.data() + at + 2, static_cast<std::uint16_t>(v.size()));
+            o.insert(o.end(), v.begin(), v.end());
+        };
+        if (with_client_id) {
+            option(dhcp6::opt_client_id, {m + 8, 10});
+        }
+        if (with_server_id) {
+            const std::array<std::byte, 4> sid{std::byte{0}, std::byte{4}, std::byte{1}, std::byte{2}};
+            option(dhcp6::opt_server_id, sid);
+        }
+        if (status != 0) {
+            std::array<std::byte, 2> st{};
+            store_be16(st.data(), status);
+            option(dhcp6::opt_status_code, st);
+        }
+        std::array<std::byte, 16> a{};
+        dns6.store(a.data());
+        option(dhcp6::opt_dns_servers, a);
+        sntp6.store(a.data());
+        option(dhcp6::opt_sntp_servers, a);
+        std::array<std::byte, 4> irt{};
+        store_be32(irt.data(), 700);
+        option(dhcp6::opt_information_refresh_time, irt);
+        std::vector<std::byte> u(8 + o.size());
+        store_be16(u.data(), 547);
+        store_be16(u.data() + 2, 546);
+        store_be16(u.data() + 4, static_cast<std::uint16_t>(u.size()));
+        std::memcpy(u.data() + 8, o.data(), o.size());
+        store_be16(u.data() + 6, checksum_finish(checksum_add(u, pseudo_header_sum(router_ll, ll, ip6::udp, u.size()))));
+        deliver(ipv6(ip6::udp, u, ll, router_ll, 64, router_mac));
+        client.service();
+    };
+    reply(xid ^ 1, true, true);
+    reply(xid, false, true);
+    reply(xid, true, false);
+    reply(xid, true, true, 2);  // NoAddrsAvail... an error status
+    EXPECT_TRUE(infos.empty());
+    reply(xid, true, true);
+    ASSERT_EQ(infos.size(), 1u);
+    EXPECT_EQ(infos[0].dns[0], dns6);
+    EXPECT_EQ(infos[0].sntp[0], sntp6);
+    EXPECT_EQ(infos[0].refresh_s, 700u);
+    EXPECT_TRUE(step(600'000).empty());
+    EXPECT_EQ(step(100'000).size(), 1u) << "refresh after 700 s";
 }

@@ -16,6 +16,7 @@ namespace rtos::net::dns {
 
 inline constexpr std::size_t header_size = 12;
 inline constexpr std::uint16_t type_a = 1;
+inline constexpr std::uint16_t type_aaaa = 28;  ///< RFC 3596
 inline constexpr std::uint16_t type_any = 255;
 inline constexpr std::uint16_t class_in = 1;
 inline constexpr std::uint16_t class_mask = 0x7FFF;   // top bit: mDNS unicast-response / cache-flush

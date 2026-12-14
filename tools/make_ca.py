@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Create the project's development root CAs (once).
 
-  make_ca.py <openssl executable> <directory> [--name rtoosCA]
+  make_ca.py <openssl executable> <directory> [--name rtoosCA2]
   make_ca.py <openssl executable> <directory> --rsa [--name rtoosOpcUaCA]
 
 Writes <name>.pem.crt and <name>.pem.key into <directory>; refuses to overwrite.
@@ -13,8 +13,12 @@ Profile (chosen for this project; RFC 5280 compliant, passes strict verifiers):
   basicConstraints  critical, CA:TRUE, pathlen:0 (signs server certificates only)
   keyUsage       critical, keyCertSign, cRLSign
   subjectKeyIdentifier  (issued certificates get a matching authorityKeyIdentifier)
-  nameConstraints  critical, permitted: DNS *.local, IPv4 10/8, 172.16/12, 192.168/16
+  nameConstraints  critical, permitted: DNS *.local, IPv4 10/8, 172.16/12, 192.168/16,
+                 IPv6 fd00::/8 (unique local), fe80::/10 (link-local)
                  - even a leaked key cannot vouch for public names or addresses
+Generations: rtoosCA (2026, IPv4 only in its constraints) and rtoosCA2 (2026-12, with the IPv6
+ranges; CMakePresets.json uses it). A generation is never overwritten: a new one gets a new name
+and becomes a new trust anchor on the PCs.
   validity       10 years
 --rsa: the OPC UA CA - the same profile with an RSA-2048 key and sha256WithRSAEncryption, CN
 "rto5s FCU OPC UA CA". It signs only the OPC UA application instance certificates: the OPC
@@ -43,7 +47,7 @@ CN = {cn}
 basicConstraints = critical, CA:TRUE, pathlen:0
 keyUsage = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
-nameConstraints = critical, permitted;DNS:local, permitted;IP:10.0.0.0/255.0.0.0, permitted;IP:172.16.0.0/255.240.0.0, permitted;IP:192.168.0.0/255.255.0.0
+nameConstraints = critical, permitted;DNS:local, permitted;IP:10.0.0.0/255.0.0.0, permitted;IP:172.16.0.0/255.240.0.0, permitted;IP:192.168.0.0/255.255.0.0, permitted;IP:fd00::/ff00::, permitted;IP:fe80::/ffc0::
 """
 
 
@@ -51,11 +55,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("openssl")
     ap.add_argument("directory", type=pathlib.Path)
-    ap.add_argument("--name", help="file name stem (default rtoosCA, with --rsa rtoosOpcUaCA)")
+    ap.add_argument("--name", help="file name stem (default rtoosCA2, with --rsa rtoosOpcUaCA)")
     ap.add_argument("--rsa", action="store_true", help="the OPC UA CA: RSA-2048, sha256WithRSAEncryption")
     args = ap.parse_args()
-    args.name = args.name or ("rtoosOpcUaCA" if args.rsa else "rtoosCA")
-    cn = "rto5s FCU OPC UA CA" if args.rsa else "rto5s FCU development CA"
+    args.name = args.name or ("rtoosOpcUaCA" if args.rsa else "rtoosCA2")
+    cn = "rto5s FCU OPC UA CA" if args.rsa else "rto5s FCU development CA G2"
     key_args = ["-newkey", "rsa:2048"] if args.rsa else ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
     crt = args.directory / f"{args.name}.pem.crt"
     key = args.directory / f"{args.name}.pem.key"
