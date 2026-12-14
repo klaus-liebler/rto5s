@@ -16,6 +16,7 @@
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
+#include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/temperature.hpp"
@@ -1072,6 +1073,37 @@ static_assert(Die::range.offset == 0 && Die::range.dac == 15);
 }
 }  // namespace
 
+namespace {
+// ADC1: channel 1 (GPIO2) at 12 dB after self-calibration; the test drives the pad itself as a
+// GPIO output: high reads near full scale, low near 0 (QEMU's model: the pad level, 4095 or 0).
+using AdcPad = s3::Adc1<{.channel = 1, .atten = s3::adc::Atten::db12}>;
+
+[[gnu::noinline]] void test_adc() {
+    s3::adc::enable();
+    AdcPad::init();
+    constexpr auto pins = std::array{gpio::output(AdcPad::pin)};
+    gpio::configure<pins>();
+    gpio::write(AdcPad::pin, true);
+    gpio_settle();
+    const std::uint16_t high = AdcPad::read();
+    gpio::write(AdcPad::pin, false);
+    gpio_settle();
+    const std::uint16_t low = AdcPad::read();
+    constexpr auto off = std::array{gpio::input(AdcPad::pin)};
+    gpio::configure<off>();
+    namespace con = s3::console;
+    con::write("[selftest] adc: calibration ");
+    con::write_dec(AdcPad::calibration());
+    con::write(" high ");
+    con::write_dec(high);
+    con::write(" low ");
+    con::write_dec(low);
+    con::write("\n");
+    selftest::report("ADC1: self-calibration, GPIO2 driven high and low reads near 4095 and 0",
+                     AdcPad::calibration() > 0 && AdcPad::calibration() < 4096 && high > 3500 && low < 300);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1092,6 +1124,7 @@ void selftest::target_tests() {
     test_rmt();
     test_pcnt();
     test_temperature();
+    test_adc();
 }
 
 extern "C" {

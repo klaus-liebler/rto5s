@@ -379,6 +379,12 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   converts as temperature_sensor_ll.h and subtracts the eFuse calibration. Self-test 31: board
   35.0 C at room temperature, QEMU 25.1 C (patch 0016: TSENS_CTRL answers 25 C in the selected
   range).
+- ADC1 (`adc.hpp`): `Adc1<{channel 0..9 (GPIO1..10), atten}>`, one conversion at a time on the
+  RTC controller (ESP-IDF's oneshot), 12 bits, raw values; the initial code per attenuation by
+  ESP-IDF's self-calibration (internal ground, binary search, mean of the middle eight of ten),
+  as when the eFuse holds no ADC calibration. Self-test 32: GPIO2 driven high/low reads 4095/0
+  on the board (calibration 2272 at 12 dB); QEMU: patch 0017. Not yet: ADC2 (shared with Wi-Fi
+  through the arbiter), the digital controller with DMA, voltage curves from eFuse.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

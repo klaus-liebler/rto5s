@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
@@ -773,4 +774,18 @@ TEST(Esp32s3Temperature, RangeCalibrationConversion) {
     EXPECT_EQ(ts::tenths_c(104, 0, 5), 246);
     EXPECT_EQ(ts::tenths_c(0, 0, 0), -205);
     EXPECT_EQ(ts::tenths_c(200, -2, 0), 1230);                  // 87.72 + 55.76 - 20.52 = 122.96
+}
+
+// ADC self-calibration (adc_hal_self_calibration): the binary search ends on the smallest code
+// that reads 0, and ten results give the mean of the eight middle ones, rounded up from a
+// remainder of 4
+TEST(Esp32s3Adc, SelfCalibrationSearchAndMean) {
+    namespace adc = rtos::port::esp32s3::adc;
+    for (const std::uint32_t edge : {1u, 7u, 2272u, 2048u, 4095u}) {
+        EXPECT_EQ(adc::search_code([edge](std::uint32_t code) { return code >= edge; }), edge) << edge;
+    }
+    EXPECT_EQ(adc::calibration_code({2272, 2272, 2272, 2272, 2272, 2272, 2272, 2272, 2272, 2272}), 2272u);
+    // without 1000 and 3000: 8 * 2270 + 3 -> remainder 3, down; + 4 -> up
+    EXPECT_EQ(adc::calibration_code({1000, 2270, 2270, 2270, 2270, 2270, 2270, 2270, 2273, 3000}), 2270u);
+    EXPECT_EQ(adc::calibration_code({1000, 2270, 2270, 2270, 2270, 2270, 2270, 2271, 2273, 3000}), 2271u);
 }

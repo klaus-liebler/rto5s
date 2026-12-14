@@ -1,0 +1,80 @@
+ESP32-S3: SAR ADC1 one-shot conversions.
+
+SENS 0x60008800..0x60008847 in the SoC's catch-all I/O region: the registers are kept, a rising
+START_SAR in SAR_MEAS1_CTRL2 completes a conversion at once (DONE_SAR, DATA_SAR): a selected pad
+reads its level (4095 or 0), no pad (the self-calibration on internal ground) reads 0 from the
+initial code 2272 on (the board's calibration), 50 below.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -132,6 +132,19 @@
+  * range the analog bus' TSENS_DAC (block I2C_SAR_ADC 0x69, register 6, bits 3..0) selects
+  * (temperature_sensor_periph.c offsets): raw = (25 + 20.52 + 27.88 offset) / 0.4386.
+  */
++/*
++ * SAR ADC1 on the RTC controller (SENS 0x60008800..0x60008847, ESP-IDF adc_ll.h oneshot): the
++ * registers are kept; START_SAR [17] of SAR_MEAS1_CTRL2 (0x0C) rising completes a conversion at
++ * once: DONE_SAR [16] and DATA_SAR [15:0]. With a pad selected (SAR1_EN_PAD [30:19], channel n =
++ * GPIO n+1) the data is its level, 4095 or 0; with none (the self-calibration on internal ground)
++ * it is 0 from the initial code 2272 on (block 0x69 registers 1 [3:0] and 0: the value the board
++ * calibrated to), 50 below.
++ */
++#define ESP32S3_SENS_BASE           0x60008800
++#define ESP32S3_SENS_ADC_SIZE       0x48
++#define ESP32S3_SENS_MEAS1_CTRL2    0x0C
++#define ESP32S3_ADC_INIT_CODE_ZERO  2272
++
+ #define ESP32S3_SENS_TSENS_CTRL     0x60008850
+ #define ESP32S3_TSENS_DUMP_OUT      BIT(24)
+ #define ESP32S3_TSENS_READY         BIT(8)
+@@ -201,6 +214,7 @@
+     uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
+     uint8_t ana_slave[256][256];
+     uint32_t tsens_ctrl;        /* SENS SAR_TSENS_CTRL */
++    uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
+ } Esp32s3SocState;
+ 
+ 
+@@ -598,6 +612,10 @@
+         }
+         return r;
+     }
++    if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
++        ESP32S3_IO_START_ADDR + addr < ESP32S3_SENS_BASE + ESP32S3_SENS_ADC_SIZE) {
++        return s->sens_adc[(ESP32S3_IO_START_ADDR + addr - ESP32S3_SENS_BASE) / 4];
++    }
+     if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TSENS_CTRL) {
+         uint32_t r = s->tsens_ctrl & ~(ESP32S3_TSENS_READY | 0xFFu);
+         if (r & ESP32S3_TSENS_DUMP_OUT) {
+@@ -631,6 +649,31 @@
+         s->ana_i2c_regs[ana / 4] = v;
+         return;
+     }
++    if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
++        ESP32S3_IO_START_ADDR + addr < ESP32S3_SENS_BASE + ESP32S3_SENS_ADC_SIZE) {
++        const hwaddr off = ESP32S3_IO_START_ADDR + addr - ESP32S3_SENS_BASE;
++        uint32_t v = (uint32_t)value;
++        if (off == ESP32S3_SENS_MEAS1_CTRL2) {
++            const uint32_t old = s->sens_adc[off / 4];
++            v = (v & ~(BIT(16) | 0xFFFFu)) | (old & (BIT(16) | 0xFFFFu));
++            if ((v & BIT(17)) && !(old & BIT(17))) {
++                const uint32_t pads = (v >> 19) & 0xFFF;
++                uint32_t data;
++                if (pads == 0) {
++                    const uint32_t code = (uint32_t)(s->ana_slave[0x69][1] & 0xF) << 8 | s->ana_slave[0x69][0];
++                    data = code >= ESP32S3_ADC_INIT_CODE_ZERO ? 0 : 50;
++                } else {
++                    const unsigned pad = ctz32(pads) + 1;
++                    data = (s->gpio.in >> pad & 1) ? 4095 : 0;
++                }
++                v = (v & ~0xFFFFu) | BIT(16) | data;
++            } else if (!(v & BIT(17))) {
++                v &= ~BIT(16);
++            }
++        }
++        s->sens_adc[off / 4] = v;
++        return;
++    }
+     if (ESP32S3_IO_START_ADDR + addr == ESP32S3_SENS_TSENS_CTRL) {
+         s->tsens_ctrl = (uint32_t)value;
+         return;
