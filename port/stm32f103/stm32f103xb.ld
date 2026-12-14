@@ -16,6 +16,10 @@ _estack = ORIGIN(RAM) + LENGTH(RAM);
 
 SECTIONS
 {
+  /* no external RAM here: RTOS_EXT_RAM objects (rtos/ext_ram.hpp) must not link (ld reports a
+   * reference to a discarded section) instead of landing in internal RAM as an orphan section */
+  /DISCARD/ : { *(.ext_ram.bss .ext_ram.bss.*) }
+
   /* VTOR alignment: 43 + 16 vectors -> 64 words -> 256 bytes */
   .isr_vector : ALIGN(256)
   {

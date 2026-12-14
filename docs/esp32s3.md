@@ -489,7 +489,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   `Psram::init()` zeroes it, or fails if it lies outside the mapped window. Zero-initialised
   objects only (`constinit`: no constructors before `main`), not touched before `init()`.
   The PSRAM self-test checks a 256 KB array and a word there: in the window, zero after init,
-  values kept (board and QEMU). A port without external RAM has no such section, so such objects fail to link.
+  values kept (board and QEMU). The STM32 linker scripts (no external RAM yet) discard the section,
+  so such objects fail to link there instead of landing in internal RAM.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

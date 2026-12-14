@@ -32,6 +32,10 @@ _estack = ORIGIN(DTCM) + LENGTH(DTCM);
 
 SECTIONS
 {
+  /* no external RAM here: RTOS_EXT_RAM objects (rtos/ext_ram.hpp) must not link (ld reports a
+   * reference to a discarded section) instead of landing in internal RAM as an orphan section */
+  /DISCARD/ : { *(.ext_ram.bss .ext_ram.bss.*) }
+
   /* 15 exceptions + 150 interrupts + the initial SP = 166 words: VTOR needs 1024-byte alignment */
   .isr_vector : ALIGN(1024)
   {
