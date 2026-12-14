@@ -75,8 +75,16 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    `fcu_net`; its OPC UA variables now sit in a region folder (`Objects/FCU/Example/Led`,
    NodeIds unchanged). `net_renode` 63/63 on the H743.
    Still open: English comments in the generated files (changes the FCU's output too).
-3. **Web base:** npm workspace in `web/`, plugin moved, `rtos_web_app()`, `apps/net` and
-   `net_renode` against the built app.
+3. **Web base** (done, first part): `web/` is an npm workspace (`web/package.json`:
+   `apps/*`, `packages/*`). The Vite plugin moved to `web/packages/vite-firmware-single-file`
+   (`@rto5s/vite-firmware-single-file`, MIT); fcu_net's page is the first app
+   (`web/apps/fcu_net`). Builder steps `InstallWebPackages` (`npm ci` when `node_modules` is
+   older than `package-lock.json`) and `BuildWebApps` (list `Steps.WebApps`: Vite into
+   `generated/<app dir>/index.html.br`, plus `blob.bin` for the network test); CMake only embeds
+   that directory (`rtos_generated(<target> <dir> EMBED)`), `brotli.exe` is gone. The page is
+   minified now (9.6 KB -> 7.5 KB, 3.0 KB Brotli). `net_renode` 63/63.
+   Open: a Lit/TypeScript base app instead of the plain page; sensact and labathome take the
+   plugin from rto5s instead of `npm-packages`.
 4. **Board profile pipeline:** `builder board read`, `RTOS_BOARD`, `board_profile.hpp` with the
    identity part; ESP32-S3 eFuse/calibration sections as soon as the Wi-Fi thread defines them.
 5. **Generic steps from the FCU builder** that every rto5s firmware needs (device certificate

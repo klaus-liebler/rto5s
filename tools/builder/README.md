@@ -8,7 +8,7 @@ labathome). Plan and state: `docs/build-pipeline.md`.
 |---|---|
 | `universal_register_access/` | Register schema as C# classes -> C++ register map, OPC UA address space, BACnet, EtherCAT, CANopen, TypeScript, Markdown |
 | `best_binary_buffers/` | WebSocket protocol schema -> C++ and TypeScript |
-| `rto5s_builder/` | The builder of rto5s itself: `[BuildStep]`s `Generate`, `GenerateRegisterMaps`, `Compile`, `Build` (`dotnet run --project tools/builder/rto5s_builder -- Build --preset arm-h743`) |
+| `rto5s_builder/` | The builder of rto5s itself: `[BuildStep]`s `Generate`, `GenerateRegisterMaps`, `InstallWebPackages`, `BuildWebApps`, `Compile`, `Build` (`dotnet run --project tools/builder/rto5s_builder -- Build --preset arm-h743`) |
 | `firmware_builder_common/` | Build steps (`[BuildStep]`, `BuildStepRunner`), board archive (`board_info.json`), STM32 and ESP32 identity, certificates, git info, web build, display fonts, terminal catalog |
 
 The three were separate repositories (`C:\repos\dotnet_libs\*`, GitHub `klaus-liebler/*`) until

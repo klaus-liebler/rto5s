@@ -5,8 +5,9 @@
 #
 #   dotnet run --project tools/builder/rto5s_builder -- Build --preset <preset>
 #
-#   rtos_generated(<target> <dir>)   <build>/generated/<dir> on <target>'s include path; <dir> is the
-#                                    source directory the builder generated it from (e.g. a schema)
+#   rtos_generated(<target> <dir> [EMBED])
+#       <build>/generated/<dir> on <target>'s include path (with EMBED: its #embed path); <dir> is the
+#       source directory the builder generated it from (a register schema, a web app)
 function(rtos_generated target dir)
     set(out ${CMAKE_BINARY_DIR}/generated/${dir})
     set(hint "run: dotnet run --project tools/builder/rto5s_builder -- Generate --preset <preset> --binary-dir ${CMAKE_BINARY_DIR}")
@@ -22,5 +23,9 @@ function(rtos_generated target dir)
             message(FATAL_ERROR "${source} changed after the last generation - ${hint}")
         endif()
     endforeach()
-    target_include_directories(${target} PRIVATE ${out})
+    if("EMBED" IN_LIST ARGN)
+        target_compile_options(${target} PRIVATE --embed-dir=${out})
+    else()
+        target_include_directories(${target} PRIVATE ${out})
+    endif()
 endfunction()

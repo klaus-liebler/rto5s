@@ -47,11 +47,61 @@ namespace Rto5s.Builder
             }
         }
 
+        /// <summary>The web apps of the firmware (npm workspace web/: apps/*, packages/*). Each is built
+        /// by Vite with the single-file plugin (web/packages/vite-firmware-single-file) into
+        /// generated/&lt;app dir&gt;/index.html.br, which the firmware embeds (#embed). TestBlob adds
+        /// blob.bin: 100 KB of fixed pseudo-random bytes for the network test's download.</summary>
+        public static readonly (string AppDir, bool TestBlob)[] WebApps =
+        [
+            ("web/apps/fcu_net", true),
+        ];
+
+        /// <summary>npm ci in web/ when node_modules is missing or older than package-lock.json.</summary>
+        [BuildStep]
+        public static void InstallWebPackages(Rto5sContext ctx)
+        {
+            var web = Path.Combine(ctx.RootDir, "web");
+            var installed = Path.Combine(web, "node_modules", ".package-lock.json");
+            if (File.Exists(installed) && File.GetLastWriteTimeUtc(installed) >= File.GetLastWriteTimeUtc(Path.Combine(web, "package-lock.json")))
+            {
+                Console.WriteLine("web/node_modules is up to date");
+                return;
+            }
+            ProcessRunner.RunInheritShellCommand("npm ci", web);
+        }
+
+        [BuildStep]
+        public static void BuildWebApps(Rto5sContext ctx)
+        {
+            BuildStepRunner.Invoke(ctx, InstallWebPackages);
+            var vite = Path.Combine(ctx.RootDir, "web", "node_modules", "vite", "bin", "vite.js");
+            foreach (var (appDir, testBlob) in WebApps)
+            {
+                var app = Path.Combine(ctx.RootDir, appDir);
+                var outDir = Path.Combine(ctx.GeneratedDir, appDir);
+                ProcessRunner.RunInherit("node", [vite, "build", app, "--config", Path.Combine(app, "vite.config.ts"), "--outDir", outDir, "--emptyOutDir"], app);
+                var page = Path.Combine(outDir, "index.html.br");
+                if (!File.Exists(page))
+                {
+                    throw new InvalidOperationException($"{appDir}: vite wrote no {page}");
+                }
+                if (testBlob)
+                {
+                    var blob = new byte[100 * 1024];
+                    new Random(1).NextBytes(blob);
+                    File.WriteAllBytes(Path.Combine(outDir, "blob.bin"), blob);
+                }
+                File.WriteAllText(Path.Combine(outDir, "generated.stamp"), DateTimeOffset.Now.ToString("O"));
+                Console.WriteLine($"{appDir}: {new FileInfo(page).Length} bytes -> {page}");
+            }
+        }
+
         /// <summary>Everything the build tree needs before CMake compiles.</summary>
         [BuildStep]
         public static void Generate(Rto5sContext ctx)
         {
             BuildStepRunner.Invoke(ctx, GenerateRegisterMaps);
+            BuildStepRunner.Invoke(ctx, BuildWebApps);
         }
 
         /// <summary>Generate, then configure and build with CMake.</summary>

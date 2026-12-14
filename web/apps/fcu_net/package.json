@@ -1,0 +1,11 @@
+{
+  "name": "@rto5s/app-fcu-net",
+  "private": true,
+  "license": "MIT",
+  "description": "The web app of fcu_net (apps/net): built by the builder (BuildWebApps) into <build tree>/generated/web/fcu_net/index.html.br",
+  "type": "module",
+  "devDependencies": {
+    "@rto5s/vite-firmware-single-file": "*",
+    "vite": "^6.0.0"
+  }
+}

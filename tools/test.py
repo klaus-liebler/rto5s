@@ -37,7 +37,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
     "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
-    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",
+    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|web/",  # web/: fcu_net's web app
             ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),
     "modbus": (r"include/rtos/modbus/", ["modbus"], NET),
@@ -64,7 +64,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
 # The C# code generators (tools/builder): dotnet test, fully when they changed or with --all. Their
 # output is checked by the C++ tests of what they generate, so unchanged they run nothing here.
 BUILDER = r"tools/builder/"
-NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git|web/"
+NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git"
 
 
 def git(*args: str) -> list[str]:

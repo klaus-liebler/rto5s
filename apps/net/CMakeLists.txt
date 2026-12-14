@@ -65,27 +65,14 @@ foreach(target fcu_net fcu_net_wsecho)
     rtos_generated(${target} apps/net/registers)
 endforeach()
 
-# ---- web assets for fcu_net: brotli-compressed app + 100 KB throughput test blob ----
-find_program(RTOS_BROTLI brotli PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(RTOS_WEB_OUT ${CMAKE_BINARY_DIR}/web)
-add_custom_command(
-    OUTPUT ${RTOS_WEB_OUT}/index.html.br
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${RTOS_WEB_OUT}
-    COMMAND ${RTOS_BROTLI} --force --quality=11 --output=${RTOS_WEB_OUT}/index.html.br ${PROJECT_SOURCE_DIR}/web/index.html
-    DEPENDS ${PROJECT_SOURCE_DIR}/web/index.html
-    COMMENT "brotli web/index.html")
-add_custom_command(
-    OUTPUT ${RTOS_WEB_OUT}/blob.bin
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${RTOS_WEB_OUT}
-    COMMAND ${Python3_EXECUTABLE} -I -c "import random; random.seed(1); open(r'${RTOS_WEB_OUT}/blob.bin','wb').write(random.randbytes(102400))"
-    COMMENT "100 KB test blob")
-add_custom_target(rtos_web_assets DEPENDS ${RTOS_WEB_OUT}/index.html.br ${RTOS_WEB_OUT}/blob.bin)
+# ---- web assets for fcu_net: the builder builds the web app (web/apps/fcu_net -> index.html.br)
+# and the 100 KB throughput test blob (blob.bin) into generated/web/apps/fcu_net ----
+set(RTOS_WEB_OUT ${CMAKE_BINARY_DIR}/generated/web/apps/fcu_net)
 foreach(target fcu_net fcu_net_wsecho)
-    add_dependencies(${target} rtos_web_assets)
-    target_compile_options(${target} PRIVATE --embed-dir=${RTOS_WEB_OUT})
+    rtos_generated(${target} web/apps/fcu_net EMBED)
 endforeach()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 if(EXISTS "${RTOS_RENODE}")
     # End-to-end network test of fcu_net over the TAP adapter (ping, mDNS, SNTP, HTTPS,
     # WebSocket). Skipped (exit code 77) if emulation/renode/setup-tap.ps1 never ran.

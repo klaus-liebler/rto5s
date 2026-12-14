@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Web apps of rto5s
+
+npm workspace: `apps/*` are the web apps the firmware embeds, `packages/*` what they share.
+
+- `packages/vite-firmware-single-file`: Vite plugin, one `index.html` with JS and CSS inlined,
+  minified (Lit templates included) and Brotli-compressed as `index.html.br`.
+- `apps/fcu_net`: the page of `fcu_net` (apps/net).
+
+The builder builds them (docs/build-pipeline.md):
+
+    dotnet run --project tools/builder/rto5s_builder -- BuildWebApps --preset arm-h743
+
+A new app: a directory under `apps/` with `package.json`, `index.html` and `vite.config.ts`
+(as `apps/fcu_net`), a line in `Steps.WebApps` (tools/builder/rto5s_builder/Program.cs), and
+`rtos_generated(<target> web/apps/<app> EMBED)` in the firmware's CMakeLists.txt.
