@@ -169,6 +169,61 @@ write("bacnet", "write_bdt", bip(0x01, bytes.fromhex("c0a80101bac0ffffffff")))
 write("bacnet", "recipient_list", bytes.fromhex("00050a0f0c03c0000119663e8201feb400000000b4173b3b631e2100"
                                                 "6506c0a80102bac01f21011082 05e03f".replace(" ", "")))
 
+# ---- ipv6: frames (control, length, IPv6 packet) - bit 0: to our link-local address, bit 1: fix
+# the checksum, bits 2..7: clock advance in 250 ms steps -------------------------------------------
+PEER = bytes.fromhex("fe800000000000000000000000000001")
+ROUTER = bytes.fromhex("fe8000000000000000000000000000fe")
+ALL_NODES = bytes.fromhex("ff020000000000000000000000000001")
+ANY16 = bytes(16)
+
+
+def ip6(next_header: int, payload: bytes, src: bytes = PEER, dst: bytes = ANY16, hop: int = 64) -> bytes:
+    return struct.pack(">IHBB", 0x60000000, len(payload), next_header, hop) + src + dst + payload
+
+
+def frame(packet: bytes, control: int = 3) -> bytes:
+    return bytes([control]) + struct.pack(">H", len(packet)) + packet
+
+
+def icmp6(t: int, code: int, body: bytes) -> bytes:
+    return bytes([t, code, 0, 0]) + body
+
+
+echo = icmp6(128, 0, struct.pack(">HH", 0x1234, 1) + b"ping")
+na = icmp6(136, 0, bytes([0x60, 0, 0, 0]) + PEER + bytes([2, 1]) + bytes.fromhex("020000000001"))
+ns_peer = icmp6(135, 0, bytes(4) + bytes(16) + bytes([1, 1]) + bytes.fromhex("020000000001"))
+write("ipv6", "echo_resolved", frame(ip6(58, echo)) + frame(ip6(58, na, hop=255)) + frame(ip6(58, echo), 3 | 4 << 2))
+prefix = bytes([3, 4, 64, 0xC0]) + struct.pack(">II", 86400, 14400) + bytes(4) + bytes.fromhex("20010db8000500000000000000000000")
+rdnss = bytes([25, 3, 0, 0]) + struct.pack(">I", 600) + bytes.fromhex("20010db8000000000000000000000053")
+mtu = bytes([5, 1, 0, 0]) + struct.pack(">I", 1400)
+ra = icmp6(134, 0, bytes([64, 0x40]) + struct.pack(">HII", 1800, 0, 0) + bytes([1, 1]) + bytes.fromhex("0200000000fe")
+           + prefix + rdnss + mtu)
+write("ipv6", "router_advertisement", frame(ip6(58, ra, ROUTER, ALL_NODES, 255), 2) + frame(ip6(58, echo), 3 | 8 << 2))
+write("ipv6", "neighbor_solicitation", frame(ip6(58, ns_peer, hop=255)))
+whole = icmp6(128, 0, struct.pack(">HH", 7, 7) + bytes(range(200)))
+first = bytes([58, 0]) + struct.pack(">HI", 0 | 1, 0x77) + whole[:104]
+last = bytes([58, 0]) + struct.pack(">HI", 104, 0x77) + whole[104:]
+write("ipv6", "fragments", frame(ip6(44, last), 1) + frame(ip6(44, first), 1))
+write("ipv6", "atomic_fragment", frame(ip6(44, bytes([58, 0, 0, 0]) + struct.pack(">I", 9) + echo)))
+write("ipv6", "options", frame(ip6(0, bytes([60, 0, 5, 2, 0, 0, 1, 0]) + bytes([58, 0, 0x9e, 4, 0, 0, 0, 0]) + echo)))
+write("ipv6", "routing0", frame(ip6(43, bytes([58, 2, 0, 1, 0, 0, 0, 0]) + PEER + echo)))
+syn = struct.pack(">HHIIBBHHH", 40000, 80, 1000, 0, 0x60, 0x02, 65535, 0, 0) + bytes([2, 4, 0x05, 0xa0])
+write("ipv6", "tcp_syn", frame(ip6(6, syn)))
+write("ipv6", "udp", frame(ip6(17, struct.pack(">HHHH", 4000, 5000, 11, 0) + b"abc")))
+mdns_q = struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + b"\x03fcu\x05local\x00" + struct.pack(">HH", 28, 1)
+write("ipv6", "mdns_query", frame(ip6(17, struct.pack(">HHHH", 5353, 5353, 8 + len(mdns_q), 0) + mdns_q,
+                                     dst=bytes.fromhex("ff0200000000000000000000000000fb"), hop=255), 2))
+mld_q = icmp6(130, 0, struct.pack(">HH", 1000, 0) + bytes(16) + bytes(4))
+write("ipv6", "mld_query", frame(ip6(0, bytes([58, 0, 5, 2, 0, 0, 1, 0]) + mld_q, dst=ALL_NODES, hop=1), 2))
+quoted = ip6(58, icmp6(129, 0, bytes(1300)), ANY16, PEER)[:1232 - 8]
+write("ipv6", "packet_too_big", frame(ip6(58, echo)) + frame(ip6(58, icmp6(2, 0, struct.pack(">I", 1280) + quoted))))
+redirect = icmp6(137, 0, bytes(4) + bytes.fromhex("fe800000000000000000000000000099")
+                 + bytes.fromhex("20010db8009900000000000000000001") + bytes([2, 1]) + bytes.fromhex("020000000099"))
+write("ipv6", "redirect", frame(ip6(58, ra, ROUTER, ALL_NODES, 255), 2) + frame(ip6(58, redirect, ROUTER, hop=255)))
+dhcp_reply = (bytes([7, 0, 0, 0]) + struct.pack(">HH", 2, 4) + bytes(4) + struct.pack(">HH", 23, 16)
+              + bytes.fromhex("20010db8000000000000000000000053"))
+write("ipv6", "dhcpv6_reply", frame(ip6(17, struct.pack(">HHHH", 547, 546, 8 + len(dhcp_reply), 0) + dhcp_reply, ROUTER)))
+
 # ---- plc: the compiler's test images -------------------------------------------------------------
 for img in sorted((HERE.parent / "plc_corpus").glob("*.img")):
     (CORPUS / "plc").mkdir(parents=True, exist_ok=True)

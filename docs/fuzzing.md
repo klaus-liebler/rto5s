@@ -43,6 +43,7 @@ with `g++` a replay of files and directories. The input format is described at t
 | `ethercat` | `ethercat::Slave` over the simulated ESC: AL state machine, SII EEPROM, mailbox, CoE SDO + SDO information, PDO assignment, process data, watchdog | a hostile master's operations (any SyncManager configuration) |
 | `bacnet` | BVLC, NPDU and `bacnet::Device` (services, alarms, trend logs), BDT parsing | one B/IP datagram, or a bare APDU |
 | `plc` | `plc::Vm::load` (the verifier) and the interpreter, debugger included | a program image (length and CRC corrected by the harness) |
+| `ipv6` | the IPv6 input path of a dual-stack `Stack` after DAD (extension headers, ICMPv6, NDP, RA/SLAAC, MLD, fragments, Redirect, Packet Too Big) and the services behind it (TCP, UDP, mDNS, DHCPv6, DNS) | frames: control byte (to our link-local address, fix the checksum, clock step) + length + IPv6 packet |
 
 Seed corpus: [tests/fuzz/corpus](../tests/fuzz/corpus).
 [make_corpus.py](../tests/fuzz/make_corpus.py) writes all of it except `opcua` and `plc`:
