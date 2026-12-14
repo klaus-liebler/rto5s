@@ -1,0 +1,144 @@
+ESP32-S3: RTC watchdog stage 0.
+
+RTC_CNTL WDTCONFIG0..4 behind the WDTWPROTECT key; with WDT_EN stage 0 expires after twice
+WDTCONFIG1 RTC_SLOW cycles from the enable or the last WDTFEED: interrupt (WDT in INT_RAW), CPU
+reset or system reset as its action says.
+
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -55,6 +55,48 @@
+     s->touch_meas_done = true;
+ }
+ 
++/*
++ * RTC watchdog (rto5s): WDTCONFIG0 (0x98) .. WDTCONFIG4 (0xA8) are written only after the key
++ * 0x50D83AA1 in WDTWPROTECT (0xB0). With WDT_EN [31] stage 0 expires after twice WDTCONFIG1
++ * RTC_SLOW cycles (ESP-IDF writes half the timeout there) from the enable or the last WDTFEED
++ * (0xAC, bit 31): action 1 sets WDT [3] in INT_RAW, 2 resets the PRO CPU, 3 and 4 the system. Not
++ * modelled: stages 1..3, flash-boot mode, the interrupt line, the super watchdog.
++ */
++#define WDT_KEY 0x50D83AA1u
++
++static void esp32s3_rtc_wdt_arm(Esp32s3RtcCntlState *s)
++{
++    if (!(s->wdt_config[0] & BIT(31)) || ((s->wdt_config[0] >> 28) & 7) == 0) {
++        timer_del(&s->wdt_timer);
++        return;
++    }
++    const uint64_t cycles = (uint64_t)s->wdt_config[1] * 2;
++    const uint32_t hz = s->rtc_slowclk_freq ? s->rtc_slowclk_freq : 150000;
++    timer_mod(&s->wdt_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)muldiv64(cycles, NANOSECONDS_PER_SECOND, hz));
++}
++
++static void esp32s3_rtc_wdt_expired(void *opaque)
++{
++    Esp32s3RtcCntlState *s = opaque;
++    switch ((s->wdt_config[0] >> 28) & 7) {
++    case 1:
++        s->touch_int_raw |= BIT(3);
++        break;
++    case 2:
++        s->reset_cause[0] = ESP32_RTCWDT_CPU_RESET;
++        qemu_irq_pulse(s->cpu_reset_req[0]);
++        break;
++    case 3:
++    case 4:
++        s->reset_cause[0] = ESP32_RTCWDT_SYS_RESET;
++        s->reset_cause[1] = ESP32_RTCWDT_SYS_RESET;
++        qemu_irq_pulse(s->dig_reset_req);
++        break;
++    default:
++        break;
++    }
++}
++
+ static uint64_t esp32s3_rtc_cntl_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(opaque);
+@@ -65,6 +107,15 @@
+     if (addr == 0x44) {         /* RTC_CNTL_INT_RAW */
+         return s->touch_int_raw;
+     }
++    if (addr == 0x40) {         /* RTC_CNTL_INT_ENA */
++        return s->int_ena;
++    }
++    if (addr >= 0x98 && addr <= 0xA8) {
++        return s->wdt_config[(addr - 0x98) / 4];
++    }
++    if (addr == 0xB0) {
++        return s->wdt_wprotect;
++    }
+     switch (addr) {
+     case A_RTC_CNTL_OPTIONS0:
+         r = s->options0_reg;
+@@ -126,7 +177,31 @@
+         return;
+     }
+     if (addr == 0x4C) {         /* RTC_CNTL_INT_CLR */
+-        s->touch_int_raw &= ~((uint32_t)value & TOUCH_INT_MASK);
++        s->touch_int_raw &= ~((uint32_t)value & (TOUCH_INT_MASK | BIT(3)));
++        return;
++    }
++    if (addr == 0x40) {
++        s->int_ena = (uint32_t)value;
++        return;
++    }
++    if (addr == 0xB0) {
++        s->wdt_wprotect = (uint32_t)value;
++        return;
++    }
++    if ((addr >= 0x98 && addr <= 0xA8) || addr == 0xAC) {
++        if (s->wdt_wprotect != WDT_KEY) {
++            return;
++        }
++        if (addr == 0xAC) {
++            if (value & BIT(31)) {
++                esp32s3_rtc_wdt_arm(s);
++            }
++            return;
++        }
++        s->wdt_config[(addr - 0x98) / 4] = (uint32_t)value;
++        if (addr == 0x98) {
++            esp32s3_rtc_wdt_arm(s);
++        }
+         return;
+     }
+     switch (addr) {
+@@ -238,6 +313,15 @@
+     TOUCH_REG(0x114) = 0x78000000;      /* TOUCH_SLP_THRES: SLP_PAD 15 */
+     TOUCH_REG(0x124) = 0x007FFFFF;      /* TOUCH_TIMEOUT_CTRL: EN, NUM 0x3FFFFF */
+     s->touch_int_raw = 0;
++    timer_del(&s->wdt_timer);
++    memset(s->wdt_config, 0, sizeof(s->wdt_config));
++    s->wdt_config[0] = 0x00013214;      /* WDTCONFIG0: reset lengths 1, FLASHBOOT_MOD_EN, PAUSE_IN_SLP, width 20 */
++    s->wdt_config[1] = 200000;          /* WDTCONFIG1..4 reset values */
++    s->wdt_config[2] = 80000;
++    s->wdt_config[3] = 0xFFF;
++    s->wdt_config[4] = 0xFFF;
++    s->wdt_wprotect = 0;
++    s->int_ena = 0;
+     s->touch_meas_done = false;
+     memset(s->touch_data, 0, sizeof(s->touch_data));
+ }
+@@ -265,6 +349,7 @@
+         s->stat_vector_sel[i] = true;
+     }
+ 
++    timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
+     s->rtc_slowclk = ESP32_SLOW_CLK_RC;
+     s->rtc_fastclk = ESP32_FAST_CLK_8M;
+     s->soc_clk = ESP32_SOC_CLK_XTAL;
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -95,6 +95,11 @@
+     bool touch_meas_done;
+     bool (*touch_pad_driven)(void *opaque, int pad);
+     void *touch_opaque;
++    /* RTC watchdog (rto5s): WDTCONFIG0..4, the write protection, stage 0's expiry */
++    uint32_t wdt_config[5];
++    uint32_t wdt_wprotect;
++    uint32_t int_ena;
++    QEMUTimer wdt_timer;
+ } Esp32s3RtcCntlState;
+ 
+ REG32(RTC_CNTL_OPTIONS0, 0x00)

@@ -401,6 +401,10 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   timeout; `gpio::analog(pin)` frees the pad. Self-test 35: T9 (GPIO9) free reads about 24400
   three times on the board, driven low by its output it times out (QEMU: patch 0020). Not yet: FSM
   timer scanning, benchmarks/thresholds/filters, deep-sleep wake-up, waterproof, proximity.
+- RTC watchdog (`rtc_wdt.hpp`): `RtcWatchdog<{timeout_ms, action, slow_hz}>`, stage 0 on
+  RTC_SLOW (RC_SLOW, nominal 136 kHz, uncalibrated) with interrupt, CPU, system or RTC reset.
+  Self-test 36: fed every 2 ms it stays quiet, starved a 20 ms timeout expires after 21.5 ms on
+  the board (RC_SLOW about 127 kHz), 18.1 ms in QEMU (150 kHz; patch 0021).
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

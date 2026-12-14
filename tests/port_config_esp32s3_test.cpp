@@ -17,6 +17,7 @@
 #include "rtos/port/esp32s3/aes.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
@@ -853,4 +854,17 @@ TEST(Esp32s3Touch, Fields) {
     EXPECT_EQ(t::speed_shift(9), 2u);
     EXPECT_EQ(t::speed_shift(10), 29u);
     EXPECT_EQ(t::speed_shift(14), 17u);
+}
+
+// RTC watchdog: the timeout in RTC_SLOW cycles rounded up, too short or too long refused; the
+// stage-0 configuration word (rwdt_ll: EN, STG0, reset lengths 3.2 us, both CPUs, paused in sleep)
+TEST(Esp32s3RtcWdt, CyclesAndConfig) {
+    namespace w = rtos::port::esp32s3::rwdt;
+    using rtos::port::esp32s3::RtcWatchdogAction;
+    EXPECT_EQ(w::cycles({.timeout_ms = 20}), 2720u);
+    EXPECT_EQ(w::cycles({.timeout_ms = 1, .slow_hz = 150'001}), 151u);
+    EXPECT_EQ(w::cycles({.timeout_ms = 0}), 0u);
+    EXPECT_EQ(w::cycles({.timeout_ms = 40'000'000}), 0u);  // 5.44e9 cycles
+    EXPECT_EQ(w::config0(RtcWatchdogAction::Interrupt), 0x9007'EE00u);
+    EXPECT_EQ(w::config0(RtcWatchdogAction::ResetSystem), 0xB007'EE00u);
 }

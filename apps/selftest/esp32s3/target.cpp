@@ -19,6 +19,7 @@
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/i2s.hpp"
 #include "rtos/port/esp32s3/mcpwm.hpp"
+#include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
@@ -1237,6 +1238,42 @@ using Touch = s3::TouchSensor<{.channels = 1u << 9}>;
 }
 }  // namespace
 
+namespace {
+// RTC watchdog, stage 0 with the interrupt action and 20 ms (RC_SLOW nominal 136 kHz): fed every
+// 2 ms for 40 ms it stays quiet, starved it expires after about 20 ms (the uncalibrated RC_SLOW:
+// 10..40 ms accepted).
+using Rwdt = s3::RtcWatchdog<{.timeout_ms = 20, .action = s3::RtcWatchdogAction::Interrupt}>;
+
+[[gnu::noinline]] void test_rtc_wdt() {
+    namespace st = s3::systimer;
+    constexpr std::uint32_t per_us = st::hz / 1'000'000;
+    Rwdt::start();
+    bool quiet = true;
+    for (int i = 0; i < 20; ++i) {
+        const std::uint32_t w = st::now32();
+        while (st::now32() - w < 2'000 * per_us) {
+        }
+        quiet = quiet && !Rwdt::expired();
+        Rwdt::feed();
+    }
+    const std::uint32_t e0 = st::now32();
+    while (!Rwdt::expired() && st::now32() - e0 < 100'000 * per_us) {
+    }
+    const std::uint32_t us = (st::now32() - e0) / per_us;
+    const bool expired = Rwdt::expired();
+    Rwdt::stop();
+    Rwdt::acknowledge();
+    namespace con = s3::console;
+    con::write("[selftest] rtc wdt: quiet ");
+    con::write_dec(quiet ? 1 : 0);
+    con::write(", expired after ");
+    con::write_dec(us);
+    con::write(" us\n");
+    selftest::report("RTC watchdog: fed stays quiet, starved expires after ~20 ms",
+                     quiet && expired && us >= 10'000 && us <= 40'000 && !Rwdt::expired());
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1261,6 +1298,7 @@ void selftest::target_tests() {
     test_mcpwm();
     test_i2s();
     test_touch();
+    test_rtc_wdt();
 }
 
 extern "C" {
