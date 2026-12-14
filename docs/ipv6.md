@@ -28,7 +28,11 @@ Phase 6 (conformance tooling), state 14.12.2026:
   random sources the neighbor cache always evicted the same entry, so a real peer's pending
   resolution was lost and it got no answer until the flood's retransmissions ended (now the
   oldest unconfirmed entry goes, routers' entries last).
-- Open: TAHI v6eval (the Linux port `IxLabs/tahi-linux`), a longer AFL campaign.
+- AFL++ campaign on the IPv6 input path: 30 min, 4 instances, 27 million executions, no crash
+  or hang.
+- TAHI v6eval is not run (decision Klaus, 14.12.2026): it supports only FreeBSD/i386, Self_Test
+  5.0.9 needs v6eval 3.3.5, and the only Linux backport (3.3.3) does not build with a current
+  compiler. Worth it only for an IPv6 Ready Logo application.
 
 `implementation6` reports "FAILED" for every case without an echo reply; for most that is
 right (bad lengths and checksums, AH/ESP, routing type 0, Node Information). By design not
@@ -182,7 +186,7 @@ External, independent of our own reading of the RFCs:
 
 | Suite | What | How it reaches the stack |
 |---|---|---|
-| TAHI v6eval + Core scripts (IPv6 Ready Logo Phase-2 Core, ~450 tests) | the logo's conformance tests | a Linux build of the stack on a TAP device (new `apps/net_tap`, `linux-asan` Docker image), later the FCU |
+| TAHI v6eval + Core scripts (IPv6 Ready Logo Phase-2 Core, ~450 tests) | the logo's conformance tests | not run (FreeBSD only, see above); for a logo application |
 | own scapy suite `emulation/conformance/ipv6/` | the Core test spec's cases we can script, runs without TAHI's FreeBSD-era setup | same TAP target, and `net_renode` targets in Renode over TAP |
 | SI6 ipv6toolkit (ns6, na6, ra6, frag6, flow6, tcp6) | robustness: floods, fragment attacks, RA floods (fixed tables must degrade cleanly) | TAP target |
 | THC-IPv6 (`dos-new-ip6`, `fake_router6`, `flood_router26`) | DAD-DoS, rogue RAs | TAP target |
@@ -202,7 +206,7 @@ Rough sizes (code without tests, from comparable parts of `stack.hpp`/`dhcp.hpp`
 | 3 | Router discovery, prefixes, SLAAC (RFC 7217), lifetimes, RDNSS | ~500 lines (done) |
 | 4 | Destination cache, Path MTU (RFC 8201) with source fragmentation, fragment reassembly, Redirect | ~600 lines (done) |
 | 5 | DNS AAAA, mDNS v6, SNTP/MQTT over v6, stateless DHCPv6 | ~600 lines (done) |
-| 6 | Linux TAP target, scapy suite, TAHI run, ipv6toolkit/THC robustness, AFL harness, Renode test | ~1500 lines of tests and tooling |
+| 6 | Linux TAP target, scapy suite, ipv6toolkit/THC robustness, AFL harness, Renode test (TAHI dropped) | ~1500 lines of tests and tooling (done) |
 
 RAM per interface with the defaults: ~1 KB (addresses, neighbor cache, routers, prefixes, MLD
 state); TCP connections grow by 24 bytes each (two 16-byte addresses instead of 4-byte ones).
