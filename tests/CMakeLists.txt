@@ -30,6 +30,7 @@ add_executable(rtos_tests
     esp32s3_wifi_mac_test.cpp
     wifi80211_test.cpp
     wifi_wpa_test.cpp
+    wifi_link_test.cpp
     block_pool_test.cpp
     sync_test.cpp
     seqlock_test.cpp

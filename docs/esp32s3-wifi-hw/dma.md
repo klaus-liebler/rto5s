@@ -196,6 +196,21 @@ that test the bits:
   `lmacProcessTxComplete` reads the done queues from MAC 0xCB0 (bits 3..0) and clears them through
   MAC 0xCAC (`hal_mac_clr_txq_state`).
 
+## Crypto control and protected frames (2026-12-14, `esp32s3_wifi_net`)
+
+The libraries' `hal_crypto_*` (libpp, disassembled): MAC 0x800 is the station's crypto control,
+MAC 0x804 the SoftAP's. `hal_crypto_init` writes 0x00030000 to both (and 0x808..0x810 = 0,
+MAC 0x840 |= 0x19), `hal_crypto_disable` writes 0x00030000 and clears key bits in MAC 0x814,
+`hal_crypto_enable` writes 0x00030103 (0x10030103 for one cipher, |0x200 with protected
+management frames). `hal_crypto_mgmt_rx_enabled` reads bit 17. MAC 0x814 has one valid bit per
+key entry; the key table starts at MAC2 0x400 (0x60034400), 40 bytes per entry: the peer address,
+a word with cipher (bits 18..20), key ID and flags, then up to 32 key bytes.
+
+On the board, with the crypto engine off (0x00030000), the MAC discards every protected unicast
+frame to the station; protected group frames pass. Clearing bit 16 lets them through (ping from
+the notebook 10 of 10, 2..7 ms); bit 17 alone changes nothing. The own driver clears bit 16 in
+`take_over()` and decrypts in software (`rtos/wifi/ccmp.hpp`). The hardware key table is not used.
+
 ## The QEMU model (patch 0037)
 
 What the board showed and the libraries expect, in QEMU: a slot write with bits 31/30 sends the
@@ -207,7 +222,10 @@ group address or the slot's own, and MAC 0xC3C bits 5, 14 and 24. The interrupt 
 0, level: MAC 0xC3C and MAC 0xC34, cleared through MAC 0xC40. WDEV 0x000 counts microseconds.
 `tools/wifi_frames.py` writes a beacon of a simulated open access point and lists a pcap's frames.
 A write to MAC 0x088 while the MAC still has descriptors waits for the end of that list, as on
-the board (`esp32s3_wifi_own_scan_qemu` fails without the driver's linking).
+the board (`esp32s3_wifi_own_scan_qemu` fails without the driver's linking). A protected unicast
+frame to an interface whose crypto control has bit 16 set is discarded, as on the board;
+`tools/wifi_frames.py` adds one such frame to the station, and `esp32s3_wifi_datapath_qemu` fails
+when `take_over()` leaves the bit set.
 
 With it the unmodified libraries find the simulated access point in a scan, deliver its beacons
 in monitor mode and complete every frame they send (`esp32s3_wifi_probe_qemu`: 10 checks, which
@@ -223,5 +241,7 @@ simulated beacons in QEMU.
 - The BSSID and frame-type filters that keep an idle station free of foreign beacons
   (MAC 0x0E4 and the RX policy).
 - MAC 0xC5C/0xC60, MAC 0x09C, MAC 0x090 bit 24, MAC2 0x2F8 bit 29.
+- The hardware crypto engine (key table at MAC2 0x400, MAC 0x800 bits 0..9): whether it would
+  take CCMP off the CPU, and what the RX header says about a frame it decrypted.
 - MAC 0xD08 bits 23..20: why 6 stops the own driver's first frame; whether frames at rates
   above 1 Mb/s are on the air correctly (sniffer).

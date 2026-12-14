@@ -274,4 +274,24 @@ Files derived from the libraries (Apache-2.0): none yet.
   is not accompanied by the Privacy capability bit with status 45 ("invalid RSNE
   capabilities"); the bench's other AP did not care. The request now sets Privacy with an RSN
   element, as the libraries do (regression check in `wifi80211_test.cpp`).
-- Next: data frames as an rto5s `NetDriver`: DHCP and ping over the own Wi-Fi.
+- IP over the own Wi-Fi: `include/rtos/wifi/link.hpp` is the station as an rto5s `NetDriver`
+  and `NetService`: the upper MAC, the supplicant and CCMP between a frame radio and Ethernet
+  frames (802.1H LLC/SNAP); the keys go in after message 4, a renewed group key after the group
+  key handshake; with the keys in, only EAPOL may come unprotected. Host test
+  `wifi_link_test.cpp`: a scripted AP (authentication, association, the handshake vectors in
+  data frames, Ethernet frames both ways under CCMP, group key renewal, replays, deauthentication,
+  handshake timeout). `apps/esp32s3/wifi_net.cpp` (board only): own scan, link, the stack's DHCP
+  client, then the stack answers pings.
+- On the board (2026-12-14) against the Windows mobile hotspot: link up 29..313 ms after the
+  join, DHCP lease after 9..10 s, ping from the notebook 10 of 10 (2..7 ms), no frame
+  undecryptable, no replay; 12 checks pass. Found on the way, each with a regression test:
+  - the MAC discards protected unicast frames to the station while its crypto engine is off
+    (MAC 0x800 bit 16, `docs/esp32s3-wifi-hw/dma.md`); `take_over()` clears the bit, the QEMU
+    model discards such frames like the board (`esp32s3_wifi_datapath_qemu`);
+  - message 4 can get lost (the own TX path does not retry yet); the AP then repeats message 3
+    unprotected. The link passes unprotected EAPOL to the supplicant, which answers with message
+    4 (unprotected, as the frame came) without installing the group key again
+    (`WifiLink.RepeatedMessage3`, `WifiWpaHandshake.RepeatedMessage3KeepsTheGroupKey`).
+- Open: TX retries (MAC retry or the driver's), which would make the first DHCPDISCOVER arrive
+  (the lease now takes one client retransmission, 9 s); the libraries still start the radio and
+  switch channels (phase 3).

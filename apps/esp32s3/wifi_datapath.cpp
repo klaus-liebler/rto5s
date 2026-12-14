@@ -97,6 +97,7 @@ struct RxCounts {
     std::uint32_t frames = 0;
     std::uint32_t beacons = 0;
     std::uint32_t probe_responses_to_us = 0;
+    std::uint32_t protected_to_us = 0;  // data frames with the Protected bit to the station
     std::int8_t best_rssi = -128;
 };
 RxCounts rx;
@@ -112,6 +113,9 @@ void on_frame(const wifi::RxInfo& info, std::span<const std::uint8_t> frame) {
         }
     } else if (fc == 0x50 && std::equal(own_mac.begin(), own_mac.end(), frame.begin() + 4)) {
         ++rx.probe_responses_to_us;
+    } else if ((fc & 0x0C) == 0x08 && (frame[1] & 0x40) != 0 &&
+               std::equal(own_mac.begin(), own_mac.end(), frame.begin() + 4)) {
+        ++rx.protected_to_us;
     }
 }
 
@@ -217,6 +221,13 @@ void main_entry(void*) {
     }
     report("frames in the own receive list", rx.frames > 0);
     report("the libraries see no frame after the take-over", library_frames == library_frames_at_take_over);
+    // Regression: the libraries leave the MAC discarding protected unicast frames to the station
+    // (MAC 0x800 bit 16, crypto engine off); take_over() must clear it or software CCMP gets no
+    // unicast frame (board, 2026-12-14: pings to the station were lost, broadcasts arrived)
+    con::write("[datapath] protected frames to the station: ");
+    con::write_dec(rx.protected_to_us);
+    con::write("\n");
+    report("protected unicast frames to the station arrive", rx.protected_to_us > 0);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
     con::write_dec(passed);

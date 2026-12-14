@@ -111,11 +111,18 @@ public:
 
     /// Sends a data frame to the BSS (unprotected: EAPOL before the keys are installed).
     bool send_data(std::uint16_t ethertype, std::span<const std::uint8_t> payload) noexcept {
-        if (state_ != State::associated || header_bytes + 8 + payload.size() > buffer_.size()) {
-            return false;
+        const std::size_t n = build_data(buffer_, bss_.bssid, ethertype, payload);
+        return n != 0 && radio_.transmit(std::span<const std::uint8_t>(buffer_.data(), n));
+    }
+
+    /// Builds an unprotected data frame through the AP to `destination` with the next sequence
+    /// number, for the caller to protect and send (link.hpp). 0 if not associated or too large.
+    std::size_t build_data(std::span<std::uint8_t> out, const MacAddress& destination, std::uint16_t ethertype,
+                           std::span<const std::uint8_t> payload) noexcept {
+        if (state_ != State::associated || header_bytes + 8 + payload.size() > out.size()) {
+            return 0;
         }
-        const std::size_t n = build_data_to_ap(buffer_, own_, bss_.bssid, bss_.bssid, ethertype, payload, next_sequence());
-        return radio_.transmit(std::span<const std::uint8_t>(buffer_.data(), n));
+        return build_data_to_ap(out, own_, bss_.bssid, destination, ethertype, payload, next_sequence());
     }
 
     /// Leaves the BSS (deauthentication, reason 3).

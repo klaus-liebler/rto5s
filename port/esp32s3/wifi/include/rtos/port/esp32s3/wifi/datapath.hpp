@@ -21,6 +21,8 @@
 //        (rate bits, length again), 0x314 (bits 9..6 per rate), 0x318 (duration): the encodings
 //        are mac_format.hpp's; done queues MAC 0xCB0, cleared through MAC 0xCAC.
 //   IRQ  status MAC 0xC3C, clear MAC 0xC40: bit 7 TX done, bits 5, 14, 24 frame received.
+//   CRYPTO MAC 0x800 (station; 0x804 SoftAP): bit 16 discards protected unicast frames while the
+//        MAC's crypto engine is off; take_over() clears it, CCMP runs in software (ccmp.hpp).
 //
 // Configuration at compile time (DatapathConfig): the number of RX buffers and the TX rate; the
 // TX register values of a rate are computed at compile time. No heap: the buffers are members
@@ -44,6 +46,7 @@ namespace rtos::port::esp32s3::wifi {
 namespace mac_hw {
 inline constexpr std::uintptr_t rx_control = 0x6003'3084;     // bit 31 RX on, bit 0 reload
 inline constexpr std::uintptr_t rx_descriptor = 0x6003'3088;  // the next descriptor to fill
+inline constexpr std::uintptr_t crypto_station = 0x6003'3800;  // crypto control, station interface
 inline constexpr std::uintptr_t int_status = 0x6003'3C3C;
 inline constexpr std::uintptr_t int_clear = 0x6003'3C40;
 inline constexpr std::uintptr_t txq_clear = 0x6003'3CAC;
@@ -55,6 +58,7 @@ inline constexpr std::uintptr_t tx_ht_sig = 0x6003'4300;
 inline constexpr std::uintptr_t tx_htsig = 0x6003'4310;
 inline constexpr std::uintptr_t tx_power = 0x6003'4314;
 inline constexpr std::uintptr_t tx_duration = 0x6003'4318;
+inline constexpr std::uint32_t crypto_drop_protected = 1u << 16;  // see take_over()
 inline constexpr std::uint32_t rx_on = 1u << 31;
 inline constexpr std::uint32_t rx_reload = 1u << 0;
 inline constexpr std::uint32_t tx_start = (1u << 31) | (1u << 30);
@@ -125,6 +129,11 @@ public:
             adopted_[adopted_count_++] = last;
             at = load(last->next);
         }
+        // The libraries leave the station's crypto control at 0x00030000 (hal_crypto_init and
+        // hal_crypto_disable). With bit 16 set the MAC discards every protected unicast frame to
+        // the station (group frames pass): software CCMP never sees them (board, 2026-12-14: no
+        // ping reached the station until the bit was cleared; bit 17 alone does not matter).
+        write(mac_hw::crypto_station, read(mac_hw::crypto_station) & ~mac_hw::crypto_drop_protected);
         write(mac_hw::int_clear, mac_hw::irq_tx_done | mac_hw::irq_rx);
         if (last != nullptr) {
             // appended as the libraries append (wDev_AppendRxBlocks): next, then reload

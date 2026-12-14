@@ -203,8 +203,15 @@ private:
             return dropped(Drop::rsn_mismatch);
         }
         std::copy_n(f.begin() + eapol::rsc, 6, gtk.rsc.begin());
-        gtk_ = gtk;
-        ++group_updates_;
+        // A repeated message 3 (the AP did not get message 4) is answered again, but a group key
+        // that is in already stays as it is, with its receive counter: installing it again would
+        // reset the replay protection (12.7.6.4; the key reinstallation attacks of 2017)
+        const bool same_group_key = state_ == State::complete && gtk.index == gtk_.index &&
+                                    gtk.length == gtk_.length && gtk.key == gtk_.key;
+        if (!same_group_key) {
+            gtk_ = gtk;
+            ++group_updates_;
+        }
         replay_ = counter;
         state_ = State::complete;
         // message 4: pairwise, MIC, secure; no nonce, no key data (12.7.6.5)
