@@ -52,6 +52,7 @@ struct PinConfig {
     OutSignal out_signal{};
     bool has_in_signal = false;   ///< the pad feeds in_signal (any mode: an output reads itself)
     InSignal in_signal{};
+    bool peripheral_oe = false;   ///< the peripheral switches the driver (OEN_SEL 0), not GPIO_ENABLE
 };
 
 [[nodiscard]] constexpr PinConfig input(Pin p, Pull pull = Pull::None, Interrupt irq = Interrupt::None) noexcept {
@@ -69,6 +70,13 @@ struct PinConfig {
 /// A peripheral input from a pad (UART RX, SPI MISO, ...).
 [[nodiscard]] constexpr PinConfig peripheral_input(Pin p, InSignal sig, Pull pull = Pull::None) noexcept {
     return {.pin = p, .mode = Mode::Input, .pull = pull, .has_in_signal = true, .in_signal = sig};
+}
+/// A pad that a peripheral drives and reads, and whose driver the peripheral turns off to receive
+/// (SD CMD/DATA: push-pull, the card answers on the same line; esp_rom_gpio_connect_out_signal
+/// with OEN_SEL 0).
+[[nodiscard]] constexpr PinConfig peripheral_bidirectional(Pin p, InSignal in, OutSignal out, Pull pull = Pull::Up) noexcept {
+    return {.pin = p, .mode = Mode::Output, .pull = pull, .has_out_signal = true, .out_signal = out,
+            .has_in_signal = true, .in_signal = in, .peripheral_oe = true};
 }
 /// A pad that a peripheral drives and reads (I2C SDA/SCL: open drain with pull-up).
 [[nodiscard]] constexpr PinConfig peripheral_inout(Pin p, InSignal in, OutSignal out, bool open_drain = true,
@@ -124,7 +132,8 @@ inline constexpr std::uint32_t sig_in_sel = 1u << 7; // the input signal comes t
 
 /// GPIO_FUNCn_OUT_SEL_CFG: the GPIO_OUT bit or the output signal; GPIO_ENABLE switches the driver.
 [[nodiscard]] constexpr std::uint32_t func_out_value(const PinConfig& c) noexcept {
-    return c.has_out_signal ? static_cast<std::uint32_t>(c.out_signal) | field::oen_sel : field::out_sel_gpio;
+    return c.has_out_signal ? static_cast<std::uint32_t>(c.out_signal) | (c.peripheral_oe ? 0 : field::oen_sel)
+                            : field::out_sel_gpio;
 }
 
 /// GPIO_FUNC<in_signal>_IN_SEL_CFG: the signal through the matrix from this pad.

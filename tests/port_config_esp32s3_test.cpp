@@ -23,6 +23,7 @@
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/sdm.hpp"
+#include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -943,6 +944,28 @@ TEST(Esp32s3Camera, ControlRegisters) {
     EXPECT_EQ(c::ctrl_value, 3u << 29 | 2u << 9);
     EXPECT_EQ(c::ctrl1_value(20), 19u);
     EXPECT_EQ(c::ctrl1_value(65536), 0xFFFFu);
+}
+
+// SD/MMC clock dividers as ESP-IDF picks them (sd_host_slot_get_clk_dividers), the clock generator
+// register (sdmmc_struct.h clock) and the command register (sdmmc_hw_cmd_t)
+TEST(Esp32s3Sdmmc, DividersAndCommand) {
+    namespace m = rtos::port::esp32s3::sdmmc;
+    static_assert(m::dividers(400'000).host_div == 10 && m::dividers(400'000).card_div == 20);
+    EXPECT_EQ(m::dividers(400'000).hz(), 400'000u);
+    EXPECT_EQ(m::dividers(20'000'000).hz(), 20'000'000u);
+    EXPECT_EQ(m::dividers(50'000'000).hz(), 40'000'000u);
+    // 160 / 10 = 16 > 15: host 2, card ceil(80 MHz / (2 * 10 MHz)) = 4, 160 / 2 / 8 = 10 MHz
+    EXPECT_EQ(m::dividers(10'000'000).host_div, 2u);
+    EXPECT_EQ(m::dividers(10'000'000).card_div, 4u);
+    EXPECT_EQ(m::dividers(15'000'000).host_div, 11u);  // 160 / 15 = 10.67: up to 11 (14.5 MHz)
+    EXPECT_LE(m::dividers(15'000'000).hz(), 15'000'000u);
+    EXPECT_EQ(m::dividers(100).host_div, 0u);          // below what the dividers reach
+    // div 10: N = L = 9, H = 4, PLL, phase_dout 90 degrees
+    EXPECT_EQ(m::clock_reg(10), 1u << 23 | 9u << 17 | 9u << 13 | 4u << 9 | 1u);
+    // CMD8 with a short response and CRC on slot 0; CMD0 with the init clocks; a clock update on slot 1
+    EXPECT_EQ(m::cmd_reg(8, m::Response::short_crc, false, 0), 8u | 1u << 6 | 1u << 8 | 1u << 13 | 1u << 29 | 1u << 31);
+    EXPECT_EQ(m::cmd_reg(0, m::Response::none, true, 0), 1u << 13 | 1u << 15 | 1u << 29 | 1u << 31);
+    EXPECT_EQ(m::clock_update_cmd(1), 1u << 13 | 1u << 16 | 1u << 21 | 1u << 29 | 1u << 31);
 }
 
 // eFuse read fields (efuse_ll.h): the wafer version from two registers (MINOR = HI << 3 | LO), the

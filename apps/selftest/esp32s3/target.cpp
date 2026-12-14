@@ -25,6 +25,7 @@
 #include "rtos/port/esp32s3/psram.hpp"
 #include "rtos/port/esp32s3/rtc_wdt.hpp"
 #include "rtos/port/esp32s3/sdm.hpp"
+#include "rtos/port/esp32s3/sdmmc.hpp"
 #include "rtos/port/esp32s3/touch.hpp"
 #include "rtos/port/esp32s3/uhci.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
@@ -1558,6 +1559,42 @@ namespace {
 }
 }  // namespace
 
+namespace {
+// SD/MMC host, no card on the board: the 400 kHz identification clock on GPIO10 (the CPU samples
+// the pad for 1 ms and counts rising edges: 400 +- 20), CMD0 with the 80 init clocks goes out
+// (no response expected), CMD8 (SEND_IF_COND) gets no answer: response timeout. CMD on GPIO11,
+// D0 on GPIO12.
+using Sd = s3::SdmmcHost<{.slot = 0, .clk = {10}, .cmd = {11}, .d0 = {12}, .clock_hz = 400'000}>;
+
+[[gnu::noinline]] void test_sdmmc() {
+    namespace st = s3::systimer;
+    const bool up = Sd::init();
+    const auto& in = *reinterpret_cast<const volatile std::uint32_t*>(rtos::port::esp32s3::gpio::reg::in);
+    std::uint32_t edges = 0;
+    bool last = ((in >> 10) & 1u) != 0;
+    const std::uint32_t t0 = st::now32();
+    while (st::now32() - t0 < 1'000 * (st::hz / 1'000'000)) {
+        const bool now = ((in >> 10) & 1u) != 0;
+        edges += (now && !last) ? 1 : 0;
+        last = now;
+    }
+    const auto r0 = Sd::command(0, 0, rtos::port::esp32s3::sdmmc::Response::none, true);
+    const auto r8 = Sd::command(8, 0x1AA, rtos::port::esp32s3::sdmmc::Response::short_crc);
+    namespace con = s3::console;
+    con::write("[selftest] sdmmc: ");
+    con::write(up ? "up, " : "init failed, ");
+    con::write_dec(edges);
+    con::write(" clock edges per ms, CMD0 status ");
+    con::write_dec(static_cast<std::uint32_t>(r0.status));
+    con::write(", CMD8 status ");
+    con::write_dec(static_cast<std::uint32_t>(r8.status));
+    con::write("\n");
+    selftest::report("SDMMC: 400 kHz card clock on the pad, CMD0 sent, CMD8 without a card times out",
+                     up && edges >= 380 && edges <= 420 && r0.status == rtos::port::esp32s3::sdmmc::Status::ok &&
+                         r8.status == rtos::port::esp32s3::sdmmc::Status::timeout);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1589,6 +1626,7 @@ void selftest::target_tests() {
     test_sdm();
     test_camera();
     test_efuse();
+    test_sdmmc();
 }
 
 extern "C" {

@@ -433,6 +433,14 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   Self-test 42: board 48:27:e2:d2:5d:64, v0.2, package 0, BLOCK2 v1.2 (as esptool reports);
   QEMU's eFuse file (run.py) now has the board's wafer version v0.2 next to its locally
   administered MAC.
+- SD/MMC host (`sdmmc.hpp`): `SdmmcHost<{slot, clk, cmd, d0, clock_hz}>`, one slot through the
+  matrix, 1-bit bus, polled commands with responses (`command(index, arg, response)`); the two
+  clock dividers (PLL_F160M / 2..16 / 2n) as ESP-IDF picks them, at compile time. Card detect and
+  write protect are held "present, writable"; CMD and D0 push-pull, the controller switches the
+  driver (`gpio::peripheral_bidirectional`, OEN_SEL 0). Not yet: data (IDMAC), 4/8-bit, the card
+  protocol. The board has no card slot: self-test 43 counts the 400 kHz clock on the pad (board
+  397 rising edges per ms, QEMU 400), CMD0 goes out, CMD8 times out. QEMU: Espressif's
+  DesignWare model from the ESP32, wired into the S3 with its card clock (patch 0026).
 - PSRAM (`psram.hpp`, `src/psram.cpp`): `Psram<{size_bytes, freq_mhz}>::init()` brings the
   quad-SPI PSRAM up as ESP-IDF's quad driver does (from IRAM with the caches suspended: SPI1 at
   20 MHz for the SPI-mode commands, write/read check, ID, reset, QPI; SPI1 restored afterwards),
