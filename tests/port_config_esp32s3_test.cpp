@@ -15,6 +15,7 @@
 
 #include "rtos/port/esp32s3/adc.hpp"
 #include "rtos/port/esp32s3/aes.hpp"
+#include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
@@ -788,4 +789,23 @@ TEST(Esp32s3Adc, SelfCalibrationSearchAndMean) {
     // without 1000 and 3000: 8 * 2270 + 3 -> remainder 3, down; + 4 -> up
     EXPECT_EQ(adc::calibration_code({1000, 2270, 2270, 2270, 2270, 2270, 2270, 2270, 2273, 3000}), 2270u);
     EXPECT_EQ(adc::calibration_code({1000, 2270, 2270, 2270, 2270, 2270, 2270, 2271, 2273, 3000}), 2271u);
+}
+
+// MCPWM prescales: 160 MHz / resolution split into a group and a timer prescale of 1..256 each,
+// the smallest group prescale that works; unreachable resolutions give 0
+TEST(Esp32s3Mcpwm, Prescale) {
+    namespace m = rtos::port::esp32s3::mcpwm;
+    auto check = [](std::uint32_t hz, std::uint32_t g, std::uint32_t t) {
+        const m::Prescale p = m::prescale(hz);
+        EXPECT_EQ(p.group, g) << hz;
+        EXPECT_EQ(p.timer, t) << hz;
+    };
+    check(160'000'000, 1, 1);
+    check(1'000'000, 1, 160);
+    check(10'000'000, 1, 16);
+    check(500'000, 2, 160);       // 320: 256 too small for the timer alone
+    check(10'000, 64, 250);       // 16000 = 64 * 250
+    check(3'000'000, 0, 0);       // 160/3 not whole
+    check(1'000, 0, 0);           // 160000 > 256 * 256
+    check(0, 0, 0);
 }

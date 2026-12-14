@@ -1,0 +1,279 @@
+ESP32-S3: MCPWM timers and generators.
+
+Both MCPWM groups (0x6001E000, 0x6002C000): timers counting up at 160 MHz / prescales with their
+period, the operators' timer selection, and the generators' level from the actions at zero and at
+their comparator, sampled by the GPIO matrix (PWMg_OUTnA/B, signals 160..171). Not modelled:
+shadow registers, down/up-down counting, sync, dead time, carrier, fault, capture, interrupts.
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -53,6 +53,7 @@
+ #include "hw/misc/esp32s3_rmt.h"
+ #include "hw/misc/esp32s3_usb_otg.h"
+ #include "hw/misc/esp32s3_pcnt.h"
++#include "hw/misc/esp32s3_mcpwm.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -175,6 +176,7 @@
+     Esp32s3RmtState rmt;
+     Esp32s3UsbOtgState usb_otg;
+     Esp32s3PcntState pcnt;
++    Esp32s3McpwmState mcpwm[2];
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -426,7 +428,7 @@
+ 
+ 
+ /* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7,
+- * RMT_SIG_OUT0..3 */
++ * RMT_SIG_OUT0..3, PWM0/1_OUT0A..2B */
+ static bool esp32s3_signal_level(void *opaque, unsigned sig)
+ {
+     Esp32s3SocState *s = opaque;
+@@ -436,6 +438,10 @@
+     if (sig >= ESP32S3_RMT_SIG0 && sig < ESP32S3_RMT_SIG0 + 4) {
+         return esp32s3_rmt_signal_level(&s->rmt, sig - ESP32S3_RMT_SIG0);
+     }
++    if (sig >= ESP32S3_MCPWM_SIG0 && sig < ESP32S3_MCPWM_SIG0 + 12) {
++        const unsigned i = sig - ESP32S3_MCPWM_SIG0;
++        return esp32s3_mcpwm_signal_level(&s->mcpwm[i / 6], (i % 6) / 2, i & 1);
++    }
+     return false;
+ }
+ 
+@@ -847,6 +853,8 @@
+     object_initialize_child(OBJECT(ss), "rmt", &ss->rmt, TYPE_ESP32S3_RMT);
+     object_initialize_child(OBJECT(ss), "usb_otg", &ss->usb_otg, TYPE_ESP32S3_USB_OTG);
+     object_initialize_child(OBJECT(ss), "pcnt", &ss->pcnt, TYPE_ESP32S3_PCNT);
++    object_initialize_child(OBJECT(ss), "mcpwm0", &ss->mcpwm[0], TYPE_ESP32S3_MCPWM);
++    object_initialize_child(OBJECT(ss), "mcpwm1", &ss->mcpwm[1], TYPE_ESP32S3_MCPWM);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1030,6 +1038,12 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->pcnt, ESP32S3_PCNT_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->pcnt), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_PCNT_INTR_SOURCE));
++        for (int g = 0; g < 2; ++g) {
++            qdev_realize(DEVICE(&ss->mcpwm[g]), &ss->periph_bus, &error_fatal);
++            esp32s3_soc_add_periph_device(sys_mem, &ss->mcpwm[g], g ? ESP32S3_MCPWM1_BASE : ESP32S3_MCPWM0_BASE);
++            sysbus_connect_irq(SYS_BUS_DEVICE(&ss->mcpwm[g]), 0,
++                               qdev_get_gpio_in(intmatrix_dev, g ? ETS_PWM1_INTR_SOURCE : ETS_PWM0_INTR_SOURCE));
++        }
+ 
+     }
+ 
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -170,6 +170,7 @@
+   'esp32s3_rmt.c',
+   'esp32s3_usb_otg.c',
+   'esp32s3_pcnt.c',
++  'esp32s3_mcpwm.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- /dev/null
++++ b/hw/misc/esp32s3_mcpwm.c
+@@ -0,0 +1,163 @@
++/*
++ * ESP32-S3 MCPWM (motor control PWM): timers and generators
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * One group (two instances: 0x6001E000, 0x6002C000), registers of ESP-IDF v6.0
++ * soc/esp32s3/register/soc/mcpwm_reg.h kept as written. Modelled: the timers counting up
++ * (TIMERn_CFG1 MOD 1 with START 2: from the write on; other START values stop the timer) at
++ * 160 MHz / (CLK_CFG prescale + 1) / (TIMERn_CFG0 prescale + 1), period PERIOD + 1 ticks;
++ * TIMERn_STATUS the count; each operator's timer (OPERATOR_TIMERSEL); its generators' level from
++ * the actions at timer zero (UTEZ) and at its comparator (UTEA for A's comparator TSTMP_A, UTEB
++ * for B's): high at zero and low at the comparator gives count < compare, the reverse count >=
++ * compare; a stopped timer leaves the UTEZ level (low before it ever ran). The GPIO matrix samples
++ * the level (esp32s3_mcpwm_signal_level) when the firmware reads GPIO_IN. Not modelled: shadow
++ * registers (comparators and periods take effect at once), down and up-down counting, sync, dead
++ * time, carrier, fault, capture, interrupts.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_mcpwm.h"
++
++#define R(o)                (s->regs[(o) / 4])
++#define A_CLK_CFG           0x000
++#define A_TIMER_CFG0(t)     (0x004 + 0x10 * (t))
++#define A_TIMER_CFG1(t)     (0x008 + 0x10 * (t))
++#define A_TIMER_STATUS(t)   (0x010 + 0x10 * (t))
++#define A_OPERATOR_TIMERSEL 0x038
++#define A_OP(o, off)        (0x03C + 0x38 * (o) + (off))
++#define GEN_TSTMP_A         0x04
++#define GEN_TSTMP_B         0x08
++#define GEN_A               0x14
++#define GEN_B               0x18
++#define A_VERSION           0x124
++
++static uint64_t ticks(Esp32s3McpwmState *s, unsigned t)
++{
++    const uint64_t div = (uint64_t)((R(A_CLK_CFG) & 0xFF) + 1) * ((R(A_TIMER_CFG0(t)) & 0xFF) + 1);
++    const int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->start_ns[t];
++    return (uint64_t)((unsigned __int128)ns * 160000000ULL / ((unsigned __int128)div * 1000000000ULL));
++}
++
++static uint32_t count(Esp32s3McpwmState *s, unsigned t)
++{
++    if (!s->running[t]) {
++        return 0;
++    }
++    const uint64_t period = ((R(A_TIMER_CFG0(t)) >> 8) & 0xFFFF) + 1;
++    return (uint32_t)(ticks(s, t) % period);
++}
++
++bool esp32s3_mcpwm_signal_level(Esp32s3McpwmState *s, unsigned op, bool b)
++{
++    const unsigned t = (R(A_OPERATOR_TIMERSEL) >> (2 * op)) & 3;
++    if (t > 2) {
++        return false;
++    }
++    const uint32_t act = R(A_OP(op, b ? GEN_B : GEN_A));
++    const unsigned at_zero = act & 3;
++    const unsigned at_cmp = (act >> (b ? 6 : 4)) & 3;
++    if (!s->running[t]) {
++        return s->started[t] && at_zero == 2;
++    }
++    const uint32_t cmp = R(A_OP(op, b ? GEN_TSTMP_B : GEN_TSTMP_A)) & 0xFFFF;
++    const uint32_t cnt = count(s, t);
++    if (at_zero == 2 && at_cmp == 1) {
++        return cnt < cmp;
++    }
++    if (at_zero == 1 && at_cmp == 2) {
++        return cnt >= cmp;
++    }
++    return at_zero == 2;
++}
++
++static uint64_t esp32s3_mcpwm_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3McpwmState *s = ESP32S3_MCPWM(opaque);
++    for (unsigned t = 0; t < 3; ++t) {
++        if (addr == A_TIMER_STATUS(t)) {
++            return count(s, t);
++        }
++    }
++    if (addr == A_VERSION) {
++        return 0x2107230;
++    }
++    return addr < ESP32S3_MCPWM_SIZE ? R(addr) : 0;
++}
++
++static void esp32s3_mcpwm_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3McpwmState *s = ESP32S3_MCPWM(opaque);
++    if (addr >= ESP32S3_MCPWM_SIZE) {
++        return;
++    }
++    R(addr) = (uint32_t)value;
++    for (unsigned t = 0; t < 3; ++t) {
++        if (addr == A_TIMER_CFG1(t)) {
++            const bool run = ((value >> 3) & 3) == 1 && (value & 7) == 2;
++            if (run && !s->running[t]) {
++                s->start_ns[t] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++                s->started[t] = true;
++            }
++            s->running[t] = run;
++        }
++    }
++}
++
++static const MemoryRegionOps esp32s3_mcpwm_ops = {
++    .read = esp32s3_mcpwm_read,
++    .write = esp32s3_mcpwm_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_mcpwm_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3McpwmState *s = ESP32S3_MCPWM(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++    for (unsigned t = 0; t < 3; ++t) {
++        R(A_TIMER_CFG0(t)) = 0xFF00;    /* PERIOD 255 */
++        s->running[t] = s->started[t] = false;
++    }
++}
++
++static void esp32s3_mcpwm_init(Object *obj)
++{
++    Esp32s3McpwmState *s = ESP32S3_MCPWM(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_mcpwm_ops, s, TYPE_ESP32S3_MCPWM, 0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    esp32s3_mcpwm_reset_hold(obj, RESET_TYPE_COLD);
++}
++
++static void esp32s3_mcpwm_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_mcpwm_reset_hold;
++}
++
++static const TypeInfo esp32s3_mcpwm_info = {
++    .name = TYPE_ESP32S3_MCPWM,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3McpwmState),
++    .instance_init = esp32s3_mcpwm_init,
++    .class_init = esp32s3_mcpwm_class_init,
++};
++
++static void esp32s3_mcpwm_register_types(void)
++{
++    type_register_static(&esp32s3_mcpwm_info);
++}
++
++type_init(esp32s3_mcpwm_register_types)
+--- /dev/null
++++ b/include/hw/misc/esp32s3_mcpwm.h
+@@ -0,0 +1,33 @@
++/*
++ * ESP32-S3 MCPWM (motor control PWM): timers and generators
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++
++#define TYPE_ESP32S3_MCPWM "misc.esp32s3.mcpwm"
++#define ESP32S3_MCPWM(obj) OBJECT_CHECK(Esp32s3McpwmState, (obj), TYPE_ESP32S3_MCPWM)
++
++#define ESP32S3_MCPWM0_BASE     0x6001E000
++#define ESP32S3_MCPWM1_BASE     0x6002C000
++#define ESP32S3_MCPWM_SIZE      0x128
++#define ESP32S3_MCPWM_SIG0      160     /* gpio_sig_map.h PWM0_OUT0A_IDX; PWMg_OUTnA/B = 160 + 6g + 2n (+1) */
++
++typedef struct Esp32s3McpwmState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[ESP32S3_MCPWM_SIZE / 4];
++    bool running[3];
++    bool started[3];            /* has run: a stopped timer leaves the outputs at their TEZ action */
++    int64_t start_ns[3];
++} Esp32s3McpwmState;
++
++/* The level of operator `op`'s output A (b = false) or B now */
++bool esp32s3_mcpwm_signal_level(Esp32s3McpwmState *s, unsigned op, bool b);

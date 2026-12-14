@@ -385,6 +385,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   as when the eFuse holds no ADC calibration. Self-test 32: GPIO2 driven high/low reads 4095/0
   on the board (calibration 2272 at 12 dB); QEMU: patch 0017. Not yet: ADC2 (shared with Wi-Fi
   through the arbiter), the digital controller with DMA, voltage curves from eFuse.
+- MCPWM (`mcpwm.hpp`): `Mcpwm<{group, timer, pin_a, pin_b, resolution_hz, frequency_hz}>`, one
+  timer counting up with its operator: edge-aligned PWM on A and B, duty per comparator, applied
+  at the next period; both prescales from 160 MHz found at compile time. Self-test 33: 1 kHz with
+  25 %/75 % on GPIO6/7 and a duty change, board and QEMU (patch 0018). Not yet: dead time,
+  up-down counting, sync, fault, capture, carrier.
 - USB OTG (`usb_otg.hpp`): the Synopsys DWC2 core is the STM32's OTG_FS IP, so the device driver
   moved from `port/stm32` to `port/dwc2` (`dwc2::UsbDevice<Regs>`, the H743 binds it as
   `UsbOtgFs`); the ESP32-S3 binds 5 IN endpoints of 16 FIFO words in 256 words of FIFO RAM, TRDT

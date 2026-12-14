@@ -17,6 +17,7 @@
 #include "rtos/port/esp32s3/twai.hpp"
 #include "rtos/port/esp32s3/ledc.hpp"
 #include "rtos/port/esp32s3/adc.hpp"
+#include "rtos/port/esp32s3/mcpwm.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/port/esp32s3/temperature.hpp"
@@ -668,13 +669,13 @@ using PwmOut = s3::ledc::Channel<PwmTimer, {.channel = 0, .pin = {6}}>;
 struct PwmSample {
     std::uint32_t high_permille, rising;
 };
-PwmSample sample_pwm(std::uint32_t us) {
+PwmSample sample_pwm(std::uint32_t us, s3::gpio::Pin pin = {6}) {
     namespace st = s3::systimer;
     std::uint32_t high = 0, total = 0, rising = 0;
-    bool last = s3::gpio::read({6});
+    bool last = s3::gpio::read(pin);
     const std::uint32_t t0 = st::now32();
     while (st::now32() - t0 < us * (st::hz / 1'000'000)) {
-        const bool l = s3::gpio::read({6});
+        const bool l = s3::gpio::read(pin);
         high += l ? 1u : 0u;
         rising += (l && !last) ? 1u : 0u;
         last = l;
@@ -1104,6 +1105,47 @@ using AdcPad = s3::Adc1<{.channel = 1, .atten = s3::adc::Atten::db12}>;
 }
 }  // namespace
 
+namespace {
+// MCPWM: group 0, timer/operator 1, 1 kHz at 1 MHz ticks; A on GPIO6 at 25 % and B on GPIO7 at
+// 75 % (sampled from the pads' input paths), then A at 75 % from the next period on.
+using Motor = s3::Mcpwm<{.group = 0, .timer = 1, .pin_a = {6}, .pin_b = {7}, .resolution_hz = 1'000'000,
+                         .frequency_hz = 1'000}>;
+static_assert(Motor::period_ticks == 1000 && Motor::prescales.group == 1 && Motor::prescales.timer == 160);
+
+[[gnu::noinline]] void test_mcpwm() {
+    namespace st = s3::systimer;
+    Motor::init();
+    Motor::set_duty_a(250);
+    Motor::set_duty_b(750);
+    Motor::start();
+    const PwmSample a = sample_pwm(20'000, {6});
+    const PwmSample b = sample_pwm(20'000, {7});
+    Motor::set_duty_a(750);
+    const std::uint32_t w = st::now32();
+    while (st::now32() - w < 2'000 * (st::hz / 1'000'000)) {
+    }
+    const PwmSample a2 = sample_pwm(20'000, {6});
+    Motor::stop();
+    auto near = [](const PwmSample& p, std::uint32_t permille) {
+        return p.high_permille + 30 >= permille && p.high_permille <= permille + 30 && p.rising >= 19 && p.rising <= 21;
+    };
+    const bool ok = near(a, 250) && near(b, 750) && near(a2, 750);
+    namespace con = s3::console;
+    con::write("[selftest] mcpwm: A ");
+    con::write_dec(a.high_permille);
+    con::write(" permille / ");
+    con::write_dec(a.rising);
+    con::write(" periods, B ");
+    con::write_dec(b.high_permille);
+    con::write(" / ");
+    con::write_dec(b.rising);
+    con::write(", A after the change ");
+    con::write_dec(a2.high_permille);
+    con::write("\n");
+    selftest::report("MCPWM: 1 kHz on GPIO6/GPIO7, duty 25 % and 75 %, a new duty", ok);
+}
+}  // namespace
+
 void selftest::target_tests() {
     test_xip();
     test_register_windows();
@@ -1125,6 +1167,7 @@ void selftest::target_tests() {
     test_pcnt();
     test_temperature();
     test_adc();
+    test_mcpwm();
 }
 
 extern "C" {
