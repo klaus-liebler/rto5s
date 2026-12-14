@@ -36,7 +36,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
                 ["port_config_esp32s3", "esp32s3_wifi_mac"], {"esp32s3": "."}),
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
-    "wifi": (r"include/rtos/wifi/", ["wifi80211"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
+    "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
     "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",
             ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),

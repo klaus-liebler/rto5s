@@ -88,9 +88,10 @@ if(TARGET rtos_esp32s3_wifi)
                                    "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\""
                                    RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
         # phase 2: joining that access point with the own upper MAC (board only)
-        rtos_add_firmware(esp32s3_wifi_join SOURCES wifi_join.cpp LIBRARIES rtos_esp32s3_wifi
+        rtos_add_firmware(esp32s3_wifi_join SOURCES wifi_join.cpp LIBRARIES rtos_esp32s3_wifi rtos_wifi
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
-        target_compile_definitions(esp32s3_wifi_join PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\"")
+        target_compile_definitions(esp32s3_wifi_join PRIVATE "RTOS_WIFI_SSID=\"${RTOS_WIFI_SSID}\""
+                                   "RTOS_WIFI_PASSWORD=\"${RTOS_WIFI_PASSWORD}\"")
     endif()
     # the web device: Wi-Fi, DHCP, mDNS esp32s3.local, HTTPS (built in every tree; without
     # RTOS_WIFI_SSID it reports that and stops). Its certificate (ECDSA P-256, the project CA) lives

@@ -156,6 +156,10 @@ struct Bss {
     std::uint16_t capability = 0;
     Security security = Security::open;
     std::int8_t rssi_dbm = 0;  // from the receiver, not from the frame
+    // the RSN element as the BSS sent it (id and length included): the 4-way handshake checks
+    // message 3's copy against it (12.7.6.4); 0 if none or longer than the array
+    std::array<std::uint8_t, 64> rsn_element{};
+    std::uint8_t rsn_length = 0;
 
     [[nodiscard]] constexpr std::string_view ssid_view() const noexcept { return {ssid.data(), ssid_length}; }
 };
@@ -234,6 +238,12 @@ struct Akms {
             case element::rsn:
                 rsn = true;
                 akms = detail::rsn_akms(e.data, false);
+                if (e.data.size() + 2 <= b.rsn_element.size()) {
+                    b.rsn_element[0] = element::rsn;
+                    b.rsn_element[1] = static_cast<std::uint8_t>(e.data.size());
+                    std::copy(e.data.begin(), e.data.end(), b.rsn_element.begin() + 2);
+                    b.rsn_length = static_cast<std::uint8_t>(e.data.size() + 2);
+                }
                 break;
             case element::vendor:
                 if (!rsn && e.data.size() >= 4 && e.data[0] == 0x00 && e.data[1] == 0x50 && e.data[2] == 0xF2 &&

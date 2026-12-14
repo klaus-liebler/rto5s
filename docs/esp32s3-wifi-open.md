@@ -252,4 +252,14 @@ Files derived from the libraries (Apache-2.0): none yet.
   access point answered authentication and association within 11 ms (AID 1) and sent 4-way
   handshake message 1 (key information 0x008A) twice, one second apart; no frame of the AP to
   the station carried the retry bit, so the MAC acknowledges in monitor mode.
-- Next: the own 4-way handshake (PMK, PTK, MIC, GTK unwrap; heap-free), then CCMP.
+- WPA2-Personal: `include/rtos/wifi/wpa_crypto.hpp` (PSK from the passphrase, PRF, HMAC-SHA1,
+  AES Key Unwrap; on wolfCrypt's SHA-1 and AES, `src/wifi/wpa_crypto.cpp`, library `rtos_wifi`;
+  wolfSSL gains `HAVE_AES_KEYWRAP`/`WOLFSSL_AES_DIRECT`) and `handshake.hpp` (the supplicant of
+  the 4-way and the group key handshake: MIC, replay counter, ANonce and the AP's RSN element
+  checked, GTK unwrapped). Host test `wifi_wpa_test.cpp`: the primitives against IEEE 802.11
+  Annex J and RFC 2202/3394 vectors, the handshakes against frames computed independently in
+  Python. On the board (2026-12-14) against the bench's WPA2 access point: PSK in 186 ms,
+  association in 25 ms, the 4-way handshake complete 33 ms after it (group key ID 2), and the
+  access point keeps the station: 11 checks pass.
+- Next: CCMP (the TK and GTK into the MAC's key slots or software AES-CCM), then data frames
+  as an rto5s `NetDriver`: DHCP and ping over the own Wi-Fi.
