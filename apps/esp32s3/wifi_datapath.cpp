@@ -3,11 +3,14 @@
 // ESP32-S3 Wi-Fi, phase 1 of docs/esp32s3-wifi-open.md: Espressif's libraries start the radio
 // (station mode, monitor mode for open receive filters, channel 6), then rto5s's own driver
 // (port/esp32s3/wifi/datapath.hpp) takes the receive list, TX queue 0 and the Wi-Fi interrupt.
-// The firmware sends 20 probe requests of its own and receives for two seconds:
+// The firmware sends 20 probe requests of its own, at ten rates from 1 Mb/s to MCS 7 with short
+// guard interval (two each), and receives for two seconds:
 //
 //   - every probe request completes (TX done interrupt),
-//   - beacons arrive in the own receive list (on the board: the access points on channel 6; in
-//     QEMU: the simulated one of ESP32S3_WIFI_RX_PCAP),
+//   - probe responses to the station are reported per request (on the board they depend on the
+//     access points in range: not a check),
+//   - frames arrive in the own receive list (on the board: what is on the air on channel 6; in
+//     QEMU: the beacons of the simulated access point of ESP32S3_WIFI_RX_PCAP),
 //   - the libraries see no frame any more (their promiscuous callback stays silent).
 //
 // Ends with "SELFTEST RESULT: PASS/FAIL (k/n)".
@@ -16,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/clock.hpp"
@@ -63,9 +67,14 @@ namespace {
 using Adapter = rtos_esp32s3_wifi_adapter;
 
 constexpr std::size_t notify_slot = 0;
-constexpr unsigned probe_requests = 20;
+namespace mf = wifi::mac_format;
+constexpr std::array<mf::Rate, 10> rates{mf::Rate::dsss_1,  mf::Rate::cck_11_short, mf::Rate::ofdm_6,
+                                         mf::Rate::ofdm_24, mf::Rate::ofdm_54,      mf::Rate::mcs0,
+                                         mf::Rate::mcs3,    mf::Rate::mcs7,         mf::Rate::mcs0_sgi,
+                                         mf::Rate::mcs7_sgi};
+constexpr unsigned probe_requests = 2 * rates.size();
 
-wifi::Datapath<Kernel, 8> datapath;
+wifi::Datapath<Kernel, wifi::DatapathConfig{.rx_buffers = 8, .rate = mf::Rate::dsss_1}> datapath;
 
 unsigned passed = 0;
 unsigned failed = 0;
@@ -146,20 +155,33 @@ void main_entry(void*) {
     const std::uint32_t library_frames_at_take_over = library_frames;
 
     unsigned sent = 0;
-    for (unsigned i = 0; i < probe_requests; ++i) {
-        const auto frame = probe_request(i);
-        if (!datapath.transmit(frame)) {
-            continue;
+    unsigned seq = 0;
+    // one probe request at rate R; true when its TX done interrupt came
+    const auto send = [&]<mf::Rate R>() {
+        const auto frame = probe_request(seq++);
+        const std::uint32_t answers_before = rx.probe_responses_to_us;
+        if (!datapath.transmit<R>(frame)) {
+            return false;
         }
         for (unsigned waited = 0; waited < 10 && datapath.tx_busy(); ++waited) {
             (void)datapath.wait(10);
             datapath.receive(on_frame);
         }
-        sent += datapath.tx_busy() ? 0u : 1u;
+        const bool done = !datapath.tx_busy();
         kernel.sleep(50);
         datapath.receive(on_frame);
-    }
-    report("20 probe requests sent, each with a TX done interrupt", sent == probe_requests);
+        con::write(done ? "[datapath] TX done, rate " : "[datapath] TX pending, rate ");
+        con::write_hex(mf::code(R));
+        con::write(", probe responses ");
+        con::write_dec(rx.probe_responses_to_us - answers_before);
+        con::write("\n");
+        return done;
+    };
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        ((sent += send.template operator()<rates[I]>() ? 1u : 0u), ...);
+        ((sent += send.template operator()<rates[I]>() ? 1u : 0u), ...);
+    }(std::make_index_sequence<rates.size()>{});
+    report("20 probe requests at 10 rates sent, each with a TX done interrupt", sent == probe_requests);
 
     for (unsigned t = 0; t < 2000; t += 50) {
         (void)datapath.wait(50);
@@ -193,7 +215,7 @@ void main_entry(void*) {
         }
         con::write("\n");
     }
-    report("beacons in the own receive list", rx.beacons > 0);
+    report("frames in the own receive list", rx.frames > 0);
     report("the libraries see no frame after the take-over", library_frames == library_frames_at_take_over);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");

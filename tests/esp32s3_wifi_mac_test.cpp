@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+//
+// The ESP32-S3 Wi-Fi MAC encodings of mac_format.hpp against measured values
+// (docs/esp32s3-wifi-hw/dma.md): the RX descriptor and header words the board produced, and the
+// TX registers Espressif's libraries leave behind after a 32-byte probe request at each rate
+// (apps/esp32s3/wifi_probe.cpp, lines "TXR": rate, MAC 0xD04, MAC 0xD08, MAC2 0x2F8, 0x2FC,
+// 0x310, 0x314, 0x318).
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+
+#include "rtos/port/esp32s3/wifi/mac_format.hpp"
+
+namespace {
+
+namespace mf = rtos::port::esp32s3::wifi::mac_format;
+
+TEST(Esp32s3WifiMac, DescriptorWords) {
+    EXPECT_EQ(mf::rx_ready(1600), 0x80640640u);  // the libraries' empty RX descriptor (board)
+    // filled descriptors seen on the board: owner still set, end of frame and the length
+    EXPECT_TRUE(mf::rx_filled(0xC0228640u));
+    EXPECT_TRUE(mf::rx_filled(0x40031050u));
+    EXPECT_FALSE(mf::rx_filled(0x80640640u));
+    // a 32-byte frame: 36 bytes with FCS, as the libraries' descriptor length (QEMU pcap, board)
+    EXPECT_EQ(mf::tx_word0(32), 0xC0024024u);
+    EXPECT_EQ((mf::tx_word0(45) >> 12) & 0xFFF, 0x31u);  // the scan's probe request: length 49
+}
+
+TEST(Esp32s3WifiMac, RxHeaderFromTheBoard) {
+    // a beacon in monitor mode (board run 2, 2026-12-14): -94 dBm, 1 Mb/s, 289 bytes with FCS
+    constexpr std::array<std::uint32_t, 12> w{0x812120A2, 0x00000000, 0x8C010000, 0x00503033, 0xFF3EFCAB, 0x5200009F,
+                                              0x00000000, 0x15F00000, 0x00000000, 0x00000000, 0x00000000, 0x00121121};
+    constexpr mf::RxHeader h = mf::parse_rx_header(w);
+    EXPECT_EQ(h.rssi_dbm, -94);
+    EXPECT_EQ(h.rate, 0);
+    EXPECT_EQ(h.sig_mode, 0);
+    EXPECT_EQ(h.timestamp_us, 0x00503033u);
+    EXPECT_EQ(h.noise_floor_dbm, -97);
+    EXPECT_EQ(h.length, 289);
+    EXPECT_EQ(h.rx_state, 0);
+    EXPECT_FALSE(h.for_station);
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 285u);
+}
+
+TEST(Esp32s3WifiMac, RxFrameBytesRejectsWhatTheLibrariesDrop) {
+    mf::RxHeader h{};
+    h.length = 100;
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 96u);
+    h.rx_state = 245;  // accepted by wDev_ProcessRxSucData
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 96u);
+    h.rx_state = 1;
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 0u);
+    h.rx_state = 0;
+    h.length = 1600 - 48 + 1;  // does not fit behind the header
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 0u);
+    h.length = 4;  // FCS only
+    EXPECT_EQ(mf::rx_frame_bytes(h, 1600), 0u);
+}
+
+struct TxRow {
+    std::uint8_t rate;
+    std::uint32_t slot;   // MAC 0xD08 (offset in bits 19..0)
+    std::uint32_t plcp1;  // MAC2 0x2F8
+    std::uint32_t htsig;  // MAC2 0x310
+    std::uint32_t p314;   // MAC2 0x314
+};
+
+// QEMU traces of the libraries (2026-12-14), all 28 rates the S3 has
+constexpr std::array<TxRow, 28> measured{{
+    {0x00, 0x00696CB8, 0x20000024, 0x00400024, 0x00400020}, {0x01, 0x00696CB8, 0x20001024, 0x10400024, 0x00400060},
+    {0x02, 0x00696CB8, 0x20002024, 0x20400024, 0x004000A0}, {0x03, 0x00696CB8, 0x20003024, 0x30400024, 0x004000E0},
+    {0x05, 0x00696CB8, 0x20005024, 0x50400024, 0x00400160}, {0x06, 0x00696CB8, 0x20006024, 0x60400024, 0x004001A0},
+    {0x07, 0x00696CB8, 0x20007024, 0x70400024, 0x004001E0}, {0x0B, 0x00696CB8, 0x2000B024, 0x30400024, 0x004002E0},
+    {0x0F, 0x00696CB8, 0x2000F024, 0x70400024, 0x004002E0}, {0x0A, 0x00696CB8, 0x2000A024, 0x20400024, 0x004002E0},
+    {0x0E, 0x00696CB8, 0x2000E024, 0x60400024, 0x004002E0}, {0x09, 0x00696CB8, 0x20009024, 0x10400024, 0x004002E0},
+    {0x0D, 0x00696CB8, 0x2000D024, 0x50400024, 0x004002E0}, {0x08, 0x00696CB8, 0x20008024, 0x00400024, 0x004002E0},
+    {0x0C, 0x00696CB8, 0x2000C024, 0x40400024, 0x004002E0}, {0x10, 0x00296CB8, 0x22010024, 0x00400024, 0x004002E0},
+    {0x11, 0x00296CB8, 0x22011024, 0x10400024, 0x004002E0}, {0x12, 0x00296CB8, 0x22012024, 0x20400024, 0x004002E0},
+    {0x13, 0x00296CB8, 0x22013024, 0x30400024, 0x00400260}, {0x14, 0x00296CB8, 0x22014024, 0x40400024, 0x00400260},
+    {0x15, 0x00296CB8, 0x22015024, 0x50400024, 0x00400260}, {0x16, 0x00296CB8, 0x22016024, 0x60400024, 0x00400260},
+    {0x17, 0x00296CB8, 0x22017024, 0x70400024, 0x00400260}, {0x18, 0x00296CB8, 0x22018024, 0x00400024, 0x004002E0},
+    {0x1A, 0x00296CB8, 0x2201A024, 0x20400024, 0x004002E0}, {0x1B, 0x00296CB8, 0x2201B024, 0x30400024, 0x00400260},
+    {0x1D, 0x00296CB8, 0x2201D024, 0x50400024, 0x00400260}, {0x1F, 0x00296CB8, 0x2201F024, 0x70400024, 0x00400260},
+}};
+
+TEST(Esp32s3WifiMac, TxRegistersPerRate) {
+    for (const TxRow& row : measured) {
+        const auto rate = static_cast<mf::Rate>(row.rate);
+        SCOPED_TRACE(row.rate);
+        ASSERT_TRUE(mf::is_valid(rate));
+        const mf::TxRegisters t = mf::tx_registers(rate, 32);
+        EXPECT_EQ(t.slot_mode, row.slot & mf::slot_mode_mask);
+        EXPECT_EQ(t.plcp1, row.plcp1);
+        // the bits the driver keeps (0x00400000, 0x00400020) come from the register
+        EXPECT_EQ((row.htsig & ~(mf::htsig_rate_mask | mf::length_mask)) | t.htsig_rate | 36u, row.htsig);
+        EXPECT_EQ((row.p314 & ~mf::power_index_mask) | t.power_index, row.p314);
+    }
+}
+
+TEST(Esp32s3WifiMac, HtSig) {
+    // MAC2 0x300 as the libraries write it for MCS 0, 3, 7 and MCS 0, 7 with short GI
+    EXPECT_FALSE(mf::tx_registers(mf::Rate::ofdm_54, 32).has_ht_sig);
+    EXPECT_EQ(mf::tx_registers(mf::Rate::mcs0, 32).ht_sig, 0x07002480u);
+    EXPECT_EQ(mf::tx_registers(mf::Rate::mcs3, 32).ht_sig, 0x07002483u);
+    EXPECT_EQ(mf::tx_registers(mf::Rate::mcs7, 32).ht_sig, 0x07002487u);
+    EXPECT_EQ(mf::tx_registers(mf::Rate::mcs0_sgi, 32).ht_sig, 0x87002480u);
+    EXPECT_EQ(mf::tx_registers(mf::Rate::mcs7_sgi, 32).ht_sig, 0x87002487u);
+    EXPECT_FALSE(mf::is_valid(static_cast<mf::Rate>(0x04)));
+    EXPECT_FALSE(mf::is_valid(static_cast<mf::Rate>(0x20)));
+}
+
+}  // namespace

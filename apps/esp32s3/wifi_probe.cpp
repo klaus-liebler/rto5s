@@ -10,6 +10,7 @@
 //                                 window: start and scan, idle, monitor mode, 20 probe requests
 //   TXD / RXD <address> <words>   a TX descriptor after the scan, the RX ring while monitoring
 //   PKT <type> <len> <bytes>      what the libraries hand to a promiscuous callback
+//   TXR <rate> <registers>        the TX registers after a probe request at wifi_phy_rate_t <rate>
 //
 // Reads only (no register is written by this code); transmits only probe requests (the scan's and
 // 20 of its own on channel 6).
@@ -39,6 +40,7 @@ int esp_wifi_set_promiscuous(bool enable);
 int esp_wifi_set_promiscuous_rx_cb(void (*cb)(void* buf, int type));
 int esp_wifi_set_channel(std::uint8_t primary, int second);  // WIFI_SECOND_CHAN_NONE = 0
 int esp_wifi_80211_tx(int interface, const void* buffer, int len, bool en_sys_seq);
+int esp_wifi_config_80211_tx_rate(int interface, int rate);  // wifi_phy_rate_t
 }
 
 namespace {
@@ -264,12 +266,26 @@ void transmit(const std::uint8_t* mac) {
     for (unsigned i = 0; i < 6; ++i) {
         frame[10 + i] = mac[i];
     }
+    // wifi_phy_rate_t (esp_wifi_types_generic.h, no HE on the S3): 1, 2, 5.5, 11 Mb/s long and
+    // short preamble, the OFDM rates, MCS 0/3/7 with long and short guard interval
+    constexpr std::array<std::uint8_t, 20> rates{0x00, 0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x0B, 0x0F, 0x0A,
+                                                 0x0E, 0x09, 0x0D, 0x08, 0x0C, 0x10, 0x13, 0x17, 0x18, 0x1F};
+    // the TX registers each frame leaves behind (docs/esp32s3-wifi-hw/mac.md): MAC 0xD04, the
+    // slot MAC 0xD08 and queue 0's PLCP words MAC2 0x2F8, 0x2FC, 0x310, 0x314, 0x318
+    constexpr std::array<std::uint32_t, 7> tx_registers{0x60033d04, 0x60033d08, 0x600342f8, 0x600342fc,
+                                                        0x60034310, 0x60034314, 0x60034318};
     unsigned ok = 0;
-    for (unsigned i = 0; i < 20; ++i) {
+    for (unsigned i = 0; i < rates.size(); ++i) {
+        (void)esp_wifi_config_80211_tx_rate(wifi::wifi_if_sta, rates[i]);
         ok += esp_wifi_80211_tx(wifi::wifi_if_sta, frame.data(), static_cast<int>(frame.size()), true) == 0 ? 1u : 0u;
         kernel.sleep(100);
+        std::array<std::uint32_t, tx_registers.size()> v{};
+        for (unsigned r = 0; r < v.size(); ++r) {
+            v[r] = read(tx_registers[r]);
+        }
+        hex_line("TXR", rates[i], v.data(), static_cast<unsigned>(v.size()));
     }
-    report("20 probe requests queued (esp_wifi_80211_tx)", ok == 20);
+    report("20 probe requests queued at 20 rates (esp_wifi_80211_tx)", ok == 20);
 }
 
 Kernel::Thread main_thread;

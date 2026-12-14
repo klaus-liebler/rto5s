@@ -13,13 +13,16 @@
 //        bit 31 receives, bit 0 reloads the list after descriptors were appended at its end. A
 //        filled descriptor has end of frame set (the owner bit stays set); its buffer starts with
 //        the 48-byte RX header, word 11 bits 11..0 the length with FCS.
-//   TX   queue 0: slot MAC 0xD08 (descriptor offset, bits 31/30 start), its PLCP words MAC2 0x2F8
-//        (length with the 4 FCS bytes), 0x2FC, 0x310 (length again), 0x318 (duration); done
-//        queues MAC 0xCB0, cleared through MAC 0xCAC.
+//   TX   queue 0: slot MAC 0xD08 (descriptor offset, bits 31/30 start), its
+//        PLCP words MAC2 0x2F8 (rate, length with the 4 FCS bytes), 0x2FC, 0x300 (HT-SIG), 0x310
+//        (rate bits, length again), 0x314 (bits 9..6 per rate), 0x318 (duration): the encodings
+//        are mac_format.hpp's; done queues MAC 0xCB0, cleared through MAC 0xCAC.
 //   IRQ  status MAC 0xC3C, clear MAC 0xC40: bit 7 TX done, bits 5, 14, 24 frame received.
 //
-// No heap: the buffers are members (RxBuffers x 1600 bytes + one TX buffer). One thread owns the
-// driver; the interrupt only notifies it (Kernel::notify_from_isr).
+// Configuration at compile time (DatapathConfig): the number of RX buffers and the TX rate; the
+// TX register values of a rate are computed at compile time. No heap: the buffers are members
+// (rx_buffers x 1600 bytes + one TX buffer). One thread owns the driver; the interrupt only
+// notifies it (Kernel::notify_from_isr).
 #pragma once
 
 #include <array>
@@ -31,6 +34,7 @@
 
 #include "rtos/config.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
+#include "rtos/port/esp32s3/wifi/mac_format.hpp"
 
 namespace rtos::port::esp32s3::wifi {
 
@@ -44,28 +48,27 @@ inline constexpr std::uintptr_t txq_done = 0x6003'3CB0;
 inline constexpr std::uintptr_t tx_slot0 = 0x6003'3D08;   // queue q: 0xD08 - 8q
 inline constexpr std::uintptr_t tx_plcp1 = 0x6003'42F8;   // queue 0's PLCP words (MAC2 page)
 inline constexpr std::uintptr_t tx_plcp1_b = 0x6003'42FC;
+inline constexpr std::uintptr_t tx_ht_sig = 0x6003'4300;
 inline constexpr std::uintptr_t tx_htsig = 0x6003'4310;
+inline constexpr std::uintptr_t tx_power = 0x6003'4314;
 inline constexpr std::uintptr_t tx_duration = 0x6003'4318;
 inline constexpr std::uint32_t rx_on = 1u << 31;
 inline constexpr std::uint32_t rx_reload = 1u << 0;
 inline constexpr std::uint32_t tx_start = (1u << 31) | (1u << 30);
 inline constexpr std::uint32_t irq_tx_done = 1u << 7;
 inline constexpr std::uint32_t irq_rx = (1u << 5) | (1u << 14) | (1u << 24);
-// MAC2 0x2F8 as esp_wifi_80211_tx writes it for a 1 Mb/s management frame: bit 29 and the length
-inline constexpr std::uint32_t plcp1_raw_frame = 1u << 29;
-inline constexpr std::uint32_t dma_window = 0x3FC0'0000;  // DMA addresses: 20-bit offsets from here
-inline constexpr std::uint32_t desc_owner = 1u << 31;
-inline constexpr std::uint32_t desc_eof = 1u << 30;
-inline constexpr std::size_t rx_header = 48;
-inline constexpr std::size_t fcs = 4;
+inline constexpr std::size_t rx_header = mac_format::rx_header_bytes;
+inline constexpr std::size_t fcs = mac_format::fcs_bytes;
 inline constexpr std::size_t buffer_bytes = 1600;  // the libraries' RX buffer size (0x640)
 }  // namespace mac_hw
 
-/// What the RX header says about a received frame (docs/esp32s3-wifi-hw/dma.md).
-struct RxInfo {
-    std::int8_t rssi_dbm;      // word 0 bits 7..0
-    std::uint32_t timestamp_us;  // word 3: the MAC's microsecond clock (WDEV 0x000)
-    std::int8_t noise_floor_dbm;  // word 5 bits 7..0
+/// What the RX header says about a received frame (mac_format.hpp).
+using RxInfo = mac_format::RxHeader;
+
+/// The data path's compile-time configuration (a structural type: a template argument).
+struct DatapathConfig {
+    std::size_t rx_buffers = 8;
+    mac_format::Rate rate = mac_format::Rate::dsss_1;  // what transmit() uses unless told otherwise
 };
 
 /// Events take_over()'s thread is notified with (bits of the notification value).
@@ -74,9 +77,11 @@ inline constexpr std::uint32_t tx_done = mac_hw::irq_tx_done;
 inline constexpr std::uint32_t rx = mac_hw::irq_rx;
 }  // namespace datapath_event
 
-template <class K, std::size_t RxBuffers = 8>
+template <class K, DatapathConfig Cfg = DatapathConfig{}>
 class Datapath {
-    static_assert(RxBuffers >= 2);
+    static constexpr std::size_t RxBuffers = Cfg.rx_buffers;
+    static_assert(RxBuffers >= 2 && RxBuffers <= 64, "rx_buffers: 2..64");
+    static_assert(mac_format::is_valid(Cfg.rate), "rate: a code of mac_format::Rate");
 
 public:
     static constexpr std::size_t max_frame = mac_hw::buffer_bytes - mac_hw::rx_header - mac_hw::fcs;
@@ -110,26 +115,35 @@ public:
         write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_on);
     }
 
-    /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at 1 Mb/s. False
+    /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at rate R. False
     /// while the previous frame is still on the air or when the frame does not fit.
+    template <mac_format::Rate R = Cfg.rate>
     bool transmit(std::span<const std::uint8_t> frame) noexcept {
+        static_assert(mac_format::is_valid(R), "a code of mac_format::Rate");
+        namespace mf = mac_format;
         if (tx_busy_.load(std::memory_order_acquire) || frame.size() < 24 || frame.size() > max_frame) {
             return false;
         }
         for (std::size_t i = 0; i < frame.size(); ++i) {
             tx_buffer_[i] = frame[i];
         }
-        const std::uint32_t length = static_cast<std::uint32_t>(frame.size() + mac_hw::fcs);
-        tx_desc_ = {mac_hw::desc_owner | mac_hw::desc_eof | length << 12 | ((length + 3) & ~3u),
-                    address(tx_buffer_.data()), 0};
+        const mf::TxRegisters t = mf::tx_registers(R, frame.size());
+        const std::uint32_t length = t.plcp1 & mf::length_mask;
+        tx_desc_ = {mf::tx_word0(frame.size()), address(tx_buffer_.data()), 0};
         tx_busy_.store(true, std::memory_order_release);
-        const std::uint32_t slot = address(&tx_desc_) & 0xFFFFFu;
-        write(mac_hw::tx_slot0, slot);
-        write(mac_hw::tx_plcp1, mac_hw::plcp1_raw_frame | length);
+        // Bits 23..20 stay 0: the libraries write 6 (legacy) or 2 (HT) there, but with 6 the
+        // first frame never completed on the board (2026-12-14); with 0 every rate completes.
+        const std::uint32_t queued = address(&tx_desc_) & 0xFFFFFu;
+        write(mac_hw::tx_slot0, queued);
+        write(mac_hw::tx_plcp1, t.plcp1);
         write(mac_hw::tx_plcp1_b, 0);
         write(mac_hw::tx_duration, 0);
-        write(mac_hw::tx_htsig, (read(mac_hw::tx_htsig) & ~0xFFFu) | length);
-        write(mac_hw::tx_slot0, slot | mac_hw::tx_start);
+        write(mac_hw::tx_power, (read(mac_hw::tx_power) & ~mf::power_index_mask) | t.power_index);
+        write(mac_hw::tx_htsig, (read(mac_hw::tx_htsig) & ~(mf::htsig_rate_mask | mf::length_mask)) | t.htsig_rate | length);
+        if constexpr (mf::is_ht(R)) {
+            write(mac_hw::tx_ht_sig, t.ht_sig);
+        }
+        write(mac_hw::tx_slot0, queued | mac_hw::tx_start);
         return true;
     }
 
@@ -156,16 +170,17 @@ public:
             const std::uint32_t w0 = load(d.word0);
             // The MAC marks a filled descriptor with end of frame and its length; it leaves the
             // owner bit set (board, 2026-12-14; the libraries test only bit 30 as well).
-            if ((w0 & mac_hw::desc_eof) == 0) {
+            if (!mac_format::rx_filled(w0)) {
                 break;
             }
             const auto* header = reinterpret_cast<const volatile std::uint32_t*>(rx_buffer_[head_].data());
-            const std::uint32_t with_fcs = header[11] & 0xFFFu;
-            if (with_fcs > mac_hw::fcs && with_fcs - mac_hw::fcs <= max_frame) {
-                const RxInfo info{static_cast<std::int8_t>(header[0] & 0xFF), header[3],
-                                  static_cast<std::int8_t>(header[5] & 0xFF)};
-                on_frame(info, std::span<const std::uint8_t>(rx_buffer_[head_].data() + mac_hw::rx_header,
-                                                             with_fcs - mac_hw::fcs));
+            std::array<std::uint32_t, mac_hw::rx_header / 4> words;
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                words[i] = header[i];
+            }
+            const RxInfo info = mac_format::parse_rx_header(words);
+            if (const std::size_t bytes = mac_format::rx_frame_bytes(info, mac_hw::buffer_bytes); bytes != 0) {
+                on_frame(info, std::span<const std::uint8_t>(rx_buffer_[head_].data() + mac_hw::rx_header, bytes));
             }
             give_back(head_);
             head_ = head_ + 1 == RxBuffers ? 0 : head_ + 1;
@@ -185,8 +200,7 @@ private:
     };
 
     // An empty RX descriptor as the libraries hand it to the MAC: owner, length = size = buffer
-    static constexpr std::uint32_t rx_ready =
-        mac_hw::desc_owner | static_cast<std::uint32_t>(mac_hw::buffer_bytes) << 12 | mac_hw::buffer_bytes;
+    static constexpr std::uint32_t rx_ready = mac_format::rx_ready(mac_hw::buffer_bytes);
 
     static std::uint32_t address(const void* p) noexcept {
         return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));

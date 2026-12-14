@@ -222,5 +222,10 @@ Files derived from the libraries (Apache-2.0): none yet.
 - On the board (2026-12-14): the same 7 checks pass; access points answer the own probe requests
   (11 probe responses), beacons arrive in the own list (`dma.md`). The MAC leaves the owner bit
   of a filled RX descriptor set; the QEMU model follows the board there.
-- Open: auto-ACK and rates other than 1 Mb/s; the `RawWifi` interface with a compile-time
-  config; host tests of the descriptor encodings.
+- Rates and compile-time configuration: `mac_format.hpp` encodes descriptors, the RX header and
+  the TX registers of all 28 rates (host test `esp32s3_wifi_mac_test.cpp` against the values the
+  libraries write, the same in QEMU and on the board); `Datapath<K, DatapathConfig{rx_buffers,
+  rate}>`, `transmit<Rate>()`. On the board every rate completes; 1 Mb/s and 6 Mb/s are
+  confirmed on the air so far (probe responses).
+- Open: a sniffer check of the higher rates (monitor-mode adapter); auto-ACK; MAC 0xD08 bits
+  23..20.

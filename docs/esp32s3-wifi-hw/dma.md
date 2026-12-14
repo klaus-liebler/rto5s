@@ -139,6 +139,35 @@ the station's address: the own frames went out over the air and access points an
 - MAC 0x090 read `0x010AB538`: bit 24 set above the 20-bit offset of the last filled
   descriptor (meaning open).
 
+## TX rates
+
+Source: the TX registers the libraries leave behind after a 32-byte probe request sent with
+`esp_wifi_config_80211_tx_rate` + `esp_wifi_80211_tx` at each of the S3's 28 rates
+(`wifi_probe.cpp`, lines `TXR`; QEMU traces 2026-12-14, the writes come from `mac_tx_set_plcp0/1/2`,
+`mac_tx_set_htsig`, `mac_tx_set_txop_q`). The rate code is ESP-IDF's public `wifi_phy_rate_t`
+(no HE on the S3); length = frame + 4 FCS bytes = 36.
+
+| Register | Legacy (codes 0x00..0x0F) | HT (0x10..0x17 long GI, 0x18..0x1F short GI) |
+|---|---|---|
+| MAC 0xD08 bits 23..20 | 6 | 2 |
+| MAC2 0x2F8 | bit 29, code in 16..12, length in 11..0 | the same and bit 25 |
+| MAC2 0x310 bits 30..28 | code & 7 (bits 11..0 the length, the rest kept) | MCS |
+| MAC2 0x314 bits 9..6 | DSSS/CCK: the code; OFDM: 0xB | MCS 0..2: 0xB, MCS 3..7: 0x9 |
+| MAC2 0x300 | not written | HT-SIG: MCS 6..0, bit 7, length 23..8, bits 26..24 = 7, short GI bit 31 |
+
+MAC 0xD04 bits 13..12 change from frame to frame without a pattern (the EDCA set-up); the own
+driver leaves MAC 0xD04 as the libraries set it. On the board (2026-12-14) the libraries left
+the same values at all 20 rates of the probe (only the slot's descriptor offset and MAC 0xD04
+bits 13..12 differ from QEMU).
+
+The own driver at 10 rates on the board (`wifi_datapath.cpp`): every frame completes (TX done)
+when MAC 0xD08 bits 23..20 stay 0; written as the libraries write them (6 for legacy) the first
+frame never completed. Probe responses came within 50 ms of frames at 1 Mb/s and once of one at
+6 Mb/s (OFDM); with only weak access points in range (about -85 dBm) the other rates got no
+answer, so whether they leave the antenna as intended is still open: it needs a sniffer (the
+monitor-mode adapter). `mac_format.hpp` computes these values,
+`tests/esp32s3_wifi_mac_test.cpp` checks them against the table of all 28 rates.
+
 ## What the libraries expect from a received frame
 
 From the instructions in `wDev_ProcessRxSucData` and `wdevProcessRxSucDataAll` (libpp and ROM)
@@ -185,4 +214,6 @@ simulated beacons in QEMU.
 - MAC 0xC3C bits 5/24 vs. 14 on reception; the TX done bits of the other TX blocks.
 - The BSSID and frame-type filters that keep an idle station free of foreign beacons
   (MAC 0x0E4 and the RX policy).
-- MAC 0xC5C/0xC60, MAC 0x09C, plcp0 bits 23..20, MAC 0x090 bit 24, MAC2 0x2F8 bit 29.
+- MAC 0xC5C/0xC60, MAC 0x09C, MAC 0x090 bit 24, MAC2 0x2F8 bit 29.
+- MAC 0xD08 bits 23..20: why 6 stops the own driver's first frame; whether frames at rates
+  above 1 Mb/s are on the air correctly (sniffer).
