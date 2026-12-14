@@ -3,7 +3,7 @@
 // Bundle (s. vite-plugin-single-file-firmware-asset.ts). Vorher als textidentische Kopie in
 // factory_in_a_box/web/build-tools/singlefile-minify.ts UND
 // sensact_firmware/web/singlefile-minify.ts gepflegt -- jetzt hier EIN Mal, von beiden (plus
-// labathome) per file:-Abhaengigkeit auf @klaus-liebler/vite-firmware-single-file konsumiert.
+// labathome) per file:-Abhaengigkeit auf @rto5s/vite-firmware-single-file konsumiert.
 //
 // Explizite Referenz statt Verlass auf tsc's Default-Datei-Discovery: html-minifier-terser.d.ts
 // liegt zwar im selben Ordner, wird aber NICHT automatisch eingesammelt.
