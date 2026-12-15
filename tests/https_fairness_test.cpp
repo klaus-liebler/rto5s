@@ -271,7 +271,10 @@ protected:
         for (auto& p : driver.tx) {
             const Frame f{std::vector<std::byte>(p->data(), p->data() + p->size())};
             if (f.ethertype() == ethertype_arp && load_be16(f.bytes.data() + 14 + 6) == 1) {
-                answer_arp(Ipv4Address::load(f.bytes.data() + 14 + 24));  // the device asks for a peer
+                const Ipv4Address target = Ipv4Address::load(f.bytes.data() + 14 + 24);
+                if (target != Ipv4Address::load(f.bytes.data() + 14 + 14)) {  // not its gratuitous ARP
+                    answer_arp(target);  // the device asks for a peer
+                }
                 continue;
             }
             if (f.ethertype() != ethertype_ipv4 || f.ip_protocol() != ip_proto_tcp) {

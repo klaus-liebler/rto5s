@@ -254,17 +254,27 @@ TEST_F(DhcpTest, ReplyForOtherClientIsIgnored) {
 }
 
 TEST_F(DhcpTest, DiscoverIsRetransmittedWithBackoff) {
+    using Client = DhcpClient<TestStack>;
+    static_assert(Client::retry_initial_ms == 2000 && Client::retry_max_ms == 60'000);  // lwIP's 2, 4, ... 60 s
     client.start();
     poll();
     ASSERT_EQ(dhcp_sent().size(), 1u);
-    poll(4000 + jitter_ms - 1);
+    poll(Client::retry_initial_ms + jitter_ms - 1);
     EXPECT_TRUE(dhcp_sent().empty());
     poll(1);
-    ASSERT_EQ(dhcp_sent().size(), 1u);  // after 4 s (+jitter)
-    poll(8000 + jitter_ms - 1);
+    ASSERT_EQ(dhcp_sent().size(), 1u);  // after 2 s (+jitter)
+    poll(2 * Client::retry_initial_ms + jitter_ms - 1);
     EXPECT_TRUE(dhcp_sent().empty());
     poll(1);
-    EXPECT_EQ(dhcp_sent().size(), 1u);  // then 8 s
+    EXPECT_EQ(dhcp_sent().size(), 1u);  // then 4 s
+    for (int i = 0; i < 4; ++i) {      // 8, 16, 32, then the maximum
+        poll(Client::retry_max_ms + jitter_ms);
+        (void)dhcp_sent();
+    }
+    poll(Client::retry_max_ms + jitter_ms - 1);
+    EXPECT_TRUE(dhcp_sent().empty());
+    poll(1);
+    EXPECT_EQ(dhcp_sent().size(), 1u);  // 60 s, not 64
 }
 
 TEST_F(DhcpTest, RenewsAtT1WithUnicastToServer) {
@@ -448,6 +458,37 @@ TEST_F(DhcpTest, NakRestartsDiscovery) {
     EXPECT_EQ(d[0].type(), 1);
 }
 
+TEST_F(DhcpTest, PreviousLeaseIsRequestedWithInitReboot) {
+    const DhcpLease previous{.config = {device_ip, Ipv4Address::from(255, 255, 255, 0), router_ip}, .server = server_ip};
+    client.start(previous);
+    poll();
+    const auto r = dhcp_sent();
+    ASSERT_EQ(r.size(), 1u);
+    EXPECT_EQ(r[0].type(), 3);  // REQUEST for the old address, no DISCOVER
+    EXPECT_FALSE(r[0].option(54).has_value());
+    std::vector<std::byte> requested(4);
+    device_ip.store(requested.data());
+    EXPECT_EQ(r[0].option(50), requested);
+    reply(r[0].xid(), {.type = 5});
+    finish_check();  // the address is new to the stack: probed first
+    EXPECT_EQ(client.state(), DhcpClient<TestStack>::State::Bound);
+    EXPECT_EQ(stack.local_address(eth), device_ip);
+}
+
+TEST_F(DhcpTest, PreviousLeaseWithoutAnswerFallsBackToDiscover) {
+    client.start(DhcpLease{.config = {device_ip, Ipv4Address::from(255, 255, 255, 0), router_ip}, .server = server_ip});
+    for (int i = 0; i < 40 && client.state() == DhcpClient<TestStack>::State::Rebooting; ++i) {
+        poll(1000);
+        (void)sent();
+    }
+    EXPECT_EQ(client.state(), DhcpClient<TestStack>::State::Selecting);  // its times are unknown: not kept
+    EXPECT_FALSE(stack.configured(eth));
+    poll(5000);
+    const auto d = dhcp_sent();
+    ASSERT_FALSE(d.empty());
+    EXPECT_EQ(d.back().type(), 1);
+}
+
 TEST_F(DhcpTest, UnconfiguredStackAnswersNoArp) {
     std::array<std::byte, 28> a{};
     store_be16(a.data(), 1);
@@ -459,6 +500,117 @@ TEST_F(DhcpTest, UnconfiguredStackAnswersNoArp) {
     peer_ip.store(a.data() + 14);
     deliver(frame(ethertype_arp, a, MacAddress::broadcast()));
     EXPECT_TRUE(sent().empty());
+}
+
+// Link-local fallback (rto5s_config::net::dhcp_autoip, RFC 3927): off by default (lwIP); on, the
+// client claims 169.254.x.y after dhcp_autoip_tries unanswered DISCOVERs and a lease replaces it.
+struct AutoIpCfg : DefaultStackConfig {
+    static constexpr bool dhcp_autoip = true;
+    static constexpr std::uint8_t dhcp_autoip_tries = 2;
+};
+using AutoIpStack = Stack<TestPool, AutoIpCfg>;
+
+class DhcpAutoIpTest : public NetTestOf<AutoIpStack> {
+protected:
+    void SetUp() override {
+        NetTestOf<AutoIpStack>::SetUp();
+        stack.set_config(eth, {});
+        ASSERT_TRUE(client.start());
+    }
+    void run(std::uint32_t ms) {
+        for (std::uint32_t t = 0; t < ms; t += 100) {
+            poll(100);
+            client.service();
+            for (const Frame& f : sent()) {
+                if (f.ethertype() == ethertype_ipv4 && f.ip_protocol() == ip_proto_udp && f.udp_dst_port() == 67) {
+                    const auto p = f.udp_payload();
+                    xid = load_be32(reinterpret_cast<const std::byte*>(p.data()) + 4);
+                    ++discovers;
+                }
+            }
+        }
+    }
+    /// OFFER (2) or ACK (5) of device_ip from server_ip for the last transaction.
+    void reply(std::uint8_t type) {
+        std::vector<std::byte> m(240);
+        m[0] = std::byte{2};
+        m[1] = std::byte{1};
+        m[2] = std::byte{6};
+        store_be32(m.data() + 4, xid);
+        device_ip.store(m.data() + 16);
+        device_mac.store(m.data() + 28);
+        store_be32(m.data() + 236, 0x63825363);
+        const auto option = [&m](std::uint8_t code, std::uint32_t v, std::size_t len) {
+            m.push_back(std::byte{code});
+            m.push_back(static_cast<std::byte>(len));
+            for (std::size_t i = len; i-- > 0;) {
+                m.push_back(static_cast<std::byte>(v >> (8 * i)));
+            }
+        };
+        option(53, type, 1);
+        option(54, server_ip.value, 4);
+        option(1, Ipv4Address::from(255, 255, 255, 0).value, 4);
+        option(51, 3600, 4);
+        m.push_back(std::byte{255});
+        deliver(udp(67, 68, m, Ipv4Address::broadcast(), server_ip));
+    }
+    static void on_link_local(void* self, Ipv4Address a) noexcept {
+        static_cast<DhcpAutoIpTest*>(self)->link_local.push_back(a);
+    }
+    DhcpClient<AutoIpStack>::Handler handler{this, nullptr, nullptr, nullptr, &on_link_local};
+    DhcpClient<AutoIpStack> client{stack, eth, "fcu", handler};
+    std::vector<Ipv4Address> link_local;
+    std::uint32_t xid = 0;
+    int discovers = 0;
+};
+
+TEST_F(DhcpTest, NoLinkLocalAddressByDefault) {
+    static_assert(!DhcpClient<TestStack>::autoip);  // lwIP: LWIP_DHCP_AUTOIP_COOP 0
+    client.start();
+    for (int i = 0; i < 300; ++i) {
+        poll(1000);
+        (void)sent();
+    }
+    EXPECT_FALSE(stack.configured(eth));
+    EXPECT_EQ(client.link_local(), Ipv4Address::any());
+}
+
+TEST_F(DhcpAutoIpTest, LinkLocalAddressAfterUnansweredDiscoversThenTheLease) {
+    run(3100);  // DISCOVER at once and after 2 s (+jitter): the second starts the claim
+    EXPECT_EQ(discovers, 2);
+    const Ipv4Address ll = client.link_local();
+    ASSERT_NE(ll, Ipv4Address::any());
+    EXPECT_EQ(ll.value >> 16, 0xA9FEu);  // 169.254/16
+    EXPECT_GE((ll.value >> 8) & 0xFF, 1u);  // not 169.254.0.x or 169.254.255.x (RFC 3927 2.1)
+    EXPECT_LE((ll.value >> 8) & 0xFF, 254u);
+    run(1000);  // probed (quick check) and taken
+    EXPECT_EQ(stack.local_address(eth), ll);
+    EXPECT_EQ(stack.config(eth).netmask, Ipv4Address::from(255, 255, 0, 0));
+    ASSERT_EQ(link_local.size(), 1u);
+    EXPECT_EQ(link_local[0], ll);
+    EXPECT_EQ(client.state(), DhcpClient<AutoIpStack>::State::Selecting);  // DHCP goes on
+    // A server answers at last: offer, request, ack - the lease replaces the link-local address.
+    reply(2);
+    run(100);
+    reply(5);
+    run(1000);
+    EXPECT_EQ(client.state(), DhcpClient<AutoIpStack>::State::Bound);
+    EXPECT_EQ(stack.local_address(eth), device_ip);
+    EXPECT_EQ(client.link_local(), Ipv4Address::any());
+    ASSERT_EQ(link_local.size(), 2u);
+    EXPECT_EQ(link_local[1], Ipv4Address::any());  // given up for the lease
+}
+
+TEST_F(DhcpAutoIpTest, ConflictPicksAnotherLinkLocalAddress) {
+    run(3100);  // the claim has started: probing
+    const Ipv4Address first = client.link_local();
+    ASSERT_NE(first, Ipv4Address::any());
+    deliver(arp(2, MacAddress::from(0x02, 0, 0, 0, 0, 0x99), first, first));  // someone has it
+    const Ipv4Address second = client.link_local();
+    EXPECT_NE(second, Ipv4Address::any());
+    EXPECT_NE(second, first);
+    run(1000);
+    EXPECT_EQ(stack.local_address(eth), second);
 }
 
 // ---------------------------------------------------------------------------

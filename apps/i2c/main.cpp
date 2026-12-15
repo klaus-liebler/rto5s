@@ -232,7 +232,7 @@ int main() {
     cm33::CycleCounter::enable();
     for (const unsigned irq :
          {unsigned{Bus::irq_event}, unsigned{Bus::irq_error}, unsigned{Target::irq_event}, unsigned{Target::irq_error}}) {
-        cm33::nvic::ipr(irq) = 6u << (8 - RTOS_CM33_PRIO_BITS);  // kernel-aware: gives the semaphore
+        cm33::nvic::ipr(irq) = 6u << (8 - rtos::config::port::nvic_priority_bits);  // kernel-aware: gives the semaphore
         cm33::nvic::enable(irq);
     }
     kernel.create_thread(main_tcb, {.name = "main", .entry = &main_thread, .stack = main_stack, .priority = 10});

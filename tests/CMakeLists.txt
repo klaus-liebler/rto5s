@@ -8,6 +8,7 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(rtos_tests
     kernel_test.cpp
+    app_config_test.cpp
     log_test.cpp
     usb_drd_fs_test.cpp
     usb_otg_fs_test.cpp
@@ -115,6 +116,14 @@ endif()  # address: set for the whole build (CMakeLists.txt)
 
 include(GoogleTest)
 gtest_discover_tests(rtos_tests)
+
+# The application configuration with an application header (rtos/app_config.hpp): its own program,
+# since the header applies to every translation unit of a program (tests/app_config).
+add_executable(app_config_test app_config/override_test.cpp)
+target_link_libraries(app_config_test PRIVATE rtos_kernel GTest::gtest_main)
+rtos_app_config(app_config_test app_config)
+target_compile_options(app_config_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME app_config COMMAND app_config_test --gtest_brief=1)
 
 # rtos::fs::Fat against a PC's FAT: dosfstools and mtools check what fat_tool writes, fat_tool reads
 # what they write (tools/fat_compat.py). They are in the rto5s-fuzz image (presets linux-asan); on

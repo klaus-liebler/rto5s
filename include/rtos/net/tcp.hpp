@@ -26,6 +26,12 @@
 // which the peer answers with its current window; like Linux) with exponential
 // backoff, so a lost window update cannot stall the connection.
 //
+// Keepalive (RFC 1122 4.2.3.6, set_keepalive(); default Cfg::tcp_keepalive): a connection
+// that has heard nothing from its peer for Cfg::tcp_keepalive_idle_ms and has nothing in flight
+// sends a probe (an ACK with seq = SND.NXT - 1, which the peer must answer), then one every
+// Cfg::tcp_keepalive_interval_ms; Cfg::tcp_keepalive_probes probes without answer close it
+// (TcpCloseReason::Timeout). Any segment of the peer restarts the idle time.
+//
 // Events (TcpHandler, all invoked from Stack::poll in the network thread):
 //   accepted   connection established (either way); set conn.user
 //   received   new in-order data or end of stream (conn.eof())
@@ -196,6 +202,11 @@ public:
     void set_bulk(bool bulk) noexcept { bulk_ = bulk; }
     [[nodiscard]] bool bulk() const noexcept { return bulk_; }
 
+    /// Keepalive probes on this connection (see the header); a new connection starts with
+    /// Cfg::tcp_keepalive.
+    void set_keepalive(bool on) noexcept { keepalive_ = on; }
+    [[nodiscard]] bool keepalive() const noexcept { return keepalive_; }
+
     /// Graceful close: FIN after all queued data.
     void close() noexcept { close_requested_ = true; }
 
@@ -262,6 +273,7 @@ protected:
     bool ack_pending_ = false;
     bool window_update_pending_ = false;
     bool bulk_ = false;
+    bool keepalive_ = false;
     std::uint8_t bulk_in_flight_ = 0;  ///< segments queued while bulk
     TcpBulkBudget* bulk_budget_ = nullptr;
 };
@@ -291,6 +303,9 @@ public:
     static constexpr std::uint32_t time_wait_ms = Cfg::tcp_time_wait_ms;
     static constexpr std::uint32_t fin_wait2_ms = Cfg::tcp_fin_wait2_ms;
     static constexpr std::size_t bulk_connections = Cfg::tcp_bulk_connections;
+    static constexpr std::uint32_t keepalive_idle_ms = Cfg::tcp_keepalive_idle_ms;
+    static constexpr std::uint32_t keepalive_interval_ms = Cfg::tcp_keepalive_interval_ms;
+    static constexpr std::uint8_t keepalive_probes = Cfg::tcp_keepalive_probes;
 
     class Connection : public TcpConnectionBase {
     public:
@@ -368,6 +383,9 @@ public:
             deadline_ms_ = 0;
             persist_ms_ = persist_interval_ms_ = 0;
             listener_ = nullptr;
+            keepalive_ = Cfg::tcp_keepalive;
+            heard_ms_ = 0;
+            keepalive_sent_ = 0;
         }
 
         Tcp* tcp_ = nullptr;
@@ -382,6 +400,8 @@ public:
         std::uint32_t persist_ms_ = 0;   ///< next window probe, 0 = window open
         std::uint32_t persist_interval_ms_ = 0;
         std::uint32_t opened_ms_ = 0;    ///< SYN received
+        std::uint32_t heard_ms_ = 0;     ///< last segment of the peer (keepalive idle time)
+        std::uint8_t keepalive_sent_ = 0;  ///< probes without answer
         std::uint8_t retries_ = 0;
         bool rtt_valid_ = false;
     };
@@ -548,6 +568,14 @@ public:
             if (c.persist_ms_ != 0 && rtos::reached(now, c.persist_ms_)) {
                 probe_window(c, now);
             }
+            if (const std::uint32_t due = keepalive_due(c); due != 0 && rtos::reached(now, due)) {
+                if (c.keepalive_sent_ >= keepalive_probes) {
+                    abort(c, TcpCloseReason::Timeout);
+                    continue;
+                }
+                ++c.keepalive_sent_;
+                send_probe(c);
+            }
             if (c.ack_pending_ || c.window_update_pending_) {
                 send_control(c, tcp_flag::ack);
             }
@@ -558,7 +586,7 @@ public:
     [[nodiscard]] std::uint32_t next_deadline() const noexcept {
         std::uint32_t best = 0;
         for (const auto& c : connections_) {
-            for (const std::uint32_t t : {c.deadline_ms_, c.persist_ms_}) {
+            for (const std::uint32_t t : {c.deadline_ms_, c.persist_ms_, keepalive_due(c)}) {
                 if (t != 0 && (best == 0 || rtos::earlier(t, best))) {
                     best = t;
                 }
@@ -645,6 +673,16 @@ private:
             i += len;
         }
         return 536;  // RFC 1122 default
+    }
+
+    /// When the next keepalive probe (or, after the last, the close) is due; 0 = none.
+    [[nodiscard]] static std::uint32_t keepalive_due(const Connection& c) noexcept {
+        if (!c.keepalive_ || (c.state_ != TcpState::Established && c.state_ != TcpState::CloseWait) ||
+            c.tx_count_ != 0 || c.persist_ms_ != 0) {
+            return 0;  // retransmission and the persist timer watch the peer already
+        }
+        const std::uint32_t due = c.heard_ms_ + keepalive_idle_ms + c.keepalive_sent_ * keepalive_interval_ms;
+        return due == 0 ? 1 : due;
     }
 
     Connection* find(const IpAddress& ip, std::uint16_t remote_port, std::uint16_t local_port) noexcept {
@@ -782,6 +820,8 @@ private:
     }
 
     void process(Connection& c, Incoming seg, PacketRef segment) noexcept {
+        c.heard_ms_ = ip_.now_ms();  // the peer is alive (keepalive)
+        c.keepalive_sent_ = 0;
         if (c.state_ == TcpState::SynSent) {
             process_syn_sent(c, seg);
             return;
@@ -987,6 +1027,13 @@ private:
         if (c.persist_ms_ == 0) {
             return;
         }
+        send_probe(c);
+        c.persist_interval_ms_ = std::min(c.persist_interval_ms_ * 2, rto_max_ms);
+        c.persist_ms_ = now + c.persist_interval_ms_;
+    }
+
+    /// Window or keepalive probe: an ACK for an already acknowledged byte, which the peer answers.
+    void send_probe(Connection& c) noexcept {
         PacketRef p = ip_.allocate();
         if (p) {
             p->push_front(tcp_header_size);
@@ -995,8 +1042,6 @@ private:
             c.window_update_pending_ = false;
             ip_.send_ip(std::move(p), c.remote_ip_, ip_proto_tcp, c.local_ip_);
         }
-        c.persist_interval_ms_ = std::min(c.persist_interval_ms_ * 2, rto_max_ms);
-        c.persist_ms_ = now + c.persist_interval_ms_;
     }
 
     void update_rtt(Connection& c, std::uint32_t sample) noexcept {

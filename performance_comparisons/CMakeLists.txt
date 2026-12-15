@@ -38,13 +38,12 @@ endif()
 option(RTOS_PERFCMP_LEAN "rto5s comparison images without run statistics" OFF)
 if(RTOS_PERFCMP_LEAN)
     rtos_add_firmware(perfcmp_rto5s_kbench_lean SOURCES ${PROJECT_SOURCE_DIR}/apps/kbench/main.cpp
-                      ${PERFCMP_EXTRA_SOURCES} LIBRARIES rtos_board_fcu)
-    target_compile_definitions(perfcmp_rto5s_kbench_lean PRIVATE RTOS_KBENCH_RUN_STATISTICS=0)
+                      ${PERFCMP_EXTRA_SOURCES} LIBRARIES rtos_board_fcu CONFIG ${PROJECT_SOURCE_DIR}/apps/kbench/config/lean)
 endif()
 
 # ---- kernel: rto5s kbench (apps/kbench) and its FreeRTOS counterpart -------------------------
 rtos_add_firmware(perfcmp_rto5s_kbench SOURCES ${PROJECT_SOURCE_DIR}/apps/kbench/main.cpp ${PERFCMP_EXTRA_SOURCES}
-                  LIBRARIES rtos_board_fcu)
+                  LIBRARIES rtos_board_fcu CONFIG ${PROJECT_SOURCE_DIR}/apps/kbench/config)
 add_library(perfcmp_freertos STATIC
     ${RTOS_FREERTOS_DIR}/tasks.c ${RTOS_FREERTOS_DIR}/queue.c ${RTOS_FREERTOS_DIR}/list.c
     ${FREERTOS_PORT_SOURCES} ${RTOS_FREERTOS_DIR}/portable/MemMang/heap_4.c)
@@ -84,8 +83,12 @@ foreach(test ${TM_TESTS})
                           ${PERFCMP_EXTRA_SOURCES} LIBRARIES ${libs})
         target_include_directories(${fw} PRIVATE ${TM_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/thread_metric)
         target_compile_definitions(${fw} PRIVATE TM_TEST_DURATION=${TM_DURATION})
-        if(RTOS_PERFCMP_LEAN)
-            target_compile_definitions(${fw} PRIVATE RTOS_KBENCH_RUN_STATISTICS=0)
+        if(os STREQUAL "rto5s")  # the kernel settings of kbench (lean: without run statistics)
+            if(RTOS_PERFCMP_LEAN)
+                rtos_app_config(${fw} ${PROJECT_SOURCE_DIR}/apps/kbench/config/lean)
+            else()
+                rtos_app_config(${fw} ${PROJECT_SOURCE_DIR}/apps/kbench/config)
+            endif()
         endif()
         set_source_files_properties(${TM_DIR}/tm_${test}_test.c PROPERTIES COMPILE_OPTIONS "-w")
     endforeach()

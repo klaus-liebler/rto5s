@@ -54,7 +54,7 @@ public:
     using RenameCallback = void (*)(void* context, std::string_view name) noexcept;
 
     /// `hostname` without ".local"; the object stores a copy.
-    MdnsResponder(Stack& stack, std::string_view hostname, std::uint32_t ttl_s = 120) noexcept
+    MdnsResponder(Stack& stack, std::string_view hostname, std::uint32_t ttl_s = Stack::Config::mdns_ttl_s) noexcept
         : stack_(stack), ttl_s_(ttl_s) {
         base_len_ = std::min(hostname.size(), max_name - 12);  // room for "-NN.local"
         std::copy_n(hostname.begin(), base_len_, base_.begin());

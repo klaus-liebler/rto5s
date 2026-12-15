@@ -205,7 +205,7 @@ void net_main(void*) {
     h5::Rng::init();
     stack.attach(ethernet);                                     // interface 0
     stack.set_random([](void*) noexcept { return h5::Rng::next(); }, nullptr);
-    cm33::nvic::ipr(eth_irq) = 6u << (8 - RTOS_CM33_PRIO_BITS); // kernel-aware priority
+    cm33::nvic::ipr(eth_irq) = 6u << (8 - rtos::config::port::nvic_priority_bits); // kernel-aware priority
     cm33::nvic::enable(eth_irq);
 
     net::TlsServerContext::initialize_library(&rng_fill, unix_seconds, cycle_counter);

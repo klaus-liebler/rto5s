@@ -203,9 +203,14 @@ protected:
         stack.poll(now);
     }
 
+    /// The frames sent since the last call, without ARP (the gratuitous ARP for the IPv4 address at
+    /// link-up is not the subject here).
     std::vector<Frame6> sent() {
         std::vector<Frame6> out;
         for (auto& p : driver.tx) {
+            if (p->size() >= 14 && load_be16(p->data() + 12) == ethertype_arp) {
+                continue;
+            }
             out.push_back({std::vector<std::byte>(p->data(), p->data() + p->size())});
         }
         driver.complete_tx();
@@ -318,6 +323,22 @@ protected:
 
 using Ipv6Stack = Ipv6StackTest<Ipv6Cfg>;
 using Ipv6Trusting = Ipv6StackTest<TrustingCfg>;
+struct NoDadCfg : Ipv6Cfg {
+    static constexpr std::uint8_t ipv6_dad_transmits = 0;  // rto5s_config::net::ipv6_dad_transmits
+};
+using Ipv6NoDad = Ipv6StackTest<NoDadCfg>;
+
+// DupAddrDetectTransmits 0 (RFC 4862 5.4: no DAD): the link-local address is usable at the first
+// pass after link-up, without a neighbor solicitation and without the random delay.
+TEST_F(Ipv6NoDad, LinkLocalAddressWithoutDad) {
+    poll();
+    poll();
+    EXPECT_FALSE(stack.ipv6().link_local(eth).is_unspecified());
+    for (const auto& f : sent()) {
+        EXPECT_FALSE(f.icmp(ip6::neighbor_solicitation) && f.src().is_unspecified()) << "no DAD probe";
+    }
+}
+
 
 // RFC 4862 5.3/5.4, RFC 7217, RFC 3810: at link-up a link-local address with a stable opaque
 // identifier is made, its solicited-node group reported, and it is used once DAD has passed.

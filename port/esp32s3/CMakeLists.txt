@@ -32,7 +32,7 @@ target_link_libraries(rtos_esp32s3_psram PUBLIC rtos_esp32s3)
 # Builds <name>.elf, its linker map, the boot image <name>.img (tools/esp_image.py: the ROM loads it
 # from flash offset 0) and <name>.flash.bin, a whole 16 MB flash with it for QEMU (the reference module: 16 MB flash, 2 MB PSRAM).
 function(rtos_add_firmware name)
-    cmake_parse_arguments(FW "RAM" "LINKER_SCRIPT" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(FW "RAM" "LINKER_SCRIPT;CONFIG" "SOURCES;LIBRARIES" ${ARGN})
     if(FW_RAM)
         set(FW_LINKER_SCRIPT ${RTOS_ESP32S3_RAM_LINKER_SCRIPT})
     elseif(NOT FW_LINKER_SCRIPT)
@@ -40,6 +40,9 @@ function(rtos_add_firmware name)
     endif()
     add_executable(${name} ${FW_SOURCES} $<TARGET_OBJECTS:rtos_esp32s3_startup> $<TARGET_OBJECTS:rtos_xtensa_lx7_vectors>)
     target_link_libraries(${name} PRIVATE rtos_esp32s3 ${FW_LIBRARIES})
+    if(FW_CONFIG)  # <dir>/rto5s_config.hpp: the program's configuration (rtos/app_config.hpp)
+        rtos_app_config(${name} ${FW_CONFIG})
+    endif()
     target_link_options(${name} PRIVATE -T${FW_LINKER_SCRIPT})
     # program headers exactly at their sections: with ld's default 4 KB page alignment a segment
     # may start up to a page before its first section, and the ROM loads those bytes too - in SRAM1

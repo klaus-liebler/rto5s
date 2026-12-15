@@ -17,7 +17,8 @@ rtos_add_firmware(esp32s3_usb_echo_qemu SOURCES usb_echo.cpp LIBRARIES rtos_esp3
 # HTTPS, SSH shell; usb_net.cpp). Certificate (192.168.7.1, esp32s3.local) and SSH keys in the build
 # tree: development keys never go into version control.
 rtos_certificates(esp32s3_usb_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-usb HOST esp32s3.local IP 192.168.7.1)
-rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls rtos_esp32s3_wolfcrypt esp32s3_usb_certs)
+rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls rtos_esp32s3_wolfcrypt esp32s3_usb_certs
+                  CONFIG config/usb_net)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)
@@ -166,12 +167,12 @@ if(TARGET rtos_esp32s3_wifi)
     rtos_certificates(esp32s3_web_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3 HOST esp32s3.local BOARD)
     rtos_add_firmware(esp32s3_wifi_web SOURCES wifi_web.cpp
                       LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
-                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} CONFIG config/wifi_web)
     target_compile_options(esp32s3_wifi_web PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
     # the same as a weather station: a BME280 on I2C0 (SCL GPIO4, SDA GPIO5), /api/weather, /api/history
     rtos_add_firmware(esp32s3_weather SOURCES wifi_web.cpp
                       LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
-                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} CONFIG config/wifi_web)
     target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1)
     target_compile_options(esp32s3_weather PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
     # Wi-Fi reception diagnosis (board): survey of every channel, then one network in focus -
@@ -198,7 +199,7 @@ if(TARGET rtos_esp32s3_wifi)
         rtos_add_firmware(${target} SOURCES webmanager.cpp
                           LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi rtos_tls rtos_esp32s3_wolfcrypt
                                     rtos_esp32s3_spi_flash rtos_update esp32s3_webmanager_certs
-                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} CONFIG config/webmanager)
         rtos_generated(${target} web/protocol)
         rtos_generated(${target} web/apps/webmanager EMBED)
         rtos_build_info(${target})  # firmware version and date on the system page
@@ -217,7 +218,7 @@ if(TARGET rtos_esp32s3_wifi)
     rtos_add_firmware(esp32s3_io SOURCES io_demo.cpp
                       LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi rtos_tls rtos_opcua rtos_esp32s3_wolfcrypt
                                 rtos_esp32s3_spi_flash rtos_update esp32s3_io_certs
-                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} CONFIG config/io_demo)
     target_include_directories(esp32s3_io PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
     rtos_generated(esp32s3_io web/protocol)
     rtos_generated(esp32s3_io web/apps/esp32s3_io EMBED)

@@ -59,10 +59,8 @@ namespace net = rtos::net;
 
 namespace {
 
-struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 12;
-};
-using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort, Config>;
+// Kernel and network stack settings: config/<app>/rto5s_config.hpp.
+using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort>;
 
 /// Wi-Fi threads take rto5s priorities 4..15; the network thread runs below them (16).
 struct WifiConfig {
@@ -163,11 +161,7 @@ update();setInterval(update,2000);
 
 // ---- network ---------------------------------------------------------------------------
 using Pool = net::PacketPool<32>;
-struct NetConfig : net::DefaultStackConfig {
-    static constexpr std::size_t interfaces = 1;
-    static constexpr std::size_t tcp_connections = 5;  // four HTTPS sessions and the redirect from HTTP
-};
-using Stack = net::Stack<Pool, NetConfig>;
+using Stack = net::Stack<Pool>;
 using Station = wifi::Station<Pool>;
 static_assert(Station::rx_slots_leave_buffers(wifi::default_init_config(nullptr, {}).dynamic_rx_buf_num));
 constexpr std::size_t max_https_sessions = 4;

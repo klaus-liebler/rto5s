@@ -84,7 +84,7 @@ volatile std::uint32_t datagrams = 0;
 void on_datagram(void*, const net::UdpDatagram&) noexcept { datagrams = datagrams + 1; }
 const net::UdpHandler udp_handler{nullptr, &on_datagram};
 
-void on_resolved(void*, std::string_view, std::optional<net::Ipv4Address>) noexcept {}
+void on_resolved(void*, std::string_view, std::optional<net::IpAddress>) noexcept {}
 
 }  // namespace
 

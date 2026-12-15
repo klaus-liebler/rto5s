@@ -25,6 +25,9 @@ NET = {"arm-h743": "net_renode"}  # the target hardware (FCU revision 3); the sa
 
 # package: changed paths, its test files (glob in tests/), emulator tests and other ctests (preset: ctest -R)
 PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
+    # the application configuration (rtos/app_config.hpp): the defaults are read by every package, the
+    # header mechanism has its own program (tests/app_config, ctest app_config)
+    "config": (r"include/rtos/(app_)?config\.hpp|tests/app_config/", ["app_config"], {"host": "app_config"}),
     "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32|xtensa_lx7)/|apps/selftest/", ["kernel", "sync", "seqlock", "sync_foreign", "block_pool"], SELFTEST),
     "foreign": (r"include/rtos/foreign/", ["foreign_heap"], {"esp32s3": "."}),  # OS adapter objects of foreign code (Wi-Fi blobs)
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),

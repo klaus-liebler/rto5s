@@ -52,7 +52,7 @@ The `KernelConfig` concept rejects invalid values at compile time ([config.hpp](
 
 ## Rules
 
-- **Interrupt priorities:** ISRs with a priority `< RTOS_CM33_KERNEL_PRIORITY` (default 5) are never masked by the kernel. They may only use the lock-free services in the table above.
+- **Interrupt priorities:** ISRs with a priority `< rto5s_config::port::kernel_interrupt_priority` (default 5, [configuration](configuration.md)) are never masked by the kernel. They may only use the lock-free services in the table above.
 - **Stacks:** static, 8-byte aligned. The port programs PSPLIM for every thread, so an overflow faults on the hardware and in QEMU. Renode does not enforce PSPLIM: size stacks from the frames of the deepest path, and keep large buffers of single-threaded code static.
 - **FPU:** lazy stacking. Only threads that use the FPU pay for the extra context.
 - **Contracts:** the host uses `enforce` (report through the default handler). The target uses `quick_enforce` (`std::terminate` → `abort()` → breakpoint).

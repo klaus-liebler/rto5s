@@ -39,13 +39,9 @@ namespace {
 
 constexpr net::MacAddress our_mac = net::MacAddress::from(0x02, 0, 0, 0, 0, 0x02);
 
-struct TapCfg : net::DefaultStackConfig {
-    static constexpr std::size_t interfaces = 1;
-    static constexpr bool ipv6 = true;
-    static constexpr bool nd_trust_unsolicited = RTOS_NET_TAP_TRUST_ND;
-};
+using TapCfg = net::DefaultStackConfig;  // config/<variant>/rto5s_config.hpp
 using Pool = net::PacketPool<64>;
-using Stack = net::Stack<Pool, TapCfg>;
+using Stack = net::Stack<Pool>;
 
 class TapDriver {
 public:

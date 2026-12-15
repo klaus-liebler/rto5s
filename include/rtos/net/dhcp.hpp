@@ -19,10 +19,21 @@
 //   conflict    the stack lost the address to another station (RFC 5227 defence):
 //               DHCPDECLINE, back to Selecting
 //
-// Retransmission: 4, 8, 16, 32, 64 s (+-1 s random) while acquiring; in Renewing and
-// Rebinding half the remaining time, at least 60 s (RFC 2131 4.4.5). Every exchange
-// uses a fresh random xid; replies must match xid and our hardware address.
-// Leases longer than 24 days are renewed after 24 days (32-bit millisecond clock).
+// Retransmission while acquiring: Cfg::dhcp_retry_initial_ms, doubled up to
+// Cfg::dhcp_retry_max_ms (+-1 s random; lwIP's 2, 4, 8, 16, 32, 60, 60 ... s by default, RFC 2131
+// 4.1 suggests 4 ... 64 s); in Renewing and Rebinding half the remaining time, at least 60 s
+// (RFC 2131 4.4.5). Every exchange uses a fresh random xid; replies must match xid and our
+// hardware address. Leases longer than 24 days are renewed after 24 days (32-bit millisecond clock).
+//
+// Last lease: start(previous) begins with INIT-REBOOT for a lease the application kept across a
+// restart (ESP-IDF's LWIP_DHCP_RESTORE_LAST_IP): the old address again in one exchange instead of
+// DISCOVER/OFFER/REQUEST; no answer or NAK -> Selecting.
+//
+// Link-local fallback (Cfg::dhcp_autoip, RFC 3927, lwIP's LWIP_DHCP_AUTOIP_COOP): after
+// Cfg::dhcp_autoip_tries DISCOVERs without an offer the interface claims an address in
+// 169.254.1.0 - 169.254.254.255 (pseudo-random from the MAC address, probed like any other;
+// on a conflict the next one); DISCOVERs go on, and a lease replaces it (Handler::link_local
+// reports it).
 //
 // Not implemented: option overload, relay agents (giaddr), FQDN option.
 #pragma once
@@ -159,7 +170,15 @@ public:
         void (*lost)(void* context) noexcept = nullptr;  ///< lease expired, NAKed or address lost
         /// The offered address is used by another station (declined).
         void (*declined)(void* context, Ipv4Address address) noexcept = nullptr;
+        /// A link-local address is in use (Cfg::dhcp_autoip; 0.0.0.0: given up for a lease).
+        void (*link_local)(void* context, Ipv4Address address) noexcept = nullptr;
     };
+
+    using Cfg = typename Stack::Config;
+    static constexpr std::uint32_t retry_initial_ms = Cfg::dhcp_retry_initial_ms;
+    static constexpr std::uint32_t retry_max_ms = Cfg::dhcp_retry_max_ms;
+    static constexpr bool autoip = Cfg::dhcp_autoip;
+    static constexpr std::uint8_t autoip_tries = Cfg::dhcp_autoip_tries;
 
     static constexpr std::uint32_t decline_wait_ms = 10'000;
     static constexpr std::uint8_t reboot_attempts = 3;
@@ -179,6 +198,19 @@ public:
         return true;
     }
 
+    /// Start with the lease the application kept from an earlier run (INIT-REBOOT, see the header).
+    bool start(const DhcpLease& previous) noexcept {
+        if (!start()) {
+            return false;
+        }
+        if (previous.config.address != Ipv4Address::any()) {
+            lease_ = previous;
+            restored_ = true;
+            state_ = State::Rebooting;
+        }
+        return true;
+    }
+
     /// Stop the protocol (e.g. to fall back to a static address); the interface's
     /// current configuration is left as it is.
     void stop() noexcept {
@@ -192,7 +224,14 @@ public:
             return;  // nothing to do yet; without a link messages would go nowhere
         }
         switch (state_) {
-            case State::Selecting: send(dhcp::discover); break;
+            case State::Selecting:
+                send(dhcp::discover);
+                if constexpr (autoip) {
+                    if (attempts_ >= autoip_tries && link_local_ == Ipv4Address::any()) {
+                        claim_link_local();
+                    }
+                }
+                break;
             case State::Requesting:
                 if (attempts_ >= 4) {
                     restart(0);  // the server stopped answering: start over
@@ -221,6 +260,12 @@ public:
                 break;
             case State::Rebooting:
                 if (attempts_ >= reboot_attempts) {
+                    if (restored_) {  // a lease of an earlier run: its times are unknown
+                        restored_ = false;
+                        lease_ = {};
+                        restart(0);
+                        return;
+                    }
                     resume_lease();  // no server answered: keep the lease (RFC 2131 3.7)
                     return;
                 }
@@ -241,6 +286,8 @@ public:
                state_ == State::Rebooting;
     }
     [[nodiscard]] const DhcpLease& lease() const noexcept { return lease_; }
+    /// The link-local address claimed or in use (Cfg::dhcp_autoip), 0.0.0.0 = none.
+    [[nodiscard]] Ipv4Address link_local() const noexcept { return link_local_; }
     [[nodiscard]] InterfaceId interface() const noexcept { return interface_; }
 
 private:
@@ -265,6 +312,8 @@ private:
     void lose() noexcept {
         stack_.set_config(interface_, {});
         lease_ = {};
+        restored_ = false;
+        link_local_ = {};
         if (handler_.lost != nullptr) {
             handler_.lost(handler_.context);
         }
@@ -286,7 +335,8 @@ private:
     void schedule_retry() noexcept {
         const std::uint32_t now = stack_.now_ms();
         if (state_ == State::Selecting || state_ == State::Requesting || state_ == State::Rebooting) {
-            const std::uint32_t base = std::min<std::uint32_t>(4000u << std::min<std::uint8_t>(attempts_ - 1, 4), 64000);
+            const std::uint32_t base = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                std::uint64_t{retry_initial_ms} << std::min<std::uint8_t>(attempts_ - 1, 16), retry_max_ms));
             next_ms_ = now + base - 1000 + stack_.random32() % 2001;  // +-1 s
             return;
         }
@@ -447,11 +497,40 @@ private:
 
     void bound(bool renewed) noexcept {
         state_ = State::Bound;
+        restored_ = false;
+        if (link_local_ != Ipv4Address::any()) {  // the lease replaces it
+            link_local_ = {};
+            link_local_bound_ = false;
+            if (handler_.link_local != nullptr) {
+                handler_.link_local(handler_.context, Ipv4Address::any());
+            }
+        }
         next_ms_ = t1_ms_;
         stack_.set_config(interface_, lease_.config);  // router etc. may have changed
         if (handler_.bound != nullptr) {
             handler_.bound(handler_.context, lease_, renewed);
         }
+    }
+
+    // ---- link-local fallback (RFC 3927) ------------------------------------------------
+
+    /// Next candidate in 169.254.1.0 - 169.254.254.255 (RFC 3927 2.1): from the MAC address
+    /// first, so a host gets the same one again; after a conflict from the random generator.
+    void claim_link_local() noexcept {
+        std::uint32_t seed = stack_.random32();
+        if (link_local_conflicts_ == 0) {
+            const MacAddress mac = stack_.mac(interface_);
+            std::array<std::byte, 6> m{};
+            mac.store(m.data());
+            seed = 0;
+            for (const std::byte b : m) {
+                seed = seed * 31 + std::to_integer<std::uint32_t>(b);
+            }
+        }
+        const std::uint32_t host = 0x0100u + seed % (0xFE00u);  // 1.0 .. 254.255
+        link_local_ = Ipv4Address::from(169, 254, static_cast<std::uint8_t>(host >> 8), static_cast<std::uint8_t>(host));
+        link_local_bound_ = false;
+        stack_.claim_address(interface_, {link_local_, Ipv4Address::from(255, 255, 0, 0), Ipv4Address::any()});
     }
 
     // ---- stack events ---------------------------------------------------------------
@@ -474,11 +553,27 @@ private:
         auto& c = *static_cast<DhcpClient*>(self);
         if (id == c.interface_ && c.state_ == State::Checking && config.address == c.lease_.config.address) {
             c.bound(false);
+        } else if (autoip && id == c.interface_ && (c.state_ == State::Selecting || c.state_ == State::Requesting) && !c.link_local_bound_ &&
+                   c.link_local_ != Ipv4Address::any() && config.address == c.link_local_) {
+            c.link_local_bound_ = true;
+            if (c.handler_.link_local != nullptr) {
+                c.handler_.link_local(c.handler_.context, c.link_local_);
+            }
         }
     }
 
     static void on_conflict(void* self, InterfaceId id, Ipv4Address address) noexcept {
         auto& c = *static_cast<DhcpClient*>(self);
+        if (autoip && id == c.interface_ && (c.state_ == State::Selecting || c.state_ == State::Requesting) && address == c.link_local_ &&
+            address != Ipv4Address::any()) {
+            const bool was_bound = c.link_local_bound_;
+            ++c.link_local_conflicts_;
+            if (was_bound && c.handler_.link_local != nullptr) {
+                c.handler_.link_local(c.handler_.context, Ipv4Address::any());
+            }
+            c.claim_link_local();  // another station has it: the next candidate
+            return;
+        }
         if (id != c.interface_ || address != c.lease_.config.address || c.state_ == State::Stopped) {
             return;
         }
@@ -512,6 +607,10 @@ private:
     Ipv4Address offered_{};
     Ipv4Address offer_server_{};
     DhcpLease lease_{};
+    bool restored_ = false;            ///< lease_ came from start(previous)
+    Ipv4Address link_local_{};         ///< claimed or used link-local address
+    bool link_local_bound_ = false;
+    std::uint8_t link_local_conflicts_ = 0;
 };
 
 }  // namespace rtos::net

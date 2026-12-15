@@ -25,7 +25,7 @@
 // ------------------
 //   thread              every service without the _from_isr suffix
 //   kernel-aware ISR    every *_from_isr service; priority value >= the kernel mask
-//                       (Cortex-M: RTOS_CM33_KERNEL_PRIORITY). The kernel lock
+//                       (Cortex-M: rto5s_config::port::kernel_interrupt_priority). The kernel lock
 //                       masks these interrupts.
 //   zero-latency ISR    priority above the kernel mask: never masked by the kernel,
 //                       so only lock-free services: notify_from_isr(),

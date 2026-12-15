@@ -91,10 +91,8 @@ namespace ua = rtos::opcua;
 
 namespace {
 
-struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 12;
-};
-using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort, Config>;
+// Kernel and network stack settings: config/<app>/rto5s_config.hpp.
+using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort>;
 
 struct WifiConfig {
     static constexpr std::size_t heap_bytes = 0;  // nothing allocates without the libraries
@@ -198,11 +196,7 @@ void random_fill(std::span<std::uint8_t> out) noexcept { Rng::fill(std::as_writa
 using Pool = net::PacketPool<32>;
 // HTTPS (443), its redirect from HTTP (80) and OPC UA (4840): three listeners; a connection
 // for the redirect next to the three HTTPS sessions and the OPC UA client
-struct StackConfig : net::DefaultStackConfig {
-    static constexpr std::size_t tcp_listeners = 3;
-    static constexpr std::size_t tcp_connections = 5;
-};
-using Stack = net::Stack<Pool, StackConfig>;
+using Stack = net::Stack<Pool>;
 using Roles = w::Dual<Radio, Pool>;
 Pool packet_pool;
 Stack stack{packet_pool};

@@ -120,7 +120,7 @@ void main_thread(void*) {
 }
 
 void enable_irq(unsigned irq, unsigned priority) {
-    cm33::nvic::ipr(irq) = static_cast<std::uint8_t>(priority << (8 - RTOS_CM33_PRIO_BITS));
+    cm33::nvic::ipr(irq) = static_cast<std::uint8_t>(priority << (8 - rtos::config::port::nvic_priority_bits));
     cm33::nvic::enable(irq);
 }
 

@@ -51,7 +51,7 @@ A typical network firmware (see [`apps/net`](../apps/net/main.cpp)) has very few
 |---|---|
 | network thread (one) | `NetRuntime::run_once()`: receives frames of all interfaces, runs every service (DHCP, DNS, mDNS, SNTP, HTTPS, SSH, Modbus TCP, MQTT, OPC UA, BACnet/IP, USB device, Modbus RTU, your own), runs one background step, flushes |
 | application threads | control loops, sensors, actuators, the PLC, the EtherCAT and CANopen slaves; they exchange data with the services through shared, locked data (e.g. the Modbus `RegisterBank`) or messages |
-| kernel-aware ISRs (priority ≥ `RTOS_CM33_KERNEL_PRIORITY`) | drivers; they wake the network thread with `notify_from_isr` |
+| kernel-aware ISRs (priority ≥ `rto5s_config::port::kernel_interrupt_priority`) | drivers; they wake the network thread with `notify_from_isr` |
 | zero-latency ISRs (priority < kernel priority) | never masked by the kernel; they may only use the lock-free services |
 | idle thread | owned by the kernel |
 

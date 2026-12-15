@@ -373,6 +373,8 @@ TEST_F(UsbNcmStackTest, LinkStateReachesTheStack) {
 TEST_F(UsbNcmStackTest, AnswersArpAndPingOverUsb) {
     link_up();
     pass();
+    pass();
+    ASSERT_EQ(sent_frames().size(), 1u);  // the gratuitous ARP for its address at link-up
     // ARP request "who has 192.168.7.1"
     Bytes arp(28);
     rtos::net::store_be16(arp.data(), 1);
@@ -431,6 +433,8 @@ TEST_F(UsbNcmStackTest, DhcpServerLeasesAnAddressOverUsb) {
     ASSERT_TRUE(dhcpd.start());
     link_up();
     pass();
+    pass();
+    ASSERT_EQ(sent_frames().size(), 1u);  // the gratuitous ARP for its address at link-up
     // DHCPDISCOVER from 0.0.0.0:68 to 255.255.255.255:67
     Bytes m(240);
     m[0] = std::byte{1};

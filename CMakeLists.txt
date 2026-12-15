@@ -130,6 +130,17 @@ function(rtos_certificates target)
     target_compile_options(${target} INTERFACE --embed-dir=${C_DIR})
 endfunction()
 
+# ---- application configuration (rtos/app_config.hpp, docs/configuration.md) ----------------
+# rtos_app_config(<target> <dir>): <dir>/rto5s_config.hpp is the configuration of the program
+# <target> (rtos_add_firmware(... CONFIG <dir>) calls it). Without it the defaults apply.
+function(rtos_app_config target dir)
+    cmake_path(ABSOLUTE_PATH dir BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE OUTPUT_VARIABLE dir)
+    if(NOT EXISTS ${dir}/rto5s_config.hpp)
+        message(FATAL_ERROR "rtos_app_config(${target}): ${dir}/rto5s_config.hpp does not exist")
+    endif()
+    target_include_directories(${target} PRIVATE ${dir})
+endfunction()
+
 add_library(rtos_tls STATIC src/net/tls.cpp src/net/tls_memory.cpp src/net/websocket.cpp src/auth/pbkdf2.cpp)
 target_link_libraries(rtos_tls PUBLIC rtos_kernel rtos_wolfssl)
 if(RTOS_SSH)
@@ -257,3 +268,21 @@ elseif(RTOS_BUILD_EXAMPLES)
         add_subdirectory(apps/net_tap)  # the IPv6 conformance target (docs/ipv6.md)
     endif()
 endif()
+
+# rto5s's static and object libraries are compiled once per build tree, for every program in it:
+# their sources must not depend on a program's configuration. RTOS_LIBRARY_TU makes
+# rtos/app_config.hpp stop the build there.
+function(rtos_mark_library_sources dir)
+    get_property(targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(t IN LISTS targets)
+        get_target_property(type ${t} TYPE)
+        if(t MATCHES "^rtos_" AND (type STREQUAL "STATIC_LIBRARY" OR type STREQUAL "OBJECT_LIBRARY"))
+            target_compile_definitions(${t} PRIVATE RTOS_LIBRARY_TU)
+        endif()
+    endforeach()
+    get_property(subdirs DIRECTORY ${dir} PROPERTY SUBDIRECTORIES)
+    foreach(d IN LISTS subdirs)
+        rtos_mark_library_sources(${d})
+    endforeach()
+endfunction()
+rtos_mark_library_sources(${CMAKE_CURRENT_SOURCE_DIR})

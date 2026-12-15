@@ -12,7 +12,9 @@
 // A fresh thread stores EXC_RETURN = 0 (sentinel, cortex_m::CoreServices::init_stack) and is
 // resumed with the EXC_RETURN template captured by the start-up SVC (Thread mode, PSP, no FP
 // frame).
-#include "rtos/port/cm4/port.hpp"
+// Only the C interface: this file is compiled once per build tree (rtos_port_cm4) and must not
+// depend on an application's configuration (rtos/app_config.hpp), which port.hpp reads.
+#include <cstdint>
 
 extern "C" {
 
@@ -92,11 +94,7 @@ void* rtos_port_switch(void* sp) noexcept;  // RTOS_CM4_BIND_KERNEL
         "   bx      lr                              \n");
 }
 
-}  // extern "C"
-
-namespace rtos::port::cm4 {
-
-void Cm4Port::start_first_thread(void* sp, std::uintptr_t) noexcept {
+[[noreturn]] void rtos_port_start_first_thread(void* sp) noexcept {
     rtos_port_start_sp = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(sp));
     __asm volatile(
         // CONTROL.FPCA = 0: main()'s FP state is abandoned, the SVC frame is standard.
@@ -115,4 +113,4 @@ void Cm4Port::start_first_thread(void* sp, std::uintptr_t) noexcept {
     }  // not reached
 }
 
-}  // namespace rtos::port::cm4
+}  // extern "C"

@@ -21,6 +21,9 @@
 //   * Events (subscribe()): link up/down, address changed, address conflict - DHCP,
 //     mDNS and the application react without polling.
 //
+// Configuration: the values of DefaultStackConfig come from the application's rto5s_config.hpp
+// (namespace rto5s_config::net; defaults and their lwIP counterparts in rtos/app_config.hpp).
+//
 // Address claiming: claim_address() probes a new address with ARP (sender 0.0.0.0)
 // before using it, then announces it; afterwards a conflicting ARP from another
 // station is answered once (defence) and gives the address up if it repeats within
@@ -32,6 +35,10 @@
 // defended all the same; a DHCP server that pings an address before it offers it
 // has checked it already).
 //
+// Gratuitous ARP: an address taken with set_config() and every configured address whose link
+// comes back is announced once (as lwIP does), so switches and neighbours learn it at once;
+// Cfg::gratuitous_arp_interval_ms > 0 repeats the announcement periodically (ESP-IDF: 60 s).
+//
 // ARP cache (spoofing): the stack learns a MAC address only from the reply to its
 // own request (the entry is pending, the reply comes from the address asked for
 // and is addressed to us). Unsolicited replies, gratuitous ARP and the sender of a
@@ -39,7 +46,7 @@
 // any station on the link redirect our traffic to the gateway ("ARP spoofing").
 // Attempts to change a known address are counted (StackStats::arp_ignored). A
 // station whose MAC really changed is reached again when its entry expires
-// (arp_timeout_ms). Cfg::arp_trust_unsolicited = true restores RFC 826 merging.
+// (Cfg::arp_ttl_ms). Cfg::arp_trust_unsolicited = true restores RFC 826 merging.
 //
 // Zero copy: received frames are processed in their DMA buffer (headers stripped
 // in place); ICMP echo replies reuse the request buffer. Outgoing data is written
@@ -65,6 +72,7 @@
 #include <span>
 #include <type_traits>
 
+#include "rtos/app_config.hpp"
 #include "rtos/time.hpp"
 #include "rtos/net/address.hpp"
 #include "rtos/net/bytes.hpp"
@@ -85,41 +93,60 @@ inline constexpr std::uint16_t ethertype_arp = 0x0806;
 inline constexpr std::uint8_t ip_proto_icmp = 1;
 inline constexpr std::uint8_t ip_proto_udp = 17;
 
-/// How claim_address() checks an address before it uses it (see the header).
-enum class AddressCheck : std::uint8_t { none, quick, rfc5227 };
+// AddressCheck (how claim_address() checks an address before it uses it, see the header) is
+// declared in rtos/app_config.hpp: rto5s_config.hpp may use it.
 
+/// The application's stack configuration (rto5s_config::net, defaults in rtos/app_config.hpp).
+/// A program with several stacks or a test derives its own from it.
 struct DefaultStackConfig {
-    static constexpr AddressCheck address_check = AddressCheck::quick;
-    static constexpr std::size_t interfaces = 2;
-    static constexpr std::size_t arp_entries = 8;       ///< per interface
+    static constexpr AddressCheck address_check = rtos::config::net::address_check;
+    static constexpr std::size_t interfaces = rtos::config::net::interfaces;
+    static constexpr std::size_t arp_entries = rtos::config::net::arp_entries;  ///< per interface
+    static constexpr std::uint32_t arp_ttl_ms = rtos::config::net::arp_ttl_ms;
     /// RFC 826 merge (learn from any ARP packet) instead of replies to own requests only.
-    static constexpr bool arp_trust_unsolicited = false;
-    static constexpr std::size_t multicast_groups = 2;  ///< per interface
-    static constexpr std::size_t udp_sockets = 4;
-    static constexpr std::size_t event_handlers = 8;
-    static constexpr std::size_t tcp_connections = 4;
-    static constexpr std::size_t tcp_listeners = 2;
-    static constexpr std::size_t tcp_tx_segments = 4;
-    static constexpr std::size_t tcp_rx_segments = 4;
+    static constexpr bool arp_trust_unsolicited = rtos::config::net::arp_trust_unsolicited;
+    /// Periodic gratuitous ARP, 0 = only when an address is taken or its link comes back.
+    static constexpr std::uint32_t gratuitous_arp_interval_ms = rtos::config::net::gratuitous_arp_interval_ms;
+    static constexpr std::size_t multicast_groups = rtos::config::net::multicast_groups;  ///< per interface
+    static constexpr std::size_t udp_sockets = rtos::config::net::udp_sockets;
+    static constexpr std::size_t event_handlers = rtos::config::net::event_handlers;
+    static constexpr std::size_t tcp_connections = rtos::config::net::tcp_connections;
+    static constexpr std::size_t tcp_listeners = rtos::config::net::tcp_listeners;
+    static constexpr std::size_t tcp_tx_segments = rtos::config::net::tcp_tx_segments;
+    static constexpr std::size_t tcp_rx_segments = rtos::config::net::tcp_rx_segments;
     /// Bulk connections (TcpConnectionBase::set_bulk) sending at the same time;
     /// 0 = no limit.
-    static constexpr std::size_t tcp_bulk_connections = 0;
-    static constexpr std::uint16_t tcp_mss = 1460;
-    static constexpr std::uint32_t tcp_time_wait_ms = 2000;
+    static constexpr std::size_t tcp_bulk_connections = rtos::config::net::tcp_bulk_connections;
+    static constexpr std::uint16_t tcp_mss = rtos::config::net::tcp_mss;
+    static constexpr std::uint32_t tcp_time_wait_ms = rtos::config::net::tcp_time_wait_ms;
     /// Pool buffers only the receive path may take (see "Buffer budget").
-    static constexpr std::size_t rx_reserve = 8;
+    static constexpr std::size_t rx_reserve = rtos::config::net::rx_reserve;
     /// FIN_WAIT_2 without the peer's FIN: give up (RST) after this time.
-    static constexpr std::uint32_t tcp_fin_wait2_ms = 15'000;
+    static constexpr std::uint32_t tcp_fin_wait2_ms = rtos::config::net::tcp_fin_wait2_ms;
+    /// Keepalive (RFC 1122 4.2.3.6) on new connections; TcpConnectionBase::set_keepalive() per connection.
+    static constexpr bool tcp_keepalive = rtos::config::net::tcp_keepalive;
+    static constexpr std::uint32_t tcp_keepalive_idle_ms = rtos::config::net::tcp_keepalive_idle_ms;
+    static constexpr std::uint32_t tcp_keepalive_interval_ms = rtos::config::net::tcp_keepalive_interval_ms;
+    static constexpr std::uint8_t tcp_keepalive_probes = rtos::config::net::tcp_keepalive_probes;
+    /// DHCP client (dhcp.hpp): retransmission and the link-local fallback.
+    static constexpr std::uint32_t dhcp_retry_initial_ms = rtos::config::net::dhcp_retry_initial_ms;
+    static constexpr std::uint32_t dhcp_retry_max_ms = rtos::config::net::dhcp_retry_max_ms;
+    static constexpr bool dhcp_autoip = rtos::config::net::dhcp_autoip;
+    static constexpr std::uint8_t dhcp_autoip_tries = rtos::config::net::dhcp_autoip_tries;
     /// IPv6 (ipv6.hpp); false: an IPv4-only stack without any IPv6 code or tables.
-    static constexpr bool ipv6 = false;
-    static constexpr std::size_t ipv6_addresses = 4;    ///< per interface, the link-local one included
-    static constexpr std::size_t neighbor_entries = 8;  ///< per interface
-    static constexpr std::size_t ipv6_prefixes = 4;     ///< on-link prefixes per interface
-    static constexpr std::size_t ipv6_routers = 2;      ///< default routers per interface
-    static constexpr std::size_t ipv6_destinations = 4; ///< destination cache: path MTUs, redirects
-    static constexpr std::size_t ipv6_reassembly = 1;   ///< datagrams reassembled at the same time
+    static constexpr bool ipv6 = rtos::config::net::ipv6;
+    static constexpr std::size_t ipv6_addresses = rtos::config::net::ipv6_addresses;  ///< per interface, the link-local one included
+    static constexpr std::size_t neighbor_entries = rtos::config::net::neighbor_entries;  ///< per interface
+    static constexpr std::size_t ipv6_prefixes = rtos::config::net::ipv6_prefixes;  ///< on-link prefixes per interface
+    static constexpr std::size_t ipv6_routers = rtos::config::net::ipv6_routers;  ///< default routers per interface
+    static constexpr std::size_t ipv6_destinations = rtos::config::net::ipv6_destinations;  ///< destination cache: path MTUs, redirects
+    static constexpr std::size_t ipv6_reassembly = rtos::config::net::ipv6_reassembly;  ///< datagrams reassembled at the same time
+    /// Duplicate address detection: neighbor solicitations per address (RFC 4862), 0 = none.
+    static constexpr std::uint8_t ipv6_dad_transmits = rtos::config::net::ipv6_dad_transmits;
     /// RFC 4861 learning from every NS and unsolicited NA instead of solicited NAs only.
-    static constexpr bool nd_trust_unsolicited = false;
+    static constexpr bool nd_trust_unsolicited = rtos::config::net::nd_trust_unsolicited;
+    /// TTL of the mDNS host records (mdns.hpp).
+    static constexpr std::uint32_t mdns_ttl_s = rtos::config::net::mdns_ttl_s;
 };
 
 /// A received datagram; `payload` is a view into the receive buffer.
@@ -164,6 +191,7 @@ struct StackStats {
 template <PacketAllocator Pool, class Cfg = DefaultStackConfig>
 class Stack {
 public:
+    using Config = Cfg;  ///< the services read their settings from it (DHCP, mDNS)
     /// Bytes reserved in front of every outgoing payload: Ethernet + IPv6 + TCP (74),
     /// rounded up so the payload starts 4-byte aligned. With an MSS of 1460 a segment fills
     /// the buffer exactly (76 + 1460 = PacketBuffer::capacity).
@@ -173,7 +201,8 @@ public:
     static constexpr std::size_t max_interfaces = Cfg::interfaces;
     static constexpr bool has_ipv6 = Cfg::ipv6;
     static constexpr std::size_t ipv6_address_slots = Cfg::ipv6_addresses;
-    static constexpr std::uint32_t arp_timeout_ms = 300'000;
+    static constexpr std::uint32_t arp_timeout_ms = Cfg::arp_ttl_ms;
+    static constexpr std::uint32_t garp_interval_ms = Cfg::gratuitous_arp_interval_ms;
     static constexpr std::uint32_t arp_retry_ms = 1000;
     // Address check timing (ms): RFC 5227, or the quick check (AddressCheck)
     static constexpr AddressCheck address_check = Cfg::address_check;
@@ -215,6 +244,9 @@ public:
             Interface& i = interfaces_[n];
             if (const bool up = i.driver.link_up(i.driver.self); up != i.link) {
                 i.link = up;
+                if (up) {
+                    gratuitous_arp(id);  // the address may have moved while the link was down
+                }
                 if constexpr (Cfg::ipv6) {
                     ip6_.link_changed(id, up);
                 }
@@ -230,6 +262,9 @@ public:
             }
             service_arp(id);
             service_claim(id);
+            if (garp_interval_ms != 0 && i.garp_ms != 0 && rtos::reached(now_ms_, i.garp_ms)) {
+                gratuitous_arp(id);
+            }
             if constexpr (Cfg::ipv6) {
                 ip6_.service(id);
             }
@@ -259,6 +294,9 @@ public:
             if (i.claim.phase == ClaimPhase::Probing || i.claim.phase == ClaimPhase::Announcing) {
                 take(i.claim.next_ms);
             }
+            if (garp_interval_ms != 0 && i.garp_ms != 0) {
+                take(i.garp_ms);
+            }
         }
         if constexpr (Cfg::ipv6) {
             if (const std::uint32_t t = ip6_.next_deadline(); t != 0) {
@@ -280,11 +318,16 @@ public:
     [[nodiscard]] bool claiming(InterfaceId i) const noexcept { return at(i).claim.phase == ClaimPhase::Probing; }
 
     /// Use `config` at once (no probing). 0.0.0.0 = unconfigured. A changed address
-    /// or subnet invalidates the interface's ARP cache.
+    /// or subnet invalidates the interface's ARP cache; a new address is announced
+    /// (gratuitous ARP) when the link is up.
     void set_config(InterfaceId id, const Ipv4Config& config) noexcept {
         Interface& i = at(id);
         i.claim = {};
+        const bool new_address = config.address != i.config.address;
         apply(id, config);
+        if (new_address) {
+            gratuitous_arp(id);
+        }
     }
 
     /// Take `config` after an ARP probe of its address (Cfg::address_check): address_changed() when it
@@ -616,6 +659,7 @@ private:
         std::array<Ipv4Address, Cfg::multicast_groups> groups{};
         std::array<ArpEntry, Cfg::arp_entries> arp{};
         Claim claim{};
+        std::uint32_t garp_ms = 0;  ///< next periodic gratuitous ARP (0 = none)
     };
 
     struct UdpSocket {
@@ -974,6 +1018,20 @@ private:
         }
     }
 
+    /// Announce the interface's address (gratuitous ARP request, RFC 5227 2.3) if it has one
+    /// and its link is up; schedule the next with Cfg::gratuitous_arp_interval_ms.
+    void gratuitous_arp(InterfaceId id) noexcept {
+        Interface& i = at(id);
+        i.garp_ms = 0;
+        if (i.config.address == Ipv4Address::any() || !i.link) {
+            return;
+        }
+        send_arp(id, i.config.address, i.config.address);
+        if constexpr (garp_interval_ms != 0) {
+            i.garp_ms = (now_ms_ + garp_interval_ms) | 1u;  // never 0
+        }
+    }
+
     // ---- address claim (RFC 5227) ----------------------------------------------------
 
     void service_claim(InterfaceId id) noexcept {
@@ -1000,6 +1058,9 @@ private:
             c.next_ms = now_ms_ + announce_interval_ms;
         } else {
             c.phase = ClaimPhase::Defending;
+            if constexpr (garp_interval_ms != 0) {
+                at(id).garp_ms = (now_ms_ + garp_interval_ms) | 1u;
+            }
         }
     }
 

@@ -11,6 +11,7 @@ how it works, and at the end **Tests**: what checks it, on which level. All test
 | [Architecture](architecture.md) | the layers, threads and interrupts, memory model, source tree |
 | [Examples](examples.md) | the apps in `apps/`, step by step: the skeleton, the self-test, a complete network product, measuring |
 | [Your own project and board](integration.md) | rto5s as the base of a product: CMake, board package, putting the services together, certificates, sizing memory, testing |
+| [Configuration](configuration.md) | the application's `rto5s_config.hpp`: kernel, port and network stack settings, their defaults (lwIP's where lwIP has them) |
 | [Design decisions](decisions.md) | decisions backed by measurements: zero-copy TLS, the memory pool, one network thread, ARP |
 
 ## Kernel and platform

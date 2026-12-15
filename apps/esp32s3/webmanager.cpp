@@ -79,10 +79,8 @@ namespace w = rtos::wifi;
 
 namespace {
 
-struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 12;
-};
-using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort, Config>;
+// Kernel and network stack settings: config/<app>/rto5s_config.hpp.
+using Kernel = rtos::Kernel<rtos::port::xtensa::XtensaPort>;
 
 struct WifiConfig {
     static constexpr std::size_t heap_bytes = 0;  // nothing allocates without the libraries

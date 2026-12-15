@@ -8,18 +8,22 @@ target_link_libraries(rtos_port_cortex_m INTERFACE rtos_kernel)
 add_library(rtos_cortex_m_startup OBJECT src/startup.cpp)
 target_link_libraries(rtos_cortex_m_startup PRIVATE rtos_port_cortex_m)
 
-# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [FLASH_DATA_START <address>])
+# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [FLASH_DATA_START <address>] [CONFIG <dir>])
+# CONFIG: the directory of the program's rto5s_config.hpp (docs/configuration.md).
 # Builds <name>.elf plus <name>.bin and a linker map for the chip of this build tree (its package
 # sets RTOS_CHIP_VECTORS, the OBJECT library with its vector table; the linker script comes with
 # the chip library). FLASH_DATA_START keeps the flash from that address to the end free for data
 # (FlashFs, settings): the link fails if the image reaches it.
 function(rtos_add_firmware name)
-    cmake_parse_arguments(FW "" "FLASH_DATA_START" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(FW "" "FLASH_DATA_START;CONFIG" "SOURCES;LIBRARIES" ${ARGN})
     if(NOT RTOS_CHIP_VECTORS)
         message(FATAL_ERROR "rtos_add_firmware: no chip package in this build (RTOS_CHIP_VECTORS)")
     endif()
     add_executable(${name} ${FW_SOURCES} $<TARGET_OBJECTS:rtos_cortex_m_startup> $<TARGET_OBJECTS:${RTOS_CHIP_VECTORS}>)
     target_link_libraries(${name} PRIVATE ${FW_LIBRARIES})
+    if(FW_CONFIG)  # <dir>/rto5s_config.hpp: the program's configuration (rtos/app_config.hpp)
+        rtos_app_config(${name} ${FW_CONFIG})
+    endif()
     if(FW_FLASH_DATA_START)
         target_link_options(${name} PRIVATE -Wl,--defsym=rtos_flash_data_start=${FW_FLASH_DATA_START})
     endif()

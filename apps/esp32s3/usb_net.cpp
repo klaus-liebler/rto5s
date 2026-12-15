@@ -61,11 +61,8 @@ namespace term = rtos::terminal;
 
 namespace {
 
-struct Config : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 2;
-    static constexpr std::size_t notify_slots = 1;
-};
-using Kernel = rtos::Kernel<xt::XtensaPort, Config>;
+// Kernel and network stack settings: config/<app>/rto5s_config.hpp.
+using Kernel = rtos::Kernel<xt::XtensaPort>;
 
 constexpr s3::clock::ClockTree clocks{};
 constexpr unsigned usb_cpu_int = 3;
@@ -142,11 +139,7 @@ namespace {
 
 // ---- network ---------------------------------------------------------------------------
 using Pool = net::PacketPool<24>;
-struct NetConfig : net::DefaultStackConfig {
-    static constexpr std::size_t interfaces = 1;
-    static constexpr std::size_t tcp_listeners = 3;  // HTTPS and its redirect from HTTP, SSH
-};
-using Stack = net::Stack<Pool, NetConfig>;
+using Stack = net::Stack<Pool>;
 using Ncm = usb::CdcNcm<Pool>;
 static_assert(net::NetDriver<Ncm>);
 constexpr std::size_t max_https_sessions = 2;

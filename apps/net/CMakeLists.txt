@@ -2,7 +2,8 @@
 # of the build tree's chip, board/chip.hpp) and its end-to-end test in Renode over the TAP
 # adapter. RTOS_NET_TEST_ARGS: the board's Renode script and MCU for net_test.py (empty: the
 # revision 1/2 defaults).
-rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
+rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs
+    CONFIG config)  # config/rto5s_config.hpp: kernel and network stack settings
 
 # ---- network configuration of fcu_net (generated constexpr header) ----------------
 set(RTOS_NET_SNTP_HOST "pool.ntp.org" CACHE STRING "SNTP server name (when DHCP names no NTP server)")
@@ -55,7 +56,8 @@ target_include_directories(fcu_net PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # fcu_net_wsecho: fcu_net whose WebSocket sends every message back unchanged, the server
 # under test of the Autobahn|Testsuite (docs/conformance.md)
-rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
+rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs
+    CONFIG config)
 target_compile_definitions(fcu_net_wsecho PRIVATE FCU_NET_WS_ECHO)
 target_include_directories(fcu_net_wsecho PRIVATE ${CMAKE_BINARY_DIR}/generated)
 

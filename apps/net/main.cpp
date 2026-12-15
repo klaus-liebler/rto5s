@@ -93,13 +93,9 @@
 
 namespace {
 
-struct KernelConfig : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 4;
-    static constexpr std::size_t notify_slots = 2;
-};
-
+// The kernel's and the network stack's settings: config/rto5s_config.hpp.
 using Port = board::Port;
-using Kernel = rtos::Kernel<Port, KernelConfig>;
+using Kernel = rtos::Kernel<Port>;
 
 }  // namespace
 
@@ -151,23 +147,8 @@ std::span<const std::byte> as_span(const unsigned char (&a)[N]) {
 using Pool = net::PacketPool<36>;
 constexpr std::size_t eth_rx_descriptors = 8;
 using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
-struct NetConfig : net::DefaultStackConfig {
-    static constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, spare
-    // Browsers open several connections per page (spare sockets, keep-alive, the
-    // WebSocket); closing ones linger in TIME_WAIT. Plus Modbus and OPC UA clients.
-    // On the FCU (hwtest load test with OPC UA Basic256Sha256 before it, 13.12.2026) 12 were
-    // too few: the stack gave the slots of half-open connections to newer SYNs and reset 3
-    // of the 5 downloads; with 16 the peak was 15 (tcp: peak in the 10 s report).
-    static constexpr std::size_t tcp_connections = 20;
-    static constexpr std::size_t tcp_listeners = 5;  // HTTPS and its redirect from HTTP, Modbus TCP, OPC UA, SSH
-    // At most 2 downloads (bulk connections) send at a time, holding at most 2 x 5
-    // transmit buffers: with the RX ring (8) and the receive reserve (8) that leaves
-    // 10 of the 36 buffers for the replies of interactive connections, however many
-    // downloads run.
-    static constexpr std::size_t tcp_bulk_connections = 2;
-    static constexpr bool ipv6 = true;
-};
-using Stack = net::Stack<Pool, NetConfig>;
+using NetConfig = net::DefaultStackConfig;  // config/rto5s_config.hpp
+using Stack = net::Stack<Pool>;
 // Buffer budget (stack.hpp): the receive ring keeps its buffers, the reserve is for
 // receiving only, and every connection must still get at least one segment out.
 static_assert(Pool::capacity() >= eth_rx_descriptors + NetConfig::rx_reserve + NetConfig::tcp_connections,

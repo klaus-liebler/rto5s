@@ -181,7 +181,8 @@ public:
     static constexpr std::size_t max_dns_servers = 2;
     static constexpr std::uint32_t delay_first_probe_ms = 5000;  ///< DELAY_FIRST_PROBE_TIME
     static constexpr std::uint8_t max_multicast_solicit = 3, max_unicast_solicit = 3;
-    static constexpr std::uint8_t dup_addr_detect_transmits = 1;  ///< RFC 4862 5.1
+    /// RFC 4862 5.1 DupAddrDetectTransmits (Cfg::ipv6_dad_transmits); 0: an address is usable at once.
+    static constexpr std::uint8_t dup_addr_detect_transmits = Cfg::ipv6_dad_transmits;
     static constexpr std::uint32_t max_dad_delay_ms = 1000;       ///< MAX_RTR_SOLICITATION_DELAY (RFC 4862 5.4.2)
     static constexpr std::uint8_t idgen_retries = 3;              ///< RFC 7217 7
     static constexpr std::uint8_t mld_robustness = 2;              ///< RFC 3810 9.1
@@ -821,7 +822,7 @@ private:
         a.state = AddressState::Tentative;
         a.dad_sent = 0;
         a.dad_armed = owner_.link_up(id);
-        a.dad_ms = owner_.now_ms() + owner_.random32() % (max_dad_delay_ms + 1);
+        a.dad_ms = owner_.now_ms() + (dup_addr_detect_transmits == 0 ? 0 : owner_.random32() % (max_dad_delay_ms + 1));
     }
 
     void drop_address(InterfaceId id, Address& a, ip6::AddressEvent event) noexcept {
