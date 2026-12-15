@@ -126,7 +126,7 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
      `<hostname>.local`, `<hostname>.fritz.box` and the fallback address 192.168.4.1 (the access
      point; no other IPv4: a board gets its address by DHCP; `make_certs.py --ip "" --dns
      --extra-ip`; lists in `Provisioning.cs`). A domain the CA's name constraints do not permit
-     is left out with a warning: rtoosCA2 and rtoosOpcUaCA permit only `.local` (2026-12-15),
+     is left out with a warning (rtoosCA2 and rtoosOpcUaCA permitted only `.local`; rtoosCA3 and rtoosOpcUaCA2, 2026-12-15, permit `.fritz.box` too),
      signed by the project CA (`RTOS_CA_CERT`, read from the preset when the tree has no cache
      yet), kept in `<archive>/<id>/rto5s_certificates` and issued again only when they expire or
      their names change; `rtos_certificates(... BOARD)` embeds them instead of the development

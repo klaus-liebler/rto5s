@@ -192,15 +192,15 @@ def main() -> None:
     ap.add_argument("out", type=pathlib.Path)
     ap.add_argument("--ca-cert", type=pathlib.Path)
     ap.add_argument("--ca-key", type=pathlib.Path)
-    ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA2)")
+    ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local or .fritz.box for rtoosCA3)")
     ap.add_argument("--ip", default=DEFAULT_IP,
-                    help="IPv4 address in the certificates (private range for rtoosCA2); \"\": none (a board on DHCP)")
+                    help="IPv4 address in the certificates (private range for rtoosCA3); \"\": none (a board on DHCP)")
     ap.add_argument("--dns", action="append", default=[],
                     help="a further DNS name of the device (repeatable; the CA must permit it)")
     ap.add_argument("--extra-ip", action="append", default=[],
                     help="a further IPv4 address, e.g. a fallback address (repeatable)")
     ap.add_argument("--ip6", action="append", default=[],
-                    help="IPv6 address in the HTTPS certificate (repeatable; fd00::/8 or fe80::/10 for rtoosCA2)")
+                    help="IPv6 address in the HTTPS certificate (repeatable; fd00::/8 or fe80::/10 for rtoosCA3)")
     ap.add_argument("--opcua-uri", default=DEFAULT_OPCUA_URI, help="OPC UA ApplicationUri of the server")
     ap.add_argument("--opcua-ca-cert", type=pathlib.Path, help="the OPC UA CA (make_ca.py --rsa)")
     ap.add_argument("--opcua-ca-key", type=pathlib.Path)
