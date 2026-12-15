@@ -181,6 +181,34 @@ def ensure_ap_profile(out: Path) -> None:
     print(run("netsh", "wlan", "add", "profile", f"filename={path}", "user=current").strip())
 
 
+def wlan_scan() -> None:
+    """Asks Windows for a fresh scan (WlanScan): without it, Windows answers a connect to an access
+    point that came up after its last background scan with "network not available"."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("data", ctypes.c_ubyte * 16)]
+
+    class InterfaceInfo(ctypes.Structure):
+        _fields_ = [("guid", Guid), ("description", ctypes.c_wchar * 256), ("state", ctypes.c_uint)]
+
+    class InterfaceList(ctypes.Structure):
+        _fields_ = [("count", wintypes.DWORD), ("index", wintypes.DWORD), ("info", InterfaceInfo * 8)]
+
+    api = ctypes.windll.wlanapi
+    handle = wintypes.HANDLE()
+    version = wintypes.DWORD()
+    if api.WlanOpenHandle(2, None, ctypes.byref(version), ctypes.byref(handle)) != 0:
+        return
+    interfaces = ctypes.POINTER(InterfaceList)()
+    if api.WlanEnumInterfaces(handle, None, ctypes.byref(interfaces)) == 0:
+        for i in range(min(interfaces.contents.count, 8)):
+            api.WlanScan(handle, ctypes.byref(interfaces.contents.info[i].guid), None, None, None)
+        api.WlanFreeMemory(interfaces)
+    api.WlanCloseHandle(handle, None)
+
+
 def pc_connect(profile: str, interface: str) -> None:
     run("netsh", "wlan", "connect", f"name={profile}", f"interface={interface}")
 
@@ -264,14 +292,22 @@ def leg_ap(board: Board, interface: str, timeout: float) -> dict:
         return r
     pc_connect(AP_SSID, interface)
     joined = got_ip = None
+    attempts, last_try = 1, time.time()
     while time.time() - t0 < timeout:
         _, ssid, _ = wlan_state()
         if ssid == AP_SSID and joined is None:
             joined = time.time() - t0
+        if joined is None and time.time() - last_try > 4:
+            # Windows did not know the network yet ("not available"): scan, then try again
+            wlan_scan()
+            time.sleep(3)
+            pc_connect(AP_SSID, interface)
+            attempts, last_try = attempts + 1, time.time()
         if joined is not None and wlan_ipv4(interface).startswith("192.168.4."):
             got_ip = time.time() - t0
             break
         time.sleep(0.2)
+    r["pc_attempts"] = attempts
     r["pc_associated"] = round(joined, 2) if joined is not None else ""
     r["pc_dhcp"] = round(got_ip, 2) if got_ip is not None else ""
     pinged = None
@@ -318,7 +354,7 @@ def leg_sta(board: Board, interface: str, home: str, password: str, timeout: flo
     return r
 
 
-COLUMNS = ["cycle", "leg", "start", "ap_up", "pc_associated", "pc_dhcp", "scan_done", "authenticating", "associating",
+COLUMNS = ["cycle", "leg", "start", "ap_up", "pc_attempts", "pc_associated", "pc_dhcp", "scan_done", "authenticating", "associating",
            "associated", "msg1_wait", "supplicant_done", "link_up", "sta_connected", "sta_failed", "board_ip", "pc_home",
            "peer_auth", "peer_handshake", "peer_up", "peer_lease", "pc_ping", "error", "notes"]
 
