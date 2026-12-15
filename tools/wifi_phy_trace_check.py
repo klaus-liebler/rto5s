@@ -9,7 +9,8 @@ functions of port/esp32s3/wifi/phy/replaced.txt replaced) in QEMU with the radio
 (ESP32S3_MMIO_TRACE) and the RX pcap of the environment, and compares their register reads and
 writes with tools/wifi_trace_diff.py, and their libphy state (the application's "PHYPARAM" lines:
 a hash of each 32 bytes of phy_param after the start and after the scan). Passes when both
-selftests pass and traces and state are equal.
+selftests pass and traces and state are equal. QEMU writes the trace through to the moment the
+runner stops it after the result line; the traces are compared as far as the shorter goes.
 """
 import os
 import subprocess
@@ -48,7 +49,7 @@ def main() -> int:
         return 1
     print(f"phy_param same ({len(ref_state)} blocks)")
     return subprocess.run([sys.executable, os.path.join(HERE, "wifi_trace_diff.py"), ref_trace, cand_trace,
-                           "--reads"]).returncode
+                           "--reads", "--until-shorter"]).returncode
 
 
 if __name__ == "__main__":

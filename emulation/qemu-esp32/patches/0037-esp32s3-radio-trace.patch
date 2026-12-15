@@ -5,7 +5,8 @@ radio's registers (Wi-Fi MAC/WDEV 0x60033000..0x60035FFF, FE2/FE, the analog I2C
 baseband, AGC/NRX/BB, SYSCON) is logged with the guest pc (from the TB's unwind data, no side
 effect on icount), a0 and the virtual time; a written value that points into SRAM (directly, or as
 a 20-bit offset from 0x3FC00000 with bit 31 set) is followed: up to four linked DMA descriptors and
-the first 64 bytes of their buffers are dumped. tools/wifi_trace.py symbolizes the trace.
+the first 64 bytes of their buffers are dumped. Each line is flushed: the trace is complete up to
+the moment the test runner stops QEMU. tools/wifi_trace.py symbolizes the trace.
 
 The digital radio registers (FE2/FE, AGC/NRX/BB, MAC/WDEV) keep what is written, and the status
 bits the PHY and MAC start-up wait for are set (docs/esp32s3-wifi-hw): ANA 0x50 bits 24..26 = 7
@@ -37,7 +38,12 @@ estimation (FE 0x148..0x164, shaped like sums over the sample count of FE 0x144)
 detector's word (SAR word 1) follows the TX tone (FE 0x040: level, attenuation in 0.25 dB) and
 the TX capacitors (I2C block 107), and reads the detector's zero or reference when its reference
 register (ANA 0x05C) is 0 or 0x5555, so that the TX power control and the TX capacitor search
-converge as on the hardware.
+converge as on the hardware. The RF PLL (I2C block 0x62) then reports a calibrated capacitor
+that follows the frequency of the sigma-delta divider (block 0x63) and a lock comparator state
+against the capacitor written, so that libphy's capacitor searches take their paths.
+The RF PLL's frequency memory behind the analog I2C master is kept (0x0C4 bits 7..0 entry,
+0x148 write data latched by 0x0C4 bit 9, 0x0C0 read data); the master's registers reach to
+0x1FF (the hardware frequency sequencer's).
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
@@ -60,6 +66,15 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #include "net/net.h"
  #include "elf.h"
  
+@@ -162,7 +166,7 @@
+ #define ESP32S3_TSENS_READY         BIT(8)
+ 
+ #define ESP32S3_ANA_I2C_BASE        0x6000E000
+-#define ESP32S3_ANA_I2C_SIZE        0x100
++#define ESP32S3_ANA_I2C_SIZE        0x200
+ #define ESP32S3_ANA_I2C_HOST0       0x00
+ #define ESP32S3_ANA_I2C_HOST1       0x04
+ #define ESP32S3_ANA_I2C_WR_CNTL     BIT(24)
 @@ -171,6 +175,15 @@
  #define ESP32S3_ANA_BBPLL_STOP_HIGH BIT(2)
  #define ESP32S3_ANA_BBPLL_STOP_LOW  BIT(3)
@@ -76,7 +91,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  
  typedef struct Esp32s3SocState {
      /*< private >*/
-@@ -231,8 +244,21 @@
+@@ -231,8 +244,24 @@
       * 8-bit registers (BBPLL, digital LDOs, ...), addressed by block id and register */
      uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
      uint8_t ana_slave[256][256];
@@ -94,11 +109,14 @@ With these, the unmodified libraries start, scan and find a simulated access poi
      uint32_t sens_adc[ESP32S3_SENS_ADC_SIZE / 4];   /* SENS SAR ADC1 registers */
 +    uint32_t radio_fill;        /* ESP32S3_RADIO_FILL: bit 5 = varying SAR results */
 +    uint32_t sar_seq;           /* their sequence (a linear congruential generator) */
++    /* rto5s: the RF PLL's frequency memory behind the analog I2C master (0x0C4 bits 7..0 entry,
++     * 0x148 write data latched by 0x0C4 bit 9, 0x0C0 read data) */
++    uint32_t freq_mem[256];
 +    uint32_t iq_est[8];         /* FE 0x148..0x164 of the current IQ/DC estimation (bit 5) */
  } Esp32s3SocState;
  
  
-@@ -755,7 +781,434 @@
+@@ -755,15 +784,509 @@
  }
  
  
@@ -530,11 +548,40 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    }
 +}
 +
++/* rto5s, ESP32S3_RADIO_FILL bit 5: the RF PLL (I2C block 0x62) as libphy's capacitor searches
++ * see it. Its calibration result (register 5 bits 7..0, register 7 bit 2 = bit 8) follows the
++ * frequency the sigma-delta divider (block 0x63 registers 3..5, 40 MHz crystal: (32 + divider /
++ * 65536) * 30 MHz) sets: 330 at 2400 MHz, 1.5 less per MHz above; the lock comparator (register
++ * 12 bits 3..2) compares the capacitor written (register 1, register 2 bit 4 = bit 8) with it:
++ * 0 from 2 below to 3 above, 1 further below, 2 further above. */
++static void esp32s3_rfpll_model(Esp32s3SocState *s, unsigned reg)
++{
++    uint8_t *pll = s->ana_slave[0x62];
++    const uint8_t *sdm = s->ana_slave[0x63];
++    const uint32_t divider = (uint32_t)sdm[3] << 16 | (uint32_t)sdm[4] << 8 | sdm[5];
++    const int mhz = 960 + (int)(((uint64_t)divider * 30) >> 16);
++    int cal = 330 - (mhz - 2400) * 3 / 2;
++    cal = cal < 0 ? 0 : (cal > 511 ? 511 : cal);
++    if (reg == 5 || reg == 7) {
++        pll[5] = cal & 0xFF;
++        pll[7] = (pll[7] & ~0x04) | ((cal >> 8) & 1) << 2;
++    } else if (reg == 12) {
++        const int cap = pll[1] | (pll[2] & 0x10) << 4;
++        const int d = cap - cal;
++        const unsigned state = d < -2 ? 1 : (d > 3 ? 2 : 0);
++        pll[12] = (pll[12] & ~0x0C) | state << 2;
++    }
++}
++
 +static uint64_t esp32s3_io_read_untraced(void *opaque, hwaddr addr, unsigned int size)
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1217,45 @@
+     if (ana < ESP32S3_ANA_I2C_SIZE) {
+         uint32_t r = s->ana_i2c_regs[ana / 4];
++        if (ana == 0x0C0) {
++            r = s->freq_mem[s->ana_i2c_regs[0x0C4 / 4] & 0xFF];
++        }
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -580,7 +627,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1280,59 @@
+@@ -788,6 +1311,59 @@
          }
          return r;
      }
@@ -640,7 +687,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1340,7 @@
+@@ -795,7 +1371,7 @@
  }
  
  
@@ -649,7 +696,22 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1388,121 @@
+@@ -805,9 +1381,14 @@
+             uint8_t *slave_reg = &s->ana_slave[v & 0xFF][(v >> 8) & 0xFF];
+             if (v & ESP32S3_ANA_I2C_WR_CNTL) {
+                 *slave_reg = (v >> 16) & 0xFF;
++            } else if ((s->radio_fill & 0x20) && (v & 0xFF) == 0x62) {
++                esp32s3_rfpll_model(s, (v >> 8) & 0xFF);
+             }
+             v = (v & ~(0xFFu << 16 | ESP32S3_ANA_I2C_BUSY)) | (uint32_t)*slave_reg << 16;
+         }
++        if (ana == 0x0C4 && (v & 0x200) && !(s->ana_i2c_regs[0x0C4 / 4] & 0x200)) {
++            s->freq_mem[v & 0xFF] = s->ana_i2c_regs[0x148 / 4];
++        }
+         s->ana_i2c_regs[ana / 4] = v;
+         return;
+     }
+@@ -843,12 +1424,123 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -753,6 +815,8 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    if (kind == 'W') {
 +        esp32s3_mmio_trace_follow(value);
 +    }
++    /* complete up to the moment the runner stops QEMU (it kills the process after the result) */
++    fflush(esp32s3_mmio_trace);
 +}
 +
 +static uint64_t esp32s3_io_read(void *opaque, hwaddr addr, unsigned int size)
@@ -771,7 +835,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1696,7 @@
+@@ -1042,6 +1734,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

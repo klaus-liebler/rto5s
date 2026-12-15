@@ -14,6 +14,11 @@ point into internal SRAM (directly, or as a 20-bit offset from 0x3FC00000 with t
 30..31 set or clear: the DMA lists) are compared as "pointer" plus their control bits: they move with the link layout, e.g. when an own function replaces
 one of libphy's IRAM functions and the data behind IRAM starts lower. Prints "same"
 and exits 0, or prints the first difference with the lines around it and exits 1.
+
+--until-shorter compares the traces as far as the shorter one goes: for traces of runs that
+QEMU's runner stops after the application's result line, at a moment that depends on the host
+(the radio keeps working: timers, tracking). A last line without its line end (the trace was
+cut while it was written) is left out.
 """
 import argparse
 import sys
@@ -51,6 +56,8 @@ def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
     out = []
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
+            if not line.endswith("\n"):
+                break
             p = line.split()
             if len(p) < 3 or p[0] not in ("R", "W") or (p[0] == "R" and not reads):
                 continue
@@ -67,6 +74,7 @@ def main() -> int:
     ap.add_argument("candidate")
     ap.add_argument("--reads", action="store_true", help="compare reads as well")
     ap.add_argument("--context", type=int, default=5)
+    ap.add_argument("--until-shorter", action="store_true", help="compare as far as the shorter trace goes")
     args = ap.parse_args()
     a = accesses(args.reference, args.reads)
     b = accesses(args.candidate, args.reads)
@@ -82,7 +90,7 @@ def main() -> int:
             for k, (_, l) in enumerate(b[lo:hi], lo):
                 print(f"  {'>' if k == i else ' '} {l}")
             return 1
-    if len(a) != len(b):
+    if len(a) != len(b) and not args.until_shorter:
         print(f"same for {n} accesses, then the reference has {len(a)}, the candidate {len(b)}")
         return 1
     print(f"same ({n} accesses)")

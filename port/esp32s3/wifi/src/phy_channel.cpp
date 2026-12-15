@@ -15,7 +15,7 @@ void ets_delay_us(std::uint32_t us);
 int phy_printf(const char* format, ...);
 void force_txrx_off(std::uint8_t on) noexcept;
 void rfpll_set_freq(std::uint32_t mhz, std::uint8_t xtal_code, std::int16_t offset_khz, std::uint8_t* out) noexcept;
-void rfpll_cap_init_cal();
+std::uint32_t rfpll_cap_init_cal() noexcept;
 void set_chan_freq_sw_start(unsigned index, int offset_khz, unsigned xtal_code);
 void wr_rx_gain_mem(unsigned first, unsigned count, const std::uint8_t* entries, void* table_b, void* table_c,
                     void* table_a, unsigned last, unsigned flags);

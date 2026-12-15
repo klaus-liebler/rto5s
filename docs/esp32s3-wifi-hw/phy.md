@@ -507,3 +507,136 @@ branches of other init data, the regulatory limits or positive digital gains.
 
 libphy places `ram_wifi_tx_dig_gain` and `ram_bt_set_tx_gain` in IRAM; rto5s runs nothing while
 the flash cache is off (the flash write masks the interrupts), so the own ones stay in flash.
+
+## RF PLL capacitor
+
+From libphy's `phy_rfpll.o` (Apache-2.0; the RF PLL is I2C block 98, host 1, its sigma-delta
+divider block 99):
+
+- The capacitor (9 bits) is written to register 1 (bits 0..7) and register 2 bit 4
+  (`ram_write_pll_cap`); the PLL's calibration reports its own in register 5 and register 7 bit
+  2 (`read_pll_cap`). Register 12 bits 2..3 are a lock comparator: 0 in range, 1 capacitor too
+  low, 2 too high (libphy's searches move up for 1 and down for 2).
+- `rfpll_cap_init_cal` (after every PLL calibration, `set_rfpll_freq`): register 11 bit 6 on,
+  then the window around the calibrated value r: down from r (r, r-1, ..., r-9) and up from r+1
+  (to r+10), 20 µs per value; the in-range values from the first one to the next out-of-range
+  one are averaged (integer division) and written, else r. Returns r << 16 | mean.
+- `rfpll_cap_correct(debug, stored)`: with `stored` and phy_param 0x2A8 set, the capacitor of
+  phy_param 0x2AA. Otherwise from the calibrated value c and its comparator state s0 in steps of 2
+  (up unless s0 = 2; at most 10, limited to 0..511, 20 µs each) until an edge: s0 = 1 and now 0
+  (then +2), s0 = 0 and now 2 (-6), s0 = 2 and now 0 (-4); the capacitor moves on by that and, if
+  the PLL is in range there, the change against c goes into all frequency memory entries
+  (`pll_cap_mem_update`) and is returned (else 0). Without an edge, c again. `debug` prints
+  change, c, capacitor, steps, s0, s.
+- `chip_v7_set_chan_offset(khz)`: in the PHY's critical section phy_param 0x0E0 = khz rounded to
+  4 kHz (+ 8 x int8 phy_param 0x11F if 0x11E), `phy_freq_correct(1, that)`, the current channel
+  again with it (AGC off around it). `chip_v7_set_chan_ana(ch)`: the channel without offset,
+  phy_param 0x1F2 = ch.
+- `correct_rfpll_offset(x, mode, last)`: the offset in divider units (x * 9 / 4, mode 1: x * 27
+  / 8); if it changed against `*last`, the difference is added to word 0 bits 0..23 of all 85
+  frequency memory entries (entry 3i+1; 0x0C4 bits 0..7, read 0x0C0, write 0x148, strobe 0x0C4
+  bit 9).
+- `get_pll_ref_code` is empty in libphy (returns its argument).
+
+## Hardware frequency change
+
+From libphy's `phy_hw_freq.o` (Apache-2.0). The analog I2C master (0x6000E000) has a sequencer
+that tunes the RF PLL from a frequency memory with a fixed set of I2C transfers:
+
+- Frequency memory: 85 entries of three words (channels 2400..2484 MHz, entry 3i + word; 0x0C4
+  bits 0..7 select, 0x148 write data, strobe 0x0C4 bit 9, 0x0C0 read data). Word 0 = (0x80 | the
+  PLL band of register 6 bits 0..3 | capacitor bit 8 << 4) << 8 | capacitor bits 0..7; word 1 =
+  the three divider bytes. `get_rf_freq_init` fills it once (phy_param flags bit 5): capacitor
+  200, the band at 2437 MHz into register 2, then the capacitor at 2400 and 2464 MHz and per
+  channel 2400 MHz's + i x the difference / 64 (integer division, limited to 0..511);
+  phy_param 0x0E2 = 0. `write_freq_mem_all(data)` writes stored data instead (85 x 8 bytes, ROM
+  `rom_phy_byte_to_word`), once, flags bit 4. `get_rf_freq_cap` returns word 0's two bytes for one
+  frequency. `pll_cap_mem_update(d)` adds d to every entry's capacitor (word 0 & 0xEF00 kept,
+  bits 16..23 cleared).
+- Transfers (`freq_get_i2c_data`, ten): host, block, register and two data sources per transfer;
+  a source with bit 4 set takes byte (low nibble) of the channel's memory entry, else a constant
+  byte (`value`). The ten: block 99 register 0 (source 15), block 98 registers 1 and 2 (16, 17),
+  block 99 register 0 (constant: its current value without bit 4), block 99 registers 3, 5, 4
+  (22, 20, 21), block 99 register 0 (current value with bit 4), block 98 register 11 (its current
+  value), block 103 register 3 (host 0: 0xF0 and 0xF4). Before, register 11 bit 6 on and the TX
+  capacitors of channel 6 (`ram_set_txcap_reg`). Only the first transfer is marked first (0x164).
+- `freq_i2c_write_set`: count into 0x0C4 bits 10..14, hosts 4 bits each (0x100..0x108), block |
+  register << 8 per transfer (16 bits, 0x0D8..0x0F4, 0x10C, 0x110), sources 4 bits each (second
+  source 0x0D0, 0x0D4, 0x124 bits 0..15; first 0x11C, 0x120, 0x124 bits 16..31; their bit 4 in
+  0x128 and 0x12C), constant bytes at their source index in 0x0C8, 0x0CC, 0x114, 0x118.
+- `set_chan_freq_hw_init(a, b)`: phy_param 0x0DE = `get_bias_ref_code()`, memory, transfers, MAC
+  0x09C bits 16..31 = 0x0C80, 0x0C4 bits 16..19 = a, 20..23 = b, bits 24 and 30 on, 29 off.
+- `set_chan_freq_sw_start(index, offset, mode)`: 0x0C4 bit 8 off, the offset
+  (`correct_rfpll_offset`), 0x150 bits 20..27 = index, 0x0C4 bits 0..7 = index x 2; up to three
+  times: wait while 0x168 bit 31, pulse bit 8, 1 µs, wait, done when 0x170 bits 17..23 = index;
+  phy_param 0x2AA = `read_pll_cap()`.
+- `ram_phy_en_hw_set_freq` / `ram_phy_dis_hw_set_freq`: 0x0C4 bit 25 off / on (then 2 µs);
+  `wait_freq_set_busy`: while 0x168 bit 31. libphy has these three in IRAM; rto5s's are in flash
+  (nothing runs with the flash cache off).
+
+The start-up and the scan do not reach the offset correction, the capacitor correction or the
+stored frequency memory: `esp32s3_wifi_radio` calls them after the scan
+(`exercise_phy_paths`), so that the trace check compares them, with the QEMU model's RF PLL
+(calibrated capacitor from the divider, comparator against the capacitor written) and frequency
+memory.
+
+## Analog I2C
+
+From libphy's `phy_i2c.o` (Apache-2.0). The analog blocks hang on the I2C master at 0x6000E000
+(blocks 98 RF PLL, 99 its sigma-delta divider, 100, 102 BBPLL, 103, 105 SAR, 106 bias, 107 TX
+capacitors); the ROM does the transfers, libphy only picks hosts and values:
+
+- Hosts: block 98 + i is on host 1 for i in {0, 1, 2, 5, 9} (mask 0x227: blocks 98, 99, 100, 103,
+  107), else host 0. `ram_get_i2c_hostid` also turns all master clock gates on (0x6000E048 bits
+  9..16).
+- `ram_chip_i2c_writeReg(block, host, r, data)`: one transfer word block | r << 8 | data << 16 |
+  0x05000000 into 0x6000E000 + 4 x host, then wait while bit 25 (busy) is set; `ram_chip_i2c_readReg`
+  goes through ROM `rom_chip_i2c_readReg_org` with the block's read mask and host. Both run in the
+  PHY's critical section (libphy's `phy_i2c_enter/exit_critical` are empty weak hooks).
+- `phy_get_i2c_data` fills phy_param 0x0BD..0x0D0 with the init values (block 107 registers 1..8,
+  10, 11, then RF PLL registers 3, 8, 10, 9, 4, 0, SDM register 1, block 100 registers 8 and 4,
+  block 103 register 2); register 3 and 4 of block 107 depend on the chip package (7/148 for
+  package 1, else 8/164). `ram_phy_i2c_init1` writes all twenty in one parallel transfer (ROM
+  `rom_i2c_paral_write_num`) with only block 107's master gate on, then all gates; if block 105
+  register 4 bits 0..3 read 0, ROM `rom_i2c_sar2_init_code(1400)`.
+- `ram_set_txcap_reg(caps, channel)`: the TX capacitors of channel 1 (channels 1..3), 6 (4..8) or 11,
+  from `caps[column * 3 + stage]` or, with phy_param 0x2CD, from 0x2CE `[stage * 3 + column]`:
+  stage 0 into block 107 register 1 bits 0..3, stages 1 and 2 into register 2 (bits 0..3, 4..7),
+  and into the init values at 0x0BD/0x0BE.
+- `phy_i2c_init2` (block 103 after a wake-up): fixed pairs (36/40 = 72, 37/41 = 8, 44/48/45/49 =
+  136, 52/53 = 17, 54/55 = 0), the values of phy_param 0x167..0x16E into register pairs (4/5,
+  12/13, 6/7, 14/15, 20/21, 28, 22/23, 30/31; register 29 = 0x16D less 10, at least 5), register 56
+  = 255, register 2 bits 2..3 = 1; the RF PLL's registers 0 = 168, 11 = 72, 2 = 136.
+  `phy_i2c_bbtop_wakeup` runs it when block 103's registers 4 and 6 both read 16 (their power-on
+  value).
+- `bias_reg_set(on)`: block 106 registers 0 and 1 = 252 and 127 (package 1) or 124; off: both 119.
+- `i2c_bbpll_set`: BBPLL register 9 bits 2..3 = 3, bits 4..5 = 2, register 10 bits 0..1 = 1, read
+  back into phy_param 0x0D1/0x0D2; register 5 bit 7 off unless phy_param 0x2A6, read back into
+  0x2A1.
+
+## Tracking
+
+From libphy's `phy_track.o` (Apache-2.0). ESP-IDF calls `phy_param_track_tot(wifi, bt)` once a
+second (`CONFIG_ESP_PHY_PLL_TRACK_PERIOD_MS`); in the PHY's critical section, unless phy_param
+0x2A2..0x2A3 are set (tracking held):
+
+- RF PLL (phy_param 0x09C on): `rfpll_cap_track` when the temperature (0x092) moved more than 9
+  from the last calibration (0x094) and none is running (0x2A4): the hardware frequency sequencer
+  stopped (and waited for), 0x2A8 = 0, `rfpll_cap_correct` (debug 0x09B), 0x094 = 0x092, the ULP
+  code (if 0x09F is not 0), the sequencer on again.
+- ULP code (`ulp_code_track`): the code at the start (0x09F, read from block 97 register 4 by
+  `ulp_ext_code_set(1, ...)`, which also sets register 5 bit 6) plus the temperature change since
+  the start (0x094 - 0x2C6) / 8 up or / 6 down (C division, at most 15 either way) into block 97
+  register 6 when it differs from the current one (0x0A0; compared as int16 against the byte).
+- TX power (`ram_txpwr_cal_track(bt, apply, debug)`, Bluetooth only with `bt` and 0x09D, Wi-Fi with
+  `wifi`): the temperature clamped to 0x0AE..0x0B0 (Bluetooth 0x0B2..0x0B4) against the reference
+  (0x2C4; Wi-Fi with init_mode 1: 0x206, Bluetooth with init_mode 16: 0x208) gives a power
+  (`ram_temp_to_power`) once it moved 2 (4 when at least 8 from the reference) from the last
+  setting (0x096); else the last power (0x1FA). With `apply` and a power different from the
+  current (0x1FB Wi-Fi, 0x1FC Bluetooth), between ROM `rom_phy_bbpll_cal(1)` and `(0)`: 0x1FA,
+  0x096 and that power, then the gains (`ram_wifi_set_tx_gain(channel, 0)`,
+  `ram_bt_set_tx_gain(0)`).
+- Then a new temperature reading (`ram_tsens_temp_read`).
+- `txpwr_offset` (once at the start, flags bit 22): the supply in mV (`phy_get_vdd33`) into
+  phy_param 0x202..0x203 and, below 3300 mV, a TX power offset of (2 x (dB(mV) - dB(3300)) as int8
+  + 2) / 4 (ROM `rom_linear_to_db`, scale 3) into 0x201; 0x200 = 0.

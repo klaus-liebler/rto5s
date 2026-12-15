@@ -17,6 +17,9 @@
 //     heard on the neighbouring channels too),
 //   - neither libnet80211 nor libpp is in the image.
 //
+// After the scan it calls the PHY paths the start-up does not take (exercise_phy_paths), for the
+// phase-4 trace check (esp32s3_wifi_phy_trace_qemu, libphy against the own PHY code).
+//
 // Ends with "SELFTEST RESULT: PASS/FAIL (k/n)".
 #include <array>
 #include <cstddef>
@@ -32,6 +35,7 @@
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
 #include "rtos/port/esp32s3/wifi/phy_param.hpp"
+#include "rtos/port/esp32s3/wifi/phy_rom.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/wifi/frame.hpp"
@@ -45,6 +49,24 @@ namespace wifi = rtos::port::esp32s3::wifi;
 extern "C" {
 [[gnu::weak]] void ppTask(void*);
 [[gnu::weak]] int wifi_hw_start(int);
+}
+
+// PHY functions the start-up and the scan do not reach (libphy's in esp32s3_wifi_radio_libphy, the
+// own ones in esp32s3_wifi_radio): exercise_phy_paths calls them, so that the trace check compares
+// them too.
+extern "C" {
+void chip_v7_set_chan_offset(std::int16_t offset_khz) noexcept;
+void chip_v7_set_chan_ana(std::uint8_t channel) noexcept;
+std::int16_t rfpll_cap_correct(std::uint8_t debug, std::uint8_t stored) noexcept;
+std::uint16_t read_pll_cap() noexcept;
+void ram_write_pll_cap(std::uint16_t cap) noexcept;
+void pll_cap_mem_update(std::int16_t delta) noexcept;
+void get_rf_freq_cap(std::uint16_t mhz, std::int16_t offset_khz, std::uint8_t* divider, std::uint8_t* out) noexcept;
+void write_freq_mem_all(const std::uint8_t* data) noexcept;
+void phy_i2c_bbtop_wakeup() noexcept;
+void bias_reg_set(std::uint8_t on) noexcept;
+void ram_txpwr_cal_track(std::uint8_t bt, std::uint8_t apply, std::uint8_t debug) noexcept;
+void ulp_code_track(std::uint8_t debug) noexcept;
 }
 
 namespace {
@@ -141,6 +163,120 @@ void dump_phy_param(const char* stage) {
     }
 }
 
+/// The PHY paths the start-up and the scan do not take (docs/esp32s3-wifi-open.md, phase 4: the
+/// trace check compares libphy's and the own functions on them): frequency offsets, the PLL
+/// capacitor's correction from each comparator state and with the stored value, the capacitor of
+/// a frequency, the frequency memory moved and written back. Ends on the channel it started on,
+/// with the frequency memory as before. Results as "PHYPARAM paths-result" lines.
+/// The analog block 103 after a power-down (its registers 4 and 6 read 16), the bias block off and
+/// on, and the tracking with temperatures that make it act: the PLL capacitor (10 degrees since its
+/// calibration, its register 6 off the stored value), the ULP code (13 down since the start, twice:
+/// unchanged the second time, 17 up), the TX power of Wi-Fi and Bluetooth (30 up, with the fixed
+/// references of init_mode 1 and 16 too, and temperatures beyond the clamping range).
+void exercise_i2c_and_tracking() {
+    namespace pp = wifi::phy_param_field;
+    namespace rom = wifi::phy_rom;
+    phy_i2c_bbtop_wakeup();
+    rom::i2c_write(103, 0, 4, 16);
+    rom::i2c_write(103, 0, 6, 16);
+    phy_i2c_bbtop_wakeup();
+    bias_reg_set(0);
+    bias_reg_set(1);
+    const auto temperature = pp::get<std::int16_t>(pp::temperature);
+    const std::uint8_t track_rfpll = phy_param[0x09C];
+    const std::uint8_t track_bt = phy_param[0x09D];
+    const std::uint8_t mode = phy_param[pp::init_mode];
+    phy_param[0x09C] = 1;
+    phy_param[0x09D] = 1;
+    pp::put<std::int16_t>(pp::temperature_track, static_cast<std::int16_t>(temperature - 10));
+    ram_write_pll_cap(static_cast<std::uint16_t>(read_pll_cap() - 6));
+    pp::put<std::int16_t>(pp::temperature_reference_track, static_cast<std::int16_t>(temperature - 30));
+    wifi::phy_param_track_tot(true, true);  // also reads the temperature again
+    pp::put<std::int16_t>(pp::temperature, static_cast<std::int16_t>(temperature + 30));
+    ram_txpwr_cal_track(0, 0, 0);
+    ram_txpwr_cal_track(0, 1, 1);
+    ram_txpwr_cal_track(1, 1, 1);
+    phy_param[pp::init_mode] = 1;
+    pp::put<std::int16_t>(pp::temperature_init, static_cast<std::int16_t>(temperature - 20));
+    pp::put<std::int16_t>(pp::temperature, static_cast<std::int16_t>(temperature - 10));
+    ram_txpwr_cal_track(0, 1, 0);
+    phy_param[pp::init_mode] = 16;
+    pp::put<std::int16_t>(pp::temperature_init + 2, static_cast<std::int16_t>(temperature + 40));
+    ram_txpwr_cal_track(1, 1, 0);
+    phy_param[pp::init_mode] = mode;
+    std::array<std::uint8_t, 8> bounds{};  // the clamping ranges 0x0AE..0x0B4, made distinct
+    std::memcpy(bounds.data(), phy_param + 0x0AE, bounds.size());
+    pp::put<std::int16_t>(0x0AE, -30);
+    pp::put<std::int16_t>(0x0B0, 100);
+    pp::put<std::int16_t>(0x0B2, -20);
+    pp::put<std::int16_t>(0x0B4, 90);
+    for (const int t : {-200, 300, -200}) {
+        pp::put<std::int16_t>(pp::temperature, static_cast<std::int16_t>(t));
+        ram_txpwr_cal_track(0, 1, 0);
+        ram_txpwr_cal_track(1, 1, 0);
+    }
+    std::memcpy(phy_param + 0x0AE, bounds.data(), bounds.size());
+    const std::uint8_t ulp_init = phy_param[0x09F];
+    phy_param[0x09F] = 20;  // a start code the steps stay above
+    pp::put<std::int16_t>(pp::temperature_track,
+                          static_cast<std::int16_t>(pp::get<std::int16_t>(pp::temperature_copy) - 13));
+    ulp_code_track(1);
+    ulp_code_track(0);
+    pp::put<std::int16_t>(pp::temperature_track,
+                          static_cast<std::int16_t>(pp::get<std::int16_t>(pp::temperature_copy) + 17));
+    ulp_code_track(0);
+    phy_param[0x09F] = ulp_init;
+    phy_param[pp::init_mode] = mode;
+    phy_param[0x09C] = track_rfpll;
+    phy_param[0x09D] = track_bt;
+    pp::put<std::int16_t>(pp::temperature, temperature);
+}
+
+void exercise_phy_paths() {
+    std::array<std::uint32_t, 12> results{};
+    std::size_t n = 0;
+    chip_v7_set_chan_offset(37);
+    chip_v7_set_chan_offset(-1234);
+    chip_v7_set_chan_offset(0);
+    results[n++] = static_cast<std::uint16_t>(rfpll_cap_correct(1, 0));
+    const std::uint16_t cap = read_pll_cap();
+    ram_write_pll_cap(static_cast<std::uint16_t>(cap - 6));
+    results[n++] = static_cast<std::uint16_t>(rfpll_cap_correct(1, 0));
+    ram_write_pll_cap(static_cast<std::uint16_t>(cap + 8));
+    results[n++] = static_cast<std::uint16_t>(rfpll_cap_correct(1, 0));
+    results[n++] = static_cast<std::uint16_t>(rfpll_cap_correct(0, 1));
+    pll_cap_mem_update(5);
+    pll_cap_mem_update(-5);
+    std::array<std::uint8_t, 16> divider{};
+    std::array<std::uint8_t, 2> band{};
+    get_rf_freq_cap(2442, 100, divider.data(), band.data());
+    results[n++] = static_cast<std::uint32_t>(band[0]) << 8 | band[1];
+    results[n++] = static_cast<std::uint32_t>(divider[0]) << 16 | static_cast<std::uint32_t>(divider[1]) << 8 | divider[2];
+    // the frequency memory read out (0x0C4 entry, 0x0C0 data) and written back through
+    // write_freq_mem_all, whose bytes ROM rom_phy_byte_to_word joins (byte 0 lowest)
+    static std::array<std::uint8_t, 85 * 8> memory{};
+    volatile auto* const control = reinterpret_cast<volatile std::uint32_t*>(0x6000'E0C4);
+    volatile auto* const data = reinterpret_cast<volatile std::uint32_t*>(0x6000'E0C0);
+    for (std::size_t i = 0; i < 85; ++i) {
+        for (std::size_t w = 0; w < 2; ++w) {
+            *control = (*control & 0xFFFF'FF00u) | static_cast<std::uint8_t>(i * 3 + w);
+            const std::uint32_t word = *data;
+            for (std::size_t b = 0; b < 4; ++b) {
+                memory[i * 8 + w * 4 + b] = static_cast<std::uint8_t>(word >> (8 * b));
+            }
+        }
+    }
+    write_freq_mem_all(memory.data());
+    chip_v7_set_chan_ana(static_cast<std::uint8_t>(phy_param[wifi::phy_param_field::channel]));
+    exercise_i2c_and_tracking();
+    con::write("PHYPARAM paths-result");
+    for (std::size_t i = 0; i < n; ++i) {
+        con::write(" ");
+        con::write_hex(results[i]);
+    }
+    con::write("\n");
+}
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
@@ -184,6 +320,8 @@ void main_entry(void*) {
     report("beacons are heard on their own channel, none more than 4 channels away",
            on_channel > 0 && far_off == 0);
     dump_phy_param("scan");
+    exercise_phy_paths();
+    dump_phy_param("paths");
     report("neither libnet80211 nor libpp is linked", ppTask == nullptr && wifi_hw_start == nullptr);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");

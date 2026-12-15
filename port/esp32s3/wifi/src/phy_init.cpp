@@ -40,7 +40,7 @@ void txdc_cal_init(void* table, unsigned a, unsigned b, unsigned c);
 void pwdet_code_cal();
 void tx_cap_init();
 void freq_i2c_data_write();
-void txpwr_offset(unsigned a);
+void txpwr_offset() noexcept;
 void tx_pwctrl_init(unsigned a);
 void txiq_cal_init();
 void bt_tx_gain_init();
@@ -137,7 +137,7 @@ void bb_init() noexcept {
     pwdet_code_cal();
     tx_cap_init();
     freq_i2c_data_write();
-    txpwr_offset(0);
+    txpwr_offset();
     tx_pwctrl_init(0);
     txiq_cal_init();
     rom::fn<void()>(Fn::write_txrate_power_offset)();
