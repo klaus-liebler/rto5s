@@ -204,6 +204,11 @@ if(TARGET rtos_esp32s3_wifi)
         rtos_build_info(${target})  # firmware version and date on the system page
         rtos_esp32s3_slots_image(${target})
     endforeach()
+    # role-switch test: access point and station on console command, frames and states on the
+    # console (tools/wifi_cycle.py drives it and joins from the PC)
+    rtos_add_firmware(esp32s3_wifi_cycle SOURCES wifi_cycle.cpp LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    rtos_generated(esp32s3_wifi_cycle web/protocol)  # DualWifiControl's types come with the web manager's
     # demo app: the on-board I/O (apps/esp32s3/io_demo.cpp) - RGB LED (rtos::led on the RMT), BOOT
     # button, temperature sensor on the web page web/apps/esp32s3_io and over OPC UA (registers/*.cs);
     # the web manager's Wi-Fi, system and update pages. With a board (RTOS_BOARD): its certificates.
