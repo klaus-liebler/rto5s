@@ -213,8 +213,9 @@ void console_main(void*) {
             U::FIFO::write(static_cast<std::uint8_t>(b));
             busy = true;
         }
-        // receive: a command line
-        while (((U::STATUS::read() >> s3::uart_detail::rxfifo_cnt_shift) & s3::uart_detail::fifo_cnt_mask) != 0) {
+        // receive: a command line; while the network thread has not taken the last one, the
+        // next waits in the UART's RX FIFO (128 bytes) instead of being dropped
+        while (!command_ready.load(std::memory_order_acquire) && ((U::STATUS::read() >> s3::uart_detail::rxfifo_cnt_shift) & s3::uart_detail::fifo_cnt_mask) != 0) {
             const char c = static_cast<char>(U::FIFO::read() & 0xFF);
             if (c == '\r' || c == '\n') {
                 if (length != 0 && !command_ready.load(std::memory_order_acquire)) {

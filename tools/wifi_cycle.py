@@ -258,7 +258,7 @@ def leg_ap(board: Board, interface: str, timeout: float) -> dict:
     mark = board.mark()
     t0 = time.time()
     board.send("ap")
-    r: dict = {"leg": "ap", "start": dt.datetime.fromtimestamp(t0).isoformat(timespec="seconds")}
+    r: dict = {"leg": "ap", "start": dt.datetime.fromtimestamp(t0).isoformat(timespec="seconds"), "notes": []}
     if not board.wait_for(r" EV ap up| OK ap", mark, 10):
         r["error"] = "board: no access point"
         return r
@@ -290,7 +290,7 @@ def leg_sta(board: Board, interface: str, home: str, password: str, timeout: flo
     mark = board.mark()
     t0 = time.time()
     board.send(f"sta {home} {password}")
-    r: dict = {"leg": "sta", "start": dt.datetime.fromtimestamp(t0).isoformat(timespec="seconds")}
+    r: dict = {"leg": "sta", "start": dt.datetime.fromtimestamp(t0).isoformat(timespec="seconds"), "notes": []}
     pc_connect(home, interface)
     hit = board.wait_for(r" EV sta (connected|failed)", mark, timeout)
     address = ""
