@@ -23,8 +23,10 @@
 #include <contracts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 
+#include "rtos/log/log.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/sync/message_queue.hpp"
 #include "rtos/sync/object_pool.hpp"
@@ -349,6 +351,32 @@ void test_cycle_counter() {
 }
 
 // ---------------------------------------------------------------------------
+// 12. stdout/stderr into the log journal (rtos/log/stdio_retarget.hpp): the start-up's printf
+//     and _write replace the C library's, which would print nothing (nosys _write) and want a
+//     heap for the FILE buffer. printf goes the direct way; fprintf(stderr) goes through the
+//     library's unbuffered FILE (its buffer allocation fails: no heap) to _write, char by char.
+// ---------------------------------------------------------------------------
+
+void test_stdout_to_journal() {
+    namespace lg = rtos::log;
+    static lg::Journal<4, 32> journal;
+    lg::set_sink(journal.sink(nullptr));
+    std::printf("stdout %d", 42);
+    std::printf("!\n");
+    std::fprintf(stderr, "err %s\n", "x");
+    lg::set_sink({});
+
+    lg::Cursor cursor = journal.oldest();
+    lg::Record record;
+    std::array<char, 32> text{};
+    std::uint32_t lost = 0;
+    bool ok = journal.read(cursor, record, text, lost) && record.text == "stdout 42!" && record.level == lg::Level::Info;
+    ok = ok && journal.read(cursor, record, text, lost) && record.text == "err x" && record.level == lg::Level::Warn;
+    ok = ok && !journal.read(cursor, record, text, lost);
+    report("printf/fprintf(stderr) into the log journal", ok);
+}
+
+// ---------------------------------------------------------------------------
 
 void runner_main(void*) {
     test_priority_preemption();
@@ -362,6 +390,7 @@ void runner_main(void*) {
     test_queue_from_isr();
     test_pool_free_from_zero_latency_isr();
     test_cycle_counter();
+    test_stdout_to_journal();
     target_tests();
     finish();
 }

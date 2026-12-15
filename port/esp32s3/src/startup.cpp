@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/log/stdio_retarget.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
 #include "rtos/port/xtensa/core.hpp"
