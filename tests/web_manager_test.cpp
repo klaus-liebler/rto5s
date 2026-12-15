@@ -11,7 +11,11 @@
 #include <string>
 #include <vector>
 
+#include "nor_flash.hpp"
+#include "update_file_fixture.hpp"
 #include "rtos/web/manager.hpp"
+#include "rtos/web/system_plugin.hpp"
+#include "rtos/web/update_upload.hpp"
 #include "rtos/web/wifi_manager.hpp"
 
 namespace {
@@ -22,6 +26,25 @@ using rtos::web::StaState;
 struct FakeServer {
     using SessionId = std::uint8_t;
     static constexpr std::size_t max_message = 1536;
+    // what UpdateUpload needs of HttpsServer
+    struct ApiRequest {
+        SessionId id = 0;
+        std::string_view path;
+        std::string_view cookie;
+    };
+    struct ApiResponse {
+        std::string_view status = "200 OK";
+        std::string body;
+        void write(std::string_view t) noexcept { body += t; }
+    };
+    struct UploadHandler {
+        void* context = nullptr;
+        std::string_view prefix;
+        bool (*begin)(void*, const ApiRequest&, std::uint64_t, ApiResponse&) noexcept = nullptr;
+        bool (*data)(void*, SessionId, std::span<const std::byte>, ApiResponse&) noexcept = nullptr;
+        void (*end)(void*, SessionId, ApiResponse&) noexcept = nullptr;
+        void (*cancel)(void*, SessionId) noexcept = nullptr;
+    };
     struct WebSocketHandler {
         void* context = nullptr;
         void (*opened)(void* context, SessionId id) noexcept = nullptr;
@@ -377,6 +400,193 @@ TEST(WifiManager, InvalidCredentialsAreRefused) {
     EXPECT_EQ(f.server.sent[0].header().flags, WsProtocol::FLAG_ERROR);
     EXPECT_EQ(f.server.sent[1].header().correlationId, 10);
     EXPECT_EQ(f.wifi.connects, 0);
+}
+
+// ---- system plugin and update upload ----------------------------------------------------------------
+
+namespace si = WsProtocol::systeminfo;
+using namespace test::update_file;
+using RecordFlash = test::Nor<4096, 2, 4>;
+using SlotFlash = test::Nor<4096, 2 * 9, 4>;
+using PackageFlash = test::Nor<4096, 2 * 5, 4>;
+using Fw = rtos::update::FirmwareSlots<RecordFlash, SlotFlash>;
+using Pkg = rtos::update::PackageSlots<PackageFlash>;
+
+struct FakePort {
+    rtos::web::SystemFacts f{.firmware_name = "webmanager", .firmware_version = "1.0", .firmware_date = "2026-12-01",
+                             .compat = compat(1), .packages = true, .chip_model = "ESP32-S3", .chip_revision = 2,
+                             .chip_cores = 2, .cpu_hz = 240'000'000, .flash_size = 8 << 20, .ram_size = 512 * 1024,
+                             .ram_used = 300'000, .mac_wifi_sta = {0x7c, 0xdf, 0xa1, 0, 0, 1}};
+    int restarts = 0;
+    const rtos::web::SystemFacts& facts() const noexcept { return f; }
+    std::int64_t uptime_s() const noexcept { return 42; }
+    std::int64_t epoch_s() const noexcept { return 1'765'800'000; }
+    float temperature_c() const noexcept { return 41.5f; }
+    void restart() noexcept { ++restarts; }
+};
+
+constexpr std::array<rtos::web::Region, 4> layout{{
+    {.label = "boot", .kind = rtos::web::RegionKind::boot, .slot = 0, .offset = 0, .size = 0x10000},
+    {.label = "app0", .kind = rtos::web::RegionKind::firmware_slot, .slot = 0, .offset = 0x20000, .size = 9 * 4096},
+    {.label = "app1", .kind = rtos::web::RegionKind::firmware_slot, .slot = 1, .offset = 0x29000, .size = 9 * 4096},
+    {.label = "pkg0", .kind = rtos::web::RegionKind::package_slot, .slot = 0, .offset = 0x32000, .size = 5 * 4096},
+}};
+
+using System = rtos::web::SystemPlugin<FakePort, Fw, Pkg>;
+using Upload = rtos::web::UpdateUpload<FakeServer, Fw, Pkg>;
+
+struct Device {
+    FakeServer server;
+    FakePort port;
+    RecordFlash records;
+    SlotFlash slots;
+    PackageFlash packages;
+    Fw fw{records, slots, 0};
+    Pkg pkg{packages};
+    System system{port, layout, &fw, &pkg, &clock_ms};
+    rtos::web::Manager<FakeServer, System> manager{system};
+    Upload upload{&fw, &pkg, {.product = "webmanager", .chip = "esp32s3"},
+                  {.magic = rtos::update::rto5s_magic, .target = "node1", .compat = compat(1), .max_firmware = 0, .max_package = 0}};
+    int commits = 0;
+
+    Device() {
+        now_ms = 1000;
+        pkg.mount(port.f.compat);
+        server.handler = manager.websocket_handler();
+        manager.attach(server, server.open.size());
+        server.connect(0);
+        upload.on_committed([](void* c, const rtos::update::ReceiveResult&) noexcept { ++static_cast<Device*>(c)->commits; }, this);
+    }
+    FakeServer::ApiResponse post(const std::vector<std::byte>& file, std::string_view path = "/upload/update", std::size_t chunk = 1500) {
+        const auto h = upload.handler();
+        FakeServer::ApiResponse out;
+        if (!h.begin(h.context, {.id = 1, .path = path, .cookie = ""}, file.size(), out)) {
+            return out;
+        }
+        for (std::size_t at = 0; at < file.size(); at += chunk) {
+            if (!h.data(h.context, 1, std::span(file).subspan(at, std::min(chunk, file.size() - at)), out)) {
+                return out;
+            }
+        }
+        h.end(h.context, 1, out);
+        return out;
+    }
+    si::ResponseSystemData::Payload system_data(std::vector<si::PartitionInfo::Payload>& parts) {
+        server.sent.clear();
+        std::array<std::uint8_t, 8> frame{};
+        WsProtocol::WriteHeader(frame.data(), si::NAMESPACE_ID, si::RequestSystemData::TYPE_ID, 11, 0);
+        server.receive(0, frame);
+        si::ResponseSystemData::Payload p{};
+        EXPECT_EQ(server.sent.size(), 1u);
+        const auto& f = server.sent.at(0).frame;
+        EXPECT_TRUE(si::ResponseSystemData::Decode(f.data(), f.size(), p));
+        EXPECT_TRUE(si::DecodeResponseSystemDataPartitionsElements(p.partitionsData, p.partitionsDataSize, p.partitionsCount,
+                                                                   [&](const si::PartitionInfo::Payload& x) { parts.push_back(x); }));
+        return p;
+    }
+};
+
+TEST(SystemPlugin, ShowsFirmwareChipAndFlashLayout) {
+    Device d;
+    std::vector<si::PartitionInfo::Payload> parts;
+    const auto p = d.system_data(parts);
+    EXPECT_STREQ(p.firmwareName, "webmanager");
+    EXPECT_STREQ(p.chipModel, "ESP32-S3");
+    EXPECT_EQ(p.cpuHz, 240'000'000u);
+    EXPECT_FLOAT_EQ(p.chipTemperature, 41.5f);
+    EXPECT_EQ(p.macAddressWifiSta.v[0], 0x7c);
+    EXPECT_EQ(std::string(p.compatId).substr(0, 4), "0101");
+    EXPECT_EQ(std::string(p.compatId).size(), 64u);
+    EXPECT_FALSE(p.firmwarePendingVerify);
+    ASSERT_EQ(parts.size(), 4u);
+    EXPECT_STREQ(parts[0].label, "boot");
+    EXPECT_EQ(parts[1].state, si::SlotState::Valid);  // the running one, flashed by cable
+    EXPECT_TRUE(parts[1].running);
+    EXPECT_STREQ(parts[1].appVersion, "1.0");
+    EXPECT_EQ(parts[2].state, si::SlotState::Empty);
+    EXPECT_EQ(parts[3].state, si::SlotState::Empty);
+}
+
+TEST(SystemPlugin, UploadedFirmwareAndPackageShowUpAndConfirm) {
+    Device d;
+    const auto r = d.post(make_file({info_part(info("webmanager", "esp32s3", "2.0")), {section::firmware, pattern(20'000, 1)}}, compat(2)));
+    EXPECT_EQ(r.status, "200 OK");
+    EXPECT_EQ(r.body, R"({"ok":true,"firmware":true,"package":false})");
+    const auto r2 = d.post(make_file({{0x0001, pattern(3000, 2)}}, compat(1), "node1"));
+    EXPECT_EQ(r2.body, R"({"ok":true,"firmware":false,"package":true})");
+    EXPECT_EQ(d.commits, 2);
+    d.pkg.mount(d.port.f.compat);
+    std::vector<si::PartitionInfo::Payload> parts;
+    (void)d.system_data(parts);
+    EXPECT_EQ(parts[2].state, si::SlotState::Fresh);
+    EXPECT_STREQ(parts[2].appVersion, "2.0");
+    EXPECT_EQ(parts[2].sequence, 1u);
+    EXPECT_EQ(parts[3].state, si::SlotState::Valid);
+    EXPECT_TRUE(parts[3].running);
+    EXPECT_STREQ(parts[3].appName, "test");
+    EXPECT_STREQ(parts[3].appDate, "2025-12-15");  // created_unix of the fixture
+
+    // the boot stage starts slot 1; the new firmware reports pending and confirms itself
+    const auto decision = rtos::update::select(d.fw.record());
+    ASSERT_TRUE(decision.write);
+    ASSERT_TRUE(d.fw.write_record(*decision.write));
+    Fw fw1{d.records, d.slots, 1};
+    System system1{d.port, layout, &fw1, &d.pkg, &clock_ms};
+    rtos::web::Manager<FakeServer, System> manager1{system1};
+    FakeServer server1;
+    server1.handler = manager1.websocket_handler();
+    manager1.attach(server1, 4);
+    server1.connect(0);
+    std::array<std::uint8_t, 8> frame{};
+    WsProtocol::WriteHeader(frame.data(), si::NAMESPACE_ID, si::RequestConfirmFirmware::TYPE_ID, 12, 0);
+    EXPECT_TRUE(fw1.pending_verify());
+    server1.receive(0, frame);
+    ASSERT_EQ(server1.sent.size(), 1u);
+    si::ResponseConfirmFirmware::Payload c{};
+    ASSERT_TRUE(si::ResponseConfirmFirmware::Decode(server1.sent[0].frame.data(), server1.sent[0].frame.size(), c));
+    EXPECT_TRUE(c.success);
+    EXPECT_FALSE(fw1.pending_verify());
+}
+
+TEST(SystemPlugin, RestartComesAfterTheDelay) {
+    Device d;
+    std::array<std::uint8_t, 8> frame{};
+    WsProtocol::WriteHeader(frame.data(), si::NAMESPACE_ID, si::RequestRestart::TYPE_ID, 0, 0);
+    d.server.receive(0, frame);
+    EXPECT_TRUE(d.server.sent.empty());
+    d.system.service();
+    EXPECT_EQ(d.port.restarts, 0);
+    now_ms += 500;
+    d.system.service();
+    EXPECT_EQ(d.port.restarts, 1);
+    d.system.service();
+    EXPECT_EQ(d.port.restarts, 1);
+}
+
+TEST(UpdateUpload, RefusesForeignDamagedAndConcurrentUploads) {
+    Device d;
+    auto r = d.post(make_file({{0x0001, pattern(3000, 3)}}, compat(9)));
+    EXPECT_EQ(r.status, "422 Unprocessable Content");
+    EXPECT_EQ(r.body, R"({"ok":false,"error":"package does not fit this firmware: build package and firmware together"})");
+    auto damaged = make_file({info_part(info()), {section::firmware, pattern(9000, 4)}}, compat(2));
+    damaged.back() ^= std::byte{1};
+    EXPECT_EQ(d.post(damaged).body, R"({"ok":false,"error":"checksum wrong: file damaged in transfer"})");
+    EXPECT_EQ(d.post(make_file({info_part(info()), {section::firmware, pattern(Fw::max_image + 1, 5)}}, compat(2))).status,
+              "413 Content Too Large");
+    EXPECT_EQ(d.commits, 0);
+
+    // a second upload while one runs
+    const auto h = d.upload.handler();
+    const auto file = make_file({{0x0001, pattern(3000, 6)}}, compat(1));
+    FakeServer::ApiResponse out;
+    ASSERT_TRUE(h.begin(h.context, {.id = 1, .path = "/upload/update", .cookie = ""}, file.size(), out));
+    ASSERT_TRUE(h.data(h.context, 1, std::span(file).first(500), out));
+    FakeServer::ApiResponse second;
+    EXPECT_FALSE(h.begin(h.context, {.id = 2, .path = "/upload/update", .cookie = ""}, file.size(), second));
+    EXPECT_EQ(second.status, "409 Conflict");
+    h.cancel(h.context, 1);  // the first connection broke
+    EXPECT_FALSE(d.upload.busy());
+    EXPECT_EQ(d.post(file).status, "200 OK");
 }
 
 }  // namespace

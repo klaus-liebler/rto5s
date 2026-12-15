@@ -70,6 +70,8 @@ struct TcpPeer {
     std::uint16_t port = 0;
     std::uint16_t server_port = 0;
     std::uint32_t snd_nxt = 1000;
+    std::uint32_t snd_una = 1000;   ///< the device acknowledged up to here
+    std::uint16_t window = 65535;   ///< the device's receive window (from its last segment)
     std::uint32_t rcv_nxt = 0;
     bool established = false;
     bool fin = false;
@@ -82,6 +84,7 @@ struct Client {
     TcpPeer peer;
     std::string path = "/blob";
     std::string request;  ///< the whole request instead of GET <path> (API tests)
+    std::size_t written = 0;  ///< bytes of the request wolfSSL took (in records of up to 4 KB)
     WOLFSSL* ssl = nullptr;
     std::deque<std::byte> out;  ///< TLS bytes waiting to be sent
     enum class State { Connecting, Request, Reading, Done, Failed } state = State::Connecting;
@@ -284,6 +287,10 @@ protected:
                 peer->reset = true;
                 continue;
             }
+            if (f.flags() & tcp_flag::ack) {
+                peer->snd_una = f.ack();
+                peer->window = f.window();
+            }
             bool ack = false;
             if ((f.flags() & tcp_flag::syn) && !peer->established) {
                 peer->established = true;
@@ -330,7 +337,15 @@ protected:
                     }
                     break;
                 case Client::State::Request:
-                    if (wolfSSL_write(c.ssl, request.data(), static_cast<int>(request.size())) > 0) {
+                    while (c.written < request.size()) {
+                        const int n = wolfSSL_write(c.ssl, request.data() + c.written,
+                                                    static_cast<int>(std::min<std::size_t>(request.size() - c.written, 4096)));
+                        if (n <= 0) {
+                            break;
+                        }
+                        c.written += static_cast<std::size_t>(n);
+                    }
+                    if (c.written == request.size()) {
                         c.state = Client::State::Reading;
                     }
                     break;
@@ -355,9 +370,17 @@ protected:
                 case Client::State::Done:
                 case Client::State::Failed: break;
             }
-            if (!c.out.empty()) {
-                const std::vector<std::byte> data(c.out.begin(), c.out.end());
-                c.out.clear();
+            // only what the device's window takes, in full segments (an upload is larger than the
+            // window; the device keeps a few segments per connection, and the peer never retransmits)
+            const std::uint32_t in_flight = c.peer.snd_nxt - c.peer.snd_una;
+            const std::size_t room = c.peer.window > in_flight ? c.peer.window - in_flight : 0;
+            std::size_t n = std::min(c.out.size(), room);
+            if (n < c.out.size()) {
+                n -= n % 1460;
+            }
+            if (n != 0) {
+                const std::vector<std::byte> data(c.out.begin(), c.out.begin() + static_cast<std::ptrdiff_t>(n));
+                c.out.erase(c.out.begin(), c.out.begin() + static_cast<std::ptrdiff_t>(n));
                 send(c.peer, data);
             }
         }
@@ -460,6 +483,176 @@ protected:
     std::uint32_t max_bulk_active = 0;
     std::size_t min_pool_available = 1000;
 };
+
+// ---- uploads --------------------------------------------------------------------------------------
+
+/// Takes the body of POST /upload/...; /upload/refuse is refused at the head, `stop_after` bytes
+/// stop it in the middle.
+struct FakeUpload {
+    int begins = 0, ends = 0, cancels = 0;
+    std::string path, cookie;
+    std::uint64_t length = 0;
+    std::vector<std::byte> received;
+    std::size_t stop_after = static_cast<std::size_t>(-1);
+
+    static bool begin(void* ctx, const Server::ApiRequest& r, std::uint64_t length, Server::ApiResponse& out) noexcept {
+        auto& self = *static_cast<FakeUpload*>(ctx);
+        ++self.begins;
+        self.path = std::string(r.path);
+        self.length = length;
+        const auto c = r.header("Cookie");
+        self.cookie = c ? std::string(*c) : "";
+        if (r.path == "/upload/refuse") {
+            out.status = "401 Unauthorized";
+            out.write(R"({"error":"login"})");
+            return false;
+        }
+        return true;
+    }
+    static bool data(void* ctx, Server::SessionId, std::span<const std::byte> bytes, Server::ApiResponse& out) noexcept {
+        auto& self = *static_cast<FakeUpload*>(ctx);
+        self.received.insert(self.received.end(), bytes.begin(), bytes.end());
+        if (self.received.size() >= self.stop_after) {
+            out.status = "422 Unprocessable Content";
+            out.write(R"({"error":"bad file"})");
+            return false;
+        }
+        return true;
+    }
+    static void end(void* ctx, Server::SessionId, Server::ApiResponse& out) noexcept {
+        auto& self = *static_cast<FakeUpload*>(ctx);
+        ++self.ends;
+        out.write(R"({"ok":true})");
+    }
+    static void cancel(void* ctx, Server::SessionId) noexcept { ++static_cast<FakeUpload*>(ctx)->cancels; }
+};
+
+class HttpsUpload : public HttpsFairness {
+protected:
+    static constexpr std::size_t upload_size = 64 * 1024 + 123;
+
+    void SetUp() override {
+        HttpsFairness::SetUp();
+        server.set_upload({.context = &upload, .prefix = "/upload/", .begin = &FakeUpload::begin,
+                           .data = &FakeUpload::data, .end = &FakeUpload::end, .cancel = &FakeUpload::cancel});
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            body[i] = static_cast<char>(i * 13 + (i >> 9));
+        }
+    }
+    Client& start(std::string_view path, std::string_view extra = "") {
+        Client& c = add_client();
+        c.request = "POST " + std::string(path) + " HTTP/1.1\r\nHost: fcu.local\r\nOrigin: https://fcu.local\r\n" +
+                    std::string(extra) + "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+        return c;
+    }
+    /// Runs until the client is done; the most body bytes the handler got in one pass.
+    std::size_t run(Client& c) {
+        std::size_t most = 0, before = upload.received.size();
+        for (int i = 0; i < 20'000 && c.state != Client::State::Done && !c.peer.reset && !c.peer.fin; ++i) {
+            pass();
+            most = std::max(most, upload.received.size() - before);
+            before = upload.received.size();
+        }
+        for (int i = 0; i < 50; ++i) {
+            pass();  // the FIN of a closing connection
+        }
+        return most;
+    }
+    std::string body = std::string(upload_size, '\0');
+    FakeUpload upload;
+};
+
+TEST_F(HttpsUpload, BodyStreamsToTheHandlerInBoundedSteps) {
+    Client& c = start("/upload/firmware", "Cookie: s=ok\r\n");
+    const std::size_t most = run(c);
+    ASSERT_EQ(c.state, Client::State::Done) << c.response;
+    EXPECT_EQ(c.response.rfind("HTTP/1.1 200 OK", 0), 0u) << c.response;
+    EXPECT_EQ(c.response.substr(c.response.find("\r\n\r\n") + 4), R"({"ok":true})");
+    EXPECT_EQ(upload.path, "/upload/firmware");
+    EXPECT_EQ(upload.cookie, "s=ok");
+    EXPECT_EQ(upload.length, upload_size);
+    ASSERT_EQ(upload.received.size(), upload_size);
+    EXPECT_EQ(std::memcmp(upload.received.data(), body.data(), upload_size), 0);
+    EXPECT_EQ(upload.ends, 1);
+    EXPECT_EQ(upload.cancels, 0);
+    EXPECT_LE(most, HttpsServerConfig{}.upload_quantum_bytes);  // one step per pass, bounded
+    EXPECT_EQ(server.tls_failures(), 0u);
+}
+
+// The fairness rule for uploads (service.hpp): the body is background work, so a request that
+// arrives while an upload streams is answered in the same pass.
+TEST_F(HttpsUpload, RequestIsAnsweredWhileAnUploadStreams) {
+    connect(echo_peer, echo_port);
+    Client& c = start("/upload/firmware");
+    for (int i = 0; i < 20'000 && upload.received.size() < 16 * 1024; ++i) {
+        pass();
+    }
+    ASSERT_GE(upload.received.size(), 16u * 1024) << "window " << c.peer.window << " in flight " << (c.peer.snd_nxt - c.peer.snd_una)
+        << " out " << c.out.size() << " written " << c.written << " state " << int(c.state);
+    ASSERT_LT(upload.received.size(), upload_size);
+    for (int round = 0; round < 3; ++round) {
+        const std::vector<Sent> sent = echo_round_trip();
+        const bool answered = std::ranges::any_of(sent, [](const Sent& s) { return s.src_port == echo_port && s.payload > 0; });
+        EXPECT_TRUE(answered) << "round " << round;
+    }
+    run(c);
+    EXPECT_EQ(upload.received.size(), upload_size);
+    EXPECT_EQ(upload.ends, 1);
+}
+
+TEST_F(HttpsUpload, RefusalAnswersAtOnceAndClosesWithoutReadingTheBody) {
+    Client& c = start("/upload/refuse");
+    run(c);
+    EXPECT_EQ(c.response.rfind("HTTP/1.1 401 Unauthorized", 0), 0u) << c.response;
+    EXPECT_NE(c.response.find("Connection: close"), std::string::npos);
+    EXPECT_TRUE(upload.received.empty());
+    EXPECT_EQ(upload.ends, 0);
+    EXPECT_TRUE(c.peer.fin);
+}
+
+TEST_F(HttpsUpload, HandlerStopsTheBodyInTheMiddle) {
+    upload.stop_after = 10'000;
+    Client& c = start("/upload/firmware");
+    run(c);
+    EXPECT_EQ(c.response.rfind("HTTP/1.1 422", 0), 0u) << c.response;
+    EXPECT_LT(upload.received.size(), upload_size);
+    EXPECT_EQ(upload.ends, 0);
+    EXPECT_TRUE(c.peer.fin);
+}
+
+TEST_F(HttpsUpload, LargeBodiesElsewhereAre413AndCrossOriginUploads403) {
+    Client& other = add_client();
+    other.request = "POST /api/login HTTP/1.1\r\nHost: fcu.local\r\nContent-Length: 5000\r\n\r\n" + std::string(5000, 'x');
+    run(other);
+    EXPECT_EQ(other.response.rfind("HTTP/1.1 413", 0), 0u) << other.response;
+    Client& cross = add_client();
+    cross.request = "POST /upload/firmware HTTP/1.1\r\nHost: fcu.local\r\nOrigin: https://evil.example\r\n"
+                    "Content-Length: 5000\r\n\r\n" + std::string(5000, 'x');
+    run(cross);
+    EXPECT_EQ(cross.response.rfind("HTTP/1.1 403", 0), 0u) << cross.response;
+    EXPECT_EQ(upload.begins, 0);
+}
+
+TEST_F(HttpsUpload, ConnectionLostDuringTheBodyCancels) {
+    Client& c = start("/upload/firmware");
+    for (int i = 0; i < 20'000 && upload.received.size() < 8 * 1024; ++i) {
+        pass();
+    }
+    ASSERT_GE(upload.received.size(), 8u * 1024);
+    c.out.clear();  // the browser tab closed: nothing more comes
+    c.state = Client::State::Failed;
+    for (int i = 0; i < 100; ++i) {
+        pass();
+    }
+    EXPECT_EQ(upload.cancels, 0);  // a slow client is no lost client yet
+    now += HttpsServerConfig{}.keep_alive_timeout_ms;
+    for (int i = 0; i < 10; ++i) {
+        pass();
+    }
+    EXPECT_EQ(upload.cancels, 1);
+    EXPECT_EQ(upload.ends, 0);
+    EXPECT_GE(server.timeouts(), 1u);
+}
 
 TEST_F(HttpsFairness, ParallelDownloadsCompleteByteExact) {
     for (int i = 0; i < 5; ++i) {

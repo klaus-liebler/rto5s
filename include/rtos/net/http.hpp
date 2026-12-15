@@ -2,9 +2,11 @@
 //
 // HTTP/1.1 request head parser (RFC 9112), zero copy: bytes are appended to a
 // fixed buffer and the request line and headers are string_views into it.
-// Bodies: Content-Length only, and only as large as the buffer left after the head (small API
-// requests such as a login); Transfer-Encoding is refused (no chunked bodies, and no request
-// smuggling between two length headers), as is a second or non-numeric Content-Length.
+// Bodies: Content-Length only; Transfer-Encoding is refused (no chunked bodies, and no request
+// smuggling between two length headers), as is a second or non-numeric Content-Length. A body that
+// fits the buffer left after the head is part of the request (small API requests such as a login);
+// a larger one ends parsing with TooLarge and streamable(): the head is valid, the caller reads the
+// body itself (an upload: buffered_body() first, then the connection) and calls next() after it.
 #pragma once
 
 #include <array>
@@ -104,8 +106,12 @@ public:
         return state_;
     }
 
-    /// Prepare for the next request on a persistent connection (keeps pipelined bytes).
+    /// Prepare for the next request on a persistent connection (keeps pipelined bytes; after a
+    /// streamed body, none were buffered).
     void next() noexcept {
+        if (used_ < head_size_ + body_size_) {  // the body went past the buffer (streamable())
+            used_ = head_size_ = body_size_ = 0;
+        }
         const std::size_t consumed = head_size_ + body_size_;
         const std::size_t rest = used_ - consumed;
         for (std::size_t i = 0; i < rest; ++i) {
@@ -122,6 +128,13 @@ public:
     }
 
     [[nodiscard]] State state() const noexcept { return state_; }
+    /// TooLarge because of the body only: the head (method, target, headers) is valid, the body
+    /// (content_length() bytes) starts with buffered_body().
+    [[nodiscard]] bool streamable() const noexcept { return state_ == State::TooLarge && head_size_ != 0; }
+    [[nodiscard]] std::size_t content_length() const noexcept { return body_size_; }
+    [[nodiscard]] std::string_view buffered_body() const noexcept {
+        return head_size_ == 0 ? std::string_view{} : std::string_view(buffer_.data() + head_size_, used_ - head_size_);
+    }
     [[nodiscard]] std::string_view method() const noexcept { return method_; }
     [[nodiscard]] std::string_view target() const noexcept { return target_; }
     [[nodiscard]] std::string_view version() const noexcept { return version_; }
@@ -197,7 +210,7 @@ private:
                 continue;
             }
             const std::string_view v = headers_[i].value;
-            if (seen || v.empty() || v.size() > 6) {
+            if (seen || v.empty() || v.size() > 9) {  // up to 999 999 999: an upload fits
                 return false;
             }
             for (char ch : v) {
