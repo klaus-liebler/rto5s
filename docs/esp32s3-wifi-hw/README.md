@@ -9,6 +9,7 @@ name, esp32-open-mac's publications, or the instruction that tests a bit (where 
 - `phy.md`: the PHY start-up, the status bits it waits for, what QEMU models.
 - `mac.md`: the MAC's start-up, the registers it touches, TX of a probe request.
 - `dma.md`: RX/TX descriptors, the TX slot, RX classification, interrupt registers.
+- `iq.md`: the baseband I/Q capture (dump engine), its sources and the first results.
 
 ## Recording a trace
 

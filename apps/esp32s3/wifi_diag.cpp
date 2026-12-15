@@ -15,9 +15,20 @@
 //      requests to its BSSID: the MAC's TX result (acknowledged, retries, lost) and the probe
 //      responses that came back - both directions of the link.
 //
+//   3. Baseband I/Q on that channel (iq_capture.hpp: the MAC's dump engine, the receiver's
+//      converter output before any filtering): for each rate (80, 40, 16 MS/s) `iq_snapshots`
+//      captures of `iq_words` samples. Per rate: level (dBFS) of the quietest, the median and the
+//      loudest capture, DC offset, I/Q amplitude and phase imbalance (of the loudest: a frame is a
+//      circular signal; the quietest one's is skewed by narrow interferers), clipping, AGC gain
+//      indices, words the engine left; then the spectrum of
+//      the quietest (the noise and interference) and of the loudest capture (a frame) in 32 bands
+//      and the frame's occupied bandwidth (bands within 20 dB of its peak) - ~20 MHz for every
+//      rate if the rates are right.
+//
 // Output: plain text on UART0, ends with "DIAG DONE".
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
@@ -32,10 +43,12 @@
 #include "rtos/port/esp32s3/rng.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
+#include "rtos/port/esp32s3/wifi/iq_capture.hpp"
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/wifi/frame.hpp"
+#include "rtos/wifi/iq.hpp"
 
 #ifndef RTOS_WIFI_DIAG_LIBPHY
 #define RTOS_WIFI_DIAG_LIBPHY 0
@@ -340,6 +353,131 @@ void focus(const Heard& target) {
           static_cast<unsigned long>(watched_responses * 100 / probes));
 }
 
+// ---- 3. baseband I/Q ----------------------------------------------------------------------------
+constexpr std::size_t iq_words = 4096;
+constexpr unsigned iq_snapshots = 24;
+constexpr std::size_t fft_n = 256;
+std::array<w::iq::IqSample, iq_words> iq_samples;
+std::array<w::iq::IqSample, iq_words> iq_loudest, iq_quietest;
+std::array<std::complex<float>, fft_n> fft_work;
+std::array<float, fft_n> fft_db;
+
+std::size_t unpack(std::span<const std::uint32_t> words, std::array<w::iq::IqSample, iq_words>& out, std::size_t& markers) {
+    markers = 0;
+    for (std::size_t k = 0; k < words.size(); ++k) {
+        if (words[k] == wifi::IqCapture::marker) ++markers;
+        out[k] = wifi::iq_unpack(words[k]);
+    }
+    return words.size();
+}
+
+/// A number with `decimals` decimals as text (the C library's printf has no floating point); 16
+/// at a time stay valid.
+const char* num(float v, int decimals = 1) {
+    static std::array<std::array<char, 16>, 16> ring;
+    static unsigned at;
+    auto& b = ring[at++ % ring.size()];
+    const long scale = decimals == 2 ? 100 : 10;
+    const long t = std::lround(v * static_cast<float>(scale));
+    const long a = t < 0 ? -t : t;
+    std::snprintf(b.data(), b.size(), decimals == 2 ? "%s%ld.%02ld" : "%s%ld.%ld", t < 0 ? "-" : "+", a / scale, a % scale);
+    return b.data();
+}
+
+void print_stats(const char* what, const w::iq::Stats& s) {
+    print("  %-8s level %s dBFS, DC I %s Q %s LSB (%s dBFS), imbalance %s dB %s deg, peak %d, clipped %u, "
+          "gain index %u..%u (mostly %u)\n",
+          what, num(s.power_dbfs), num(s.dc_i), num(s.dc_q), num(s.dc_dbfs), num(s.amplitude_imbalance_db, 2),
+          num(s.phase_imbalance_deg), s.peak, static_cast<unsigned>(s.clipped), s.gain_min, s.gain_max, s.gain_mode);
+}
+
+/// The spectrum in 32 bands (power average of 8 bins each), -fs/2 .. +fs/2; returns the occupied
+/// bandwidth in kHz (bins within 20 dB of the peak bin, DC bin excluded).
+std::uint32_t print_spectrum(const char* what, std::span<const w::iq::IqSample> x, std::uint32_t fs) {
+    w::iq::spectrum<fft_n>(x, wifi::iq_bits, fft_work, fft_db);
+    print("  %-8s spectrum (dBFS, 32 bands of %lu kHz from -%lu to +%lu MHz):\n   ", what,
+          static_cast<unsigned long>(fs / 32 / 1000), static_cast<unsigned long>(fs / 2'000'000),
+          static_cast<unsigned long>(fs / 2'000'000));
+    for (std::size_t b = 0; b < 32; ++b) {
+        float p = 0;
+        for (std::size_t k = 0; k < fft_n / 32; ++k) p += std::pow(10.0f, fft_db[b * (fft_n / 32) + k] / 10);
+        print(" %4d", static_cast<int>(std::lround(10 * std::log10(p / (fft_n / 32)))));
+        if (b == 15) print(" |");
+    }
+    print("\n");
+    float peak = -200;
+    for (std::size_t k = 0; k < fft_n; ++k) {
+        if (k != fft_n / 2) peak = std::max(peak, fft_db[k]);
+    }
+    std::size_t occupied = 0;
+    for (std::size_t k = 0; k < fft_n; ++k) {
+        if (k != fft_n / 2 && fft_db[k] >= peak - 20) ++occupied;
+    }
+    return static_cast<std::uint32_t>(static_cast<std::uint64_t>(fs) * occupied / fft_n / 1000);
+}
+
+void baseband(std::uint8_t channel) {
+    print("\n== baseband I/Q on channel %u: %u captures of %u samples per rate; engine lanes 0x%08lx ==\n", channel,
+          iq_snapshots, static_cast<unsigned>(iq_words), static_cast<unsigned long>(wifi::IqCapture::lanes()));
+    if (!wifi::IqCapture::block_free()) {
+        print("the image's RAM reaches into the capture block 0x3FCD0000: no capture\n");
+        return;
+    }
+    (void)datapath.set_channel(channel);
+    for (const wifi::IqRate rate : {wifi::IqRate::msps_80, wifi::IqRate::msps_40, wifi::IqRate::msps_16}) {
+        const std::uint32_t fs = wifi::iq_rate_hz(rate);
+        std::array<float, iq_snapshots> levels{};
+        float loud = -300, quiet = 300;
+        unsigned failed = 0;
+        std::size_t markers_total = 0, n_loud = 0, n_quiet = 0;
+        const std::uint32_t t0 = s3::systimer::now32();
+        for (unsigned c = 0; c < iq_snapshots; ++c) {
+            const auto r = wifi::IqCapture::capture(iq_words, rate);
+            datapath.receive([](const wifi::RxInfo&, std::span<const std::uint8_t>) {});  // keep the RX ring moving
+            if (!r.completed || r.words.empty()) {
+                ++failed;
+                levels[c] = -200;
+                continue;
+            }
+            std::size_t markers = 0;
+            const std::size_t n = unpack(r.words, iq_samples, markers);
+            markers_total += markers;
+            const auto st = w::iq::stats(std::span<const w::iq::IqSample>(iq_samples.data(), n), wifi::iq_bits);
+            levels[c] = st.power_dbfs;
+            if (st.power_dbfs > loud) {
+                loud = st.power_dbfs;
+                n_loud = n;
+                std::copy_n(iq_samples.begin(), n, iq_loudest.begin());
+            }
+            if (st.power_dbfs < quiet) {
+                quiet = st.power_dbfs;
+                n_quiet = n;
+                std::copy_n(iq_samples.begin(), n, iq_quietest.begin());
+            }
+        }
+        const std::uint32_t ms = (s3::systimer::now32() - t0) / (s3::systimer::hz / 1000);
+        std::sort(levels.begin(), levels.end());
+        print("%lu MS/s: %u of %u captures failed, %u words left unwritten, %lu ms; level min/median/max %s / %s / %s dBFS\n",
+              static_cast<unsigned long>(fs / 1'000'000), failed, iq_snapshots, static_cast<unsigned>(markers_total),
+              static_cast<unsigned long>(ms), num(levels[failed]), num(levels[(failed + iq_snapshots) / 2]),
+              num(levels.back()));
+        if (n_quiet == 0) continue;
+        print_stats("quietest", w::iq::stats(std::span<const w::iq::IqSample>(iq_quietest.data(), n_quiet), wifi::iq_bits));
+        print_stats("loudest", w::iq::stats(std::span<const w::iq::IqSample>(iq_loudest.data(), n_loud), wifi::iq_bits));
+        (void)print_spectrum("quietest", std::span<const w::iq::IqSample>(iq_quietest.data(), n_quiet), fs);
+        const std::uint32_t bw = print_spectrum("loudest", std::span<const w::iq::IqSample>(iq_loudest.data(), n_loud), fs);
+        print("  loudest: occupied bandwidth %lu.%lu MHz (within 20 dB of its peak)\n", static_cast<unsigned long>(bw / 1000),
+              static_cast<unsigned long>(bw % 1000 / 100));
+        {
+            const auto r = wifi::IqCapture::capture(64, rate);
+            print("  raw capture words:");
+            for (std::size_t k = 0; k < r.words.size() && k < 8; ++k) print(" %08lx", static_cast<unsigned long>(r.words[k]));
+            print("\n");
+        }
+
+    }
+}
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 16384> main_stack;
 
@@ -366,6 +504,7 @@ void main_entry(void*) {
     if (target != nullptr) {
         const Heard t = *target;
         focus(t);
+        baseband(t.bss.channel);
     } else {
         print("no network heard\n");
     }
