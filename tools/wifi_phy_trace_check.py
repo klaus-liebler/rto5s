@@ -4,8 +4,8 @@
 
     wifi_phy_trace_check.py <reference.flash.bin> <candidate.flash.bin> <qemu exe> <work dir>
 
-Runs both firmware images (the same application, linked with Espressif's libphy and with the
-functions of port/esp32s3/wifi/phy/replaced.txt replaced) in QEMU with the radio register trace
+Runs both firmware images (the same application, linked with Espressif's libphy and with
+rto5s's own PHY, port/esp32s3/wifi/src/phy_*.cpp) in QEMU with the radio register trace
 (ESP32S3_MMIO_TRACE) and the RX pcap of the environment, and compares their register reads and
 writes with tools/wifi_trace_diff.py, and their libphy state (the application's "PHYPARAM" lines:
 a hash of each 32 bytes of phy_param after the start and after the scan). Passes when both

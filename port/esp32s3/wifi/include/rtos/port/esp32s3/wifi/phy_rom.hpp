@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //
 // The PHY function table of the ESP32-S3's ROM (docs/esp32s3-wifi-hw/phy.md, "ROM function
-// table"). ROM code and libphy call PHY functions through this table: libphy's global `g_phyFuns`
-// points at the ROM's table (`g_phyFuns_instance`, 0x3FCEF3D8 in the ROM ELF), and libphy puts its
-// newer versions of some functions into it (the `ram_*` entries). Own code calls through the
-// table as well, so that it reaches the same function as the code it replaces.
+// table"). ROM code and the PHY call PHY functions through this table: `g_phyFuns` points at the
+// ROM's table (`g_phyFuns_instance`, 0x3FCEF3D8 in the ROM ELF), and the PHY puts its newer
+// versions of some functions into it (the `ram_*` entries, as libphy did). Own code calls through
+// the table as well, so that it reaches the same function as libphy's code did.
 //
 // Offsets and names: the table dumped after the PHY start (QEMU, esp32s3_wifi_radio,
 // 2026-12-14), each entry symbolized with the ROM ELF (esp-rom-elfs 20241011) and the image;
@@ -14,7 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 
-extern "C" void* g_phyFuns;  // libphy (phy_init.o): the table's address, set by phy_get_romfunc_addr
+extern "C" void* g_phyFuns;  // phy_storage.cpp: the table's address, set by phy_get_romfunc_addr
 
 namespace rtos::port::esp32s3::wifi::phy_rom {
 

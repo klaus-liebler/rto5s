@@ -82,6 +82,43 @@ void rx_11b_opt(unsigned on) noexcept;
 void start_tx_tone_step(unsigned on1, int step1, unsigned attenuation1, unsigned on2, int step2,
                         unsigned attenuation2) noexcept;
 void phy_freq_correct(unsigned on, std::int16_t offset) noexcept;
+void set_rx_sense(std::int8_t level) noexcept;
+void phy_11p_set(std::uint8_t on, std::uint8_t half) noexcept;
+void spur_coef_cfg_new(std::int8_t channel, std::int8_t bandwidth, std::uint8_t force, std::uint8_t mode,
+                       std::uint16_t mask, std::uint16_t freq, std::uint8_t search) noexcept;
+int rf_cal_data_backup(std::uint8_t* data) noexcept;
+void phy_rfcal_data_sub(std::uint8_t* data, std::uint8_t to_data) noexcept;
+int phy_rfcal_data_check(int compare, std::uint8_t* data, const std::uint8_t* init, int version) noexcept;
+int phy_rfcal_data_check_value(const std::uint8_t* data, std::uint8_t* scratch, std::uint8_t compare) noexcept;
+void phy_get_mac_addr(std::uint8_t* mac) noexcept;
+std::uint8_t txiq_set_reg(std::int8_t value, std::uint8_t phase) noexcept;
+std::uint8_t rxiq_set_reg(std::int8_t value, std::uint8_t phase) noexcept;
+// the functions phy_get_romfunc_addr puts into the ROM's table (offset, function)
+void ram_temp_to_power();
+void ram_pll_vol_cal();
+void ram_wifi_set_tx_gain();
+void ram_wifi_get_tx_gain();
+void ram_bt_get_tx_gain();
+void ram_get_i2c_hostid();
+void ram_wifi_tx_dig_gain();
+void ram_disable_wifi_agc();
+void ram_enable_wifi_agc();
+void ram_read_sar2_code();
+void ram_fe_i2c_reg_renew();
+void ram_bt_track_tx_power();
+void ram_wifi_track_tx_power();
+void ram_tsens_code_read();
+void ram_tsens_temp_read();
+void ram_set_pbus_reg();
+void ram_phy_dis_hw_set_freq();
+void ram_phy_en_hw_set_freq();
+void ram_set_noise_floor();
+void ram_bt_set_tx_gain();
+void ram_chip_i2c_writeReg();
+void ram_chip_i2c_readReg();
+void ram_phy_i2c_init1();
+void ram_iq_est_enable();
+void ram_set_txcap_reg();
 }
 
 namespace {
@@ -310,6 +347,102 @@ void exercise_registers_and_interface() {
     con::write("\n");
 }
 
+/// The calibration data's checksum, backup and comparison, the MAC address, the RX sensitivity,
+/// 802.11p and the spur filters with other arguments than the start's; state restored after.
+void exercise_storage_and_features() {
+    namespace pp = wifi::phy_param_field;
+    const auto channel = static_cast<std::uint8_t>(phy_param[pp::channel]);
+    static std::array<std::uint8_t, 0x2F4> data{};
+    std::array<std::uint8_t, 96> scratch{};
+    (void)rf_cal_data_backup(data.data());
+    (void)phy_rfcal_data_check(0, data.data(), nullptr, 711);
+    const int same = phy_rfcal_data_check(1, data.data(), nullptr, 711);
+    data[100] ^= 0x10;
+    const int changed = phy_rfcal_data_check(1, data.data(), nullptr, 711);
+    data[100] ^= 0x10;
+    (void)phy_rfcal_data_check_value(data.data(), scratch.data(), 0);
+    phy_param[pp::txdc_table + 2] = static_cast<std::uint8_t>(phy_param[pp::txdc_table + 2] + 7);
+    phy_param[pp::txcap + 8] = static_cast<std::uint8_t>(phy_param[pp::txcap + 8] + 6);
+    phy_param[pp::pwctrl_step + 1] = static_cast<std::uint8_t>(phy_param[pp::pwctrl_step + 1] - 5);
+    phy_param[pp::bt_txiq] = static_cast<std::uint8_t>(phy_param[pp::bt_txiq] ^ 0x3F);
+    const int differ = phy_rfcal_data_check_value(data.data(), scratch.data(), 1);
+    phy_rfcal_data_sub(data.data(), 0);
+    std::array<std::uint8_t, 6> mac{};
+    phy_get_mac_addr(mac.data());
+    std::uint32_t mac_hash = 0;
+    for (const auto b : mac) {
+        mac_hash = mac_hash * 131 + b;
+    }
+    // the levels at the boundaries, with the noise floor set to -381 (AGC 0x08C bits 0..11 =
+    // 0xA0C; t = 2 level + 190), then restored
+    volatile auto* const nf_reg = reinterpret_cast<volatile std::uint32_t*>(0x6001'C08C);
+    const std::uint32_t nf_word = *nf_reg;
+    *nf_reg = (nf_word & ~0xFFFu) | 0xA0Cu;
+    for (const std::int8_t level : {20, -60, 100, -128, 7, -79, -78, -89, -88, -94, -96, -95, -86, -85, -92, -93, 0}) {
+        set_rx_sense(level);
+    }
+    *nf_reg = nf_word;
+    const std::uint8_t rc = phy_param[0x166];
+    for (const std::uint8_t m : {0, 7, 13, 21, 40, 63}) {
+        phy_param[0x166] = m;
+        phy_11p_set(1, 0);
+        phy_11p_set(1, 1);
+    }
+    phy_param[0x166] = rc;
+    phy_11p_set(0, 0);
+    const auto ch = static_cast<std::int8_t>(channel);
+    spur_coef_cfg_new(ch, 2, 1, 0, static_cast<std::uint16_t>(0xC000u | 1u << (channel - 1)), 2440, 1);
+    spur_coef_cfg_new(ch, 1, 0, 2, 0x4000u, 2450, 0);
+    spur_coef_cfg_new(ch, 1, 1, 1, 0, 0, 0);
+    spur_coef_cfg_new(ch, 1, 1, 2, 0, 0, 0);
+    // the IQ correction registers' limits (FE 0x07C restored after)
+    volatile auto* const iq_reg = reinterpret_cast<volatile std::uint32_t*>(0x6000'607C);
+    const std::uint32_t iq_word = *iq_reg;
+    std::uint32_t iq_values = 0;
+    for (const std::int8_t v : {14, 15, 16, -16, 30, 31, 32, -32, 100, -100}) {
+        iq_values = iq_values * 33 + txiq_set_reg(v, 1) + 7u * txiq_set_reg(v, 0);
+        iq_values = iq_values * 33 + rxiq_set_reg(v, 1) + 7u * rxiq_set_reg(v, 0);
+    }
+    *iq_reg = iq_word;
+    // the ROM table entries phy_get_romfunc_addr sets
+    using Entry = void (*)();
+    struct TableEntry {
+        unsigned offset;
+        Entry function;
+    };
+    const TableEntry entries[] = {
+        {0x144, ram_temp_to_power},       {0x208, ram_pll_vol_cal},         {0x264, ram_wifi_set_tx_gain},
+        {0x228, ram_wifi_get_tx_gain},    {0x218, ram_bt_get_tx_gain},      {0x15C, ram_get_i2c_hostid},
+        {0x268, reinterpret_cast<Entry>(&ram_txpwr_cal_track)},  {0x224, ram_wifi_tx_dig_gain},    {0x008, ram_disable_wifi_agc},
+        {0x00C, ram_enable_wifi_agc},     {0x128, ram_read_sar2_code},      {0x22C, ram_fe_i2c_reg_renew},
+        {0x20C, reinterpret_cast<Entry>(&ram_write_pll_cap)},    {0x288, ram_bt_track_tx_power},   {0x28C, ram_wifi_track_tx_power},
+        {0x1E4, ram_tsens_code_read},     {0x258, ram_tsens_temp_read},     {0x0C8, ram_set_pbus_reg},
+        {0x204, ram_phy_dis_hw_set_freq}, {0x200, ram_phy_en_hw_set_freq},  {0x080, ram_set_noise_floor},
+        {0x270, ram_bt_set_tx_gain},      {0x18C, ram_chip_i2c_writeReg},   {0x16C, ram_chip_i2c_readReg},
+        {0x254, ram_phy_i2c_init1},       {0x234, reinterpret_cast<Entry>(&ram_i2c_master_reset)}, {0x0FC, reinterpret_cast<Entry>(&ram_set_chan_cal_interp)},
+        {0x054, reinterpret_cast<Entry>(&spur_coef_cfg_new)},    {0x100, ram_set_txcap_reg},       {0x0F0, ram_iq_est_enable},
+    };
+    unsigned table_ok = 0;
+    for (const auto& e : entries) {
+        table_ok += static_cast<void* const*>(g_phyFuns)[e.offset / 4] == reinterpret_cast<void*>(e.function);
+    }
+    (void)wifi::phy_change_channel(2407 + 5 * channel, 1, 0, 0);
+    con::write("PHYPARAM storage-result ");
+    con::write_hex(static_cast<std::uint32_t>(same) << 16 | static_cast<std::uint32_t>(changed) << 8 |
+                   static_cast<std::uint32_t>(differ));
+    con::write(" ");
+    con::write_hex(mac_hash);
+    con::write(" ");
+    std::uint32_t checksum;
+    std::memcpy(&checksum, data.data() + 0x2F0, sizeof checksum);
+    con::write_hex(checksum);
+    con::write(" ");
+    con::write_hex(iq_values);
+    con::write(" ");
+    con::write_hex(table_ok);
+    con::write("\n");
+}
+
 void exercise_phy_paths() {
     std::array<std::uint32_t, 12> results{};
     std::size_t n = 0;
@@ -348,6 +481,7 @@ void exercise_phy_paths() {
     chip_v7_set_chan_ana(static_cast<std::uint8_t>(phy_param[wifi::phy_param_field::channel]));
     exercise_i2c_and_tracking();
     exercise_registers_and_interface();
+    exercise_storage_and_features();
     con::write("PHYPARAM paths-result");
     for (std::size_t i = 0; i < n; ++i) {
         con::write(" ");
@@ -361,6 +495,7 @@ alignas(16) std::array<std::byte, 8192> main_stack;
 
 void main_entry(void*) {
     Adapter::start(kernel);
+    dump_phy_param("initial");  // the start values
     Adapter::start_radio();
     dump_phy_param("start");
     const w::MacAddress own = Adapter::mac_address(0);

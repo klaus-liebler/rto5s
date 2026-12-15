@@ -5,6 +5,7 @@
 // name (port/esp32s3/wifi/phy/replaced.txt).
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 
 #include "rtos/port/esp32s3/wifi/phy_param.hpp"
 #include "rtos/port/esp32s3/wifi/phy_rom.hpp"
@@ -17,6 +18,8 @@ std::int16_t txtone_linear_pwr() noexcept;
 std::uint8_t txiq_set_reg(std::int8_t value, std::uint8_t phase) noexcept;
 void txcal_debuge_mode() noexcept;
 void txcal_work_mode() noexcept;
+void tx_pwctrl_init_cal(std::uint8_t mode, std::int8_t* offsets, std::uint8_t* base, std::int8_t* steps) noexcept;
+std::uint8_t bt_chan_pwr_interp(const std::uint8_t* table, std::uint8_t channel) noexcept;
 }
 
 namespace {
@@ -262,6 +265,98 @@ void txiq_cal_init() noexcept {
     rfcal_txiq(0, dc, reinterpret_cast<std::uint16_t*>(phy_param + pp::txiq_result_alt), 128,
                static_cast<std::int8_t>(std::max<int>(static_cast<std::int16_t>(att - 20), 0)), 2);
     pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) | 0x4000u);
+}
+
+/// Bluetooth's TX DC calibration, once (phy_param flags bit 12): pbus debug mode, TX on (15, 32),
+/// bit 1 of test register 1 path 1, test register 4 path 2 = 24, register 1 path 2 = the baseband
+/// gain of Bluetooth index 0; txdc_cal_v70 into the Bluetooth TX DC table; RX off, work mode; the
+/// table's second half (0x18A, eight values) = 0x100.
+void bt_txdc_cal() noexcept {
+    if ((pp::get<std::uint32_t>(pp::flags) & 0x1000u) != 0) {
+        return;
+    }
+    rom::fn<void()>(Fn::pbus_debugmode)();
+    rom::fn<void(unsigned, unsigned)>(Fn::pbus_xpd_tx_on)(15, 32);
+    force_test(1, 1, rom::fn<unsigned(unsigned, unsigned)>(Fn::pbus_rd)(1, 1) | 2u);
+    force_test(4, 2, 24);
+    force_test(1, 2, rom::fn<unsigned(unsigned)>(Fn::bt_index_to_bb)(0));
+    txdc_cal_v70(reinterpret_cast<std::int16_t*>(phy_param + pp::bt_txdc));
+    rom::fn<void(unsigned)>(Fn::pbus_xpd_rx_on)(0);
+    rom::fn<void()>(Fn::pbus_workmode)();
+    for (unsigned i = 0; i < 8; ++i) {
+        pp::put<std::uint16_t>(pp::bt_txdc + 8 + 2 * i, 0x100);
+    }
+    pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) | 0x1000u);
+}
+
+/// Bluetooth's TX IQ calibration, once (flags bit 11): block 103 registers 28 and 29 = 0 during
+/// rfcal_txiq at baseband gain 0 with the Bluetooth TX DC table, into phy_param 0x180, level 32,
+/// the start attenuation 0x0D8, mode 1.
+void bt_txiq_cal() noexcept {
+    if ((pp::get<std::uint32_t>(pp::flags) & 0x800u) != 0) {
+        return;
+    }
+    const unsigned r28 = rom::fn<unsigned(unsigned, unsigned, unsigned)>(Fn::i2c_readReg)(103, 0, 28);
+    const unsigned r29 = rom::fn<unsigned(unsigned, unsigned, unsigned)>(Fn::i2c_readReg)(103, 0, 29);
+    rom::i2c_write(103, 0, 28, 0);
+    rom::i2c_write(103, 0, 29, 0);
+    rfcal_txiq(0, reinterpret_cast<std::int16_t*>(phy_param + pp::bt_txdc),
+               reinterpret_cast<std::uint16_t*>(phy_param + pp::bt_txiq), 32,
+               static_cast<std::int8_t>(phy_param[pp::txiq_attenuation]), 1);
+    pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) | 0x800u);
+    rom::i2c_write(103, 0, 28, r28);
+    rom::i2c_write(103, 0, 29, r29);
+}
+
+/// Bluetooth's TX power control start, once (flags bit 15): block 103 registers 28..31 = 2 (28..30
+/// saved), TX calibration mode, test register 5 path 1 = 31, register 1 path 2 = 0, the DCO of the
+/// gain index of baseband gain 0 (its Bluetooth TX DC entry), register 4 path 2 = 24, bit 1 of
+/// register 1 path 1; unless init_mode's high nibble is 1, tx_pwctrl_init_cal(1) on the Bluetooth
+/// fields (0x179, 0x17C, 0x176); 0x17E = 0; registers 28..30 back, 31 = register 30's value; work
+/// mode.
+void bt_tx_pwctrl_init() noexcept {
+    if ((pp::get<std::uint32_t>(pp::flags) & 0x8000u) != 0) {
+        return;
+    }
+    const auto read = rom::fn<unsigned(unsigned, unsigned, unsigned)>(Fn::i2c_readReg);
+    const unsigned r28 = read(103, 0, 28);
+    const unsigned r29 = read(103, 0, 29);
+    const unsigned r30 = read(103, 0, 30);
+    for (const unsigned r : {28u, 29u, 30u, 31u}) {
+        rom::i2c_write(103, 0, r, 2);
+    }
+    txcal_debuge_mode();
+    force_test(5, 1, 31);
+    force_test(1, 2, 0);
+    const auto index = static_cast<std::uint8_t>(rom::fn<unsigned(unsigned)>(Fn::bt_bb_to_index)(0));
+    rom::fn<void(std::uint8_t*)>(Fn::pbus_set_dco)(phy_param + pp::bt_txdc + 8 * index);
+    force_test(4, 2, 24);
+    force_test(1, 1, rom::fn<unsigned(unsigned, unsigned)>(Fn::pbus_rd)(1, 1) | 2u);
+    if ((phy_param[pp::init_mode] & 0xF0) != 0x10) {
+        tx_pwctrl_init_cal(1, reinterpret_cast<std::int8_t*>(phy_param + pp::bt_param), phy_param + 0x17C,
+                           reinterpret_cast<std::int8_t*>(phy_param + 0x176));
+    }
+    pp::put<std::uint16_t>(0x17E, 0);
+    rom::i2c_write(103, 0, 28, r28);
+    rom::i2c_write(103, 0, 29, r29);
+    rom::i2c_write(103, 0, 30, r30);
+    rom::i2c_write(103, 0, 31, r30);
+    txcal_work_mode();
+    pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) | 0x8000u);
+}
+
+/// Bluetooth's TX power per frequency: for the 85 entries (index i into the analog configuration
+/// bus master 0x6000E0C4 bits 0..7 as 3 i), the power offset `param`[1] - bt_chan_pwr_interp(i)
+/// into 0x6000E148 bits 16..23 (the rest from 0x6000E0C0), then a pulse on 0x6000E0C4 bit 9.
+void bt_txpwr_freq(std::uint8_t* param) noexcept {
+    for (unsigned i = 0; i < 85; ++i) {
+        const std::uint8_t power = bt_chan_pwr_interp(param, static_cast<std::uint8_t>(i));
+        reg(0x6000'E0C4) = (reg(0x6000'E0C4) & 0xFFFF'FF00u) | 3 * i;
+        reg(0x6000'E148) = (reg(0x6000'E0C0) & 0xFF00'FFFFu) |
+                           static_cast<std::uint32_t>(static_cast<std::uint8_t>(param[1] - power)) << 16;
+        reg(0x6000'E0C4) = reg(0x6000'E0C4) | 0x200u;
+        reg(0x6000'E0C4) = reg(0x6000'E0C4) & ~0x200u;
+    }
 }
 
 }  // extern "C"

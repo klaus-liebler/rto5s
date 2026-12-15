@@ -168,8 +168,8 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
 - Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
   data/literals in 18 objects; state in `phy_param`, ROM functions reached through the
   `g_phyFuns` table with 42 newer `ram_*` versions in libphy.
-- Method (2026-12-14): function by function, bottom up. The build weakens replaced functions in
-  its copy of libphy (`port/esp32s3/wifi/phy/replaced.txt`); each replacement must leave the QEMU
+- Method (2026-12-14): function by function, bottom up. The build weakened replaced functions in
+  its copy of libphy (`port/esp32s3/wifi/phy/replaced.txt`); each replacement had to leave the QEMU
   trace of `esp32s3_wifi_radio` unchanged (`tools/wifi_trace_diff.py --reads`) and pass on the
   board. Order: register-only leaves first (pbus, i2c, hw_freq, rx gain table, features), then
   the channel and the start-up sequence (`rfpll`, `phy_init`, `phy_api`) with `phy_param` as an
@@ -190,16 +190,30 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the profile's at start; on a different chip it calibrates at run time if the calibration code
   is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
   parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
-- Replaced: 169 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+- Done (2026-12-15): the firmware links no libphy; every libphy function and datum it used is
+  own code (193 symbols in `port/esp32s3/wifi/phy/replaced.txt`). libphy remains only in the
+  references: `esp32s3_wifi_radio_libphy` (trace check), `esp32s3_wifi_net_libphy` (board A/B)
+  and the differential test's renamed objects.
+- Replaced: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
   PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start") and the gain tables as
   compile-time tables ("Gain tables"), the power detector's measurements ("Power detector"), the TX DC and TX IQ calibrations ("TX
-  calibrations") and the RX DC and RX IQ calibrations ("RX calibrations"), the TX power control ("TX power control"), the temperature sensor ("Temperature sensor") and the TX gain selection ("TX gain"), the RF PLL capacitor ("RF PLL capacitor") and the hardware frequency sequencer ("Hardware frequency change"), the analog I2C bus's PHY side ("Analog I2C") and the periodic tracking ("Tracking"), the register-level settings ("Register settings") and esp_phy's interface with the RF's close and wake-up ("Wake-up and interface"), on libphy's `phy_param` (layout in
+  calibrations") and the RX DC and RX IQ calibrations ("RX calibrations"), the TX power control ("TX power control"), the temperature sensor ("Temperature sensor") and the TX gain selection ("TX gain"), the RF PLL capacitor ("RF PLL capacitor") and the hardware frequency sequencer ("Hardware frequency change"), the analog I2C bus's PHY side ("Analog I2C") and the periodic tracking ("Tracking"), the register-level settings ("Register settings") and esp_phy's interface with the RF's close and wake-up ("Wake-up and interface"), the state with
+  its start values, the ROM function table's set-up, the init parameters and the calibration data
+  ("PHY state and calibration data"), the pbus memory ("pbus memory"), the RC calibration ("RC
+  calibration"), the spur filters ("Spur filters"), Bluetooth's TX calibrations ("Bluetooth TX
+  calibrations"), 802.11p and the RX sensitivity ("802.11p and RX sensitivity"), on `phy_param` (layout in
   the same file) and through the ROM's function table (`phy_rom.hpp`).
 - Checks: the trace check (`esp32s3_wifi_phy_trace_qemu`: every radio register access and
   `phy_param` the same as with libphy, for one start-up and scan; the QEMU model shapes the
   measurements so that the calibrations take their real paths) and the differential test
   (`esp32s3_wifi_phy_diff_qemu`: the computing functions against libphy's own object files,
-  renamed, on random inputs, for the branches one start-up never takes).
+  renamed, on random inputs, for the branches one start-up never takes; since 2026-12-15 also the
+  init parameters, the calibration data's checksum, sub, recovery and comparison, the RC
+  calibration for every measurement and setting, the 2448 MHz spur's power and the spur
+  filters, from the same `phy_param` and register state). Mutation runs on every step: each
+  changed constant or comparison fails one of the two, except the equivalent ones (a value that
+  equals the limit it is compared with; `rom_bt_bb_to_index(0)` is always 0 on this ROM; the
+  spur power loop's exit in QEMU, whose estimates stay constant within one call).
 
 ## Testing without a Wi-Fi network
 

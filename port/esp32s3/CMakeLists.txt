@@ -119,24 +119,15 @@ if(RTOS_ESP_IDF)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RTOS_ESP32S3_LINKER_SCRIPT}
                  ${idf}/esp_rom/esp32s3/ld/esp32s3.rom.ld)
     # The radio without the MAC libraries (docs/esp32s3-wifi-open.md, phase 3): the adapter, its
-    # stubs and libphy only. No heap: without libnet80211/libpp nothing allocates, and without
-    # the wraps free() stays newlib's (libstdc++'s operator delete would otherwise keep the
-    # libraries' heap in the image).
+    # stubs and the own PHY (phase 4: no libphy). No heap: without libnet80211/libpp nothing
+    # allocates, and without the wraps free() stays newlib's (libstdc++'s operator delete would
+    # otherwise keep the libraries' heap in the image).
     add_library(rtos_esp32s3_wifi_radio STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
     target_include_directories(rtos_esp32s3_wifi_radio PUBLIC wifi/include)
     target_link_libraries(rtos_esp32s3_wifi_radio PUBLIC rtos_esp32s3)
-    # Phase 4: libphy's functions that rto5s replaces (wifi/phy/replaced.txt) are weak in the
-    # build's copy of libphy; the own definitions are objects of every link (an archive member
-    # would not be pulled: libphy's weak definition already satisfies the reference).
-    set(phy_replaced ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/replaced.txt)
-    set(phy_lib ${CMAKE_CURRENT_BINARY_DIR}/phy/libphy_rto5s.a)
-    add_custom_command(OUTPUT ${phy_lib}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/phy
-        COMMAND ${CMAKE_OBJCOPY} --weaken-symbols=${phy_replaced} ${idf}/esp_phy/lib/esp32s3/libphy.a ${phy_lib}
-        DEPENDS ${phy_replaced} ${idf}/esp_phy/lib/esp32s3/libphy.a
-        COMMENT "libphy without the functions rto5s replaces")
-    add_custom_target(rtos_esp32s3_libphy DEPENDS ${phy_lib})
-    add_dependencies(rtos_esp32s3_wifi_radio rtos_esp32s3_libphy)
+    # Phase 4: the PHY is rto5s's own code (wifi/src/phy_*.cpp; wifi/phy/replaced.txt lists the
+    # libphy functions and data it replaces). Espressif's libphy is linked only by the
+    # references below (trace check, differential test, board A/B).
     add_library(rtos_esp32s3_phy OBJECT wifi/src/phy_feature.cpp wifi/src/phy_rf.cpp
                 wifi/src/phy_reg.cpp wifi/src/phy_channel.cpp
                 wifi/src/phy_init.cpp wifi/src/phy_gain.cpp
@@ -144,15 +135,16 @@ if(RTOS_ESP_IDF)
                 wifi/src/phy_rx_cal.cpp wifi/src/phy_pwctrl.cpp wifi/src/phy_tsens.cpp
                 wifi/src/phy_tx_gain.cpp wifi/src/phy_rfpll.cpp wifi/src/phy_hw_freq.cpp
                 wifi/src/phy_i2c.cpp wifi/src/phy_track.cpp
-                wifi/src/phy_reg.cpp wifi/src/phy_api.cpp)
+                wifi/src/phy_reg.cpp wifi/src/phy_api.cpp
+    wifi/src/phy_storage.cpp wifi/src/phy_pbus.cpp wifi/src/phy_analog_cal.cpp)
     target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
     target_include_directories(rtos_esp32s3_phy PRIVATE wifi/include)
     target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)
-    target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group ${phy_lib}
-                          $<TARGET_FILE:rtos_esp32s3_wifi_radio> -Wl,--end-group)
+    target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_FILE:rtos_esp32s3_wifi_radio>)
     # The phase-4 differential test (apps/esp32s3/wifi_phy_diff.cpp): libphy's object files of
-    # the compared functions once more, their functions renamed to ref_<name> (wifi/phy/diff_ref.txt).
-    set(phy_diff_objects phy_tx_gain.o)
+    # the compared functions once more, their functions renamed to ref_<name> (wifi/phy/diff_ref.txt),
+    # their data weak (wifi/phy/diff_weak.txt: they use the own instances).
+    set(phy_diff_objects phy_tx_gain.o phy_init.o phy_analog_cal.o phy_rx_cal.o)
     set(phy_diff_dir ${CMAKE_CURRENT_BINARY_DIR}/phy/diff)
     set(phy_diff_outputs)
     foreach(object IN LISTS phy_diff_objects)
@@ -161,8 +153,10 @@ if(RTOS_ESP_IDF)
             COMMAND ${CMAKE_COMMAND} -E make_directory ${phy_diff_dir}
             COMMAND ${CMAKE_AR} x ${idf}/esp_phy/lib/esp32s3/libphy.a ${object} --output ${phy_diff_dir}
             COMMAND ${CMAKE_OBJCOPY} --redefine-syms=${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_ref.txt
+                    --weaken-symbols=${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_weak.txt
                     ${phy_diff_dir}/${object} ${phy_diff_dir}/ref_${object}
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_ref.txt ${idf}/esp_phy/lib/esp32s3/libphy.a
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_ref.txt ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_weak.txt
+                    ${idf}/esp_phy/lib/esp32s3/libphy.a
             COMMENT "libphy's ${object} with its functions as ref_<name>")
     endforeach()
     add_custom_target(rtos_esp32s3_phy_diff_objects DEPENDS ${phy_diff_outputs})
@@ -179,10 +173,9 @@ if(RTOS_ESP_IDF)
     # Espressif's whole Wi-Fi stack on the adapter.
     add_library(rtos_esp32s3_wifi INTERFACE)
     target_link_libraries(rtos_esp32s3_wifi INTERFACE rtos_esp32s3_wifi_radio)
-    target_link_directories(rtos_esp32s3_wifi INTERFACE ${idf}/esp_wifi/lib/esp32s3 ${idf}/esp_phy/lib/esp32s3
-                            ${idf}/esp_coex/lib/esp32s3)
+    target_link_directories(rtos_esp32s3_wifi INTERFACE ${idf}/esp_wifi/lib/esp32s3 ${idf}/esp_coex/lib/esp32s3)
     # After the objects, in one group: the libraries and the adapter's stubs refer to each other.
-    target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core ${phy_lib} coexist
+    target_link_libraries(rtos_esp32s3_wifi INTERFACE -Wl,--start-group net80211 pp core coexist
                           $<TARGET_FILE:rtos_esp32s3_wifi_radio> $<TARGET_FILE:rtos_esp32s3_wpa_supplicant>
                           -Wl,--end-group)
     # the heap functions of the libraries and the supplicant: the adapter's heap (stubs.cpp,

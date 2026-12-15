@@ -18,6 +18,9 @@ void phy_force_rx_gain_trig() noexcept;
 std::uint8_t rxiq_set_reg(std::int8_t value, std::uint8_t phase) noexcept;
 std::uint8_t txiq_set_reg(std::int8_t value, std::uint8_t phase) noexcept;
 void chip_v7_set_chan_ana(unsigned channel) noexcept;
+void chip_v7_set_chan(std::int8_t channel, std::int8_t secondary) noexcept;
+void phy_set_freq(std::uint16_t mhz, std::int16_t offset_khz) noexcept;
+int phy_printf(const char* format, ...);
 // this file's functions, in the order they call each other
 void rxdc_est_min(std::uint16_t gain, unsigned, std::int32_t* out) noexcept;
 void rx_chan_dc_sort(std::uint32_t* table, const std::uint8_t* flags) noexcept;
@@ -40,6 +43,8 @@ using rom::Fn;
 volatile std::uint32_t& reg(std::uintptr_t a) noexcept { return *reinterpret_cast<volatile std::uint32_t*>(a); }
 inline constexpr std::uintptr_t fe = 0x6000'6000;
 inline constexpr std::uintptr_t agc = 0x6001'C000;
+inline constexpr std::uintptr_t nrx = 0x6001'D000;
+inline constexpr std::size_t spur_2448_power = 0x2D7;  // u8[2]: phy_2448m_spur_pwr's two values
 
 void force_test(unsigned block, unsigned path, unsigned value) noexcept {
     rom::fn<void(unsigned, unsigned, unsigned)>(Fn::pbus_force_test)(block, path, value & 0xFFFF);
@@ -784,6 +789,90 @@ void phy_rx_table_init() noexcept {
     }
     rom::fn<void()>(Fn::phy_reg_init)();
     rom::fn<void()>(Fn::enable_agc)();
+}
+
+/// The spur filters for channel `channel`: tone 0 for the 2448 MHz spur (USB's BBPLL kept on,
+/// phy_param 0x2A6, and its power, 0x2D7, above 10, or `force`), tone 1 for `freq` when bit
+/// (channel - 1) of `mask` and bit 14 are set (the shift taken modulo 32, as the CPU's) (and the ROM finds the spur in the band); a tone's
+/// frequency word is the ROM's offset x 1024 / 100, 0 switches it off. Without a tone NRX 0x014 /
+/// 0x018 bit 13 is cleared. BB 0xC48 bits 0..23 = (80 << bits 24..28) / the channel's MHz.
+/// `bandwidth` >= 2 selects the 20 MHz search width (else 10); `mode` the spur's distance (0: 40,
+/// 1: 26, 2: 24, else 40, 48 with the BBPLL kept on).
+void spur_coef_cfg_new(std::int8_t channel, std::int8_t bandwidth, std::uint8_t force, std::uint8_t mode,
+                       std::uint16_t mask, std::uint16_t freq, std::uint8_t search) noexcept {
+    const int width = bandwidth >= 2 ? 20 : 10;
+    const int mhz = rom::fn<int(int)>(Fn::chan_to_freq)(channel);
+    const auto spur_cal = rom::fn<int(int, int, int, int)>(Fn::spur_cal);
+    const auto write_tone = rom::fn<void(int, int)>(Fn::spur_reg_write_one_tone);
+    const int distance = mode == 0 ? 40 : mode == 1 ? 26 : mode == 2 ? 24 : 40;
+    const bool usb = phy_param[pp::bbpll_keep_5] != 0;
+    if (force != 0 || (usb && phy_param[spur_2448_power] > 10)) {
+        const int offset = spur_cal(mhz, width, usb ? 48 : distance, 1);
+        write_tone(0, offset * 1024 / 100);
+    } else {
+        reg(nrx + 0x014) = reg(nrx + 0x014) & ~0x2000u;
+    }
+    if (mask != 0) {
+        const int offset = spur_cal(mhz, width, freq, search);
+        const auto bits = static_cast<std::uint8_t>(static_cast<int>(mask) >> ((channel - 1) & 31)) & (mask >> 14);
+        write_tone(1, offset != 0 && (bits & 1u) != 0 ? offset * 1024 / 100 : 0);
+    } else {
+        reg(nrx + 0x018) = reg(nrx + 0x018) & ~0x2000u;
+    }
+    const unsigned shift = (reg(agc + 0xC48) >> 24) & 0x1F;
+    const int value = (80 << shift) / mhz;
+    reg(agc + 0xC48) = (reg(agc + 0xC48) & 0xFF00'0000u) | (static_cast<std::uint32_t>(value) & 0x00FF'FFFFu);
+}
+
+/// The 2448 MHz spur's power: channel 7 at 2443 MHz, RX gain forced to 54, a tone (step 128) on;
+/// up to ten IQ estimates (count 4095): the power of the mean (I = FE 0x148 + 0x154, Q = 0x14C -
+/// 0x150, (I^2 + Q^2) >> 38 in dB) and of FE 0x164 >> 9 (dB), both (+8) >> 4; the lowest second
+/// value with its first is kept, stopping once it is 24 or less. phy_param 0x2D7 = first, 0x2D8 =
+/// second; `print` logs both with the count and the time taken (MAC timer 0x60035000).
+void phy_2448m_spur_pwr(std::uint8_t print) noexcept {
+    const std::uint32_t start = reg(0x6003'5000);
+    chip_v7_set_chan(7, 0);
+    phy_set_freq(2443, 0);
+    const auto gain_force = rom::fn<void(unsigned, unsigned)>(Fn::rx_gain_force);
+    const auto linear_to_db = rom::fn<int(std::uint32_t, unsigned)>(Fn::linear_to_db);
+    gain_force(1, 54);
+    start_tx_tone_step(1, 128, 0, 0, 0, 0);
+    unsigned first = 0;
+    unsigned second = 0;
+    unsigned count = 0;
+    while (true) {
+        iq_est_enable(1, 0xFFF);
+        const std::uint32_t i_a = reg(fe + 0x148);  // libphy's reading order: 148, 14C, 150, 154
+        const std::uint32_t q_a = reg(fe + 0x14C);
+        const std::uint32_t q_b = reg(fe + 0x150);
+        const auto i = static_cast<std::int32_t>(i_a + reg(fe + 0x154));
+        const auto q = static_cast<std::int32_t>(q_a - q_b);
+        const auto power = static_cast<std::uint64_t>(static_cast<std::int64_t>(i) * i) +
+                           static_cast<std::uint64_t>(static_cast<std::int64_t>(q) * q);
+        const int db_mean = linear_to_db(static_cast<std::uint32_t>(static_cast<std::int32_t>(power >> 32) >> 6), 0);
+        const int db_power =
+            (linear_to_db(static_cast<std::uint32_t>(static_cast<std::int32_t>(reg(fe + 0x164)) >> 9), 0) + 8) >> 4;
+        iq_est_disable();
+        if (static_cast<unsigned>(db_power) < second || count == 0) {
+            first = static_cast<unsigned>((db_mean + 8) >> 4);
+            second = static_cast<unsigned>(db_power);
+        }
+        if (second <= 24) {
+            break;
+        }
+        count = (count + 1) & 0xFF;
+        if (count == 10) {
+            break;
+        }
+    }
+    start_tx_tone_step(0, 128, 0, 0, 0, 0);
+    gain_force(0, 54);
+    phy_param[spur_2448_power] = static_cast<std::uint8_t>(first);
+    phy_param[spur_2448_power + 1] = static_cast<std::uint8_t>(second);
+    if (print != 0) {
+        phy_printf("i=%d,%d,%d,%d\n", static_cast<int>(count), static_cast<int>(reg(0x6003'5000) - start),
+                   static_cast<int>(first), static_cast<int>(second));
+    }
 }
 
 }  // extern "C"

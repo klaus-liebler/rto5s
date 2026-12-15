@@ -2,8 +2,8 @@
 //
 // The PHY start of the ESP32-S3 in rto5s's own code (docs/esp32s3-wifi-open.md, phase 4; facts
 // in docs/esp32s3-wifi-hw/phy.md, "PHY start"). It replaces libphy's functions of the same name
-// (port/esp32s3/wifi/phy/replaced.txt); the parameter set-up, RF and baseband initialisation,
-// calibration and the calibration data handling stay libphy's for now.
+// (port/esp32s3/wifi/phy/replaced.txt); the parameters and the calibration data are in
+// phy_storage.cpp.
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -13,28 +13,28 @@
 
 extern "C" {
 std::uint32_t esp_phy_efuse_get_chip_ver_pkg() noexcept;
-void phy_get_romfunc_addr();
-void register_chipv7_phy_init_param(const std::uint8_t* init_data);
+void phy_get_romfunc_addr() noexcept;
+void register_chipv7_phy_init_param(const std::uint8_t* init_data) noexcept;
 int phy_get_rf_cal_version();
-int phy_rfcal_data_check(int compare, void* cal_data, const std::uint8_t* init_data, int version);
-int phy_rfcal_data_check_value(void* cal_data, std::uint8_t* scratch, int store);
-void rf_cal_data_recovery(void* cal_data);
-void rf_cal_data_backup(void* cal_data);
+int phy_rfcal_data_check(int compare, std::uint8_t* cal_data, const std::uint8_t* init_data, int version) noexcept;
+int phy_rfcal_data_check_value(const std::uint8_t* cal_data, std::uint8_t* scratch, std::uint8_t compare) noexcept;
+void rf_cal_data_recovery(const std::uint8_t* cal_data) noexcept;
+int rf_cal_data_backup(std::uint8_t* cal_data) noexcept;
 void get_temp_init(unsigned first_time, unsigned no_track);
 void chip_v7_set_chan_offset(unsigned arg);
 void ram_phy_wakeup_init();
 void ram_phy_close_rf();
 void get_rf_freq_init();
-// rf_init / bb_init (libphy, for now)
+// rf_init / bb_init
 void bias_reg_set(unsigned on);
 void i2c_bbpll_set();
 void tsens_read_init_new(unsigned on, unsigned range);
 void phy_get_i2c_data();
-void rc_cal();
+void rc_cal() noexcept;
 void phy_i2c_init2();
 void set_chan_freq_hw_init(unsigned a, unsigned b);
 void phy_set_pwdet_power(unsigned on) noexcept;
-void set_pbus_mem();
+void set_pbus_mem() noexcept;
 void tx_gain_set();
 void txdc_cal_init(void* table, unsigned a, unsigned b, unsigned c);
 void pwdet_code_cal();
@@ -50,7 +50,7 @@ void phy_check_rx_sat();
 void set_rx_gain_table(unsigned a, unsigned b);
 void rx_11b_opt(unsigned on);
 void phy_set_tx_seed(std::uint8_t seed) noexcept;
-void phy_2448m_spur_pwr(unsigned a);
+void phy_2448m_spur_pwr(std::uint8_t print) noexcept;
 void chip_v7_set_chan(std::int8_t channel, std::int8_t secondary) noexcept;
 void phy_wifi_enable_set(unsigned on);
 }
@@ -167,6 +167,7 @@ void bb_init() noexcept {
 /// baseband, temperature, BBPLL calibration, frequency sequencer on. Returns whether the stored
 /// calibration data had to be replaced.
 int register_chipv7_phy(const std::uint8_t* init_data, void* cal_data, unsigned cal_mode) noexcept {
+    auto* const cal = static_cast<std::uint8_t*>(cal_data);
     std::uint8_t defaults[128] = {};
     std::uint8_t scratch[96];
     get_chip_version();
@@ -181,16 +182,16 @@ int register_chipv7_phy(const std::uint8_t* init_data, void* cal_data, unsigned 
     int replaced = 0;
     const bool first = pp::get<std::uint8_t>(pp::started) == 0;
     if (first) {
-        replaced = phy_rfcal_data_check(1, cal_data, init_data, phy_get_rf_cal_version());
+        replaced = phy_rfcal_data_check(1, cal, init_data, phy_get_rf_cal_version());
         if (mode == cal_none && replaced != 0) {
             mode = cal_full;  // stored data invalid: calibrate
         }
         if (mode == cal_none) {
-            rf_cal_data_recovery(cal_data);
+            rf_cal_data_recovery(cal);
             pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) & 0xFFFE'FDDFu);
         } else {
             if (replaced == 0) {
-                (void)phy_rfcal_data_check_value(cal_data, scratch, 0);
+                (void)phy_rfcal_data_check_value(cal, scratch, 0);
             }
             pp::put<std::uint32_t>(pp::flags, 0);
         }
@@ -201,10 +202,10 @@ int register_chipv7_phy(const std::uint8_t* init_data, void* cal_data, unsigned 
     get_temp_init(((flags >> 5) & 1u) ^ 1u, ((flags >> 20) & 1u) ^ 1u);
     if (pp::get<std::uint8_t>(pp::started) == 0 && mode != cal_none) {
         if (replaced == 0) {
-            replaced = phy_rfcal_data_check_value(cal_data, scratch, 1) != 0 ? 1 : 0;
+            replaced = phy_rfcal_data_check_value(cal, scratch, 1) != 0 ? 1 : 0;
         }
-        rf_cal_data_backup(cal_data);
-        (void)phy_rfcal_data_check(0, cal_data, init_data, phy_get_rf_cal_version());
+        (void)rf_cal_data_backup(cal);
+        (void)phy_rfcal_data_check(0, cal, init_data, phy_get_rf_cal_version());
     }
     if (pp::get<std::uint8_t>(pp::started) == 0 && pp::get<std::uint8_t>(pp::chan_offset) != 0) {
         chip_v7_set_chan_offset(0);

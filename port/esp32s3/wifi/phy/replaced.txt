@@ -1,6 +1,6 @@
-# libphy's functions that rto5s's own code replaces (docs/esp32s3-wifi-open.md, phase 4).
-# The build weakens them in its copy of libphy (objcopy --weaken-symbols): the own definition
-# (port/esp32s3/wifi/src/phy*.cpp) is linked, libphy's is dropped with its section.
+# libphy's functions and data that rto5s's own code (port/esp32s3/wifi/src/phy*.cpp) replaces
+# (docs/esp32s3-wifi-open.md, phase 4): everything of libphy that the firmware used. The firmware
+# no longer links libphy; only the references do (port/esp32s3/CMakeLists.txt).
 # One symbol per line; each was checked with tools/wifi_trace_diff.py (same register accesses).
 phy_disable_low_rate
 phy_set_tx_seed
@@ -171,3 +171,27 @@ phy_dig_reg_backup
 get_iq_value
 get_bias_ref_code
 phy_get_vdd33
+phy_param
+g_phyFuns
+chip7_phy_init_ctrl
+phy_get_romfunc_addr
+register_chipv7_phy_init_param
+phy_rfcal_data_check
+phy_rfcal_data_sub
+rf_cal_data_backup
+rf_cal_data_recovery
+phy_rfcal_data_check_value
+esp_phy_efuse_get_mac
+phy_get_mac_addr
+get_txcap_data
+set_pbus_mem
+get_rc_dout
+rc_cal
+spur_coef_cfg_new
+phy_2448m_spur_pwr
+bt_txdc_cal
+bt_txiq_cal
+bt_tx_pwctrl_init
+bt_txpwr_freq
+phy_11p_set
+set_rx_sense

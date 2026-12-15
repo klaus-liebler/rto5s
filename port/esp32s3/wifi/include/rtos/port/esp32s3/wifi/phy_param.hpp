@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// libphy's state structure `phy_param` (740 bytes, phy_init.o): the fields the own PHY functions
-// use, by offset (docs/esp32s3-wifi-hw/phy.md, "phy_param"). The ROM reaches the same structure
-// (`rom_phy_param_addr`), so its layout is fixed; until rto5s owns the storage, the own code
-// works on libphy's instance.
+// The PHY's state structure `phy_param` (740 bytes, libphy's layout; the storage with libphy's start
+// values is in phy_storage.cpp): the fields the own PHY functions use, by offset
+// (docs/esp32s3-wifi-hw/phy.md, "phy_param"). The ROM reaches the same structure
+// (`rom_phy_param_addr`), so its layout is fixed.
 #pragma once
 
 #include <cstddef>

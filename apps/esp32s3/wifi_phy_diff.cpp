@@ -19,6 +19,8 @@
 #include "rtos/port/esp32s3/clock.hpp"
 #include "rtos/port/esp32s3/clock_init.hpp"
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
+#include "rtos/port/esp32s3/wifi/phy_param.hpp"
+#include "rtos/port/esp32s3/wifi/phy_rom.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 
@@ -46,6 +48,16 @@ RTOS_PHY_DIFF_DECLARE(void, ram_wifi_get_tx_gain,
 RTOS_PHY_DIFF_DECLARE(void, ram_bt_get_tx_gain,
                       (const std::uint8_t*, std::int8_t, std::int8_t, const std::uint8_t*, const std::uint16_t*,
                        const std::int16_t*, std::int8_t*, std::uint8_t*, std::uint8_t, std::int8_t, std::uint8_t))
+RTOS_PHY_DIFF_DECLARE(void, register_chipv7_phy_init_param, (const std::uint8_t*))
+RTOS_PHY_DIFF_DECLARE(int, phy_rfcal_data_check, (int, std::uint8_t*, const std::uint8_t*, int))
+RTOS_PHY_DIFF_DECLARE(void, phy_rfcal_data_sub, (std::uint8_t*, std::uint8_t))
+RTOS_PHY_DIFF_DECLARE(void, rf_cal_data_recovery, (const std::uint8_t*))
+RTOS_PHY_DIFF_DECLARE(int, phy_rfcal_data_check_value, (const std::uint8_t*, std::uint8_t*, std::uint8_t))
+RTOS_PHY_DIFF_DECLARE(void, rc_cal, ())
+RTOS_PHY_DIFF_DECLARE(void, phy_2448m_spur_pwr, (std::uint8_t))
+RTOS_PHY_DIFF_DECLARE(void, spur_coef_cfg_new,
+                      (std::int8_t, std::int8_t, std::uint8_t, std::uint8_t, std::uint16_t, std::uint16_t, std::uint8_t))
+extern "C" std::uint8_t chip7_phy_init_ctrl[42];
 
 namespace {
 
@@ -284,6 +296,210 @@ unsigned diff_bt_get_tx_gain() {
     return bad;
 }
 
+// ---- the PHY's state and calibration data (phy_storage.cpp), the RC calibration, the spur
+// filters: these work on phy_param and registers, so each case starts both versions from the
+// same state and compares the state after.
+namespace wifi = rtos::port::esp32s3::wifi;
+namespace pp = wifi::phy_param_field;
+using Param = std::array<std::uint8_t, sizeof phy_param>;
+Param param_now() noexcept {
+    Param p;
+    std::memcpy(p.data(), phy_param, p.size());
+    return p;
+}
+void param_set(const Param& p) noexcept { std::memcpy(phy_param, p.data(), p.size()); }
+using CalData = std::array<std::uint8_t, 0x2F4>;
+volatile std::uint32_t& io(std::uintptr_t a) noexcept { return *reinterpret_cast<volatile std::uint32_t*>(a); }
+
+unsigned diff_init_param() {
+    const Param saved = param_now();
+    unsigned bad = 0;
+    for (unsigned i = 0; i < cases; ++i) {
+        std::array<std::uint8_t, 77> init;
+        rnd.fill(init);
+        Param start;
+        rnd.fill(start);
+        start[pp::chip_pkg] = static_cast<std::uint8_t>(rnd.below(3));
+        param_set(start);
+        std::memset(chip7_phy_init_ctrl, 0, sizeof chip7_phy_init_ctrl);
+        ref_register_chipv7_phy_init_param(init.data());
+        const Param ref = param_now();
+        std::array<std::uint8_t, 42> ctrl_ref;
+        std::memcpy(ctrl_ref.data(), chip7_phy_init_ctrl, ctrl_ref.size());
+        param_set(start);
+        std::memset(chip7_phy_init_ctrl, 0, sizeof chip7_phy_init_ctrl);
+        register_chipv7_phy_init_param(init.data());
+        bad += param_now() != ref || std::memcmp(ctrl_ref.data(), chip7_phy_init_ctrl, ctrl_ref.size()) != 0;
+    }
+    param_set(saved);
+    return bad;
+}
+
+/// One case of the calibration data functions: random state and data, every function on both.
+unsigned diff_cal_data_case() {
+    unsigned bad = 0;
+    Param start;
+    rnd.fill(start);
+    CalData data;
+    rnd.fill(data);
+    const int version = static_cast<int>(rnd.below(1000));
+    // checksum written, then compared (stored right, or one byte off)
+    CalData a = data;
+    CalData b = data;
+    param_set(start);
+    bad += ref_phy_rfcal_data_check(0, a.data(), nullptr, version) != phy_rfcal_data_check(0, b.data(), nullptr, version);
+    bad += a != b;
+    if (rnd.below(2) != 0) {
+        a[rnd.below(0x2F4)] ^= static_cast<std::uint8_t>(1u << rnd.below(8));
+        b = a;
+    }
+    bad += ref_phy_rfcal_data_check(1, a.data(), nullptr, version) != phy_rfcal_data_check(1, b.data(), nullptr, version);
+    bad += a != b;
+    // phy_param to the data and back, recovery, backup through sub
+    a = data;
+    b = data;
+    ref_phy_rfcal_data_sub(a.data(), 1);
+    phy_rfcal_data_sub(b.data(), 1);
+    bad += a != b;
+    ref_phy_rfcal_data_sub(data.data(), 0);
+    Param ref = param_now();
+    param_set(start);
+    phy_rfcal_data_sub(data.data(), 0);
+    bad += param_now() != ref;
+    param_set(start);
+    ref_rf_cal_data_recovery(data.data());
+    ref = param_now();
+    param_set(start);
+    rf_cal_data_recovery(data.data());
+    bad += param_now() != ref;
+    // the snapshot of the results, then the comparison with changed results
+    std::array<std::uint8_t, 96> scratch_ref{};
+    std::array<std::uint8_t, 96> scratch{};
+    param_set(start);
+    bad += ref_phy_rfcal_data_check_value(data.data(), scratch_ref.data(), 0) !=
+           phy_rfcal_data_check_value(data.data(), scratch.data(), 0);
+    bad += scratch != scratch_ref;
+    for (unsigned k = 0; k < 12; ++k) {
+        const std::size_t at = pp::flags + 4 + rnd.below(0x210 - pp::flags);
+        phy_param[at] = static_cast<std::uint8_t>(phy_param[at] + rnd.between(-8, 8));
+    }
+    const Param changed = param_now();
+    const int differ_ref = ref_phy_rfcal_data_check_value(data.data(), scratch_ref.data(), 1);
+    param_set(changed);
+    bad += differ_ref != phy_rfcal_data_check_value(data.data(), scratch.data(), 1);
+    return bad;
+}
+
+unsigned diff_cal_data() {
+    const Param saved = param_now();
+    unsigned bad = 0;
+    for (unsigned i = 0; i < cases / 4; ++i) {
+        bad += diff_cal_data_case() != 0;
+    }
+    param_set(saved);
+    return bad;
+}
+
+/// rc_cal for measurements m (block 106 register 5, which the QEMU model keeps), the three
+/// settings (crystal code) and both divisor sets (phy_param 0x2A5).
+unsigned diff_rc_cal() {
+    const Param saved = param_now();
+    unsigned bad = 0;
+    for (unsigned m = 0; m < 64; ++m) {
+        for (std::uint8_t mode = 0; mode < 3; ++mode) {
+            for (std::uint8_t select = 0; select < 2; ++select) {
+                const auto prepare = [&] {
+                    param_set(saved);
+                    pp::put<std::uint32_t>(pp::flags, pp::get<std::uint32_t>(pp::flags) & ~0x80'0000u);
+                    phy_param[pp::xtal_code] = mode;
+                    phy_param[0x2A5] = select;
+                    wifi::phy_rom::i2c_write(106, 0, 5, m);
+                };
+                const auto setting = [] {
+                    return rtos::port::esp32s3::wifi::phy_rom::fn<unsigned(unsigned, unsigned, unsigned)>(
+                        rtos::port::esp32s3::wifi::phy_rom::Fn::i2c_readReg)(106, 0, 4);
+                };
+                prepare();
+                ref_rc_cal();
+                const Param ref = param_now();
+                const unsigned setting_ref = setting();
+                prepare();
+                rc_cal();
+                bad += param_now() != ref || setting() != setting_ref;
+            }
+        }
+    }
+    param_set(saved);
+    return bad;
+}
+
+/// The 2448 MHz spur's power for IQ estimation results set in FE 0x148..0x164 (QEMU keeps them).
+unsigned diff_2448m_spur_pwr() {
+    const Param saved = param_now();
+    unsigned bad = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        std::array<std::uint32_t, 8> est;
+        for (auto& e : est) {
+            e = rnd.next() >> rnd.below(24);
+        }
+        const auto prepare = [&] {
+            param_set(saved);
+            for (std::size_t k = 0; k < est.size(); ++k) {
+                io(0x6000'6148 + 4 * k) = est[k];
+            }
+        };
+        prepare();
+        ref_phy_2448m_spur_pwr(0);
+        const Param ref = param_now();
+        prepare();
+        phy_2448m_spur_pwr(0);
+        bad += phy_param[0x2D7] != ref[0x2D7] || phy_param[0x2D8] != ref[0x2D8];
+    }
+    param_set(saved);
+    return bad;
+}
+
+/// The spur filters for random arguments: NRX 0x000..0x0FC and AGC 0xC48 after both.
+unsigned diff_spur_coef_cfg_new() {
+    const Param saved = param_now();
+    unsigned bad = 0;
+    for (unsigned i = 0; i < 400; ++i) {
+        const auto channel = static_cast<std::int8_t>(rnd.between(1, 14));
+        const auto bandwidth = static_cast<std::int8_t>(rnd.between(0, 3));
+        const auto force = static_cast<std::uint8_t>(rnd.below(2));
+        const auto mode = static_cast<std::uint8_t>(rnd.below(5));
+        const auto mask = static_cast<std::uint16_t>(rnd.below(3) == 0 ? 0 : rnd.next());
+        const auto freq = static_cast<std::uint16_t>(rnd.between(2380, 2520));
+        const auto search = static_cast<std::uint8_t>(rnd.below(3));
+        const auto usb = static_cast<std::uint8_t>(rnd.below(2));
+        const auto power = static_cast<std::uint8_t>(rnd.between(0, 20));
+        const auto c48 = static_cast<std::uint32_t>(rnd.next() & 0x1F00'0000u) % 0x0800'0000u;
+        std::array<std::uint32_t, 65> regs_ref;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            param_set(saved);
+            phy_param[pp::bbpll_keep_5] = usb;
+            phy_param[0x2D7] = power;
+            io(0x6001'CC48) = c48;
+            for (unsigned k = 0; k < 64; ++k) {
+                io(0x6001'D000 + 4 * k) = 0;
+            }
+            (pass == 0 ? ref_spur_coef_cfg_new : spur_coef_cfg_new)(channel, bandwidth, force, mode, mask, freq, search);
+            std::array<std::uint32_t, 65> regs;
+            for (unsigned k = 0; k < 64; ++k) {
+                regs[k] = io(0x6001'D000 + 4 * k);
+            }
+            regs[64] = io(0x6001'CC48);
+            if (pass == 0) {
+                regs_ref = regs;
+            } else {
+                bad += regs != regs_ref;
+            }
+        }
+    }
+    param_set(saved);
+    return bad;
+}
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
@@ -296,6 +512,11 @@ void main_entry(void*) {
     report("bt_chan_pwr_interp", diff_bt_chan_pwr_interp());
     report("ram_wifi_get_tx_gain", diff_wifi_get_tx_gain());
     report("ram_bt_get_tx_gain", diff_bt_get_tx_gain());
+    report("register_chipv7_phy_init_param", diff_init_param());
+    report("calibration data: check, sub, recovery, check_value", diff_cal_data());
+    report("rc_cal", diff_rc_cal());
+    report("phy_2448m_spur_pwr", diff_2448m_spur_pwr());
+    report("spur_coef_cfg_new", diff_spur_coef_cfg_new());
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");
     con::write_dec(passed);
     con::write("/");

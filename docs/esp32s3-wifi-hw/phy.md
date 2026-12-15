@@ -95,10 +95,14 @@ Structure (symbol table and relocations of the objects):
   (`phy_get_romfuncs`, `rom_phy_param_addr`, `rom_rx_gain_force`); `coex_pti_print` (Bluetooth,
   a stub). The OS table of the MAC libraries is not needed any more.
 
-Replacing it function by function: the build weakens the functions listed in
-`port/esp32s3/wifi/phy/replaced.txt` in its copy of libphy (`objcopy --weaken-symbols`); the own
-definitions (`port/esp32s3/wifi/src/phy_*.cpp`, linked as objects) win and libphy's are dropped
-with their sections. The check for each one: `tools/wifi_trace_diff.py` on QEMU traces of
+Replaced function by function (2026-12-14/15): while libphy was still linked, the build weakened
+the functions listed in `port/esp32s3/wifi/phy/replaced.txt` in its copy of libphy (`objcopy
+--weaken-symbols`), so that the own definitions (`port/esp32s3/wifi/src/phy_*.cpp`) won. Since
+2026-12-15 every function and datum of libphy that the firmware uses is own code and the firmware
+does not link libphy at all (a missing function is a link error now, not a silent fallback to
+libphy's weak copy, which had hidden six lost functions for one step); only the references link
+it: `esp32s3_wifi_radio_libphy` and `esp32s3_wifi_net_libphy` (Espressif's libphy unchanged) and
+the differential test's renamed objects. The check for each one: `tools/wifi_trace_diff.py` on QEMU traces of
 `esp32s3_wifi_radio` before and after (the radio model answers deterministically: the same
 sequence of register reads and writes), then the board. The ctest `esp32s3_wifi_phy_trace_qemu`
 does this automatically: it runs `esp32s3_wifi_radio_libphy` (unchanged libphy) and
@@ -148,7 +152,8 @@ replaces.
 
 ## phy_param
 
-libphy's state (`phy_param`, 740 bytes, data of `phy_init.o`); the ROM reaches the same instance
+The PHY's state (`phy_param`, 740 bytes; libphy's was data of `phy_init.o`, rto5s's is in
+`phy_storage.cpp` with the same start values); the ROM reaches the same instance
 (`rom_phy_param_addr`), so the layout is fixed. Fields the own code uses
 (`phy_param.hpp`), from the functions that read and write them:
 
@@ -708,3 +713,93 @@ From libphy's `phy_api.o`, `phy_basic.o`, `phy_debug.o`, `phy_feature.o` and `ph
   register 7 bits 2..3 = 1 during the reading. `phy_get_vdd33`: SAR2 channel 3 with pbus test
   mode (4, 1, 2) and block 107 register 9 bit 7, as v x 15 x 256 / bias reference (C division, 16
   bits).
+
+## PHY state and calibration data
+
+From libphy's `phy_init.o` (Apache-2.0):
+
+- `phy_param`'s start values (libphy's `.data`, everything else 0): 0x068 the 14 Bluetooth TX gain
+  codes 0x7F, 0x6F, ..., 0x0F, 0x0B, 0x07, 0x03, 0x02, 0x01, 0 and from 0x076 their power in
+  0.25 dB (int16: 43, 40, 35, 29, 22, 13, 0, -23, -34, -48, -72, -80, -92, -116); 0x098 = 100
+  (TX power limit); 0x09C, 0x09D = 1 (PLL capacitor and Bluetooth power tracking); 0x0AA = 2
+  (temperature sensor range); 0x0AE..0x0B5 the tracking's temperature ranges (int16: -40..95
+  Wi-Fi, -40..85 Bluetooth); 0x0B6..0x0B8 = 0xED, 0x0B9..0x0BB = 0x25; 0x0D1, 0x0D2 = 0x9E, 0x01
+  (BBPLL registers 9, 10); 0x0D4..0x0D6 = 0x3B, 0x2E, 0x1C; 0x0D8 = 0x50 (TX IQ start
+  attenuation); 0x0E4 = 48 (channel 14's power limit); 0x0F1 = 0xFE; 0x2DC..0x2DF = 0x30, 0x24,
+  0x17, 0x06.
+- `phy_get_romfunc_addr`: `g_phyFuns` = `phy_get_romfuncs()`; 30 entries of the table get libphy's
+  functions (offsets in `phy_storage.cpp`), then `rom_phy_param_addr(phy_param)`.
+- `register_chipv7_phy_init_param(init)`: bytes 0, 1 to 0x0F2, 0x0F3; bytes 2..15 (the rates'
+  target power) to 0x0F4.., each limited by the chip's rate limit (`pwr_limit_force`, the limit
+  where it is lower than the signed target); 18 to 0x104; 19..60 to `chip7_phy_init_ctrl` (42
+  bytes); 61..69 to 0x105..0x10D; 0x118 = 70 << 8 | 71; 0x11A = 72; 0x11C = (73 & 0x7F) << 8 |
+  74; 0x11E, 0x11F = 75, 76.
+- The calibration data (esp_phy's 0x2F4 bytes): bytes 0..3 the version (`phy_set_mac_data`),
+  `phy_param` as words from byte 12 (`phy_rfcal_data_sub`, both directions), at 0x2F0 the
+  inverted sum of the words before it (`phy_rfcal_data_check`: compare, or write).
+  `rf_cal_data_backup` = sub to the data, returns 0. `rf_cal_data_recovery`: `phy_param`
+  0x120..0x20B and the SAR zero and reference (0x0DA, 0x0DC) from the data.
+- `phy_rfcal_data_check_value(data, scratch, compare)`: without `compare`, recovery and a 93-byte
+  snapshot of the calibration results (TX DC 0x124 40 bytes, Bluetooth TX DC 0x182 24 bytes, TX/RX
+  IQ 0x14C..0x157, Bluetooth TX IQ 0x180, power control steps 0x172..0x174 and 0x176..0x178, TX
+  capacitors 0x158 9 bytes); with it, the number of values that differ by 5 or more (ROM
+  `rom_abs_temp`) from the snapshot: the first two of every four TX DC values, the IQ values as
+  gain and phase (`get_iq_value`; RX wide), the steps signed, the capacitors unsigned.
+- `phy_get_mac_addr`: the eFuse MAC (`esp_phy_efuse_get_mac`: 0x60007044, 0x60007048) in
+  reversed byte order. `get_txcap_data` is empty.
+
+## pbus memory
+
+`set_pbus_mem` (libphy `phy_pbus.o`, Apache-2.0) fills the pbus memory from index 0x200 with 46
+words in twelve groups: each word through FE 0x0CC (data) and FE 0x0C8 bits 8..17 (index), bits
+16..17 cleared after each; each group's range (last << 8 | first, relative) into one half of FE
+0x0E0..0x0F4 (low half first). The words are libphy's table (`phy_pbus.cpp`); then
+`save_pbus_reg`.
+
+## RC calibration
+
+From libphy's `phy_analog_cal.o` (Apache-2.0). `get_rc_dout(mode)`: block 106 register 2 bits
+5..6 = 2, register 6 bits 0..4 = 2, register 4 bits 4..7 = 7 (mode 1), 6 (mode 2) or 11; block
+97 register 8 bit 2 and block 106 register 4 bit 0 on, register 4 bit 3 pulsed, 100 us, the
+result is block 106 register 5 bits 0..5; bits off again. `rc_cal` (once, flags bit 23):
+measurement m at the crystal code (0x0F3) into 0x166; x = 82 (m + 56); block 103's eight init
+values (0x167..0x16E) = x / d - 8 limited to 2..63 with d = 190, 190 or 155, 410, 410 or 355
+(0x2A5 selects the second), 260, 312, 197.6, 312. libphy divides by 260 and 197.6 as doubles; for
+every m the integer quotient (820 x / 1976 for 197.6) is the same (checked at compile time).
+
+## Spur filters
+
+From libphy's `phy_rx_cal.o` (Apache-2.0). `spur_coef_cfg_new(ch, bw, force, mode, mask, freq,
+search)` (through the table, offset 84): f = `rom_chan_to_freq(ch)`; tone 0 with `force`, or when
+USB keeps the BBPLL on (0x2A6) and the 2448 MHz spur's power (0x2D7) is above 10:
+`rom_spur_cal(f, bw >= 2 ? 20 : 10, 48 with USB else 40/26/24/40 by mode, 1)` x 1024 / 100 into
+`rom_spur_reg_write_one_tone(0, ...)`, else NRX 0x014 bit 13 off; tone 1 when `mask`:
+`rom_spur_cal(f, width, freq, search)`, written when it is not 0 and bit (ch - 1) of `mask` and
+bit 14 are set, else 0; without `mask` NRX 0x018 bit 13 off. AGC 0xC48 bits 0..23 = (80 << bits
+24..28) / f. `phy_2448m_spur_pwr(print)`: channel 7 at 2443 MHz, RX gain forced to 54, a TX tone;
+up to ten IQ estimates: (I^2 + Q^2) >> 38 in dB (I = FE 0x148 + 0x154, Q = 0x14C - 0x150) and FE
+0x164 >> 9 in dB, both (+8) >> 4; the pair with the lowest second value, stopping at 24 or
+below; into 0x2D7, 0x2D8.
+
+## Bluetooth TX calibrations
+
+From libphy's `phy_tx_cal.o` (Apache-2.0), each once (flags bits 12, 11, 15):
+`bt_txdc_cal` (pbus debug mode, TX on, the baseband gain of Bluetooth index 0, `txdc_cal_v70`
+into 0x182, then 0x18A..0x199 = 0x100), `bt_txiq_cal` (block 103 registers 28, 29 = 0 during
+`rfcal_txiq(0, 0x182, 0x180, 32, 0x0D8, 1)`), `bt_tx_pwctrl_init` (registers 28..31 = 2, the DCO
+of the gain index of baseband gain 0, `tx_pwctrl_init_cal(1, 0x179, 0x17C, 0x176)` unless
+init_mode's high nibble is 1, 0x17E = 0, registers back with 31 = register 30's old value).
+`bt_txpwr_freq(p)`: for i = 0..84, analog I2C master 0x0C4 bits 0..7 = 3 i, 0x148 = (0x0C0 &
+0xFF00FFFF) | (p[1] - `bt_chan_pwr_interp(p, i)`) << 16, 0x0C4 bit 9 pulsed.
+
+## 802.11p and RX sensitivity
+
+From libphy's `phy_feature.o` (Apache-2.0). `phy_11p_set(on, half)`: 0x0EF, 0x0F0 = on, half;
+on: SYSCON 0x00C bits 2..4 = 4 (5 MHz) or 5 (10 MHz), AGC 0x030 bit 5 off, block 103 registers
+4, 5, 12, 13, 6, 7, 14, 15 = min(103 (RC measurement + 56) / (100 or 50) - 8, 63); off: bits 2..4
+= 0, AGC 0x030 bit 5 on, the registers from 0x167 (4, 5, 12, 13) and 0x168. `set_rx_sense(l)`:
+t = 2 l - (noise floor + 1) / 2, u = 4 (l + 256), both 16-bit; with l = 0 the defaults: AGC
+0x01C bits 16..23 = 0x20 (t <= 32) else 1, 0x010 bits 23..31 = 12 (t <= 12) else t, 0x014 bits
+23..31 = 2 (t < 3) else t, 0x0CC bits 0..9 and 20..29 = 680 (u <= 680) else u, bits 10..19 = 654
+(u <= 654) else u, 0x044 bits 0..7 = 254 (t < -1) else t, 0x124 bits 16..23 = 0x20 (as 0x01C)
+else t.
