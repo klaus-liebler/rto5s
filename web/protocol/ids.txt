@@ -1,0 +1,19 @@
+# BestBinaryBuffers id lookup table -- automatically maintained, do not hand-reorder/renumber.
+# New lines are appended on the next codegen run; existing lines are NEVER changed or removed
+# (see IdMap in BestBinaryBuffers) -- that's what keeps wire ids stable over time.
+# One entry per line: <kind> <name> <id>
+namespace systeminfo 10
+namespace wifimanager 12
+class systeminfo.PartitionInfo 8
+class wifimanager.AccessPoint 13
+message systeminfo.RequestRestart 1
+message systeminfo.RequestSystemData 2
+message systeminfo.ResponseSystemData 3
+message wifimanager.RequestNetworkInformation 1
+message wifimanager.ResponseNetworkInformation 2
+message wifimanager.RequestWifiConnect 3
+message wifimanager.ResponseWifiConnect 4
+message wifimanager.RequestWifiDisconnect 5
+message wifimanager.ResponseWifiDisconnect 6
+message systeminfo.RequestConfirmFirmware 4
+message systeminfo.ResponseConfirmFirmware 5

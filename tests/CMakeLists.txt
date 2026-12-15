@@ -80,7 +80,9 @@ add_executable(rtos_tests
     plc_corpus_test.cpp
     plc_slot_store_test.cpp
     audio_test.cpp
-    update_test.cpp)
+    update_test.cpp
+    web_manager_test.cpp)
+rtos_generated(rtos_tests web/protocol)  # ws_protocol.hpp of the web manager (include/rtos/web)
 target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_audio rtos_update rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

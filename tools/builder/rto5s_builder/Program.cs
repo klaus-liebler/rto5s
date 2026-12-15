@@ -47,6 +47,35 @@ namespace Rto5s.Builder
             }
         }
 
+        /// <summary>The WebSocket protocols (BestBinaryBuffers: C# schema files, ids.txt with the wire ids
+        /// next to them). Output: generated/&lt;schema dir&gt;/ws_protocol.hpp for the firmware (CMake:
+        /// rtos_generated()) and ws-protocol.ts for the web apps (Vite alias @protocol, BuildWebApps).
+        /// New names get new ids, appended to the repository's ids.txt (the one source file the
+        /// builder writes: the ids must stay the same for every build tree).</summary>
+        public static readonly string[] WsProtocols =
+        [
+            "web/protocol",
+        ];
+
+        [BuildStep]
+        public static void GenerateWsProtocol(Rto5sContext ctx)
+        {
+            foreach (var schemaDir in WsProtocols)
+            {
+                var dir = Path.Combine(ctx.RootDir, schemaDir);
+                var files = Directory.GetFiles(dir, "*.cs").Order(StringComparer.Ordinal).ToList();
+                var idsPath = Path.Combine(dir, "ids.txt");
+                var ids = BestBinaryBuffers.IdMap.Load(idsPath);
+                var (cpp, ts) = BestBinaryBuffers.SchemaCompiler.Generate(files, ids);
+                ids.SaveIfDirty(idsPath);
+                var outDir = Path.Combine(ctx.GeneratedDir, schemaDir);
+                Rto5sContext.WriteIfChanged(Path.Combine(outDir, "ws_protocol.hpp"), cpp);
+                Rto5sContext.WriteIfChanged(Path.Combine(outDir, "ws-protocol.ts"), ts);
+                File.WriteAllText(Path.Combine(outDir, "generated.stamp"), DateTimeOffset.Now.ToString("O"));
+                Console.WriteLine($"{schemaDir}: {files.Count} schema file(s) -> {outDir}");
+            }
+        }
+
         /// <summary>The web apps of the firmware (npm workspace web/: apps/*, packages/*). Each is built
         /// by Vite with the single-file plugin (web/packages/vite-firmware-single-file) into
         /// generated/&lt;app dir&gt;/index.html.br, which the firmware embeds (#embed). TestBlob adds
@@ -74,6 +103,9 @@ namespace Rto5s.Builder
         public static void BuildWebApps(Rto5sContext ctx)
         {
             BuildStepRunner.Invoke(ctx, InstallWebPackages);
+            BuildStepRunner.Invoke(ctx, GenerateWsProtocol);
+            // the apps import the generated protocol as @protocol/ws-protocol (vite.config.ts)
+            Environment.SetEnvironmentVariable("RTO5S_PROTOCOL_DIR", Path.Combine(ctx.GeneratedDir, "web", "protocol"));
             var vite = Path.Combine(ctx.RootDir, "web", "node_modules", "vite", "bin", "vite.js");
             foreach (var (appDir, testBlob) in WebApps)
             {
@@ -101,6 +133,7 @@ namespace Rto5s.Builder
         public static void Generate(Rto5sContext ctx)
         {
             BuildStepRunner.Invoke(ctx, GenerateRegisterMaps);
+            BuildStepRunner.Invoke(ctx, GenerateWsProtocol);
             BuildStepRunner.Invoke(ctx, BuildWebApps);
         }
 

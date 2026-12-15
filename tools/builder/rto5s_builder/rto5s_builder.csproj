@@ -14,5 +14,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\firmware_builder_common\src\FirmwareBuilder.Common\FirmwareBuilder.Common.csproj" />
+    <ProjectReference Include="..\best_binary_buffers\src\BestBinaryBuffers\BestBinaryBuffers.csproj" />
   </ItemGroup>
 </Project>
