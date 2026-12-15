@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <span>
 #include <vector>
@@ -154,7 +155,7 @@ TEST_F(WifiDual, SetUpAccessPointThenJoinTheRouterWhileItStaysOpen) {
     // the scan: every channel, then back; the router answers on 6
     ASSERT_TRUE(device.scan_start());
     EXPECT_TRUE(device.scan_busy());
-    run(14 * 130);
+    run(14 * 160);
     EXPECT_FALSE(device.scan_busy());
     EXPECT_EQ(device.channel(), 1);
     const auto results = device.scan_results();
@@ -294,7 +295,16 @@ TEST_F(WifiDualControl, ConnectScansJoinsAndTakesALease) {
     ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));
     EXPECT_EQ(control.sta_state(), StaState::connecting);
     EXPECT_TRUE(control.scan_busy());
-    run(20'000);  // scan (13 x 120 ms), join, DHCP with the client's ARP probe
+    run(20'000);  // scan (13 x 150 ms), join, DHCP with the client's ARP probe
+    // the connect's scan names the network in its probe requests (hidden networks, no wait for a
+    // beacon): two per channel, on every channel
+    std::array<int, 14> probes{};
+    for (const auto& [ch, f] : air.log) {
+        if (f[0] == w::subtype::probe_request && f[24] == 0 && f[25] == 4 && std::string_view(reinterpret_cast<const char*>(&f[26]), 4) == "home") {
+            ++probes[ch];
+        }
+    }
+    for (std::size_t ch = 1; ch <= 13; ++ch) EXPECT_EQ(probes[ch], 2) << "channel " << ch;
     ASSERT_EQ(control.sta_state(), StaState::connected);
     const auto info = control.sta_info();
     EXPECT_EQ(info.ip, 0x14B2A8C0u);  // 192.168.178.20

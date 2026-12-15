@@ -19,7 +19,8 @@
 // - One channel: the access point follows the station. join() tunes to the network's channel; an
 //   open access point on another channel restarts there (its clients join again - the 802.11
 //   channel switch announcement would keep them, a later step).
-// - scan_start(): probe requests on channels 1..channels, `scan_dwell_ms` each, without blocking;
+// - scan_start(ssid): probe requests (naming `ssid`, if given) on channels 1..channels,
+//   `scan_dwell_ms` each, without blocking;
 //   then back to the working channel. The access point beacons on, off its channel for that time.
 #pragma once
 
@@ -53,7 +54,8 @@ struct DualConfig {
     std::size_t rx_queue = 8;       ///< packets per role, for the stack
     std::size_t scan_entries = 16;
     std::uint8_t channels = 13;     ///< 2.4 GHz, Europe
-    std::uint32_t scan_dwell_ms = 120;
+    std::uint32_t scan_dwell_ms = 150;  ///< per channel: a beacon interval (102 ms) and the answers
+    std::uint8_t scan_probes = 2;       ///< probe requests per channel
 };
 
 template <DualRadio Radio, net::PacketAllocator Pool, DualConfig Config = DualConfig{}>
@@ -122,10 +124,16 @@ public:
     void leave() noexcept { sta_.leave(); }
 
     // ---- scan ----------------------------------------------------------------------------------
-    bool scan_start() noexcept {
-        if (scanning_) {
-            return true;
+    /// Starts a scan. With `ssid`, the probe requests name it: an access point answers a probe for
+    /// its SSID also when it hides it or ignores wildcard probes, and the answer comes at once
+    /// instead of with the next beacon (the join of a known network).
+    bool scan_start(std::string_view ssid = {}) noexcept {
+        if (scanning_ || ssid.size() > max_ssid) {
+            return scanning_;
         }
+        std::ranges::fill(scan_ssid_, '\0');
+        std::ranges::copy(ssid, scan_ssid_.begin());
+        scan_ssid_length_ = static_cast<std::uint8_t>(ssid.size());
         table_.clear();
         home_ = channel_;
         scanning_ = true;
@@ -220,8 +228,11 @@ private:
         if (radio_.set_channel(scan_channel_)) {
             channel_ = scan_channel_;
             std::array<std::uint8_t, 96> probe{};
-            const std::size_t n = build_probe_request(probe, sta_mac_, {}, sequence_++);
-            (void)radio_.transmit(std::span<const std::uint8_t>(probe.data(), n));
+            for (std::uint8_t i = 0; i < Config.scan_probes; ++i) {
+                const std::size_t n = build_probe_request(
+                    probe, sta_mac_, std::string_view(scan_ssid_.data(), scan_ssid_length_), sequence_++);
+                (void)radio_.transmit(std::span<const std::uint8_t>(probe.data(), n));
+            }
         }
         next_scan_step_ = clock_() + Config.scan_dwell_ms;
     }
@@ -303,6 +314,8 @@ private:
     std::array<char, 64> ap_pass_{};
     std::uint8_t channel_ = 0;
     std::uint8_t home_ = 0;
+    std::array<char, max_ssid + 1> scan_ssid_{};
+    std::uint8_t scan_ssid_length_ = 0;
     std::uint8_t scan_channel_ = 0;
     bool scanning_ = false;
     std::uint32_t next_scan_step_ = 0;

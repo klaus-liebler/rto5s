@@ -129,5 +129,8 @@ SECTIONS
     .xtensa.info 0 : { *(.xtensa.info) }
     .xt.prop 0 : { KEEP(*(.xt.prop .xt.prop.* .gnu.linkonce.prop.*)) }
     .xt.lit 0 : { KEEP(*(.xt.lit .xt.lit.* .gnu.linkonce.p.*)) }
-    /DISCARD/ : { *(.eh_frame .eh_frame_hdr .note.GNU-stack) }
+    /* no unwinding (-fno-exceptions, .eh_frame gone): libstdc++'s exception tables (a std::string_view::
+     * substr pulls functexcept.o in) would land as orphans behind .flash.text, on the pages of
+     * .flash.rodata (tools/esp_image.py: "overlaps another one in the shared MMU pages") */
+    /DISCARD/ : { *(.eh_frame .eh_frame_hdr .gcc_except_table .gcc_except_table.* .note.GNU-stack) }
 }

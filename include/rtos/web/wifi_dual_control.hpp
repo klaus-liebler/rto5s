@@ -40,6 +40,9 @@ namespace rtos::web {
 template <class DualT, class Stack>
 class DualWifiControl {
 public:
+    /// Why the last connect ended in `failed` (diagnosis, the web app's message).
+    enum class Failure : std::uint8_t { none, bad_credentials, not_found, join_refused, join_failed, link_lost, dhcp };
+
     DualWifiControl(DualT& dual, Stack& stack, net::InterfaceId sta_interface, std::string_view host_name,
                     net::Ipv4Address ap_address) noexcept
         : dual_(dual), stack_(stack), ap_address_(ap_address), dhcp_(stack, sta_interface, host_name, handler_) {}
@@ -65,6 +68,7 @@ public:
         if (ssid.empty() || ssid.size() > wifi::max_ssid ||
             (!passphrase.empty() && !wifi::pmk_from_passphrase(passphrase, ssid, pmk_))) {
             state_ = StaState::failed;
+            failure_ = Failure::bad_credentials;
             return false;
         }
         std::ranges::fill(ssid_, '\0');
@@ -73,7 +77,7 @@ public:
         state_ = StaState::connecting;
         if (!try_join()) {
             phase_ = Phase::scanning;
-            (void)dual_.scan_start();
+            (void)dual_.scan_start(ssid);  // naming it: hidden networks and late beacons
         }
         return true;
     }
@@ -98,6 +102,7 @@ public:
                 .channel = dual_.channel()};
     }
     [[nodiscard]] const net::DhcpLease& lease() const noexcept { return lease_; }
+    [[nodiscard]] Failure failure() const noexcept { return failure_; }
 
     // ---- NetService ----------------------------------------------------------------------------
     void service() noexcept {
@@ -110,7 +115,7 @@ public:
             case Phase::idle: break;
             case Phase::scanning:
                 if (!dual_.scan_busy() && !try_join()) {
-                    fail();
+                    fail(Failure::not_found);
                 }
                 break;
             case Phase::joining:
@@ -120,16 +125,16 @@ public:
                     phase_ = Phase::addressing;
                     bound_ = false;
                     if (!dhcp_started_ && !(dhcp_started_ = dhcp_.start())) {
-                        fail();
+                        fail(Failure::dhcp);
                     }
                 } else if (link == LinkState::failed || link == LinkState::idle) {
-                    fail();
+                    fail(Failure::join_failed);
                 }
                 break;
             case Phase::addressing:
             case Phase::up:
                 if (link != LinkState::up) {
-                    fail();
+                    fail(Failure::link_lost);
                     break;
                 }
                 if (bound_) {
@@ -156,7 +161,7 @@ private:
             if (b.ssid_view() == ssid) {
                 rssi_ = b.rssi_dbm;
                 if (!dual_.join(b, pmk_)) {
-                    fail();
+                    fail(Failure::join_refused);
                     return true;
                 }
                 phase_ = Phase::joining;
@@ -165,7 +170,8 @@ private:
         }
         return false;
     }
-    void fail() noexcept {
+    void fail(Failure why) noexcept {
+        failure_ = why;
         dual_.leave();
         phase_ = Phase::idle;
         bound_ = false;
@@ -193,6 +199,7 @@ private:
     StaState state_ = StaState::idle;
     bool bound_ = false;
     bool dhcp_started_ = false;
+    Failure failure_ = Failure::none;
 };
 
 }  // namespace rtos::web

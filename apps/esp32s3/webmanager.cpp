@@ -372,8 +372,31 @@ void net_main(void*) {
         if (wifi_control->sta_state() != sta) {
             sta = wifi_control->sta_state();
             static constexpr std::array<std::string_view, 4> names{"idle", "connecting", "connected", "failed"};
-            con::write("[wm] station ");
+            con::write("[wm] ");
+            con::write_dec(kernel.now());
+            con::write(" ms station ");
             con::write(names[static_cast<std::size_t>(sta)]);
+            if (sta == web::StaState::failed) {
+                static constexpr std::array<std::string_view, 7> why{"-", "credentials", "not found", "join refused",
+                                                                     "join failed", "link lost", "dhcp"};
+                const auto& link = roles->station();
+                con::write(": ");
+                con::write(why[static_cast<std::size_t>(wifi_control->failure())]);
+                con::write(", station state ");
+                con::write_dec(static_cast<unsigned>(link.station().state()));
+                con::write(" status ");
+                con::write_dec(link.station().status());
+                con::write(", handshake failures ");
+                con::write_dec(link.stats().handshake_failures);
+                con::write(", supplicant ");
+                con::write_dec(static_cast<unsigned>(link.supplicant().state()));
+                con::write(", scan ");
+                con::write_dec(roles->scan_results().size());
+                con::write(" networks, channel ");
+                con::write_dec(roles->channel());
+                con::write(", t ");
+                con::write_dec(kernel.now());
+            }
             if (sta == web::StaState::connected) {
                 con::write(" ");
                 print_ip(wifi_control->sta_info().ip);
