@@ -1,0 +1,11 @@
+{
+  "name": "@rto5s/app-webmanager",
+  "private": true,
+  "license": "MIT",
+  "description": "The web manager (Wi-Fi set-up, system, update): built by the builder (BuildWebApps) into <build tree>/generated/web/apps/webmanager/index.html.br",
+  "type": "module",
+  "devDependencies": {
+    "@rto5s/vite-firmware-single-file": "*",
+    "vite": "^6.0.0"
+  }
+}

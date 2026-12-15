@@ -83,6 +83,7 @@ namespace Rto5s.Builder
         public static readonly (string AppDir, bool TestBlob)[] WebApps =
         [
             ("web/apps/fcu_net", true),
+            ("web/apps/webmanager", false),
         ];
 
         /// <summary>npm ci in web/ when node_modules is missing or older than package-lock.json.</summary>
