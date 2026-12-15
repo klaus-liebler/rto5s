@@ -1,0 +1,337 @@
+/* SPDX-License-Identifier: MIT */
+/* The application window (app-shell.ts): title bar, workspace switcher and ribbon, working area, status
+   bar. Light like a desktop engineering program; the dark theme is the page-wide inversion in styles.css. */
+app-shell {
+	--shell-status-h: 26px;
+	--tb-h: 38px;
+	--rb-tabs-h: 30px;
+	--rb-groups-h: 92px;
+	--shell-header-h: calc(var(--tb-h) + var(--rb-tabs-h) + var(--rb-groups-h) + var(--shell-status-h));
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	height: 100dvh;
+	overflow: hidden;
+	font-family: var(--ui-font-family);
+	color: var(--ui-color-text-primary);
+	background: var(--ui-color-bg-app);
+	user-select: none;
+}
+app-shell.shell-ribbon-collapsed {
+	--rb-groups-h: 0px;
+}
+app-shell button { font-family: inherit; }
+/* the window's own controls: not the apps' 34px buttons of styles.css */
+.tb button, .rb button, .ws-switcher-menu button, .rb-menu button {
+	min-height: 0;
+	font-weight: inherit;
+	transition: background-color 0.12s ease;
+}
+
+/* ---- title bar ---- */
+.tb {
+	flex: 0 0 var(--tb-h);
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 8px;
+	background: linear-gradient(#f3f4f6, #e6e8ec);
+	border-bottom: 1px solid var(--ui-color-border);
+}
+.tb-logo { display: flex; align-items: center; height: 28px; margin-right: 4px; }
+.tb-logo svg { height: 100%; width: auto; display: block; }
+.tb-quick { display: flex; gap: 2px; padding-right: 8px; border-right: 1px solid var(--ui-color-border); }
+.tb .tb-btn {
+	height: 30px;
+}
+.tb-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 5px;
+	background: transparent;
+	cursor: pointer;
+}
+.tb-btn:hover { background: var(--ui-btn-neutral-hover); border-color: var(--ui-color-border); }
+.tb-btn.tb-on { background: var(--ui-color-accent-soft); border-color: #9ec0f5; }
+.tb-doc {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	height: 30px;
+	margin: 4px 0 0 6px;
+	padding: 0 16px;
+	align-self: flex-end;
+	background: #fff;
+	border: 1px solid var(--ui-color-border);
+	border-bottom: none;
+	border-radius: 7px 7px 0 0;
+	flex: 0 1 auto;
+}
+.tb-doc-title { font-weight: 600; font-size: 14px; white-space: nowrap; }
+.tb-doc-host { font-size: 12px; color: var(--ui-color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.tb-user { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--ui-color-border); font-size: 12px; color: var(--ui-color-text-muted); white-space: nowrap; }
+.tb-conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-color-text-muted); padding: 0 8px; white-space: nowrap; }
+.tb-dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.05); }
+.tb-conn-open .tb-dot { background: #22c55e; }
+.tb-conn-connecting .tb-dot { background: #f59e0b; }
+.tb-conn-closed .tb-dot { background: #ef4444; }
+.tb-conn-closed { color: #b91c1c; }
+.tb-badge {
+	position: absolute;
+	top: 1px;
+	right: 0;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 3px;
+	border-radius: 8px;
+	background: #ef4444;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 15px;
+	box-sizing: border-box;
+}
+
+/* ---- ribbon ---- */
+.rb {
+	flex: 0 0 auto;
+	display: flex;
+	background: #fff;
+	border-bottom: 1px solid var(--ui-color-border);
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+	position: relative;
+	z-index: 2;
+}
+.rb-switcher {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 190px;
+	margin: 8px 10px 8px 8px;
+	padding: 0 12px;
+	border: 1px solid #c3c9d2;
+	border-radius: 4px;
+	background: linear-gradient(#fff, #f3f5f8);
+	cursor: pointer;
+	text-align: left;
+}
+.rb-switcher:hover { border-color: var(--ui-color-accent); }
+.rb-switcher[aria-expanded="true"] { border-color: var(--ui-color-accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
+.rb-switcher-icon { display: flex; }
+.rb-switcher-name { flex: 1; font-size: 14px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.rb-caret { color: var(--ui-color-text-muted); font-size: 12px; }
+.rb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rb-tabs { display: flex; gap: 2px; height: var(--rb-tabs-h); align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+.rb-tab {
+	padding: 0 16px;
+	border: none;
+	border-bottom: 3px solid transparent;
+	background: none;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	color: #4b5563;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.rb-tab:hover { color: var(--ui-color-text-primary); background: #f3f5f8; }
+.rb-tab-active { color: var(--ui-color-text-primary); border-bottom-color: #1f2937; }
+/* Context tab (RibbonTab.contextual): coloured label and underline, after a gap */
+.rb-tab-ctx { color: var(--rb-ctx); margin-left: 12px; box-shadow: inset 0 3px 0 var(--rb-ctx); background: color-mix(in srgb, var(--rb-ctx) 7%, transparent); }
+.rb-tab-ctx + .rb-tab-ctx { margin-left: 0; }
+.rb-tab-ctx:hover, .rb-tab-ctx.rb-tab-active { color: var(--rb-ctx); border-bottom-color: var(--rb-ctx); }
+.rb-groups { display: flex; height: var(--rb-groups-h); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.rb-group {
+	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	padding: 4px 6px 0;
+	border-right: 1px solid #e5e7eb;
+}
+.rb-group-body { flex: 1; display: flex; align-items: flex-start; gap: 2px; }
+.rb-group-caption {
+	height: 20px;
+	padding: 0 6px;
+	border: none;
+	background: none;
+	color: #4b5563;
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+	white-space: nowrap;
+	border-radius: 3px;
+}
+.rb-group-caption:hover { background: var(--ui-btn-neutral-hover); color: var(--ui-color-text-primary); }
+.rb-cmd {
+	display: flex;
+	align-items: center;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: none;
+	color: var(--ui-color-text-primary);
+	cursor: pointer;
+}
+.rb-cmd:hover:not(:disabled) { background: var(--ui-btn-neutral-hover); border-color: var(--ui-color-border); }
+.rb-cmd:active:not(:disabled) { background: var(--ui-color-accent-soft); }
+.rb-cmd.rb-active { background: var(--ui-color-accent-soft); border-color: #9ec0f5; }
+.rb-cmd:disabled { cursor: default; opacity: 0.38; filter: grayscale(0.8); }
+.rb-large { flex-direction: column; justify-content: flex-start; gap: 3px; width: 70px; min-height: 66px; padding: 4px 2px; }
+.rb-large .rb-label { font-size: 11.5px; line-height: 1.15; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rb-smallcol { display: flex; flex-direction: column; gap: 1px; }
+.rb-small { gap: 6px; height: 22px; padding: 0 8px 0 4px; font-size: 12px; white-space: nowrap; }
+.icon { flex: 0 0 auto; display: block; }
+.rb-cmd:hover:not(:disabled) .icon { transform: translateY(-1px); }
+
+/* menus: the workspace switcher and the group menus */
+.ws-scrim { position: fixed; inset: 0; z-index: 40; }
+.ws-switcher-menu {
+	position: fixed;
+	top: calc(var(--tb-h) + var(--rb-tabs-h) + var(--rb-groups-h) - 6px);
+	left: 8px;
+	z-index: 41;
+	width: 340px;
+	max-height: calc(100vh - var(--tb-h) - 80px);
+	overflow-y: auto;
+	padding: 6px;
+	background: #fff;
+	border: 1px solid var(--ui-color-border);
+	border-radius: 6px;
+	box-shadow: 0 14px 40px rgba(15, 23, 42, 0.22);
+}
+.ws-menu-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-color-text-muted); }
+.ws-menu-item, .rb-menu-item {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 6px 10px;
+	border: none;
+	border-radius: 5px;
+	background: none;
+	text-align: left;
+	cursor: pointer;
+	color: var(--ui-color-text-primary);
+}
+.ws-menu-item:hover, .rb-menu-item:hover:not(:disabled) { background: var(--ui-btn-neutral-hover); }
+.ws-menu-active { background: #eef4ff; }
+.ws-menu-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ws-menu-title { font-weight: 600; font-size: 14px; }
+.ws-menu-desc { font-size: 12px; color: var(--ui-color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-menu-check { margin-left: auto; color: var(--ui-color-accent); font-weight: 700; }
+.rb-menu {
+	position: fixed;
+	z-index: 41;
+	min-width: 220px;
+	padding: 4px;
+	background: #fff;
+	border: 1px solid var(--ui-color-border);
+	border-radius: 6px;
+	box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
+}
+.rb-menu-item { font-size: 13px; gap: 10px; }
+.rb-menu-item:disabled { opacity: 0.4; cursor: default; }
+
+/* ---- working area: every workspace element is a block, the shell hides the others with [hidden] ---- */
+.app-shell-content > * { display: block; }
+.app-shell-content > [hidden] { display: none; }
+.app-shell-content {
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
+	overflow: auto;
+	background: var(--ui-color-bg-app);
+	user-select: text;
+}
+
+@media (max-width: 760px) {
+	app-shell { --tb-h: 40px; }
+	.tb-logo, .tb-conn, .tb-doc-host { display: none; }
+	.rb { flex-wrap: wrap; }
+	.rb-switcher { min-width: 0; margin: 6px; padding: 6px 10px; }
+	.rb-switcher-name { font-size: 12px; }
+	.rb-main { flex-basis: 100%; }
+}
+
+/* ---- status bar (shell/status-bar.ts) ---- */
+/* ==========================================================================
+   Status bar of the whole web application (shell/status-bar.ts): connection, state of the visible app, then
+   its own items (sb-chip, sb-warn, sb-right). Stays visible with a maximized canvas too.
+   ========================================================================== */
+.shell-status {
+	flex: 0 0 var(--shell-status-h);
+	height: var(--shell-status-h);
+	display: flex;
+	align-items: center;
+	gap: 4px 14px;
+	padding: 0 10px;
+	overflow: hidden;
+	white-space: nowrap;
+	font-size: 12px;
+	background: #1e293b;
+	color: #e2e8f0;
+}
+.shell-status .sb-ws {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	min-width: 92px;
+}
+.shell-status .sb-dot {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: #94a3b8;
+}
+.shell-status .sb-ws-open .sb-dot { background: #22c55e; }
+.shell-status .sb-ws-connecting .sb-dot { background: #f59e0b; }
+.shell-status .sb-ws-closed .sb-dot { background: #ef4444; }
+.shell-status .sb-ws-closed { color: #fecaca; }
+.shell-status .sb-mode {
+	padding: 1px 9px;
+	border-radius: 3px;
+	font-weight: 700;
+	background: #475569;
+	color: #fff;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 46vw;
+}
+.shell-status .sb-mode-ok { background: #15803d; }
+.shell-status .sb-mode-busy { background: #b45309; }
+.shell-status .sb-mode-warning { background: #b45309; }
+.shell-status .sb-mode-error { background: #b91c1c; }
+.shell-status .sb-mode-idle { background: #475569; }
+.shell-status .sb-chip {
+	opacity: 0.92;
+}
+.shell-status .sb-warn {
+	color: #fde68a;
+	font-weight: 600;
+}
+.shell-status .sb-shell-warning {
+	padding: 0 8px;
+	border-radius: 3px;
+	background: #b91c1c;
+	color: #fff;
+	white-space: nowrap;
+	cursor: help;
+}
+.shell-status .sb-right {
+	margin-left: auto;
+	opacity: 0.75;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+html[data-theme="dark"] .shell-status { filter: invert(1) hue-rotate(180deg); }

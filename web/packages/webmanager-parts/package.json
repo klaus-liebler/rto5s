@@ -5,5 +5,9 @@
   "type": "module",
   "main": "index.ts",
   "license": "MIT",
-  "description": "Parts of the rto5s device web apps: the WebSocket connection to the web manager (include/rtos/web/manager.hpp), the page shell, and the pages of its plugins (Wi-Fi, system and update, LEDs). An app composes the pages it needs; the generated protocol comes in as @protocol/ws-protocol (the app's vite.config.ts)."
+  "description": "Parts of the rto5s device web apps: the WebSocket connection to the web manager (include/rtos/web/manager.hpp), the application window (@rto5s/ui-shell: title bar, workspace switcher, ribbon, status bar), and the pages of its plugins (Wi-Fi, system and update, LEDs). An app composes the pages it needs; the generated protocol comes in as @protocol/ws-protocol (the app's vite.config.ts).",
+  "dependencies": {
+    "@rto5s/ui-shell": "*",
+    "lit": "^3.3.2"
+  }
 }

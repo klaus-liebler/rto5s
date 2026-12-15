@@ -156,4 +156,11 @@ const html = `
     </form>
   </section>`;
 
-export const systemPage: Page = { name: "system", label: "System", html, bind, refresh: load };
+export const systemPage: Page = {
+	name: "system", label: "System", icon: "chip", group: "Gerät", description: "Firmware, Chip, Speicher, Flash-Aufteilung, Update",
+	html, bind, refresh: load,
+	commands: [
+		{ label: "Update hochladen", icon: "download", title: "Die gewählte Update-Datei hochladen", target: "upload" },
+		{ label: "Neu starten", icon: "reset", title: "Gerät neu starten", target: "restart" },
+	],
+};

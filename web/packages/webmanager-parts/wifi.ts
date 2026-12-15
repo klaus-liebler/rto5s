@@ -134,4 +134,11 @@ const html = `
     </form>
   </section>`;
 
-export const wifiPage: Page = { name: "wifi", label: "WLAN", html, bind, refresh: () => load(false) };
+export const wifiPage: Page = {
+	name: "wifi", label: "WLAN", icon: "wifi", group: "Gerät", description: "Netz suchen, verbinden, Zugangspunkt",
+	html, bind, refresh: () => load(false),
+	commands: [
+		{ label: "Neu suchen", icon: "network", title: "Nach WLAN-Netzen suchen", target: "rescan" },
+		{ label: "Trennen", icon: "logout", title: "Netz trennen und vergessen", target: "disconnect" },
+	],
+};

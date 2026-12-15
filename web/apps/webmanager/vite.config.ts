@@ -9,6 +9,7 @@ const protocol = process.env.RTO5S_PROTOCOL_DIR;
 if (!protocol) throw new Error("RTO5S_PROTOCOL_DIR is not set: build through the builder (BuildWebApps)");
 
 export default defineConfig({
-	resolve: { alias: { "@protocol": protocol } },
+	// lit once: @klaus-liebler/ui-shell (a sibling checkout, file: link) brings its own node_modules
+	resolve: { alias: { "@protocol": protocol }, dedupe: ["lit", "lit-html", "lit-element", "@lit/reactive-element"] },
 	plugins: [singleFileFirmwareAssetPlugin("index.html.br")],
 });

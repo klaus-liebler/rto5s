@@ -90,11 +90,11 @@ const html = `
   <section>
     <h2>LED</h2>
     <div class="row" style="margin-bottom:14px">
-      <div id="led-swatch" style="width:56px;height:56px;border-radius:50%;border:1px solid var(--line);background:#000"></div>
+      <div id="led-swatch" class="real-color" style="width:56px;height:56px;border-radius:50%;border:1px solid var(--ui-color-border);background:#000"></div>
       <select id="led-index"><option value="0">LED 1</option></select>
     </div>
     <form onsubmit="return false">
-      <label>Farbe<input id="led-color" type="color" value="#000000"></label>
+      <label>Farbe<input id="led-color" class="real-color" type="color" value="#000000"></label>
       <label>Helligkeit <span id="led-brightness-value"></span><input id="led-brightness" type="range" min="0" max="255" value="255"></label>
       <label>Muster
         <select id="led-pattern">
@@ -111,15 +111,22 @@ const html = `
   <section>
     <h2>Schnellwahl</h2>
     <div id="led-presets" class="row">
-      <button type="button" class="swatch" data-color="#ff0000" title="Rot"></button>
-      <button type="button" class="swatch" data-color="#00ff00" title="Grün"></button>
-      <button type="button" class="swatch" data-color="#0000ff" title="Blau"></button>
-      <button type="button" class="swatch" data-color="#ffff00" title="Gelb"></button>
-      <button type="button" class="swatch" data-color="#00ffff" title="Cyan"></button>
-      <button type="button" class="swatch" data-color="#ff00ff" title="Magenta"></button>
-      <button type="button" class="swatch" data-color="#ffffff" title="Weiß"></button>
-      <button type="button" class="swatch" data-color="#000000" title="Aus"></button>
+      <button type="button" class="swatch real-color" data-color="#ff0000" title="Rot"></button>
+      <button type="button" class="swatch real-color" data-color="#00ff00" title="Grün"></button>
+      <button type="button" class="swatch real-color" data-color="#0000ff" title="Blau"></button>
+      <button type="button" class="swatch real-color" data-color="#ffff00" title="Gelb"></button>
+      <button type="button" class="swatch real-color" data-color="#00ffff" title="Cyan"></button>
+      <button type="button" class="swatch real-color" data-color="#ff00ff" title="Magenta"></button>
+      <button type="button" class="swatch real-color" data-color="#ffffff" title="Weiß"></button>
+      <button type="button" class="swatch real-color" data-color="#000000" title="Aus"></button>
     </div>
   </section>`;
 
-export const ledPage: Page = { name: "led", label: "LED", html, bind, refresh: load };
+export const ledPage: Page = {
+	name: "led", label: "LED", icon: "light", group: "Ein- und Ausgänge", description: "Farbe, Helligkeit und Muster der LEDs",
+	html, bind, refresh: load,
+	commands: [
+		{ label: "Weiß", icon: "light", title: "LED weiß einschalten", run: () => preset("#ffffff") },
+		{ label: "Aus", icon: "stop", title: "LED ausschalten", run: () => preset("#000000") },
+	],
+};

@@ -68,7 +68,9 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
 # The C# code generators (tools/builder): dotnet test, fully when they changed or with --all. Their
 # output is checked by the C++ tests of what they generate, so unchanged they run nothing here.
 BUILDER = r"tools/builder/"
-NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git"
+# The web packages with their own tests (vitest): npm test in the package, when it changed or with --all.
+WEB_TESTS = {"web/packages/ui-shell/": "web/packages/ui-shell"}
+NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|web/packages/ui-shell/|\.git"
 
 
 def git(*args: str) -> list[str]:
@@ -130,12 +132,16 @@ def main() -> int:
     builder = args.all or any(re.match(BUILDER, f) for f in changed)
     if builder:
         packages.append("builder")
+    web = [d for prefix, d in WEB_TESTS.items() if args.all or any(f.startswith(prefix) for f in changed)]
+    packages += web
     print("changed packages:", ", ".join(packages) or "none")
     print("emulator tests:", ", ".join(f"{p}: {'|'.join(sorted(r))}" for p, r in emulator.items()) or "none")
     if args.dry_run:
         return 0
 
     ok = not builder or run("dotnet", "test", str(ROOT / "tools/builder/builder.slnx"))
+    for d in web:
+        ok = ok and subprocess.run("npm test", cwd=ROOT / d, shell=True).returncode == 0
     ok = ok and generate("host") and run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
     exe = str(ROOT / "build/host/tests/rtos_tests.exe")
     ok = ok and run(exe, "--gtest_brief=1", *([] if everything else ["--gtest_filter=" + ":".join(selected)]))

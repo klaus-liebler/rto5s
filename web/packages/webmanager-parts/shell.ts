@@ -1,26 +1,49 @@
 // SPDX-License-Identifier: MIT
 // The shell of a device web app: the WebSocket to the device's web manager (/ws, BestBinaryBuffers
-// frames from web/protocol/*.cs) with request/response correlation, the header with the pages'
-// navigation and the connection state, and the pages an app composes:
+// frames from web/protocol/*.cs) with request/response correlation, and the application window of
+// @rto5s/ui-shell (title bar, workspace switcher with ribbon, status bar) around the pages an
+// app composes. Every page is a workspace:
 //
-//   import { start } from "@rto5s/webmanager-parts";
-//   import { wifiPage } from "@rto5s/webmanager-parts/wifi";
-//   start([wifiPage, systemPage]);      // the first page is shown first
+//   import { start, wifiPage, systemPage } from "@rto5s/webmanager-parts";
+//   start({ productName: "Web-Manager" }, [wifiPage, systemPage]);   // the first page is the home
 //
-// The app's index.html has <header> with #title, <nav id="nav"> and #conn, and imports style.css.
+// The app's index.html has <app-shell></app-shell> in its body and imports style.css.
+import "@rto5s/ui-shell/ui/base.css";
+import "@rto5s/ui-shell/ui/components.css";
+import "@rto5s/ui-shell/shell/app-shell.ts";
+import type { AppShell, ConnectionState } from "@rto5s/ui-shell/shell/app-shell.ts";
+import type { IconName } from "@rto5s/ui-shell/shell/icons.ts";
+import { setAppRibbon, type RibbonCommand } from "@rto5s/ui-shell/shell/ribbon.ts";
+import { useHashRouting } from "@rto5s/ui-shell/shell/router.ts";
+import { setAppStatus } from "@rto5s/ui-shell/shell/status-bar.ts";
 import { FLAG_ERROR, HEADER_SIZE, decodeError, readHeader } from "@protocol/ws-protocol";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const text = (id: string, value: string) => { $(id).textContent = value; };
 
-/// A page: its markup (a <main> is made around it), its handlers (bind, once, after the markup is in
-/// the document) and what it loads when it is shown and every 5 s while it is.
+/// A ribbon command of a page: clicks the page's element `target` (its button or form), or runs `run`.
+export interface PageCommand {
+	label: string;
+	icon: IconName;
+	title?: string;
+	target?: string;
+	run?: () => void;
+}
+
+/// A page: its markup (the workspace element is made around it), its handlers (bind, once, after the
+/// markup is in the document) and what it loads when it is shown and every 5 s while it is; its place
+/// in the workspace switcher (icon, group, description) and the commands of its ribbon (an
+/// "Aktualisieren" command comes first by itself).
 export interface Page {
 	name: string;
 	label: string;
+	icon: IconName;
+	group: string;
+	description: string;
 	html: string;
 	bind(): void;
 	refresh(): Promise<void>;
+	commands?: PageCommand[];
 }
 
 // ---- WebSocket with request/response correlation ------------------------------------------------
@@ -30,6 +53,8 @@ let nextCorrelation = 1;
 const waiting = new Map<number, Waiter>();
 let retryMs = 250;
 let current: Page | null = null;
+let state: ConnectionState = "connecting";
+const stateListeners: (() => void)[] = [];
 
 function connect(): void {
 	ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -37,7 +62,6 @@ function connect(): void {
 	ws.onopen = () => {
 		retryMs = 250;
 		setConnected(true);
-		void current?.refresh();
 	};
 	ws.onclose = () => {
 		setConnected(false);
@@ -60,9 +84,8 @@ function connect(): void {
 }
 
 function setConnected(on: boolean): void {
-	const c = $("conn");
-	c.textContent = on ? "verbunden" : "getrennt";
-	c.className = `pill ${on ? "on" : "off"}`;
+	state = on ? "open" : "closed";
+	for (const l of stateListeners) l();
 }
 
 /// Sends a request built by `encode(correlationId)`, resolves with the answer frame.
@@ -84,31 +107,80 @@ export function post(frame: Uint8Array): boolean {
 	return true;
 }
 
-// ---- pages --------------------------------------------------------------------------------------
-export function start(pages: Page[]): void {
-	const nav = $("nav");
-	const mains: HTMLElement[] = [];
-	for (const p of pages) {
-		const main = document.createElement("main");
-		main.id = `page-${p.name}`;
-		main.innerHTML = p.html;
-		main.hidden = p !== pages[0];
-		document.body.appendChild(main);
-		mains.push(main);
-		const b = document.createElement("button");
-		b.textContent = p.label;
-		b.classList.toggle("active", p === pages[0]);
-		b.onclick = () => {
-			current = p;
-			for (const o of nav.querySelectorAll("button")) o.classList.toggle("active", o === b);
-			mains.forEach((m, i) => { m.hidden = pages[i] !== p; });
-			void p.refresh();
-		};
-		nav.appendChild(b);
+// ---- pages ------------------------------------------------------------------------------------
+const elements = new Map<Page, HTMLElement>();
+
+/// Loads the page and shows how that went in the status bar.
+async function refresh(p: Page): Promise<void> {
+	const el = elements.get(p);
+	if (!el) return;
+	if (state !== "open") { setAppStatus(el, { text: "keine Verbindung zum Gerät", kind: "error" }); return; }
+	try {
+		await p.refresh();
+		setAppStatus(el, { text: `aktualisiert ${new Date().toLocaleTimeString("de-DE")}`, kind: "ok" });
+	} catch (e) {
+		setAppStatus(el, { text: (e as Error).message, kind: "error" });
 	}
-	for (const p of pages) p.bind();
-	current = pages[0] ?? null;
-	setInterval(() => { if (ws?.readyState === WebSocket.OPEN) void current?.refresh(); }, 5000);
+}
+
+/// A page as a workspace of the application window: created once, kept in the document, refreshed
+/// while it is shown (onShow/onHide of @rto5s/ui-shell/shell/workspace-app.ts).
+class PageElement extends HTMLElement {
+	page!: Page;
+	onShow(): void {
+		current = this.page;
+		void refresh(this.page);
+	}
+	onHide(): void {
+		if (current === this.page) current = null;
+	}
+}
+customElements.define("rto5s-page", PageElement);
+
+function ribbonOf(p: Page): RibbonCommand[] {
+	const own = (p.commands ?? []).map((c, i): RibbonCommand => ({
+		id: `${p.name}-${i}`, label: c.label, icon: c.icon, title: c.title,
+		run: c.run ?? (() => { const t = $(c.target!); t instanceof HTMLFormElement ? t.requestSubmit() : t.click(); }),
+	}));
+	return [{ id: "refresh", label: "Aktualisieren", icon: "refresh", run: () => void refresh(p) }, ...own];
+}
+
+export interface AppConfig {
+	/// The product in the title bar and the page title.
+	productName: string;
+	/// The logo as SVG markup (default: a chip).
+	logoSvg?: string;
+}
+
+const defaultLogo = `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="18" height="18" rx="3" fill="#0b6e4f"/><path d="M11 3v4M16 3v4M21 3v4M11 25v4M16 25v4M21 25v4M3 11h4M3 16h4M3 21h4M25 11h4M25 16h4M25 21h4" stroke="#0b6e4f" stroke-width="2"/><path d="M12 17a6 6 0 0 1 8 0M14 19.5a3 3 0 0 1 4 0" stroke="#fff" stroke-width="1.6" fill="none"/></svg>`;
+
+export function start(app: AppConfig, pages: Page[]): void {
+	const shell = document.querySelector("app-shell") as AppShell;
+	for (const p of pages) {
+		const el = document.createElement("rto5s-page") as PageElement;
+		el.page = p;
+		el.className = "rto5s-page";
+		el.innerHTML = p.html;
+		elements.set(p, el);
+		shell.RegisterApp(p === pages[0] ? "/" : `/${p.name}`, p.label, p.icon, el, { group: p.group, description: p.description });
+	}
+	// "#/wifi": the device serves the app at "/" only
+	useHashRouting();
+	shell.Start({
+		productName: app.productName,
+		logoSvg: app.logoSvg ?? defaultLogo,
+		hostLabel: location.host,
+		connection: { state: () => state, onChange: (cb) => void stateListeners.push(cb), title: "WebSocket-Verbindung zum Gerät" },
+	});
+	// the shell puts the pages into the document after its first render: bind then
+	void shell.updateComplete.then(() => {
+		for (const p of pages) p.bind();
+	});
+	for (const p of pages) {
+		setAppRibbon(elements.get(p)!, [{ id: "start", label: "Start", groups: [{ label: p.label, commands: ribbonOf(p) }] }]);
+	}
+	setInterval(() => { if (state === "open" && current) void refresh(current); }, 5000);
+	stateListeners.push(() => { if (current) void refresh(current); });
 	connect();
 }
 

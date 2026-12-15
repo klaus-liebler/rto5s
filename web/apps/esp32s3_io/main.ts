@@ -4,4 +4,4 @@
 import "@rto5s/webmanager-parts/style.css";
 import { ledPage, start, systemPage, wifiPage } from "@rto5s/webmanager-parts";
 
-start([ledPage, wifiPage, systemPage]);
+start({ productName: "rto5s ESP32-S3 I/O" }, [ledPage, wifiPage, systemPage]);
