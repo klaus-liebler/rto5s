@@ -57,7 +57,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
-    "devices": (r"include/rtos/devices/", ["devices", "i2c_target", "display"], {"arm": "hx711|i2c"}),
+    "devices": (r"include/rtos/devices/", ["devices", "sensors", "i2c_target", "display"], {"arm": "hx711|i2c"}),
     "led": (r"include/rtos/led/", ["led", "port_config_esp32s3"], {}),  # addressable LEDs; the ESP32-S3 RMT line is tested with the port
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
     "ui": (r"include/rtos/ui/", ["ui"], {}),

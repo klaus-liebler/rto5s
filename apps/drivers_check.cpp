@@ -10,7 +10,18 @@
 #include "board/fcu.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
+#include "rtos/devices/ads1115.hpp"
+#include "rtos/devices/aht2x.hpp"
+#include "rtos/devices/bh1750.hpp"
+#include "rtos/devices/ccs811.hpp"
+#include "rtos/devices/hdc1080.hpp"
 #include "rtos/devices/hx711.hpp"
+#include "rtos/devices/lsm6ds3.hpp"
+#include "rtos/devices/mpu6050.hpp"
+#include "rtos/devices/ms4525do.hpp"
+#include "rtos/devices/pca9555.hpp"
+#include "rtos/devices/pca9685.hpp"
+#include "rtos/devices/tas5805m.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
 #include "rtos/devices/ssd1306.hpp"
@@ -180,6 +191,29 @@ void drivers_check() noexcept {
     I2c4Irq::on_event_irq();
     I2c4Irq::on_error_irq();
     (void)rtos::devices::Ina226<I2c4Irq, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>::read();
+    {
+        // the I2C sensors (i2c_sensor.hpp) through their runner, the actuators directly
+        namespace dev = rtos::devices;
+        static dev::SensorRunner<dev::Aht2x<I2c1>> aht;
+        static dev::SensorRunner<dev::Bh1750<I2c1>> light;
+        static dev::SensorRunner<dev::Hdc1080<I2c4>> hdc;
+        static dev::SensorRunner<dev::Ccs811<I2c4Irq>> air;
+        static dev::SensorRunner<dev::Ads1115<I2c1, {.channels = 0b0011}>> adc;
+        static dev::SensorRunner<dev::Ms4525do<I2c1>> pitot;
+        static dev::SensorRunner<dev::Mpu6050<I2c4>> imu;
+        static dev::SensorRunner<dev::Lsm6ds3<I2c4>> imu2;
+        (void)(aht.poll(0) || light.poll(0) || hdc.poll(0) || air.poll(0) || adc.poll(0) || pitot.poll(0) || imu.poll(0) || imu2.poll(0));
+        (void)dev::Ccs811<I2c4Irq>::set_environment(2'000, 5'000);
+        using Io = dev::Pca9555<I2c1, {.inputs = 0x00FF}>;
+        (void)(Io::init() && Io::read_inputs() && Io::modify_outputs(1, 0));
+        using Pwm = dev::Pca9685<I2c1, {.frequency_hz = 200}>;
+        Pwm::set(0, 0x8000);
+        (void)(Pwm::init() && Pwm::flush() && Pwm::reset_all());
+        using Amp = dev::Tas5805m<I2c4, {.mono_mix = true}>;
+        static constexpr std::array<dev::tas5805m::RegisterWrite, 2> tuning{{{0x00, 0x00}, {0x7F, 0x00}}};
+        (void)(Amp::enter_hiz() && Amp::apply(tuning, [](std::uint32_t) {}) && Amp::play() && Amp::set_volume(100) &&
+               Amp::mute(false) && Amp::power(true) && Amp::faults() && Amp::power_state() && Amp::shutdown());
+    }
     {
         using Oled = rtos::devices::Ssd1306<I2c4, {.height = 64, .rotate180 = true}>;
         static Oled::Framebuffer fb;

@@ -11,7 +11,7 @@ using FirmwareBuilder.Common;
 using Rto5s.Builder;
 using UniversalRegisterAccess;
 
-BuildStepRunner.Run(args, a => new Rto5sContext(a), typeof(Steps), typeof(BoardSteps), typeof(Provisioning));
+BuildStepRunner.Run(args, a => new Rto5sContext(a), typeof(Steps), typeof(BoardSteps), typeof(Provisioning), typeof(ComponentCatalog));
 
 namespace Rto5s.Builder
 {

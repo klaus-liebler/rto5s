@@ -12,6 +12,19 @@
 | Trinamic TMC2209 | [tmc2209.hpp](../include/rtos/devices/tmc2209.hpp) | single-wire UART (with echo) | init (micro steps, StealthChop), currents, internal step generator, sensorless homing with StallGuard4 (StealthChop, CoolStep off, as the datasheet requires): SG_RESULT polled over UART and/or the DIAG output by edge interrupt (stop ~1 ms after the stall; DIAG from a driver error, reset or charge pump undervoltage fails the homing); `velocity()` in full steps/s at the set microstep resolution |
 | Feetech STS servos | [feetech_sts.hpp](../include/rtos/devices/feetech_sts.hpp) | UART (1 Mbit/s) | sync write of positions, feedback, torque |
 | WS2812 LEDs | [ws2812.hpp](../include/rtos/devices/ws2812.hpp) | timer + DMA | timing from the timer clock, bit slots for the compare register |
+| Aosong AHT20/AHT21 | [aht2x.hpp](../include/rtos/devices/aht2x.hpp) | I2C | humidity, temperature; calibration repair of an uncalibrated chip, CRC checked (`PolledSensor`) |
+| Rohm BH1750 | [bh1750.hpp](../include/rtos/devices/bh1750.hpp) | I2C | ambient light in millilux, mode as template argument (`PolledSensor`) |
+| TI HDC1080 | [hdc1080.hpp](../include/rtos/devices/hdc1080.hpp) | I2C | humidity, temperature, resolutions and heater at compile time (`PolledSensor`) |
+| ams CCS811 | [ccs811.hpp](../include/rtos/devices/ccs811.hpp) | I2C | eCO2, TVOC; application start, environment compensation, baseline (`PolledSensor`) |
+| TI ADS1115 | [ads1115.hpp](../include/rtos/devices/ads1115.hpp) | I2C | 16-bit ADC, single-shot; config word, range and rate at compile time; cycles the configured channels (`PolledSensor`) |
+| TE MS4525DO | [ms4525do.hpp](../include/rtos/devices/ms4525do.hpp) | I2C | differential pressure in mPa and temperature, output types A/B (`PolledSensor`) |
+| InvenSense MPU-6050 | [mpu6050.hpp](../include/rtos/devices/mpu6050.hpp) | I2C | acceleration, rotation, temperature in one burst (`PolledSensor`) |
+| ST LSM6DS3 | [lsm6ds3.hpp](../include/rtos/devices/lsm6ds3.hpp) | I2C | acceleration, rotation (`PolledSensor`) |
+| NXP PCA9555 | [pca9555.hpp](../include/rtos/devices/pca9555.hpp) | I2C | 16 I/O; output levels before directions, polarity |
+| NXP PCA9685 | [pca9685.hpp](../include/rtos/devices/pca9685.hpp) | I2C | 16 PWM channels; prescaler at compile time, staggered ON times, `flush()` writes only changed channels |
+| TI TAS5805M | [tas5805m.hpp](../include/rtos/devices/tas5805m.hpp) | I2C | class-D amplifier control: TI's start-up sequence, volume, mono mix, faults, PPC3 tables (`apply()`) |
+
+Sensors that convert for a while satisfy `devices::PolledSensor` ([i2c_sensor.hpp](../include/rtos/devices/i2c_sensor.hpp)): `probe()`, `init()`, `trigger()`, `readout()` never block and return how long to wait before the next step. `SensorRunner<Sensor>` drives one from any thread's loop (`poll(now_ms)`), probes it again after a failure or while it is missing, and keeps the last reading. Their tests are in [sensors_test.cpp](../tests/sensors_test.cpp); where they come from: [components.md](components.md).
 
 Drivers that wait for an answer (TMC2209, Feetech) block the calling thread for a few milliseconds: they belong in an I/O thread, never in the network thread.
 
