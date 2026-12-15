@@ -6,7 +6,9 @@
 // libcoexist, wpa_supplicant and their heap are not in the image), the data path (datapath.hpp)
 // carries the frames, the station (include/rtos/wifi/link.hpp: association, WPA2 handshake, CCMP) is
 // the network driver of rto5s's stack, which takes a DHCP lease and answers pings for
-// RTOS_WIFI_SERVE_MS. SSID and passphrase are cache variables of the build tree
+// RTOS_WIFI_SERVE_MS. With RTOS_WIFI_HTTPS (the firmware esp32s3_wifi_https: the smallest web
+// device without Espressif's libraries) it also serves a test page over HTTPS (TLS 1.3, ECDSA
+// P-256 certificate of the project CA) for that time. SSID and passphrase are cache variables of the build tree
 // (RTOS_WIFI_SSID, RTOS_WIFI_PASSWORD), never in the repository. Board only: QEMU has no
 // access point that answers.
 //
@@ -19,6 +21,11 @@
 #include <string_view>
 
 #include "rtos/net/dhcp.hpp"
+#if RTOS_WIFI_HTTPS
+#include "rtos/net/https_server.hpp"
+#include "rtos/net/tls.hpp"
+#include "rtos/port/esp32s3/wolfcrypt_accel.hpp"
+#endif
 #include "rtos/net/service.hpp"
 #include "rtos/net/stack.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
@@ -126,6 +133,53 @@ const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, nullptr, 
 net::DhcpClient<Stack> dhcp{stack, 0, "rto5s-esp32s3", dhcp_handler};
 net::NetRuntime<Stack> runtime{stack};
 
+#if RTOS_WIFI_HTTPS
+constexpr unsigned char server_certificate[] = {
+#embed "server.der"
+};
+constexpr unsigned char server_private_key[] = {
+#embed "server.key.der"
+};
+template <std::size_t N>
+std::span<const std::byte> as_span(const unsigned char (&a)[N]) {
+    return {reinterpret_cast<const std::byte*>(a), N};
+}
+constexpr char index_html[] = R"html(<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>rto5s</title></head>
+<body><h1>rto5s ESP32-S3</h1><p>HTTPS ohne Espressif-Bibliotheken.</p></body></html>
+)html";
+constexpr std::size_t max_https_sessions = 2;
+using Server = net::HttpsServer<Stack, max_https_sessions>;
+// wolfSSL's static pool: apps/esp32s3/wifi_web.cpp's bucket sizes, counts for 2 sessions
+constexpr std::array<std::uint32_t, 8> tls_bucket_sizes{64, 128, 256, 512, 1024, 2176, 5632, 16704};
+constexpr std::array<std::uint32_t, 8> tls_bucket_counts{40, 16, 24, 6, 4, 10, 3, 1};
+alignas(16) std::array<std::byte, 88 * 1024> tls_memory;
+net::TlsServerContext tls_context;
+const std::array<net::HttpResource, 1> resources{{
+    {"/", "text/html; charset=utf-8", "",
+     std::span<const std::byte>(reinterpret_cast<const std::byte*>(index_html), sizeof index_html - 1)},
+}};
+const Server::WebSocketHandler no_websocket{};
+Server server{stack, tls_context, resources, "/ws", no_websocket};
+
+bool start_https() {
+    if (!net::TlsServerContext::initialize_library(
+            [](std::span<std::byte> out) noexcept {
+                Rng::fill(out);
+                return true;
+            },
+            []() noexcept -> std::uint32_t { return kernel.now() / 1000; },
+            []() noexcept { return s3::systimer::now32(); })) {
+        return false;
+    }
+    (void)s3::wolfcrypt::enable_accelerators();
+    return tls_context.init(tls_memory, {as_span(server_certificate), as_span(server_private_key)},
+                            static_cast<int>(max_https_sessions), {tls_bucket_sizes, tls_bucket_counts},
+                            net::TlsKeyExchange::P256Only) == net::TlsInitResult::Ok &&
+           server.start(443);
+}
+#endif
+
 void print_ip(net::Ipv4Address a) {
     for (int shift = 24; shift >= 0; shift -= 8) {
         con::write_dec((a.value >> shift) & 0xFF);
@@ -218,6 +272,10 @@ void main_entry(void*) {
             con::write(" ms, serving for ");
             con::write_dec(RTOS_WIFI_SERVE_MS);
             con::write(" ms\n");
+#if RTOS_WIFI_HTTPS
+            report("HTTPS server started", start_https());
+            runtime.add(server, "https");
+#endif
             con::flush();
             const auto before = wlan->stats();
             run_for(RTOS_WIFI_SERVE_MS, [] { return !wlan->link_up(); });

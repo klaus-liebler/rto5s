@@ -118,6 +118,12 @@ if(TARGET rtos_esp32s3_wifi)
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
         target_include_directories(esp32s3_wifi_net_libphy PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
         target_compile_definitions(esp32s3_wifi_net_libphy PRIVATE RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
+        # the smallest web device without Espressif's libraries: wifi_net plus HTTPS and a test page
+        rtos_add_firmware(esp32s3_wifi_https SOURCES wifi_net.cpp
+                          LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+        target_include_directories(esp32s3_wifi_https PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
+        target_compile_definitions(esp32s3_wifi_https PRIVATE RTOS_WIFI_HTTPS=1 RTOS_WIFI_SERVE_MS=${RTOS_WIFI_SERVE_MS})
     endif()
     # the web device: Wi-Fi, DHCP, mDNS esp32s3.local, HTTPS (built in every tree; without
     # RTOS_WIFI_SSID it reports that and stops). Its certificate (ECDSA P-256, the project CA) lives
