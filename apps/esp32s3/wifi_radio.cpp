@@ -21,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string_view>
 
@@ -129,6 +130,13 @@ void dump_phy_param(const char* stage) {
         con::write_hex(static_cast<std::uint32_t>(at));
         con::write(" ");
         con::write_hex(h);
+        // the words as well: tools/wifi_phy_trace_check.py compares the lines, a human the values
+        for (std::size_t i = at; i + 4 <= at + 32 && i + 4 <= sizeof phy_param; i += 4) {
+            std::uint32_t w;
+            std::memcpy(&w, phy_param + i, sizeof w);
+            con::write(" ");
+            con::write_hex(w);
+        }
         con::write("\n");
     }
 }

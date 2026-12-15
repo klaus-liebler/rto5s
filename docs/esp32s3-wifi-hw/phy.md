@@ -333,3 +333,63 @@ its own TX DC calibration) 20 less (at least 0) into 0x162.
 
 The QEMU model returns pseudo-random comparator signs (bits 30, 31 of 0x6000E04C) with
 `ESP32S3_RADIO_FILL` bit 5, so the successive approximation is checked by the trace comparison.
+
+## RX calibrations
+
+`phy_rx_cal.cpp`. The estimations run in the ROM (`dc_iq_est`, `iq_est_disable`); libphy's own
+`ram_iq_est_enable` (ROM table slot 240) starts them: FE 0x140/0x144 with the sample count, an RX
+gain trigger, then until FE 0x174 bit 16 it counts in phy_param 0x2E0 how often the AGC's gain
+(AGC 0x08C bits 12..18) was at most 69 (saturation). Results: FE 0x148..0x164 (DC I/Q, IQ
+correlations, power at 0x164). ROM `dc_iq_est(mode, n, est)`: DC I = (FE 0x15C >> 6) / (n + 1),
+DC Q from 0x160 likewise, power = (`linear_to_db`(max(0, 8 (0x164 / (n + 1)) - I² - Q²)) + 8) >> 4.
+
+With `ESP32S3_RADIO_FILL` bit 5 the QEMU model answers these registers with pseudo-random values
+shaped like the hardware's sums over n samples (FE 0x144 bits 2..16): DC up to +-63 per sample,
+a power sum above the DC's square (the estimate is positive), IQ correlations with a small
+mismatch. Plain random 13-bit values gave a negative power and a mean of 0, so every calibration
+loop stopped at its first step and mutations of the correction arithmetic went unnoticed.
+
+RX DC:
+
+- `pbus_rx_dco_cal(gain, dco, delay)`: path 1 from twice the values in `dco` (10 bits), at most 12
+  steps with the coarse gain that pbus test register 1 (bits 6..7) selects (bits 6 and up, at most 5); path 2 from 0x200, at
+  most 4 steps. Each step sets (x + 1) / 2 (pbus test registers 2/3), waits `delay` µs, estimates,
+  and corrects each value outside the threshold: by the estimate times the coarse gain (path 1),
+  or times 280 (path 2), shifted right; a correction that grows the error by more than half resets
+  it. Results (9 bits) into `dco`.
+- `pbus_rx_dco_cal_1step(coarse, mode, gain, dco, est, done)`: at most 8 (mode 1) or 16 steps:
+  two measurements (pbus test register 1 at 0 and at 32), the difference is the error; `done` when
+  both errors are within the limit and the power is at most 45.
+- `rxdc_est_min(gain, out)`: up to eight estimations, the one with the least power wins (only
+  while phy_param 0x2E0 is 0, or phy_param 0x2DA is 1); done after two at <= 47 or one at <= 35;
+  nothing below 100: power 56, DC 0.
+- `set_rx_gain_cal_dc(cal, first, end, codes, dc_a, dc_b, dc_c, ...)`: mode 0 the LNA stages
+  (`codes`), mode 1 the VGA steps of stage 2, mode 2 the channels 2, 4, ..., 14 at the last stage
+  (two entries per channel; `rx_chan_dc_sort` gives the uncalibrated channels the values of the
+  nearest calibrated one). The analog switch I2C block 103 register 0 bits 2..3 is saved and set
+  to 0 around it (with `cal`).
+
+RX IQ (`set_rx_gain_cal_iq`, once, flags bit 10, into phy_param 0x150/0x152): with the TX IQ
+correction of phy_param 0x14C, for both RX paths the loopback gain is adjusted (up to four steps,
+the RX DC calibrated at each) until the estimated power (FE 0x164 >> 7) is between 0x4000 and
+0x20000; then `get_rfcal_rxiq_data`: up to four calibrations (`rfcal_rxiq`: TX tone in loopback,
+FE 0x07C bit 27 set, bit 28 cleared; `rxiq_cover_mg_mp`: two rounds of setting phase and gain and
+correcting by `rxiq_get_mis`); two in a row that differ by less than 2 in both give their mean,
+else the mean of the four. Result phase << 6 | gain (6 bits each, limited to +-31).
+`rxiq_get_mis(shift)`: from FE 0x148..0x154 (each >> shift - 2), a = r148 + r154, b = r14C - r150,
+c = r148 - r154, d = r150 + r14C: phase = (a c - b d) 512 / (a² + b²), gain = (b c + a d) 512 /
+(a² + b²), each (x + 1) / 2.
+
+Gain memory: `wr_rx_gain_mem` writes each entry (ROM `write_gain_mem`, address `table ? 83 : 0` +
+entry) with its stage's DC correction (table 0 from entry 69: the channel's), in table 0 also the
+VGA DC (by the number of VGA steps, up to 3) and the RX IQ correction (0x150 or 0x152, by whether
+a VGA step is set). `phy_rx_table_init`: the 82 entries at a neutral value
+(0x00010080/0x40200000), last entries 76 and 82, ROM `phy_reg_init`, AGC on. `phy_check_rx_sat`:
+with the DC corrections at 0x100 and an RX gain trigger, phy_param 0x2DA = 1 if the AGC's gain was
+at most 69 in any of 100 reads.
+
+Temperature sensor (seen while checking these): libphy reads the sensor's DAC (I2C_SAR_ADC 0x69
+register 6, bits 0..3) and looks it up in its five-entry range table (`tsens_dac_to_index`: 5 ->
+0, 7 -> 1, 15 -> 2, 11 -> 3, 10 -> 4, else 5). Any other DAC value indexes past the table, so the
+result depends on what the linker put behind it. The board reads 0x2F (DAC 15) before any software
+writes it; the QEMU model starts with that value (patch 0037). The own code will bound the index.

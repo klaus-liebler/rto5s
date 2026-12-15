@@ -17,6 +17,9 @@ namespace rtos::port::esp32s3::wifi::phy_param_field {
 inline constexpr std::size_t tx_gain_code = 0x00E;     // u8[18]: TX gain steps (tx_gain_set)
 inline constexpr std::size_t tx_gain_word = 0x020;     // u16[18]
 inline constexpr std::size_t tx_gain_power = 0x044;    // int16[18]: 0.25 dB, relative to the reference
+inline constexpr std::size_t temperature = 0x092;      // int16: last temperature reading (ram_tsens_temp_read)
+inline constexpr std::size_t temperature_track = 0x094;  // int16: the reading at the start (get_temp_init)
+inline constexpr std::size_t temperature_reference_track = 0x096;  // int16: the reference temperature
 inline constexpr std::size_t tsens_range = 0x0AA;      // u8: temperature sensor range (tsens_read_init_new)
 inline constexpr std::size_t txiq_attenuation = 0x0D8; // i8: start attenuation of the TX IQ calibration
 inline constexpr std::size_t sar_zero = 0x0DA;         // u16: power detector reading without signal
@@ -30,11 +33,18 @@ inline constexpr std::size_t rx_gain_entry = 0x0F1;    // u8: first argument byt
 inline constexpr std::size_t xtal_code = 0x0F3;        // u8: crystal (1 = 26, 2 = 32, else 40 MHz)
 inline constexpr std::size_t chan_offset = 0x11E;      // u8: apply the channel offset at the start
 inline constexpr std::size_t flags = 0x120;            // u32: bit 5 = frequency memory filled,
-                                                       // bit 16 = pbus memory set, bit 19 = TX DC calibrated
+                                                       // bit 16 = pbus memory set, bit 18 = TX capacitors,
+                                                       // bit 19 = TX DC, bit 20 = TX power control,
+                                                       // bit 24 = power detector reference calibrated
 inline constexpr std::size_t txdc_table = 0x124;       // TX DC calibration results (txdc_cal_init)
 inline constexpr std::size_t txiq_result = 0x14C;    // u16: TX IQ correction (phase << 6 | gain)
+inline constexpr std::size_t rxiq_result = 0x150;    // u16[2]: RX IQ correction per loopback gain (phase << 6 | gain)
+inline constexpr std::size_t txcap = 0x158;          // u8[9]: TX capacitors of the 3 stages at channels 1, 6, 11
 inline constexpr std::size_t txiq_result_alt = 0x162; // u16: the same with the loopback (mode 2)
 inline constexpr std::size_t power_ref_a = 0x164;      // int16: -384 after bb_init (power reference)
+inline constexpr std::size_t pwctrl_offset = 0x16F;    // int8[3]: TX power control offsets at channels 1, 6, 11
+inline constexpr std::size_t pwctrl_step = 0x172;      // int8[3]: the raw results of rfcal_pwrctrl
+inline constexpr std::size_t pwctrl_base = 0x175;      // u8: TX power control base (56 + the offsets' shift)
 inline constexpr std::size_t channel = 0x1F2;          // int8: current channel
 inline constexpr std::size_t ht40 = 0x1F3;             // u8: secondary channel set
 inline constexpr std::size_t secondary = 0x1F4;        // int8: secondary channel (0, +1, -1)
@@ -42,6 +52,10 @@ inline constexpr std::size_t rx_gain_offset_0 = 0x0D4;  // u32: (rx_gain_last - 
 inline constexpr std::size_t rx_gain_last_1 = 0x1F5;   // u8: last entry of RX gain table 1 (at most 76)
 inline constexpr std::size_t rx_gain_last = 0x1F6;     // u8: last entry of RX gain table 0 (at most 82)
 inline constexpr std::size_t power_ref_b = 0x1F8;      // int16: -384 after bb_init
+inline constexpr std::size_t init_mode = 0x204;        // u8: bits 0..3 = 1 skips the TX power control
+                                                       // calibration; 17 = fixed reference temperature
+inline constexpr std::size_t temperature_init = 0x206; // int16: fixed reference temperature (init_mode 17)
+inline constexpr std::size_t temperature_reference = 0x20A;  // int16: reference temperature of the TX power
 inline constexpr std::size_t tx_gain_reference = 0x20C;  // u8: reference step of tx_gain_power
 inline constexpr std::size_t chip_pkg = 0x20D;         // u8: eFuse package version
 inline constexpr std::size_t rx_gain_table_a = 0x210;
@@ -51,8 +65,11 @@ inline constexpr std::size_t rx_gain_table_c = 0x290;
 inline constexpr std::size_t wifi_disable = 0x2A7;     // u8: phy_wifi_enable_set(0) after bb_init
 inline constexpr std::size_t channel_set = 0x2A8;      // u8: set to 1 by every channel change
 inline constexpr std::size_t pbus_saved = 0x2AC;       // u32[6]: FE 0x0E0..0x0F4 (save_pbus_reg)
+inline constexpr std::size_t temperature_reference_copy = 0x2C4;  // int16: copies of the reference and the
+inline constexpr std::size_t temperature_copy = 0x2C6;             // int16: reading at the start
 inline constexpr std::size_t tx_seed_alt = 0x2D9;      // u8: TX scrambler seed 76 instead of 37
 inline constexpr std::size_t rx_gain_offsets = 0x2DA;  // u8: store rx_gain_offset_0/_1
+inline constexpr std::size_t rx_sat_count = 0x2E0;    // u16: AGC gain reads at most 69 during the last estimation
 inline constexpr std::size_t rx_gain_offset_1 = 0x2DC; // u32: (rx_gain_last_1 - 5) in each byte
 
 template <typename T>
