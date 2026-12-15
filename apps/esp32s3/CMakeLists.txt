@@ -162,6 +162,24 @@ if(TARGET rtos_esp32s3_wifi)
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1)
     target_compile_options(esp32s3_weather PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
+    # demo app: the web manager (apps/esp32s3/webmanager.cpp) - the own upper MAC as station and
+    # access point, HTTPS with the web app web/apps/webmanager, Wi-Fi manager, system page, update
+    # upload into A/B slots; <name>.slots.bin: with the boot selector, for esptool at 0x0. The
+    # certificate also names 192.168.4.1, the address of its access point.
+    rtos_certificates(esp32s3_webmanager_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-webmanager
+                      HOST esp32s3.local IP 192.168.4.1)
+    foreach(target esp32s3_webmanager esp32s3_webmanager_bench)
+        rtos_add_firmware(${target} SOURCES webmanager.cpp
+                          LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi rtos_tls rtos_esp32s3_wolfcrypt
+                                    rtos_esp32s3_spi_flash rtos_update esp32s3_webmanager_certs
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+        rtos_generated(${target} web/protocol)
+        rtos_generated(${target} web/apps/webmanager EMBED)
+        rtos_esp32s3_slots_image(${target})
+    endforeach()
+    # ... with the bench network of the build tree stored at the first start (board test)
+    target_compile_definitions(esp32s3_webmanager_bench PRIVATE RTOS_WEBMANAGER_BENCH=1)
+    target_include_directories(esp32s3_webmanager_bench PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
     if(EXISTS "${RTOS_QEMU_ESP32}")
         add_test(NAME esp32s3_wifi_init_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_init>/esp32s3_wifi_init.flash.bin

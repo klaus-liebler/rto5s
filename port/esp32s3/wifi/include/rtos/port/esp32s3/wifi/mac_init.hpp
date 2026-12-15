@@ -253,4 +253,11 @@ inline bool start(const std::array<std::uint8_t, 6>& station, const std::array<s
     return detail::run(promiscuous_steps);
 }
 
+/// Turns the SoftAP's address filter slot (1, set by start()) on or off: on, the MAC receives
+/// frames to the SoftAP's address as its own and acknowledges them (an access point of the own
+/// upper MAC, rtos::wifi::Dual). start() leaves it off.
+inline void softap_address_filter(bool on) noexcept {
+    detail::write(mac + 0x06C, slot_mask_high | (on ? slot_on : 0));
+}
+
 }  // namespace rtos::port::esp32s3::wifi::mac_init
