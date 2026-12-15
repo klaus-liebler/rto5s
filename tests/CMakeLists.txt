@@ -78,8 +78,9 @@ add_executable(rtos_tests
     terminal_test.cpp
     plc_vm_test.cpp
     plc_corpus_test.cpp
-    plc_slot_store_test.cpp)
-target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_certs GTest::gtest_main)
+    plc_slot_store_test.cpp
+    audio_test.cpp)
+target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_audio rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include ${PROJECT_SOURCE_DIR}/port/dwc2/include
@@ -93,6 +94,8 @@ target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RT
 # the differential tests' images and traces (docs/plc.md)
 target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plc_corpus"
                            JSON_SUITE="${CMAKE_CURRENT_SOURCE_DIR}/json_suite.tsv")
+# the audio tests' sound files (#embed)
+set_source_files_properties(audio_test.cpp PROPERTIES COMPILE_OPTIONS "--embed-dir=${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_compile_options(rtos_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(RTOS_HOST_SANITIZERS STREQUAL "trap")
     # UBSan in trap mode needs no runtime library; static linking makes the test

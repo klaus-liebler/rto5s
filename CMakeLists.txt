@@ -133,6 +133,11 @@ endif()
 add_library(rtos_wifi STATIC src/wifi/wpa_crypto.cpp src/wifi/ccmp.cpp)
 target_link_libraries(rtos_wifi PUBLIC rtos_kernel rtos_wolfssl)
 
+# ---- Audio: MP3 decoding on minimp3 (third_party/minimp3, CC0; include/rtos/audio) ------------
+add_library(rtos_audio STATIC src/audio/mp3.cpp)
+target_include_directories(rtos_audio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/minimp3)
+target_link_libraries(rtos_audio PUBLIC rtos_kernel)
+
 # ---- OPC UA (the FCU's opcua_native library; crypto: wolfCrypt RSA-2048) ----------
 add_library(rtos_opcua STATIC
     src/opcua/application.cpp src/opcua/clock.cpp src/opcua/codec.cpp src/opcua/connection.cpp src/opcua/secure_channel.cpp
