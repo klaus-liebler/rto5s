@@ -17,3 +17,7 @@ message wifimanager.RequestWifiDisconnect 5
 message wifimanager.ResponseWifiDisconnect 6
 message systeminfo.RequestConfirmFirmware 4
 message systeminfo.ResponseConfirmFirmware 5
+message led.RequestLed 1
+message led.ResponseLed 2
+message led.RequestSetLed 3
+namespace led 13

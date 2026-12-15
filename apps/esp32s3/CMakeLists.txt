@@ -204,6 +204,21 @@ if(TARGET rtos_esp32s3_wifi)
         rtos_build_info(${target})  # firmware version and date on the system page
         rtos_esp32s3_slots_image(${target})
     endforeach()
+    # demo app: the on-board I/O (apps/esp32s3/io_demo.cpp) - RGB LED (rtos::led on the RMT), BOOT
+    # button, temperature sensor on the web page web/apps/esp32s3_io and over OPC UA (registers/*.cs);
+    # the web manager's Wi-Fi, system and update pages. With a board (RTOS_BOARD): its certificates.
+    rtos_certificates(esp32s3_io_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-io
+                      HOST esp32s3.local IP 192.168.4.1 OPCUA_URI urn:rto5s:esp32s3 BOARD)
+    rtos_add_firmware(esp32s3_io SOURCES io_demo.cpp
+                      LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi rtos_tls rtos_opcua rtos_esp32s3_wolfcrypt
+                                rtos_esp32s3_spi_flash rtos_update esp32s3_io_certs
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    target_include_directories(esp32s3_io PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)
+    rtos_generated(esp32s3_io web/protocol)
+    rtos_generated(esp32s3_io web/apps/esp32s3_io EMBED)
+    rtos_generated(esp32s3_io apps/esp32s3/registers)
+    rtos_build_info(esp32s3_io)
+    rtos_esp32s3_slots_image(esp32s3_io)
     # ... with the bench network of the build tree stored at the first start (board test)
     target_compile_definitions(esp32s3_webmanager_bench PRIVATE RTOS_WEBMANAGER_BENCH=1)
     target_include_directories(esp32s3_webmanager_bench PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wifi_bench)

@@ -14,6 +14,7 @@
 #include "nor_flash.hpp"
 #include "update_file_fixture.hpp"
 #include "rtos/storage/nvs.hpp"
+#include "rtos/web/led_plugin.hpp"
 #include "rtos/web/manager.hpp"
 #include "rtos/web/nvs_credentials.hpp"
 #include "rtos/web/system_plugin.hpp"
@@ -611,6 +612,83 @@ TEST(UpdateUpload, RefusesForeignDamagedAndConcurrentUploads) {
     h.cancel(h.context, 1);  // the first connection broke
     EXPECT_FALSE(d.upload.busy());
     EXPECT_EQ(d.post(file).status, "200 OK");
+}
+
+// ---- LED plugin (led_plugin.hpp) ------------------------------------------------------------
+
+namespace lp = WsProtocol::led;
+
+struct LedRecorder {
+    static constexpr rtos::led::Chipset chipset = rtos::led::ws2812;
+    static constexpr std::size_t max_bytes = 30;
+    static inline std::vector<std::uint8_t> last;
+    static void init() {}
+    static bool send(std::span<const std::uint8_t> b) {
+        last.assign(b.begin(), b.end());
+        return true;
+    }
+    static bool busy() { return false; }
+};
+using Leds = rtos::led::Strip<LedRecorder, 2>;
+using LedPluginT = rtos::web::LedPlugin<Leds>;
+
+struct LedDevice {
+    FakeServer server;
+    Leds strip;
+    std::vector<std::size_t> changed;
+    LedPluginT plugin{strip, {[](void* c, std::size_t i) noexcept { static_cast<LedDevice*>(c)->changed.push_back(i); }, this}};
+    rtos::web::Manager<FakeServer, LedPluginT> manager{plugin};
+    LedDevice() {
+        strip.init();
+        server.handler = manager.websocket_handler();
+        manager.attach(server, server.open.size());
+        server.connect(0);
+    }
+    template <class Payload>
+    void request(std::size_t (*encode)(const Payload&, std::uint8_t*, std::size_t, std::uint16_t), const Payload& p) {
+        std::array<std::uint8_t, 64> buf{};
+        const std::size_t n = encode(p, buf.data(), buf.size(), 5);
+        ASSERT_NE(n, 0u);
+        server.receive(0, std::span(buf.data(), n));
+    }
+    lp::ResponseLed::Payload answer() {
+        lp::ResponseLed::Payload p{};
+        EXPECT_FALSE(server.sent.empty());
+        const auto& f = server.sent.back().frame;
+        EXPECT_TRUE(lp::ResponseLed::Decode(f.data(), f.size(), p));
+        return p;
+    }
+};
+
+TEST(LedPlugin, SetsAndReportsAPixel) {
+    LedDevice d;
+    d.request(lp::RequestSetLed::Encode, lp::RequestSetLed::Payload{.index = 1, .r = 200, .g = 100, .b = 0, .brightness = 255,
+                                                                    .pattern = lp::PatternKind::Solid, .periodMs = 0, .flashCount = 0});
+    auto a = d.answer();
+    EXPECT_EQ(a.index, 1);
+    EXPECT_EQ(a.count, 2);
+    EXPECT_EQ(a.r, 200);
+    EXPECT_EQ(a.pattern, lp::PatternKind::Solid);
+    EXPECT_EQ(d.changed, (std::vector<std::size_t>{1}));
+    EXPECT_TRUE(d.strip.refresh(0));
+    EXPECT_EQ(LedRecorder::last, (std::vector<std::uint8_t>{0, 0, 0, 100, 200, 0}));
+
+    d.request(lp::RequestSetLed::Encode, lp::RequestSetLed::Payload{.index = 0, .r = 0, .g = 0, .b = 255, .brightness = 127,
+                                                                    .pattern = lp::PatternKind::Blink, .periodMs = 300, .flashCount = 0});
+    d.request(lp::RequestLed::Encode, lp::RequestLed::Payload{.index = 0});
+    a = d.answer();
+    EXPECT_EQ(a.b, 255);
+    EXPECT_EQ(a.brightness, 127);
+    EXPECT_EQ(a.pattern, lp::PatternKind::Blink);
+    EXPECT_EQ(a.periodMs, 300);
+}
+
+TEST(LedPlugin, NoSuchPixelIsAnError) {
+    LedDevice d;
+    d.request(lp::RequestLed::Encode, lp::RequestLed::Payload{.index = 2});
+    ASSERT_EQ(d.server.sent.size(), 1u);
+    EXPECT_EQ(d.server.sent[0].header().flags, WsProtocol::FLAG_ERROR);
+    EXPECT_TRUE(d.changed.empty());
 }
 
 }  // namespace

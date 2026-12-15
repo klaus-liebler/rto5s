@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: MIT */
+/* The look of the rto5s device web apps (shell.ts). */
+:root {
+  --bg: #f5f6f4; --panel: #ffffff; --ink: #1d2320; --muted: #5d6762; --line: #dfe3e0;
+  --accent: #0b6e4f; --accent-ink: #ffffff; --ok: #0b6e4f; --warn: #b54708; --bad: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111513; --panel: #1a201d; --ink: #e7ece9; --muted: #9aa5a0; --line: #2c3430;
+          --accent: #3fb98a; --accent-ink: #0b1310; --ok: #3fb98a; --warn: #f0a050; --bad: #f97066; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+       font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+nav { display: flex; gap: 4px; }
+nav button { background: transparent; color: var(--muted); border-color: transparent; }
+nav button.active { color: var(--accent); border-color: var(--accent); background: transparent; }
+.pill { margin-left: auto; font-size: 13px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pill.on { color: var(--ok); border-color: currentColor; }
+.pill.off { color: var(--bad); border-color: currentColor; }
+main { max-width: 980px; margin: 0 auto; padding: 20px; display: grid; gap: 16px;
+       grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+main[hidden] { display: none; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+section.wide { grid-column: 1 / -1; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+td.num { text-align: right; }
+tr.pick { cursor: pointer; } tr.pick:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent);
+         background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+button.secondary { background: transparent; color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+input, select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; }
+label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+form { display: grid; gap: 10px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.muted { color: var(--muted); font-size: 13px; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.banner { grid-column: 1 / -1; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+input[type=color] { padding: 2px; height: 40px; width: 100%; }
+input[type=range] { padding: 0; }
+button.swatch { width: 36px; height: 36px; padding: 0; border-radius: 50%; border: 1px solid var(--line); }

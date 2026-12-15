@@ -50,6 +50,7 @@ add_executable(rtos_tests
     ssh_test.cpp
     ssh_shell_test.cpp
     devices_test.cpp
+    led_test.cpp
     i2c_target_test.cpp
     display_test.cpp
     ui_test.cpp

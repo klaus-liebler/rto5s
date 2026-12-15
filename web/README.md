@@ -5,7 +5,12 @@ npm workspace: `apps/*` are the web apps the firmware embeds, `packages/*` what 
 
 - `packages/vite-firmware-single-file`: Vite plugin, one `index.html` with JS and CSS inlined,
   minified (Lit templates included) and Brotli-compressed as `index.html.br`.
+- `packages/webmanager-parts`: the shell of a device web app (WebSocket to the web manager,
+  `include/rtos/web/manager.hpp`; navigation, look) and the pages of its plugins: `wifiPage`,
+  `systemPage` (with the update upload), `ledPage`. An app composes the pages it needs.
 - `apps/fcu_net`: the page of `fcu_net` (apps/net).
+- `apps/webmanager`: Wi-Fi and system pages (apps/esp32s3/webmanager.cpp).
+- `apps/esp32s3_io`: LED, Wi-Fi and system pages (apps/esp32s3/io_demo.cpp).
 
 The builder builds them (docs/build-pipeline.md):
 

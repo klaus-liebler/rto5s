@@ -24,7 +24,9 @@
 // MHz, a whole divider: checked at compile time).
 //
 // Memory: each channel uses its own block of 48 words (MEM_SIZE 1): a transmission holds up to
-// 47 symbols plus the end marker, a reception up to 48. Longer trains (block wrap with refill,
+// 47 symbols plus the end marker, a reception up to 48. A transmit channel may take the blocks of
+// the transmit channels behind it as well (TxConfig::mem_blocks, MEM_SIZE: 48 * blocks - 1
+// symbols; rmt_ll.h rmt_ll_tx_set_mem_blocks). Longer trains (block wrap with refill,
 // DMA on channel 3/7), carrier modulation and demodulation, loop and sync modes are not used.
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/rmt_reg.h, reg_base.h
@@ -72,6 +74,9 @@ struct TxConfig {
     std::uint32_t source_hz;       ///< the group clock: clocks.apb_hz()
     std::uint32_t resolution_hz;   ///< ticks per second
     bool idle_high = false;        ///< the level the pad holds when nothing is sent
+    /// RAM blocks of 48 words (MEM_SIZE): the channel's own and the following ones, which the
+    /// channels behind it then cannot use; 1..4 - channel.
+    std::uint8_t mem_blocks = 1;
 };
 
 struct RxConfig {
@@ -132,13 +137,16 @@ class Tx {
     static_assert(gpio::usable(Config.pin), "RMT pin: a GPIO that exists and is not flash/PSRAM");
     static constexpr std::uint32_t div = channel_divider(Config.source_hz, Config.resolution_hz);
     static_assert(div != 0, "RMT resolution: source_hz / resolution_hz must be a whole 1..256");
+    static_assert(Config.mem_blocks >= 1 && Config.channel + Config.mem_blocks <= 4,
+                  "RMT transmit memory: 1..4 - channel blocks (the transmit channels' blocks)");
     static constexpr std::uintptr_t conf0 = 0x20 + 4u * Config.channel;
-    static constexpr std::uint32_t conf_value = (div & 0xFF) << detail::tx_div_shift | 1u << detail::tx_mem_size_shift |
+    static constexpr std::uint32_t conf_value = (div & 0xFF) << detail::tx_div_shift |
+                                                std::uint32_t{Config.mem_blocks} << detail::tx_mem_size_shift |
                                                 detail::idle_out_en | (Config.idle_high ? detail::idle_out_lv : 0u);
     static constexpr std::uint32_t end_bit = 1u << Config.channel;  // CHn_TX_END
 
 public:
-    static constexpr std::size_t max_symbols = block_words - 1;
+    static constexpr std::size_t max_symbols = block_words * Config.mem_blocks - 1;
 
     /// The channel's clock, idle level and pad (RMT_SIG_OUTn through the GPIO matrix).
     static void init() noexcept {

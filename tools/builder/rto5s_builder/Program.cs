@@ -24,6 +24,7 @@ namespace Rto5s.Builder
         public static readonly (string SchemaDir, string OpcUaRoot)[] RegisterMaps =
         [
             ("apps/net/registers", "FCU"),
+            ("apps/esp32s3/registers", "ESP32S3"),
         ];
 
         [BuildStep]
@@ -84,6 +85,7 @@ namespace Rto5s.Builder
         [
             ("web/apps/fcu_net", true),
             ("web/apps/webmanager", false),
+            ("web/apps/esp32s3_io", false),
         ];
 
         /// <summary>npm ci in web/ when node_modules is missing or older than package-lock.json.</summary>

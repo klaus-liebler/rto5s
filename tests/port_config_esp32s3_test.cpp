@@ -37,6 +37,7 @@
 #include "rtos/port/esp32s3/mpi.hpp"
 #include "rtos/port/esp32s3/pcnt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
+#include "rtos/port/esp32s3/led_rmt.hpp"
 #include "rtos/port/esp32s3/sha.hpp"
 #include "rtos/port/esp32s3/timer_group.hpp"
 #include "rtos/port/esp32s3/twai.hpp"
@@ -753,6 +754,35 @@ TEST(Esp32s3Rmt, SymbolsAndDivider) {
     EXPECT_EQ(rmt::channel_divider(80'000'000, 80'000'000), 1u);
     EXPECT_EQ(rmt::channel_divider(80'000'000, 300'000), 0u);  // below 80 MHz / 256
     EXPECT_EQ(rmt::channel_divider(80'000'000, 3'000'000), 0u);  // not a whole divider
+}
+
+// LED line on the RMT (led_rmt.hpp): one symbol per bit, high 300/700 ns of 1300 ns, and one
+// symbol that holds the reset low; 20 MHz meets the chipset, 2 MHz (500 ns ticks) does not.
+TEST(Esp32s3Rmt, LedSymbols) {
+    namespace rmt = rtos::port::esp32s3::rmt;
+    constexpr rmt::LedTicks t = rmt::led_ticks(rtos::led::ws2812, 20'000'000);
+    static_assert(t.t0h == 6 && t.t0l == 20 && t.t1h == 14 && t.t1l == 12 && t.reset == 6000);
+    static_assert(rmt::led_ticks_ok(rtos::led::ws2812, 20'000'000));
+    static_assert(rmt::led_ticks_ok(rtos::led::ws2812, 10'000'000));
+    static_assert(!rmt::led_ticks_ok(rtos::led::ws2812, 2'000'000));
+    const std::array<std::uint8_t, 1> byte{0xA0};
+    std::array<rmt::Symbol, 9> out{};
+    ASSERT_EQ(rmt::led_symbols(byte, t, out), 9u);
+    EXPECT_EQ(out[0], rmt::symbol(true, 14, false, 12));
+    EXPECT_EQ(out[1], rmt::symbol(true, 6, false, 20));
+    EXPECT_EQ(out[2], out[0]);
+    EXPECT_EQ(out[7], out[1]);
+    EXPECT_EQ(out[8], rmt::symbol(false, 3000, false, 3000));
+    std::array<rmt::Symbol, 8> small{};
+    EXPECT_EQ(rmt::led_symbols(byte, t, small), 0u);
+    // capacity: one RGB LED per block of 48 words, seven with four blocks
+    using One = rmt::LedLine<{.channel = 0, .pin = {48}, .source_hz = 80'000'000, .resolution_hz = 20'000'000},
+                             rtos::led::ws2812>;
+    using Four = rmt::LedLine<{.channel = 0, .pin = {48}, .source_hz = 80'000'000, .resolution_hz = 20'000'000,
+                               .mem_blocks = 4},
+                              rtos::led::ws2812>;
+    static_assert(One::max_bytes == 5 && Four::max_bytes == 23);
+    static_assert(rtos::led::LedLine<One>);
 }
 
 // PCNT: the glitch filter counts APB cycles (pulse_cnt.c: apb_hz / 1e6 * ns / 1000, at most
