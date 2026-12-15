@@ -1,0 +1,21 @@
+# libphy's functions that the phase-4 differential test (apps/esp32s3/wifi_phy_diff.cpp) links a
+# second time, renamed to ref_<name> (objcopy --redefine-syms): every global function of the
+# object files that port/esp32s3/CMakeLists.txt takes from libphy for it (phy_diff_objects).
+# phy_tx_gain.o
+bt_chan_pwr_interp ref_bt_chan_pwr_interp
+bt_tx_gain_init ref_bt_tx_gain_init
+dig_gain_check ref_dig_gain_check
+get_tx_gain_value ref_get_tx_gain_value
+phy_get_txpwr_param ref_phy_get_txpwr_param
+ram_bt_get_tx_gain ref_ram_bt_get_tx_gain
+ram_bt_set_tx_gain ref_ram_bt_set_tx_gain
+ram_get_chan_target_power ref_ram_get_chan_target_power
+ram_get_rate_fcc_index ref_ram_get_rate_fcc_index
+ram_wifi_get_tx_gain ref_ram_wifi_get_tx_gain
+ram_wifi_set_tx_gain ref_ram_wifi_set_tx_gain
+ram_wifi_tx_dig_gain ref_ram_wifi_tx_dig_gain
+rom_index_to_txbbgain ref_rom_index_to_txbbgain
+rom_set_tx_gain_mem ref_rom_set_tx_gain_mem
+rom_txbbgain_to_index ref_rom_txbbgain_to_index
+target_power_backoff ref_target_power_backoff
+tx_gain_set ref_tx_gain_set

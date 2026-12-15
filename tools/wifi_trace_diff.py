@@ -9,7 +9,10 @@ model answers deterministically, so replacing a library function by an own one i
 the sequence of writes (block, offset, value) stays the same; --reads compares the reads too.
 Who made an access (the pc and caller columns) is ignored: that is what changes. Registers that
 count time (TIMERS) are compared without their values: own code runs a different number of
-instructions, and QEMU's clock (-icount) follows instructions. Prints "same"
+instructions, and QEMU's clock (-icount) follows instructions. Values of the MAC/WDEV block that
+point into internal SRAM (directly, or as a 20-bit offset from 0x3FC00000 with the control bits
+30..31 set or clear: the DMA lists) are compared as "pointer" plus their control bits: they move with the link layout, e.g. when an own function replaces
+one of libphy's IRAM functions and the data behind IRAM starts lower. Prints "same"
 and exits 0, or prints the first difference with the lines around it and exits 1.
 """
 import argparse
@@ -21,6 +24,29 @@ import sys
 TIMERS = {"60035000", "wdev+0x000"}
 
 
+def is_mac(address: str) -> bool:
+    try:
+        a = int(address, 16)
+    except ValueError:
+        return address.startswith(("mac+", "wdev+"))
+    return 0x60033000 <= a < 0x60036000
+
+
+def is_sram_pointer(value: str) -> bool:
+    try:
+        v = int(value, 16)
+    except ValueError:
+        return False
+    if v & 0x3FF00000 == 0:
+        v = 0x3FC00000 + (v & 0xFFFFF)
+    return 0x3FC88000 <= v < 0x3FD00000
+
+
+def pointer(value: str) -> str:
+    v = int(value, 16)
+    return f"pointer+{v >> 30}" if v & 0x3FF00000 == 0 else "pointer"
+
+
 def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
     out = []
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -29,6 +55,8 @@ def accesses(path: str, reads: bool) -> list[tuple[tuple[str, str, str], str]]:
             if len(p) < 3 or p[0] not in ("R", "W") or (p[0] == "R" and not reads):
                 continue
             value = "*" if p[1].lower() in TIMERS else p[2]
+            if is_mac(p[1].lower()) and is_sram_pointer(p[2]):
+                value = pointer(p[2])
             out.append(((p[0], p[1].lower(), value), line.rstrip()))
     return out
 

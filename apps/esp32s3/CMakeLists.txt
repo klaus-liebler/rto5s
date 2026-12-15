@@ -78,6 +78,9 @@ if(TARGET rtos_esp32s3_wifi)
     # phase 3: the radio without the MAC libraries (own MAC set-up, libphy only)
     rtos_add_firmware(esp32s3_wifi_radio SOURCES wifi_radio.cpp LIBRARIES rtos_esp32s3_wifi_radio rtos_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    # phase 4: the own PHY functions that only compute, against libphy's on random inputs
+    rtos_add_firmware(esp32s3_wifi_phy_diff SOURCES wifi_phy_diff.cpp LIBRARIES rtos_esp32s3_phy_ref rtos_wifi
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     # ... and with Espressif's libphy unchanged: the reference of the phase-4 trace check
     rtos_add_firmware(esp32s3_wifi_radio_libphy SOURCES wifi_radio.cpp LIBRARIES rtos_esp32s3_wifi_radio_libphy rtos_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
@@ -170,6 +173,11 @@ if(TARGET rtos_esp32s3_wifi)
         # register blocks FE2, AGC, NRX and BB start with a pattern instead of zeros and the power
         # detector's SAR results vary (bit 5), so that a different read-modify-write mask or
         # computation shows (FE filled stops libphy's start-up)
+        # phase 4: the own computations equal libphy's on random inputs (branches the start-up of
+        # the trace check never takes: other init data, regulatory limits, positive digital gains)
+        add_test(NAME esp32s3_wifi_phy_diff_qemu
+                 COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_phy_diff>/esp32s3_wifi_phy_diff.flash.bin
+                         --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
         add_test(NAME esp32s3_wifi_phy_trace_qemu
                  COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_phy_trace_check.py
                          $<TARGET_FILE_DIR:esp32s3_wifi_radio_libphy>/esp32s3_wifi_radio_libphy.flash.bin

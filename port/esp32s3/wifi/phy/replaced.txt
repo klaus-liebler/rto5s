@@ -86,3 +86,16 @@ phy_get_tsens_value
 ram_tsens_temp_read
 get_temp_init
 ram_temp_to_power
+dig_gain_check
+get_tx_gain_value
+ram_get_rate_fcc_index
+ram_get_chan_target_power
+bt_chan_pwr_interp
+phy_get_txpwr_param
+ram_wifi_get_tx_gain
+ram_bt_get_tx_gain
+ram_wifi_tx_dig_gain
+ram_wifi_set_tx_gain
+ram_bt_set_tx_gain
+target_power_backoff
+bt_tx_gain_init

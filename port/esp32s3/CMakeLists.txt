@@ -141,12 +141,32 @@ if(RTOS_ESP_IDF)
                 wifi/src/phy_reg.cpp wifi/src/phy_channel.cpp
                 wifi/src/phy_init.cpp wifi/src/phy_gain.cpp
                 wifi/src/phy_pwdet.cpp wifi/src/phy_tx_cal.cpp
-                wifi/src/phy_rx_cal.cpp wifi/src/phy_pwctrl.cpp wifi/src/phy_tsens.cpp)
+                wifi/src/phy_rx_cal.cpp wifi/src/phy_pwctrl.cpp wifi/src/phy_tsens.cpp
+                wifi/src/phy_tx_gain.cpp)
     target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
     target_include_directories(rtos_esp32s3_phy PRIVATE wifi/include)
     target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)
     target_link_libraries(rtos_esp32s3_wifi_radio INTERFACE -Wl,--start-group ${phy_lib}
                           $<TARGET_FILE:rtos_esp32s3_wifi_radio> -Wl,--end-group)
+    # The phase-4 differential test (apps/esp32s3/wifi_phy_diff.cpp): libphy's object files of
+    # the compared functions once more, their functions renamed to ref_<name> (wifi/phy/diff_ref.txt).
+    set(phy_diff_objects phy_tx_gain.o)
+    set(phy_diff_dir ${CMAKE_CURRENT_BINARY_DIR}/phy/diff)
+    set(phy_diff_outputs)
+    foreach(object IN LISTS phy_diff_objects)
+        list(APPEND phy_diff_outputs ${phy_diff_dir}/ref_${object})
+        add_custom_command(OUTPUT ${phy_diff_dir}/ref_${object}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${phy_diff_dir}
+            COMMAND ${CMAKE_AR} x ${idf}/esp_phy/lib/esp32s3/libphy.a ${object} --output ${phy_diff_dir}
+            COMMAND ${CMAKE_OBJCOPY} --redefine-syms=${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_ref.txt
+                    ${phy_diff_dir}/${object} ${phy_diff_dir}/ref_${object}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wifi/phy/diff_ref.txt ${idf}/esp_phy/lib/esp32s3/libphy.a
+            COMMENT "libphy's ${object} with its functions as ref_<name>")
+    endforeach()
+    add_custom_target(rtos_esp32s3_phy_diff_objects DEPENDS ${phy_diff_outputs})
+    add_library(rtos_esp32s3_phy_ref INTERFACE)
+    add_dependencies(rtos_esp32s3_phy_ref rtos_esp32s3_phy_diff_objects)
+    target_link_libraries(rtos_esp32s3_phy_ref INTERFACE ${phy_diff_outputs} rtos_esp32s3_wifi_radio)
     # The same with Espressif's libphy unchanged: the reference of the phase-4 trace check.
     add_library(rtos_esp32s3_wifi_radio_libphy STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
     target_include_directories(rtos_esp32s3_wifi_radio_libphy PUBLIC wifi/include)

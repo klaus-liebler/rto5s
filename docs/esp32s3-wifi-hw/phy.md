@@ -457,3 +457,53 @@ register 6 bits 0..3. libphy's range table is ESP-IDF's `temperature_sensor_attr
   0x2C4/0x2C6 and 0x096/0x094.
 - `ram_temp_to_power(now, reference)`: above the reference the difference / 5, else / 4 (both
   towards zero), one less below -12.
+
+## TX gain
+
+`phy_tx_gain.cpp`. The TX gain memory holds one entry per Wi-Fi rate (14) and per Bluetooth power
+level (16, from 16 above the Wi-Fi entries); the digital gains go to their registers separately.
+
+- Baseband gain words: index 1..4 = 128 (0 dB), 256, 32, 160 (ROM `rom_index_to_txbbgain`, 128
+  above 4; ROM `rom_txbbgain_to_index`, 0 for any other word). libphy carries copies of these and
+  of `rom_set_tx_gain_mem`, but the ROM linker script defines the three names, so the ROM's are
+  linked, with libphy and with rto5s: they are ROM functions, not replaced ones.
+- `ram_get_chan_target_power(channel, limit, out, rate_power, fcc, ...)`: the 14 rates' target
+  powers (phy_param 0x0F4, 0.25 dB), with `fcc` 1 (phy_param 0x104) each at most its rate group's
+  regulatory limit (rates 0..1, 2..5, 6..9, 10..13: three rows of 14 channels in libphy's
+  `chip7_phy_init_ctrl`, the fourth from phy_param 0x105 for the channels 3..11, its first entry
+  below and its last above; all at most 100), each at most `limit` (phy_param 0x098).
+- `get_tx_gain_value(index, cal, target, ...)`: from the previous rate's step, at most `count`
+  moves along the falling power table to the step whose power is at most the target while the one
+  before is above it; if target - power + cal is above `limit` (Wi-Fi 0, Bluetooth -8) one step
+  back (more power). The step's gain code, baseband word and the rest (target - power) go out.
+- `ram_wifi_set_tx_gain(channel)` (nothing if phy_param 0x099 is set): the target powers; then
+  `ram_wifi_get_tx_gain`: each rate's target - the power control base (phy_param 0x175, or 0x2C9
+  if 0x2C8 is 1) + (phy_param 0x1FB - the backoff 0x09A) through `get_tx_gain_value` (18 steps,
+  phy_param 0x00E/0x020/0x044) with the channel's interpolated power control offset (ROM
+  `set_chan_cal_interp` of phy_param 0x16F or 0x2CA); digital gain = rest - offset, a positive one
+  moves into the baseband gain (`dig_gain_check`: up to four index steps of 8, to at most index
+  4). Results: phy_param 0x1BA (digital), 0x1C8 (baseband), 0x1E4 (gain). Then the gain memory
+  (`rom_set_tx_gain_mem(0, 14, ...)`) and `ram_wifi_tx_dig_gain`: the digital gains plus
+  phy_param 0x000..0x00D, 3 more for the rates 0, 1 and 10..13.
+- `ram_bt_set_tx_gain`: 16 levels from -96 in steps of 12 (limited to -96..80, ROM
+  `get_data_sat`), each + (phy_param 0x1FC - 0x09A) - phy_param 0x17C through `get_tx_gain_value`
+  (14 steps, phy_param 0x068/0x020/0x076) with -phy_param 0x17A; digital gain = rest - phy_param
+  0x17A, at least -64. Results: phy_param 0x19A (gain), 0x1AA (digital); gain memory 16 above
+  Wi-Fi's with the baseband word 0x17E, TX DC 0x182 and TX IQ 0x180; ROM `bt_tx_dig_gain`.
+- ROM `rom_set_tx_gain_mem(bt, count, gain, bb, dc, iq)`: entry base = FE 0x000 bits 18..25 (+16 for
+  Bluetooth); per entry the baseband word (Bluetooth: always `bb[0]`), its index's four TX DC
+  words d0..d3 (`dc[4 * index]`), and ROM `write_gain_mem(high, low, entry)` with high = iq[0] <<
+  21 | d0 << 12 | d1 << 3 | d2 >> 6, low = d3 << 17 | d2 << 26 | gain << 10 | (bb >> 6 & 0xFF) |
+  (bb & 0x3F) << 3.
+- `target_power_backoff(b)`: phy_param 0x09A = b, then both set-ups (Wi-Fi at the current
+  channel).
+- `bt_chan_pwr_interp(table, channel)`: linear between the three entries at the channels 12 and
+  37, rounded (/25).
+
+The computing functions are compared with libphy's on 2000 random inputs each in QEMU
+(`esp32s3_wifi_phy_diff`: libphy's `phy_tx_gain.o` linked a second time with its functions renamed
+to `ref_<name>`, `port/esp32s3/wifi/phy/diff_ref.txt`): the trace check's start-up never takes the
+branches of other init data, the regulatory limits or positive digital gains.
+
+libphy places `ram_wifi_tx_dig_gain` and `ram_bt_set_tx_gain` in IRAM; rto5s runs nothing while
+the flash cache is off (the flash write masks the interrupts), so the own ones stay in flash.
