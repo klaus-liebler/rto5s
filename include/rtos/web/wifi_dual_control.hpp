@@ -40,6 +40,10 @@ namespace rtos::web {
 template <class DualT, class Stack>
 class DualWifiControl {
 public:
+    /// Joins in a row after the BSS ended the association, before the connect fails, and the
+    /// pause before each (see service()).
+    static constexpr unsigned max_rejoins = 3;
+    static constexpr std::uint32_t rejoin_delay_ms = 500;
     /// Why the last connect ended in `failed` (diagnosis, the web app's message).
     enum class Failure : std::uint8_t { none, bad_credentials, not_found, join_refused, join_failed, link_lost, dhcp };
 
@@ -118,6 +122,15 @@ public:
                     fail(Failure::not_found);
                 }
                 break;
+            case Phase::rejoining:
+                if (static_cast<std::int32_t>(dual_.now() - rejoin_at_) >= 0) {
+                    if (dual_.join(bss_, pmk_)) {
+                        phase_ = Phase::joining;
+                    } else {
+                        fail(Failure::join_refused);
+                    }
+                }
+                break;
             case Phase::joining:
                 if (link == LinkState::up) {
                     // the client runs from the first link on and verifies its lease at every
@@ -128,16 +141,27 @@ public:
                         fail(Failure::dhcp);
                     }
                 } else if (link == LinkState::failed || link == LinkState::idle) {
-                    fail(Failure::join_failed);
+                    if (rejoins_ != 0) {
+                        rejoin_or_fail(Failure::join_failed);  // a rejoin ended like the join before
+                    } else {
+                        fail(Failure::join_failed);
+                    }
                 }
                 break;
             case Phase::addressing:
             case Phase::up:
                 if (link != LinkState::up) {
-                    fail(Failure::link_lost);
+                    // The BSS ended the association: join it again after rejoin_delay_ms, as often
+                    // as max_rejoins in a row. An Android hotspot deauthenticates (reason 3) ~110 ms
+                    // after a complete 4-way handshake in every other boot of the station (board,
+                    // 2026-12-15; the first join after a boot failed at a Fritzbox as well). A join
+                    // right after that deauthentication is deauthenticated again; one ~200 ms
+                    // later holds. A deauthentication before the join does not help.
+                    rejoin_or_fail(Failure::link_lost);
                     break;
                 }
                 if (bound_) {
+                    rejoins_ = 0;
                     phase_ = Phase::up;
                     state_ = StaState::connected;
                 } else if (phase_ == Phase::up) {
@@ -148,11 +172,15 @@ public:
         }
     }
     [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        if (phase_ == Phase::rejoining) {
+            const std::uint32_t d = dhcp_started_ ? dhcp_.next_deadline() : 0;
+            return d != 0 && static_cast<std::int32_t>(d - rejoin_at_) < 0 ? d : (rejoin_at_ == 0 ? 1 : rejoin_at_);
+        }
         return dhcp_started_ ? dhcp_.next_deadline() : 0;
     }
 
 private:
-    enum class Phase : std::uint8_t { idle, scanning, joining, addressing, up };
+    enum class Phase : std::uint8_t { idle, scanning, rejoining, joining, addressing, up };
 
     /// Joins the strongest network of the last scan with the SSID; false: none.
     bool try_join() noexcept {
@@ -160,6 +188,8 @@ private:
         for (const wifi::Bss& b : dual_.scan_results()) {
             if (b.ssid_view() == ssid) {
                 rssi_ = b.rssi_dbm;
+                bss_ = b;
+                rejoins_ = 0;
                 if (!dual_.join(b, pmk_)) {
                     fail(Failure::join_refused);
                     return true;
@@ -169,6 +199,18 @@ private:
             }
         }
         return false;
+    }
+    void rejoin_or_fail(Failure why) noexcept {
+        if (rejoins_ >= max_rejoins) {
+            fail(why);
+            return;
+        }
+        ++rejoins_;
+        dual_.leave();
+        phase_ = Phase::rejoining;
+        rejoin_at_ = dual_.now() + rejoin_delay_ms;
+        bound_ = false;
+        state_ = StaState::connecting;
     }
     void fail(Failure why) noexcept {
         failure_ = why;
@@ -195,6 +237,9 @@ private:
     std::array<char, 33> ssid_{};
     std::size_t ssid_length_ = 0;
     std::int8_t rssi_ = 0;
+    wifi::Bss bss_{};  ///< the BSS of the last join (a rejoin goes there without a scan)
+    unsigned rejoins_ = 0;
+    std::uint32_t rejoin_at_ = 0;
     Phase phase_ = Phase::idle;
     StaState state_ = StaState::idle;
     bool bound_ = false;

@@ -5,6 +5,7 @@
 // point, and the device itself.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -325,6 +326,42 @@ TEST_F(WifiDualControl, ConnectScansJoinsAndTakesALease) {
     EXPECT_EQ(control.sta_state(), StaState::failed);
     control.sta_disconnect();
     EXPECT_EQ(control.sta_state(), StaState::idle);
+}
+
+// An Android hotspot deauthenticates the station (reason 3) ~110 ms after a complete 4-way
+// handshake in every other boot of the station, and once more if the station joins again at
+// once; a join some 200 ms later holds (board, 2026-12-15). Combination: the BSS ends the
+// association right after the join succeeded + a rejoin needs a pause. The connect must rejoin
+// on its own, after a pause, instead of failing until the manager's next retry (30 s later).
+TEST_F(WifiDualControl, RejoinsAfterTheBssEndsTheFirstAssociation) {
+    using rtos::web::StaState;
+    ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));
+    while (device.station().state() != IpDevice::Sta::State::up) {
+        ASSERT_LT(now_ms, 10'000u);
+        run(10);
+    }
+    run(110);
+    std::array<std::uint8_t, 32> f{};
+    const std::size_t n = w::build_deauthentication_from_ap(f, device_sta, router_mac, 3, 77);
+    device_radio.inbox.emplace_back(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(n));
+    const std::uint32_t kicked = now_ms;
+    // the device's next authentication request waits for the pause (a join at once is
+    // deauthenticated again)
+    std::size_t seen = air.log.size();
+    std::uint32_t auth_at = 0;
+    while (auth_at == 0 && now_ms - kicked < 5'000) {
+        run(10);
+        for (; seen < air.log.size(); ++seen) {
+            const Bytes& g = air.log[seen].second;
+            if (g[0] == w::subtype::authentication && std::equal(device_sta.begin(), device_sta.end(), g.begin() + 10)) {
+                auth_at = now_ms;
+            }
+        }
+    }
+    ASSERT_NE(auth_at, 0u) << "no rejoin";
+    EXPECT_GE(auth_at - kicked, 200u);  // measured: a join ~200 ms later holds
+    run(20'000);
+    EXPECT_EQ(control.sta_state(), StaState::connected);
 }
 
 }  // namespace

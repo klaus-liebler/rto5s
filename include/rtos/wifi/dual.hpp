@@ -90,6 +90,8 @@ public:
     [[nodiscard]] const Ap& access_point() const noexcept { return ap_; }
     [[nodiscard]] std::uint8_t channel() const noexcept { return channel_; }
     [[nodiscard]] const Stats& stats() const noexcept { return stats_; }
+    /// The roles' millisecond clock.
+    [[nodiscard]] std::uint32_t now() const noexcept { return clock_(); }
 
     /// Opens the access point; on the station's channel while it is in a network, else on
     /// `channel`. The SSID and the passphrase are copied (a later channel change restarts it).
