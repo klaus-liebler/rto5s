@@ -145,4 +145,18 @@ bool aes_key_unwrap(std::span<const std::uint8_t, 16> kek, std::span<const std::
     return ok;
 }
 
+bool aes_key_wrap(std::span<const std::uint8_t, 16> kek, std::span<const std::uint8_t> in,
+                  std::span<std::uint8_t> out) noexcept {
+    if (in.size() < 16 || in.size() % 8 != 0 || out.size() < in.size() + 8) {
+        return false;
+    }
+    Aes aes;
+    bool ok = wc_AesInit(&aes, nullptr, INVALID_DEVID) == 0 &&
+              wc_AesSetKey(&aes, kek.data(), static_cast<word32>(kek.size()), nullptr, AES_ENCRYPTION) == 0 &&
+              wc_AesKeyWrap_ex(&aes, in.data(), static_cast<word32>(in.size()), out.data(),
+                               static_cast<word32>(out.size()), nullptr) == static_cast<int>(in.size() + 8);
+    wc_AesFree(&aes);
+    return ok;
+}
+
 }  // namespace rtos::wifi

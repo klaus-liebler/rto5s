@@ -101,6 +101,9 @@ public:
     }
 
     [[nodiscard]] unsigned replays() const noexcept { return replays_; }
+    /// The packet number the next encrypted frame gets (an access point announces it for the group
+    /// key as RSC).
+    [[nodiscard]] std::uint64_t next_tx_pn() const noexcept { return tx_pn_; }
 
 private:
     std::array<std::uint8_t, 16> tk_{};
