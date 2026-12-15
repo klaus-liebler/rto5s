@@ -67,6 +67,21 @@ void phy_i2c_bbtop_wakeup() noexcept;
 void bias_reg_set(std::uint8_t on) noexcept;
 void ram_txpwr_cal_track(std::uint8_t bt, std::uint8_t apply, std::uint8_t debug) noexcept;
 void ulp_code_track(std::uint8_t debug) noexcept;
+void ram_phy_close_rf() noexcept;
+void ram_phy_wakeup_init() noexcept;
+void chan14_mic_enable(std::uint8_t on, std::int8_t power) noexcept;
+void phy_set_most_tpw(std::int8_t power) noexcept;
+void phy_enable_low_rate() noexcept;
+int read_hw_noisefloor() noexcept;
+void get_iq_value(std::int8_t* out, std::uint16_t iq, std::uint8_t wide) noexcept;
+std::uint8_t ram_set_chan_cal_interp(const std::int8_t* at, std::uint8_t channel) noexcept;
+std::uint16_t get_bias_ref_code() noexcept;
+std::uint32_t phy_get_vdd33() noexcept;
+void ram_i2c_master_reset() noexcept;
+void rx_11b_opt(unsigned on) noexcept;
+void start_tx_tone_step(unsigned on1, int step1, unsigned attenuation1, unsigned on2, int step2,
+                        unsigned attenuation2) noexcept;
+void phy_freq_correct(unsigned on, std::int16_t offset) noexcept;
 }
 
 namespace {
@@ -232,6 +247,69 @@ void exercise_i2c_and_tracking() {
     pp::put<std::int16_t>(pp::temperature, temperature);
 }
 
+/// The RF closed and woken up again (as esp_phy's phy_disable/phy_enable), channel 14 with its
+/// spectral mask, the power limit, the 11b options off and on, the tone generator's two tones with
+/// fine steps, the frequency correction beyond +-100 both ways, the I2C master's reset, and the
+/// helpers that return values (printed as "PHYPARAM api-result").
+void exercise_registers_and_interface() {
+    namespace pp = wifi::phy_param_field;
+    const auto channel = static_cast<std::uint8_t>(phy_param[pp::channel]);
+    volatile auto* const bb_cfg = reinterpret_cast<volatile std::uint32_t*>(0x6002'6010);
+    *bb_cfg = *bb_cfg & ~0x000F'000Bu;  // set again by the wake-up (btbb_wifi_bb_cfg2)
+    ram_phy_close_rf();
+    wifi::phy_xpd_tsens();
+    ram_phy_wakeup_init();
+    chan14_mic_enable(1, 60);
+    (void)wifi::phy_change_channel(2484, 1, 0, 0);
+    (void)wifi::phy_change_channel(2412, 1, 0, 0);
+    chan14_mic_enable(1, 20);
+    (void)wifi::phy_change_channel(2484, 1, 0, 0);
+    chan14_mic_enable(0, 0);
+    (void)wifi::phy_change_channel(2407 + 5 * channel, 1, 0, 0);
+    const auto limit = static_cast<std::int8_t>(phy_param[pp::tx_power_limit]);
+    phy_set_most_tpw(static_cast<std::int8_t>(limit - 8));
+    phy_set_most_tpw(limit);
+    phy_enable_low_rate();
+    wifi::phy_wifi_enable_set(0);
+    wifi::phy_wifi_enable_set(1);
+    rx_11b_opt(0);
+    rx_11b_opt(1);
+    volatile auto* const tone = reinterpret_cast<volatile std::uint32_t*>(0x6000'6040);
+    const std::uint32_t tone_word = *tone;
+    *tone = tone_word | 0x2000'0000u;
+    start_tx_tone_step(1, -37, 5, 1, 22, 9);
+    *tone = tone_word & ~0x2000'0000u;
+    start_tx_tone_step(0, 13, 3, 1, -7, 2);
+    start_tx_tone_step(0, 0, 0, 0, 0, 0);
+    phy_freq_correct(1, 300);
+    phy_freq_correct(1, -300);
+    phy_freq_correct(1, 17);
+    phy_freq_correct(0, 0);
+    ram_i2c_master_reset();
+    std::array<std::int8_t, 4> iq{};
+    get_iq_value(iq.data(), 0x0FE5, 1);
+    get_iq_value(iq.data() + 2, 0x0405, 0);
+    constexpr std::int8_t at[3] = {12, -7, 30};
+    std::uint32_t interp = 0;
+    for (std::uint8_t ch = 1; ch <= 14; ++ch) {
+        interp = interp * 31 + ram_set_chan_cal_interp(at, ch);
+    }
+    con::write("PHYPARAM api-result ");
+    con::write_hex(static_cast<std::uint32_t>(read_hw_noisefloor()));
+    con::write(" ");
+    con::write_hex(static_cast<std::uint32_t>(static_cast<std::uint8_t>(iq[0])) << 24 |
+                   static_cast<std::uint32_t>(static_cast<std::uint8_t>(iq[1])) << 16 |
+                   static_cast<std::uint32_t>(static_cast<std::uint8_t>(iq[2])) << 8 |
+                   static_cast<std::uint8_t>(iq[3]));
+    con::write(" ");
+    con::write_hex(interp);
+    con::write(" ");
+    con::write_hex(get_bias_ref_code());
+    con::write(" ");
+    con::write_hex(phy_get_vdd33());
+    con::write("\n");
+}
+
 void exercise_phy_paths() {
     std::array<std::uint32_t, 12> results{};
     std::size_t n = 0;
@@ -269,6 +347,7 @@ void exercise_phy_paths() {
     write_freq_mem_all(memory.data());
     chip_v7_set_chan_ana(static_cast<std::uint8_t>(phy_param[wifi::phy_param_field::channel]));
     exercise_i2c_and_tracking();
+    exercise_registers_and_interface();
     con::write("PHYPARAM paths-result");
     for (std::size_t i = 0; i < n; ++i) {
         con::write(" ");

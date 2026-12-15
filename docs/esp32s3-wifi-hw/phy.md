@@ -618,7 +618,7 @@ capacitors); the ROM does the transfers, libphy only picks hosts and values:
 
 From libphy's `phy_track.o` (Apache-2.0). ESP-IDF calls `phy_param_track_tot(wifi, bt)` once a
 second (`CONFIG_ESP_PHY_PLL_TRACK_PERIOD_MS`); in the PHY's critical section, unless phy_param
-0x2A2..0x2A3 are set (tracking held):
+0x2A2 (temperature sensor off, `phy_xpd_tsens`) or 0x2A3 (RF closed, `ram_phy_close_rf`) is set:
 
 - RF PLL (phy_param 0x09C on): `rfpll_cap_track` when the temperature (0x092) moved more than 9
   from the last calibration (0x094) and none is running (0x2A4): the hardware frequency sequencer
@@ -640,3 +640,71 @@ second (`CONFIG_ESP_PHY_PLL_TRACK_PERIOD_MS`); in the PHY's critical section, un
 - `txpwr_offset` (once at the start, flags bit 22): the supply in mV (`phy_get_vdd33`) into
   phy_param 0x202..0x203 and, below 3300 mV, a TX power offset of (2 x (dB(mV) - dB(3300)) as int8
   + 2) / 4 (ROM `rom_linear_to_db`, scale 3) into 0x201; 0x200 = 0.
+
+## Register settings
+
+From libphy's `phy_reg.o` (Apache-2.0); BB = 0x6001C000, FE = 0x60006000, NRX = 0x6001D000,
+SYSCON = 0x60026000, analog I2C master = 0x6000E000. Each is a read-modify-write of the bits
+named, in this order:
+
+- AGC off (`ram_disable_wifi_agc`): BB 0x01C bits 16..23 = 0x7F, 0x034 bit 7, 0x080 bit 0. On
+  (`ram_enable_wifi_agc`): 0x080 bit 0 off, 0x01C bits 16..23 = 0x20, 0x034 bit 7.
+- `rx_agc_reg_opt`: BB 0x1B0 bits 21..27 = 0x20, 0x068 = 0x404 (after a read), 0x05C bits 0..18 =
+  20000, 0x134 bits 0..11 = 0xA60, bits 24..26 = 5.
+- `rx_11b_opt(on)`: BB 0x044 bits 16..21 = 0x3F (off: 0x3E), bits 8..13 = 0x21 (0x18); 0x124
+  bits 10..15 = 0x21 (0x18), bits 0..3 = 3 (4); 0x804 bits 12..15 = 9 (6); 0x104 bits 0..8 =
+  0x1E2 (0x1C8); SYSCON 0x010 bit 17; then `rx_agc_reg_opt`.
+- `btbb_wifi_bb_cfg2`: SYSCON 0x010 bits 0, 1, 3, 16..19. `phy_wifi_enable_set(on)`: SYSCON
+  0x00C bit 1.
+- `ram_fe_i2c_reg_renew`: master 0x058 bits 0..7 = 100, 0x060 bits 8..15 = 0x50, FE 0x000 bit
+  26, then bit 27, master gates 0x048 bits 4..16 = 0x1FE0 (bits 9..16), FE 0x0FC bits 8..15 =
+  0xC8, `btbb_wifi_bb_cfg2`, BBPLL register 5 = phy_param 0x2A1.
+- `ram_set_pbus_reg`: the six words of phy_param 0x2AC into FE 0x0E0..0x0F4.
+  `ram_wifi_tx_dig_gain_reg(g)`: FE 0x024..0x02C = g[0..11] (four per word), 0x030 = g[12] |
+  g[13] in bytes 1..3.
+- `read_hw_noisefloor`: BB 0x08C bits 0..11 as (value - 4096) / 4 (arithmetic shift).
+- `phy_freq_correct(on, offset)`: c = 2 x offset / 5 (C division); NRX 0x030 bits 0..9 and FE
+  0x090 bits 0..8 = 250, FE 0x070 bit 30 off, FE 0x064 bits 0..19 = 1000000, 0x068 bits 0..19
+  replaced by 1000000 + c (OR-ed in whole), BB 0x850 bits 9..14 = 2 (c > 100), 61 (c < -100) or
+  31, BB 0x850 bits 0..8 = c, BB 0xC98 bits 0..9 = c. Off: those fields 0, FE 0x070 bit 30 on,
+  BB 0x850 bits 9..14 = 31.
+- `start_tx_tone_step(on1, step1, att1, on2, step2, att2)`: with a tone on FE 0x000 bit 26 off
+  and FE2 0x1E4 bit 10 on, else the reverse. FE 0x040 / 0x044 bits 0..27 = on << 18 | step | (-att
+  & 0xFF) << 10 (the step as a sign-extended 16-bit value, OR-ed); with FE 0x040 bit 29 (fine
+  steps) the steps' bits 0..1 into FE 0x050 bits 0..1 / 2..3 and the steps >> 2 into the words.
+
+## Wake-up and interface
+
+From libphy's `phy_api.o`, `phy_basic.o`, `phy_debug.o`, `phy_feature.o` and `phy_init.o`
+(Apache-2.0):
+
+- phy_param 0x2A2: temperature sensor off (`phy_xpd_tsens` turns it off once and sets it);
+  0x2A3: RF closed. Either stops the tracking.
+- `ram_phy_close_rf`: unless 0x2A2, a last temperature reading; ROM `rom_phy_xpd_rf`, bias block
+  off, block 103 register 2 = 6, `rom_phy_bbpll_cal(1)`, the frequency sequencer off; 0x2A3 = 1.
+- `ram_phy_wakeup_init` (in the PHY's critical section): bias on, master 0x130 bit 17 off and on,
+  sequencer off, temperature sensor on, FE2 0x110 bits 8..9 = 2; BBPLL registers 9 and 10 from
+  phy_param 0x0D1/0x0D2; through the function table: pbus registers, front-end init, I2C renew,
+  TX rate power offsets, Wi-Fi and Bluetooth digital gains (0x1BA, 0x1AA), TX/RX reset, power
+  control background, I2C power-up, the analog blocks' init values, the channel's frequency
+  entry, the PHY register init; `rx_11b_opt(1)`, `rom_set_chan_reg(0)`, wait for the sequencer,
+  block 103 after a power-down, FE2 0x110 bit 9 off, AGC on, sequencer on,
+  `rom_phy_bbpll_cal(0)`; 0x2A2 and 0x2A3 = 0; Wi-Fi's baseband part off if 0x2A7.
+- esp_phy's flags: `phy_bbpll_en_usb` = phy_param 0x2A6, `phy_init_param_set` = 0x2A7 (bit 0);
+  `phy_change_channel(mhz, ..., second)` = `set_chanfreq(mhz, second)`, returns 0;
+  `phy_get_rf_cal_version` = 711; `noise_check_loop` is empty.
+- `ram_i2c_master_reset`: for each host (0x6000E000, 0x6000E004) with bit 25 (busy): bit 26
+  written, then wait until bit 25 clears.
+- `ram_set_chan_cal_interp(v, ch)`: channels 1..6 v[0] + (v[1] - v[0]) x (ch - 1) / 5, 7..11
+  v[1] + (v[2] - v[1]) x (ch - 6) / 5 (C division), 12..14 v[2] + 2.
+- Channel 14 (Japan): `chan14_mic_enable(on, p)` sets phy_param 0x0E6 and the power limit 0x0E4
+  (at most 48), off also `chan14_mic_cfg(0)`. `chan14_mic_cfg(on)`: BB 0x400 bits 13..14 = 1 and
+  the power limit 0x0E4, else 3 and the normal limit (0x098), through `phy_set_most_tpw`
+  (phy_param 0x098, then the gains of the current channel).
+- `phy_enable_low_rate`: BB 0x860 bits 10, 11, 0x87C bit 11.
+- `get_iq_value(out, iq, wide)`: gain = bits 6..11 as 6-bit (wide) or bits 6..10 as 5-bit two's
+  complement, phase = bits 0..5 as 6-bit.
+- `get_bias_ref_code`: SAR2 channel 3 (ROM `rom_get_sar2_vol`) with block 106 register 2 bit 1 and
+  register 7 bits 2..3 = 1 during the reading. `phy_get_vdd33`: SAR2 channel 3 with pbus test
+  mode (4, 1, 2) and block 107 register 9 bit 7, as v x 15 x 256 / bias reference (C division, 16
+  bits).

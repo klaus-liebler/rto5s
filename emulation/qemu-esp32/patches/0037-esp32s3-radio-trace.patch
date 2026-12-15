@@ -5,7 +5,9 @@ radio's registers (Wi-Fi MAC/WDEV 0x60033000..0x60035FFF, FE2/FE, the analog I2C
 baseband, AGC/NRX/BB, SYSCON) is logged with the guest pc (from the TB's unwind data, no side
 effect on icount), a0 and the virtual time; a written value that points into SRAM (directly, or as
 a 20-bit offset from 0x3FC00000 with bit 31 set) is followed: up to four linked DMA descriptors and
-the first 64 bytes of their buffers are dumped. Each line is flushed: the trace is complete up to
+the first 64 bytes of their buffers are dumped. APB_CTRL (SYSCON, 0x60026000) becomes a register
+file (it was RAM) so that its accesses are traced too: the PHY switches Wi-Fi's part of the baseband
+and its clocks there. Each line is flushed: the trace is complete up to
 the moment the test runner stops QEMU. tools/wifi_trace.py symbolizes the trace.
 
 The digital radio registers (FE2/FE, AGC/NRX/BB, MAC/WDEV) keep what is written, and the status
@@ -116,7 +118,35 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  } Esp32s3SocState;
  
  
-@@ -755,15 +784,509 @@
+@@ -244,6 +273,11 @@
+ #define RGB_QEMU_ORIGIN     0x51454d55
+ #define RGB_QEMU_ORIGIN_REG 0x3F8
+ 
++/* APB_CTRL (SYSCON, 0x60026000): a register file, traced like the radio's registers (the PHY
++ * switches Wi-Fi's part of the baseband and its clocks here); defined after the trace. */
++static uint32_t esp32s3_apbctrl_regs[0x100];
++static const MemoryRegionOps esp32s3_apbctrl_ops;
++
+ static void remove_cpu_watchpoints(XtensaCPU* xcs)
+ {
+     for (int i = 0; i < MAX_NDBREAK; ++i) {
+@@ -733,12 +767,10 @@
+      */
+     const hwaddr apb_ctrl_regs = DR_REG_APB_CTRL_BASE;
+     MemoryRegion *apbctrl_mem = g_new(MemoryRegion, 1);
+-    memory_region_init_ram(apbctrl_mem, NULL, "esp32s3.apbctrl", 0x400 /* bytes */, &error_fatal);
++    memory_region_init_io(apbctrl_mem, NULL, &esp32s3_apbctrl_ops, NULL, "esp32s3.apbctrl", 0x400);
+     memory_region_add_subregion(sys_mem, apb_ctrl_regs, apbctrl_mem);
+-    uint32_t apb_ctrl_date_reg_val = 0x16042000 | 0x80000000;  /* MSB indicates ECO3 silicon revision */
+-    uint32_t qemu_sig = RGB_QEMU_ORIGIN;
+-    cpu_physical_memory_write(apb_ctrl_regs + 0x7c, &apb_ctrl_date_reg_val, 4);
+-    cpu_physical_memory_write(apb_ctrl_regs + RGB_QEMU_ORIGIN_REG, &qemu_sig, 4);
++    esp32s3_apbctrl_regs[0x7c / 4] = 0x16042000 | 0x80000000;  /* MSB indicates ECO3 silicon revision */
++    esp32s3_apbctrl_regs[RGB_QEMU_ORIGIN_REG / 4] = RGB_QEMU_ORIGIN;
+ 
+     qemu_register_reset((QEMUResetHandler*) esp32s3_soc_reset, dev);
+ 
+@@ -755,15 +787,509 @@
  }
  
  
@@ -627,7 +657,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1311,59 @@
+@@ -788,6 +1314,59 @@
          }
          return r;
      }
@@ -687,7 +717,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1371,7 @@
+@@ -795,7 +1374,7 @@
  }
  
  
@@ -696,7 +726,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -805,9 +1381,14 @@
+@@ -805,9 +1384,14 @@
              uint8_t *slave_reg = &s->ana_slave[v & 0xFF][(v >> 8) & 0xFF];
              if (v & ESP32S3_ANA_I2C_WR_CNTL) {
                  *slave_reg = (v >> 16) & 0xFF;
@@ -711,7 +741,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          s->ana_i2c_regs[ana / 4] = v;
          return;
      }
-@@ -843,12 +1424,123 @@
+@@ -843,12 +1427,123 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -835,7 +865,35 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1734,7 @@
+@@ -856,6 +1551,27 @@
+     .endianness = DEVICE_LITTLE_ENDIAN,
+ };
+ 
++static uint64_t esp32s3_apbctrl_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    const uint64_t value = esp32s3_apbctrl_regs[(addr & 0x3FF) / 4];
++    esp32s3_mmio_trace_access('R', DR_REG_APB_CTRL_BASE + addr, value, size);
++    return value;
++}
++
++static void esp32s3_apbctrl_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    esp32s3_mmio_trace_access('W', DR_REG_APB_CTRL_BASE + addr, value, size);
++    esp32s3_apbctrl_regs[(addr & 0x3FF) / 4] = (uint32_t)value;
++}
++
++static const MemoryRegionOps esp32s3_apbctrl_ops = {
++    .read = esp32s3_apbctrl_read,
++    .write = esp32s3_apbctrl_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 4,
++    .impl.max_access_size = 4,
++};
++
+ 
+ 
+ static void esp32s3_soc_init(Object *obj)
+@@ -1042,6 +1758,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

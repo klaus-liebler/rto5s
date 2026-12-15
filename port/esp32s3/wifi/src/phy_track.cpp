@@ -70,13 +70,14 @@ constexpr bool supply_low(std::uint32_t mv) { return mv < 3300; }
 static_assert(supply_low(3299) && !supply_low(3300));
 
 /// libphy's track bits: phy_param 0x09B debug output, 0x09C PLL tracking on, 0x09D Bluetooth TX
-/// power tracking on, 0x09F/0x0A0 the ULP code at the start and now, 0x2A2 not 0 = tracking held.
+/// power tracking on, 0x09F/0x0A0 the ULP code at the start and now, 0x2A2/0x2A3 the temperature
+/// sensor off (phy_xpd_tsens) and the RF closed (ram_phy_close_rf): no tracking then.
 constexpr std::size_t track_debug = 0x09B;
 constexpr std::size_t track_rfpll = 0x09C;
 constexpr std::size_t track_bt_power = 0x09D;
 constexpr std::size_t ulp_code_init = 0x09F;
 constexpr std::size_t ulp_code_now = 0x0A0;
-constexpr std::size_t track_hold = 0x2A2;
+constexpr std::size_t rf_off = 0x2A2;
 constexpr std::size_t rfpll_tracking = 0x2A4;
 }  // namespace
 
@@ -184,12 +185,13 @@ void ram_txpwr_cal_track(std::uint8_t bt, std::uint8_t apply, std::uint8_t debug
 void ram_wifi_track_tx_power(std::uint8_t apply, std::uint8_t debug) noexcept { ram_txpwr_cal_track(0, apply, debug); }
 void ram_bt_track_tx_power(std::uint8_t apply, std::uint8_t debug) noexcept { ram_txpwr_cal_track(1, apply, debug); }
 
-/// The periodic tracking (ESP-IDF calls it once a second): unless held (phy_param 0x2A2), the PLL
+/// The periodic tracking (ESP-IDF calls it once a second): unless the RF is off (phy_param 0x2A2,
+/// 0x2A3), the PLL
 /// capacitor (0x09C), Bluetooth's (`bt`, 0x09D) and Wi-Fi's (`wifi`) TX power, then a new
 /// temperature reading, in the PHY's critical section.
 void phy_param_track_tot(bool wifi, bool bt) noexcept {
     const auto state = rom::fn<unsigned()>(Fn::enter_critical_phy)();
-    if (pp::get<std::uint16_t>(track_hold) == 0) {
+    if (pp::get<std::uint16_t>(rf_off) == 0) {
         const std::uint8_t debug = phy_param[track_debug];
         if (phy_param[track_rfpll] != 0) {
             rfpll_cap_track(debug);

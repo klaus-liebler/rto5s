@@ -143,7 +143,8 @@ if(RTOS_ESP_IDF)
                 wifi/src/phy_pwdet.cpp wifi/src/phy_tx_cal.cpp
                 wifi/src/phy_rx_cal.cpp wifi/src/phy_pwctrl.cpp wifi/src/phy_tsens.cpp
                 wifi/src/phy_tx_gain.cpp wifi/src/phy_rfpll.cpp wifi/src/phy_hw_freq.cpp
-                wifi/src/phy_i2c.cpp wifi/src/phy_track.cpp)
+                wifi/src/phy_i2c.cpp wifi/src/phy_track.cpp
+                wifi/src/phy_reg.cpp wifi/src/phy_api.cpp)
     target_link_libraries(rtos_esp32s3_phy PRIVATE rtos_esp32s3)
     target_include_directories(rtos_esp32s3_phy PRIVATE wifi/include)
     target_sources(rtos_esp32s3_wifi_radio INTERFACE $<TARGET_OBJECTS:rtos_esp32s3_phy>)

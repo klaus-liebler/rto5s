@@ -190,10 +190,10 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the profile's at start; on a different chip it calibrates at run time if the calibration code
   is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
   parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
-- Replaced: 137 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+- Replaced: 169 functions: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
   PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start") and the gain tables as
   compile-time tables ("Gain tables"), the power detector's measurements ("Power detector"), the TX DC and TX IQ calibrations ("TX
-  calibrations") and the RX DC and RX IQ calibrations ("RX calibrations"), the TX power control ("TX power control"), the temperature sensor ("Temperature sensor") and the TX gain selection ("TX gain"), the RF PLL capacitor ("RF PLL capacitor") and the hardware frequency sequencer ("Hardware frequency change"), the analog I2C bus's PHY side ("Analog I2C") and the periodic tracking ("Tracking"), on libphy's `phy_param` (layout in
+  calibrations") and the RX DC and RX IQ calibrations ("RX calibrations"), the TX power control ("TX power control"), the temperature sensor ("Temperature sensor") and the TX gain selection ("TX gain"), the RF PLL capacitor ("RF PLL capacitor") and the hardware frequency sequencer ("Hardware frequency change"), the analog I2C bus's PHY side ("Analog I2C") and the periodic tracking ("Tracking"), the register-level settings ("Register settings") and esp_phy's interface with the RF's close and wake-up ("Wake-up and interface"), on libphy's `phy_param` (layout in
   the same file) and through the ROM's function table (`phy_rom.hpp`).
 - Checks: the trace check (`esp32s3_wifi_phy_trace_qemu`: every radio register access and
   `phy_param` the same as with libphy, for one start-up and scan; the QEMU model shapes the

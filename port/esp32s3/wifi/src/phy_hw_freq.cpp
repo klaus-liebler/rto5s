@@ -18,7 +18,7 @@ void set_rfpll_freq(std::uint8_t xtal_code, std::uint16_t mhz, std::int16_t offs
 void wr_rf_freq_mem(std::uint8_t index, const std::uint32_t* words) noexcept;
 std::uint16_t read_pll_cap() noexcept;
 void correct_rfpll_offset(std::int16_t offset, std::uint8_t mode, std::int16_t* last) noexcept;
-std::int16_t get_bias_ref_code() noexcept;
+std::uint16_t get_bias_ref_code() noexcept;
 void ets_delay_us(std::uint32_t us) noexcept;
 // this file's functions that others call
 void freq_get_i2c_data(std::uint8_t* host, std::uint8_t* block, std::uint8_t* reg, std::uint8_t* source_0,
