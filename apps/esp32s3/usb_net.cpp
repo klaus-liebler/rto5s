@@ -144,6 +144,7 @@ namespace {
 using Pool = net::PacketPool<24>;
 struct NetConfig : net::DefaultStackConfig {
     static constexpr std::size_t interfaces = 1;
+    static constexpr std::size_t tcp_listeners = 3;  // HTTPS and its redirect from HTTP, SSH
 };
 using Stack = net::Stack<Pool, NetConfig>;
 using Ncm = usb::CdcNcm<Pool>;

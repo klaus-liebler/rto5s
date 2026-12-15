@@ -44,7 +44,6 @@
 #include "rtos/port/esp32s3/led_rmt.hpp"
 #include "rtos/port/esp32s3/rmt.hpp"
 #include "rtos/net/dhcp_server.hpp"
-#include "rtos/net/http_redirect.hpp"
 #include "rtos/net/https_server.hpp"
 #include "rtos/net/mdns.hpp"
 #include "rtos/net/service.hpp"
@@ -197,7 +196,7 @@ std::uint32_t clock_ms() noexcept { return kernel.now(); }
 void random_fill(std::span<std::uint8_t> out) noexcept { Rng::fill(std::as_writable_bytes(out)); }
 
 using Pool = net::PacketPool<32>;
-// HTTPS (443), OPC UA (4840) and the redirect from HTTP (80): three listeners; a connection
+// HTTPS (443), its redirect from HTTP (80) and OPC UA (4840): three listeners; a connection
 // for the redirect next to the three HTTPS sessions and the OPC UA client
 struct StackConfig : net::DefaultStackConfig {
     static constexpr std::size_t tcp_listeners = 3;
@@ -207,7 +206,6 @@ using Stack = net::Stack<Pool, StackConfig>;
 using Roles = w::Dual<Radio, Pool>;
 Pool packet_pool;
 Stack stack{packet_pool};
-net::HttpRedirectServer<Stack, 1> http_redirect{stack};  // http:// -> https:// (same host and path)
 std::optional<Roles> roles;  // made once the addresses are known (efuse)
 
 constexpr auto ap_ip = net::Ipv4Address::from(192, 168, 4, 1);
@@ -446,7 +444,7 @@ bool start_web() {
     manager->attach(*server, max_https_sessions);
     update_upload->on_committed(&on_committed, nullptr);
     server->set_upload(update_upload->handler());
-    return server->start(443) && http_redirect.start();
+    return server->start(443);  // and the redirect from http:// on port 80
 }
 
 Kernel::Thread net_thread;
@@ -527,7 +525,6 @@ void net_main(void*) {
     runtime.add(dhcp_server, "dhcpd");
     runtime.add(mdns, "mdns");
     runtime.add(*server, "https");
-    runtime.add(http_redirect, "http");  // port 80: on to https://
     runtime.add(*system_plugin, "system");  // its restart (RequestRestart) runs in service()
     if (!opcua.start()) {
         con::write("[io] opcua: listen failed\n");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
-// HttpRedirectServer: plain HTTP (port 80) that sends every request on to HTTPS, so a
+// HttpRedirectServer: plain HTTP (port 80) that sends every request on to HTTPS (HttpsServer
+// runs one next to itself), so a
 // browser that is given only the device's name or address ("esp32s3-xxxx.local",
 // "192.168.4.1") ends up on the web server instead of a refused connection.
 //
@@ -175,6 +176,9 @@ public:
     // ---- NetService ------------------------------------------------------------
     void service() noexcept { tcp_.service(); }
     [[nodiscard]] std::uint32_t next_deadline() const noexcept { return tcp_.next_deadline(); }
+
+    /// The HTTPS port the location names (443: none).
+    void redirect_to(std::uint16_t https_port) noexcept { config_.https_port = https_port; }
 
     [[nodiscard]] const HttpRedirectStats& stats() const noexcept { return stats_; }
     [[nodiscard]] const TcpServerStats& connection_stats() const noexcept { return tcp_.stats(); }

@@ -165,6 +165,7 @@ update();setInterval(update,2000);
 using Pool = net::PacketPool<32>;
 struct NetConfig : net::DefaultStackConfig {
     static constexpr std::size_t interfaces = 1;
+    static constexpr std::size_t tcp_connections = 5;  // four HTTPS sessions and the redirect from HTTP
 };
 using Stack = net::Stack<Pool, NetConfig>;
 using Station = wifi::Station<Pool>;

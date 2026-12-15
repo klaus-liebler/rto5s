@@ -159,7 +159,7 @@ struct NetConfig : net::DefaultStackConfig {
     // too few: the stack gave the slots of half-open connections to newer SYNs and reset 3
     // of the 5 downloads; with 16 the peak was 15 (tcp: peak in the 10 s report).
     static constexpr std::size_t tcp_connections = 20;
-    static constexpr std::size_t tcp_listeners = 4;  // HTTPS, Modbus TCP, OPC UA, SSH
+    static constexpr std::size_t tcp_listeners = 5;  // HTTPS and its redirect from HTTP, Modbus TCP, OPC UA, SSH
     // At most 2 downloads (bulk connections) send at a time, holding at most 2 x 5
     // transmit buffers: with the RX ring (8) and the receive reserve (8) that leaves
     // 10 of the 36 buffers for the replies of interactive connections, however many

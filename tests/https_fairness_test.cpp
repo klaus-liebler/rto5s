@@ -49,7 +49,7 @@ constexpr unsigned char ca_cert[] = {
 
 struct FairCfg : DefaultStackConfig {
     static constexpr std::size_t tcp_connections = 8;
-    static constexpr std::size_t tcp_listeners = 2;
+    static constexpr std::size_t tcp_listeners = 3;  // HTTPS, its redirect from HTTP, echo
     static constexpr std::size_t tcp_bulk_connections = 2;
 };
 

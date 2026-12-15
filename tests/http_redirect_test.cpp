@@ -7,6 +7,7 @@
 
 #include "net_fixture.hpp"
 #include "rtos/net/http_redirect.hpp"
+#include "rtos/net/https_server.hpp"
 #include "rtos/net/service.hpp"
 
 namespace {
@@ -96,6 +97,34 @@ TEST_F(HttpRedirectTest, IdleConnectionIsClosed) {
     }
     EXPECT_TRUE(fin);
     EXPECT_EQ(server.stats().redirects, 0u);
+}
+
+// The HTTPS server always runs the redirect next to itself, to its own port.
+class HttpsServerRedirect : public NetTest {
+protected:
+    using Https = HttpsServer<TestStack, 1>;
+    TlsServerContext tls;  // no HTTPS connection in this test: never initialized
+    Https https{stack, tls, {}, "/ws", {}};
+};
+
+TEST_F(HttpsServerRedirect, Port80RedirectsToTheServersPort) {
+    static_assert(NetService<Https>);
+    ASSERT_TRUE(https.start(8443));
+    deliver(tcp(5000, 80, 100, 0, tcp_flag::syn, {}, 8192, 1460));
+    auto f = sent();
+    ASSERT_EQ(f.size(), 1u);
+    ASSERT_TRUE(f[0].flags() & tcp_flag::syn);  // accepted
+    const std::uint32_t ack = f[0].seq() + 1;
+    deliver(tcp(5000, 80, 101, ack, tcp_flag::ack));
+    const std::string_view request = "GET /led HTTP/1.1\r\nHost: device.local\r\n\r\n";
+    deliver(tcp(5000, 80, 101, ack, tcp_flag::ack | tcp_flag::psh, request));
+    https.service();
+    std::string reply;
+    for (const Frame& g : sent()) {
+        reply += g.tcp_payload();
+    }
+    EXPECT_NE(reply.find("Location: https://device.local:8443/led\r\n"), std::string::npos) << reply;
+    EXPECT_EQ(https.http_redirect().stats().redirects, 1u);
 }
 
 TEST(HttpRedirect, HostHeaderOnlyNamesAndAddresses) {

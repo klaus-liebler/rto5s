@@ -41,6 +41,11 @@
 // handler may write flash in data()); a refusal answers at once and closes the connection (the
 // rest of the body is never read). Other requests with such a body get 413.
 //
+// Plain HTTP: start() also listens on port 80 and answers every request there with a
+// redirect to https:// on the same host and path (HttpRedirectServer, http_redirect.hpp):
+// always on, so the stack needs a listener and a connection for it next to the HTTPS
+// sessions (Cfg::tcp_listeners, tcp_connections).
+//
 // No heap: sessions are a fixed table; wolfSSL allocates from the TLS context's
 // static pool.
 #pragma once
@@ -58,6 +63,7 @@
 #include "rtos/time.hpp"
 #include "rtos/net/activity.hpp"
 #include "rtos/net/http.hpp"
+#include "rtos/net/http_redirect.hpp"
 #include "rtos/net/tcp.hpp"
 #include "rtos/net/tcp_server.hpp"
 #include "rtos/net/tls.hpp"
@@ -179,7 +185,7 @@ public:
                 std::string_view websocket_path, const WebSocketHandler& websocket,
                 const HttpsServerConfig& config = {}) noexcept
         : tcp_(stack), stack_(stack), tls_(tls), resources_(resources), ws_path_(websocket_path), ws_(websocket),
-          config_(config) {
+          config_(config), redirect_(stack) {
         for (std::size_t i = 0; i < MaxSessions; ++i) {
             tcp_.session(static_cast<SessionId>(i)).bind(this, static_cast<SessionId>(i));
         }
@@ -188,14 +194,26 @@ public:
     HttpsServer(const HttpsServer&) = delete;
     HttpsServer& operator=(const HttpsServer&) = delete;
 
-    /// Serve HTTPS on `port` on the interfaces in `on` (default: all).
+    /// Port of the redirect from plain HTTP (always on).
+    static constexpr std::uint16_t http_port = 80;
+
+    /// Serve HTTPS on `port` on the interfaces in `on` (default: all), and the redirect to it on
+    /// http_port. False when either listener could not be set up.
     bool start(std::uint16_t port = 443, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+        redirect_.redirect_to(port);
+        return tcp_.listen(port, on) && redirect_.start(http_port, on);
     }
 
     // ---- NetService ------------------------------------------------------------
-    void service() noexcept { tcp_.service(); }
-    [[nodiscard]] std::uint32_t next_deadline() const noexcept { return tcp_.next_deadline(); }
+    void service() noexcept {
+        tcp_.service();
+        redirect_.service();
+    }
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        return earliest(tcp_.next_deadline(), redirect_.next_deadline());
+    }
+    /// The redirect from plain HTTP (its statistics).
+    [[nodiscard]] const HttpRedirectServer<Stack, 1>& http_redirect() const noexcept { return redirect_; }
     [[nodiscard]] bool background_pending() const noexcept { return tcp_.background_pending(); }
     void background_step() noexcept { tcp_.background_step(); }
 
@@ -1157,6 +1175,7 @@ private:
     std::string_view ws_path_;
     WebSocketHandler ws_;
     HttpsServerConfig config_;
+    HttpRedirectServer<Stack, 1> redirect_;
     ApiHandler api_{};
     UploadHandler upload_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
