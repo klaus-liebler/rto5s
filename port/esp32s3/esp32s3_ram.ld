@@ -45,9 +45,13 @@ PROVIDE(Cache_Invalidate_Addr = 0x400016b0);
 
 MEMORY
 {
-    iram (RX) : ORIGIN = 0x40378000, LENGTH = 0x403D9700 - 0x40378000
-    dram (RW) : ORIGIN = 0x3FC88000, LENGTH = 0x3FCE9700 - 0x3FC88000
+    /* the top 16 bytes below the ROM's region: the boot selector's handoff (boot.hpp) */
+    iram (RX) : ORIGIN = 0x40378000, LENGTH = 0x403D96F0 - 0x40378000
+    dram (RW) : ORIGIN = 0x3FC88000, LENGTH = 0x3FCE96F0 - 0x3FC88000
 }
+
+/* where the boot selector leaves the slot's image base (rtos/port/esp32s3/boot.hpp) */
+_rtos_boot_handoff = 0x3FCE96F0;
 
 SECTIONS
 {

@@ -17,6 +17,7 @@
 #include <cstdint>
 
 #include "rtos/log/stdio_retarget.hpp"
+#include "rtos/port/esp32s3/boot.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
 #include "rtos/port/xtensa/core.hpp"
@@ -32,6 +33,9 @@ extern void (*__init_array_end[])();
 extern char rtos_vector_table[];
 extern char _rtos_xip_flash_offset[], _rtos_xip_pages[];  // linker script values (their addresses)
 int main();
+
+// In .data, not .bss: map_flash() sets it before .bss is zeroed (boot.hpp)
+[[gnu::section(".data.rtos_esp32s3_image_base")]] std::uint32_t rtos_esp32s3_image_base = 0;
 
 // ROM (esp32s3.rom.ld, rom/cache.h)
 void ROM_Boot_Cache_Init();
@@ -52,10 +56,23 @@ void Cache_Invalidate_DCache_All();
 /// invalid, pages 0..n-1 of both buses to the flash pages behind the boot image, core 0's buses on,
 /// caches invalidated and on (no autoload). Volatile accesses and ROM calls only: nothing here may
 /// live in flash. The APP CPU's buses stay shut until it is started.
+///
+/// The boot image lies at flash offset 0 (the ROM loaded it), or at the image base the boot
+/// selector hands over (boot.hpp): its flash part then lies that much further. The handoff is
+/// cleared, so a reset without the selector does not take it up again.
 [[gnu::always_inline]] inline void map_flash() noexcept {
     namespace x = esp32s3::xip;
+    namespace b = esp32s3::boot;
     const auto reg = [](std::uintptr_t a) -> volatile std::uint32_t& { return *reinterpret_cast<volatile std::uint32_t*>(a); };
-    const auto first_page = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_flash_offset)) / x::page_size;
+    auto* handoff = reinterpret_cast<volatile std::uint32_t*>(_rtos_boot_handoff);
+    std::uint32_t base = 0;
+    if (handoff[0] == b::handoff_magic && handoff[2] == (handoff[1] ^ ~b::handoff_magic) && handoff[1] % x::page_size == 0) {
+        base = handoff[1];
+    }
+    handoff[0] = 0;
+    rtos_esp32s3_image_base = base;
+    const auto first_page =
+        (base + static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_flash_offset))) / x::page_size;
     const auto pages = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_pages));
     // A direct boot is a "RAM app" to the ROM: it has not initialised the cache, its owners and the
     // MMU (esp_rom_caps.h ESP_ROM_RAM_APP_NEEDS_MMU_INIT; mmu_hal_init calls this). QEMU does not

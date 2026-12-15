@@ -15,9 +15,10 @@
 // wait for one operation: a sector erase (tens of ms, up to 400 ms by the data sheets), or a
 // program/read of up to bounce_bytes (64).
 //
-// The region is checked at compile time (whole sectors, below 16 MB) and at run time against the
-// firmware's own flash part (the boot image and the XIP pages, from the linker script): an
-// operation on a region that overlaps it is refused. The ROM's chip size (g_rom_flashchip,
+// The region is checked at compile time (whole sectors, below 16 MB); at run time every erase and
+// program is checked against the firmware's own flash part (the boot image and the XIP pages,
+// from the linker script, at the image base the boot selector started it from: boot.hpp) and
+// refused if it touches it. So a region over both firmware slots writes the inactive one only. The ROM's chip size (g_rom_flashchip,
 // which bounds its operations) is raised to the region's end when it is smaller.
 //
 // ESP-IDF v6.0: components/esp_rom/include/esp_rom_spiflash.h (functions, results, the legacy
@@ -34,6 +35,7 @@
 #include <span>
 
 extern "C" char _rtos_xip_flash_offset[], _rtos_xip_pages[];  // linker script values (their addresses)
+extern "C" std::uint32_t rtos_esp32s3_image_base;              // startup.cpp, boot.hpp
 
 namespace rtos::port::esp32s3::spi_flash {
 
@@ -53,11 +55,17 @@ struct RomChip {
 };
 inline RomChip& rom_chip() noexcept { return **reinterpret_cast<RomChip* const*>(0x3FCE'FFE4); }
 
-/// Flash bytes the firmware itself occupies (boot image and XIP pages: 0 .. this).
+/// Flash the firmware itself occupies: boot image and XIP pages, image_begin() .. image_end()
+/// (empty for a RAM-only image).
+inline std::uint32_t image_begin() noexcept { return rtos_esp32s3_image_base; }
 inline std::uint32_t image_end() noexcept {
     const auto offset = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_flash_offset));
     const auto pages = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(_rtos_xip_pages));
-    return pages == 0 ? 0 : offset + pages * 0x10000;
+    return pages == 0 ? image_begin() : image_begin() + offset + pages * 0x10000;
+}
+/// The bytes address .. address + bytes - 1 touch the firmware's own flash.
+inline bool touches_image(std::uint32_t address, std::uint32_t bytes) noexcept {
+    return address < image_end() && address + bytes > image_begin();
 }
 }  // namespace detail
 
@@ -73,8 +81,8 @@ public:
     static constexpr std::uint32_t program_bytes = 4;
     static_assert(256 % bounce_bytes == 0);
 
-    /// False if the region overlaps the firmware's own flash part (every operation refuses then).
-    [[nodiscard]] static bool usable() noexcept { return Offset >= detail::image_end(); }
+    /// False if the region overlaps the firmware's own flash part (erase and program refuse there).
+    [[nodiscard]] static bool usable() noexcept { return !detail::touches_image(Offset, Bytes); }
 
     bool read(std::uint32_t block, std::uint32_t at, std::span<std::byte> out) noexcept {
         if (!fits(block, at, out.size())) {
@@ -104,6 +112,9 @@ public:
             return false;
         }
         std::uint32_t address = Offset + block * block_bytes + at;
+        if (detail::touches_image(address, static_cast<std::uint32_t>(data.size())) || !prepare()) {
+            return false;
+        }
         std::size_t done = 0;
         while (done < data.size()) {
             // never across a 256-byte flash page within one operation (bounce_bytes divides it)
@@ -121,7 +132,7 @@ public:
     }
 
     bool erase(std::uint32_t block) noexcept {
-        if (block >= block_count || !prepare()) {
+        if (block >= block_count || detail::touches_image(Offset + block * block_bytes, block_bytes) || !prepare()) {
             return false;
         }
         return detail::run(detail::Op::Erase, Offset + block * block_bytes, nullptr, 0) == 0;
@@ -129,9 +140,6 @@ public:
 
 private:
     static bool prepare() noexcept {
-        if (!usable()) {
-            return false;
-        }
         detail::RomChip& chip = detail::rom_chip();
         if (chip.chip_size < Offset + Bytes) {
             chip.chip_size = Offset + Bytes;  // bootloader_flash_update_size

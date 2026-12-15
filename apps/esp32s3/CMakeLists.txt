@@ -28,6 +28,26 @@ rtos_add_firmware(esp32s3_crypto_bench RAM SOURCES crypto_bench.cpp LIBRARIES rt
 target_compile_options(esp32s3_crypto_bench PRIVATE -Wno-cpp)
 target_include_directories(esp32s3_selftest PRIVATE ../selftest ../selftest/esp32s3)
 
+# A/B firmware slots (rtos/port/esp32s3/boot.hpp): the boot selector at flash offset 0 (RAM-only,
+# at the top of SRAM1) and a firmware that walks through update, rollback and confirmation in QEMU;
+# <name>.slots.bin: the selector at 0, the firmware in both slots (tools/esp_flash_compose.py)
+rtos_add_firmware(esp32s3_boot_selector SOURCES boot_selector.cpp LIBRARIES rtos_esp32s3_spi_flash
+                  LINKER_SCRIPT ${PROJECT_SOURCE_DIR}/port/esp32s3/esp32s3_boot.ld)
+rtos_add_firmware(esp32s3_boot_slots_test SOURCES boot_slots_test.cpp LIBRARIES rtos_esp32s3_spi_flash)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+function(rtos_esp32s3_slots_image firmware)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/${firmware}.slots.bin)
+    add_custom_command(OUTPUT ${out}
+        COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/esp_flash_compose.py ${out}
+                0x0=$<TARGET_FILE_DIR:esp32s3_boot_selector>/esp32s3_boot_selector.img
+                0x20000=$<TARGET_FILE_DIR:${firmware}>/${firmware}.img
+                0x1A0000=$<TARGET_FILE_DIR:${firmware}>/${firmware}.img ${ARGN}
+        DEPENDS ${firmware} esp32s3_boot_selector ${PROJECT_SOURCE_DIR}/tools/esp_flash_compose.py
+        COMMENT "${firmware}.slots.bin: boot selector and ${firmware} in both slots")
+    add_custom_target(${firmware}_slots ALL DEPENDS ${out})
+endfunction()
+rtos_esp32s3_slots_image(esp32s3_boot_slots_test --size 16MB)
+
 # ---- self-test in the emulator (ctest --preset esp32s3) -----------------------------------
 # QEMU only: Espressif's QEMU fork (machine esp32s3) runs the chip's ROM, which loads the image.
 # There is no Renode platform for the ESP32-S3 (docs/esp32s3.md).
@@ -36,6 +56,9 @@ set(RTOS_RUNNER ${PROJECT_SOURCE_DIR}/emulation/run.py)
 if(EXISTS "${RTOS_QEMU_ESP32}")
     add_test(NAME esp32s3_boot_test_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_boot_test>/esp32s3_boot_test.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
+    add_test(NAME esp32s3_boot_slots_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_boot_slots_test>/esp32s3_boot_slots_test.slots.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32})
     add_test(NAME esp32s3_selftest_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_selftest>/esp32s3_selftest.flash.bin
