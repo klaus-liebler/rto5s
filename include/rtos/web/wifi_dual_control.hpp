@@ -124,6 +124,7 @@ public:
                 break;
             case Phase::rejoining:
                 if (static_cast<std::int32_t>(dual_.now() - rejoin_at_) >= 0) {
+                    handshake_failures_ = dual_.station().stats().handshake_failures;
                     if (dual_.join(bss_, pmk_)) {
                         phase_ = Phase::joining;
                     } else {
@@ -141,10 +142,15 @@ public:
                         fail(Failure::dhcp);
                     }
                 } else if (link == LinkState::failed || link == LinkState::idle) {
-                    if (rejoins_ != 0) {
-                        rejoin_or_fail(Failure::join_failed);  // a rejoin ended like the join before
-                    } else {
+                    // The BSS ended the join (deauthentication or disassociation during
+                    // authentication or association): join again after the pause. A Fritzbox
+                    // disassociates (reason 8) the first join after a reboot of the station,
+                    // which it still had associated (board, 2026-12-15: the manager's retry came
+                    // 30 s later). A failed 4-way handshake (a wrong passphrase) is not retried.
+                    if (dual_.station().stats().handshake_failures != handshake_failures_) {
                         fail(Failure::join_failed);
+                    } else {
+                        rejoin_or_fail(Failure::join_failed);
                     }
                 }
                 break;
@@ -190,6 +196,7 @@ private:
                 rssi_ = b.rssi_dbm;
                 bss_ = b;
                 rejoins_ = 0;
+                handshake_failures_ = dual_.station().stats().handshake_failures;
                 if (!dual_.join(b, pmk_)) {
                     fail(Failure::join_refused);
                     return true;
@@ -238,6 +245,7 @@ private:
     std::size_t ssid_length_ = 0;
     std::int8_t rssi_ = 0;
     wifi::Bss bss_{};  ///< the BSS of the last join (a rejoin goes there without a scan)
+    std::uint32_t handshake_failures_ = 0;  ///< the link's count at the start of the join
     unsigned rejoins_ = 0;
     std::uint32_t rejoin_at_ = 0;
     Phase phase_ = Phase::idle;

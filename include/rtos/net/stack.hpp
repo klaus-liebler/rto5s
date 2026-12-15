@@ -21,10 +21,16 @@
 //   * Events (subscribe()): link up/down, address changed, address conflict - DHCP,
 //     mDNS and the application react without polling.
 //
-// Address claiming (RFC 5227): claim_address() probes a new address with ARP
-// (sender 0.0.0.0) before using it, then announces it; afterwards a conflicting ARP
-// from another station is answered once (defence) and gives the address up if it
-// repeats within DEFEND_INTERVAL. set_config() takes an address without probing.
+// Address claiming: claim_address() probes a new address with ARP (sender 0.0.0.0)
+// before using it, then announces it; afterwards a conflicting ARP from another
+// station is answered once (defence) and gives the address up if it repeats within
+// DEFEND_INTERVAL. set_config() takes an address without probing. How long the
+// probing takes is Cfg::address_check (AddressCheck): quick by default - two probes,
+// the address in use after ~0.3 s, as ESP-IDF's lwIP does by default
+// (CONFIG_LWIP_DHCP_DOES_ARP_CHECK); rfc5227 the full timing (3 probes 1-2 s apart,
+// then 2 s: 4-8 s, as lwIP's ACD); none takes the address at once (announced and
+// defended all the same; a DHCP server that pings an address before it offers it
+// has checked it already).
 //
 // ARP cache (spoofing): the stack learns a MAC address only from the reply to its
 // own request (the entry is pending, the reply comes from the address asked for
@@ -79,7 +85,11 @@ inline constexpr std::uint16_t ethertype_arp = 0x0806;
 inline constexpr std::uint8_t ip_proto_icmp = 1;
 inline constexpr std::uint8_t ip_proto_udp = 17;
 
+/// How claim_address() checks an address before it uses it (see the header).
+enum class AddressCheck : std::uint8_t { none, quick, rfc5227 };
+
 struct DefaultStackConfig {
+    static constexpr AddressCheck address_check = AddressCheck::quick;
     static constexpr std::size_t interfaces = 2;
     static constexpr std::size_t arp_entries = 8;       ///< per interface
     /// RFC 826 merge (learn from any ARP packet) instead of replies to own requests only.
@@ -165,10 +175,15 @@ public:
     static constexpr std::size_t ipv6_address_slots = Cfg::ipv6_addresses;
     static constexpr std::uint32_t arp_timeout_ms = 300'000;
     static constexpr std::uint32_t arp_retry_ms = 1000;
-    // RFC 5227 timing (ms)
-    static constexpr std::uint32_t probe_wait_ms = 1000, probe_min_ms = 1000, probe_max_ms = 2000;
-    static constexpr std::uint32_t announce_wait_ms = 2000, announce_interval_ms = 2000, defend_interval_ms = 10'000;
-    static constexpr std::uint8_t probe_num = 3, announce_num = 2;
+    // Address check timing (ms): RFC 5227, or the quick check (AddressCheck)
+    static constexpr AddressCheck address_check = Cfg::address_check;
+    static constexpr bool full_check = address_check == AddressCheck::rfc5227;
+    static constexpr std::uint32_t probe_wait_ms = full_check ? 1000 : 0;
+    static constexpr std::uint32_t probe_min_ms = full_check ? 1000 : 100, probe_max_ms = full_check ? 2000 : 100;
+    static constexpr std::uint32_t announce_wait_ms = full_check ? 2000 : 200;
+    static constexpr std::uint32_t announce_interval_ms = 2000, defend_interval_ms = 10'000;
+    static constexpr std::uint8_t probe_num = address_check == AddressCheck::none ? 0 : full_check ? 3 : 2;
+    static constexpr std::uint8_t announce_num = 2;
 
     using TcpLayer = Tcp<Stack, Cfg>;
     using TcpConnection = typename TcpLayer::Connection;
@@ -272,7 +287,7 @@ public:
         apply(id, config);
     }
 
-    /// Take `config` after an RFC 5227 probe of its address: address_changed() when it
+    /// Take `config` after an ARP probe of its address (Cfg::address_check): address_changed() when it
     /// is in use (after the probes), address_conflict() if another station has it.
     /// The interface stays unconfigured while probing.
     void claim_address(InterfaceId id, const Ipv4Config& config) noexcept {

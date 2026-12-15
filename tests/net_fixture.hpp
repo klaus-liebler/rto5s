@@ -85,11 +85,13 @@ struct Frame {
 
 using TestStack = Stack<TestPool>;
 
-class NetTest : public ::testing::Test {
+/// The fixture for a stack of type S (another configuration than the default: NetTestOf<...>).
+template <class S>
+class NetTestOf : public ::testing::Test {
 protected:
     TestPool pool;
     MockDriver driver;
-    TestStack stack{pool};
+    S stack{pool};
     InterfaceId eth = stack.attach(
         driver, Ipv4Config{device_ip, Ipv4Address::from(255, 255, 255, 0), Ipv4Address::from(192, 168, 77, 254)});
     std::uint32_t now = 1000;
@@ -213,6 +215,7 @@ protected:
         (void)sent();
     }
 };
+using NetTest = NetTestOf<TestStack>;
 
 inline std::span<const std::byte> as_bytes(std::string_view s) {
     return {reinterpret_cast<const std::byte*>(s.data()), s.size()};

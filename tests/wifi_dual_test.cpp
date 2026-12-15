@@ -364,4 +364,30 @@ TEST_F(WifiDualControl, RejoinsAfterTheBssEndsTheFirstAssociation) {
     EXPECT_EQ(control.sta_state(), StaState::connected);
 }
 
+// A Fritzbox disassociates (reason 8) the first join after a reboot of the station, which it
+// still had associated: the disassociation arrives while the station authenticates (board,
+// 2026-12-15). Combination: a stale association at the AP + a connect that failed at once on a
+// join ended by the BSS (only a link lost after the join was rejoined) - the manager's retry came
+// 30 s later. The connect must join again after the pause.
+TEST_F(WifiDualControl, RejoinsWhenTheBssEndsTheJoin) {
+    using rtos::web::StaState;
+    ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));
+    while (device.station().station().state() != std::remove_cvref_t<decltype(device.station().station())>::State::authenticating) {
+        ASSERT_LT(now_ms, 10'000u);
+        run(10);
+    }
+    std::array<std::uint8_t, 32> f{};
+    const std::size_t n = w::build_deauthentication_from_ap(f, device_sta, router_mac, 8, 78);
+    f[0] = 0xA0;  // disassociation
+    device_radio.inbox.emplace_back(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(n));
+    run(10);
+    const std::uint32_t kicked = now_ms;
+    while (control.sta_state() != StaState::connected && control.sta_state() != StaState::failed &&
+           now_ms - kicked < 20'000) {
+        run(10);
+    }
+    EXPECT_EQ(control.sta_state(), StaState::connected);
+    EXPECT_LT(now_ms - kicked, 10'000u);  // not the manager's retry 30 s later
+}
+
 }  // namespace

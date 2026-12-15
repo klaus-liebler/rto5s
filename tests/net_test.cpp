@@ -233,10 +233,24 @@ struct ArpFrame {
     Ipv4Address sender, target;
 };
 
-class ClaimTest : public NetTest {
+template <AddressCheck Check>
+struct CheckConfig : DefaultStackConfig {
+    static constexpr AddressCheck address_check = Check;
+};
+using Rfc5227Stack = Stack<TestPool, CheckConfig<AddressCheck::rfc5227>>;
+
+/// The claim on a stack with the address check S (RFC 5227's full timing by default).
+template <class S = Rfc5227Stack>
+class ClaimTestOf : public NetTestOf<S> {
 protected:
+    using NetTestOf<S>::stack;
+    using NetTestOf<S>::poll;
+    using NetTestOf<S>::sent;
+    using NetTestOf<S>::deliver;
+    using NetTestOf<S>::arp;
+    using NetTestOf<S>::eth;
     void SetUp() override {
-        NetTest::SetUp();
+        NetTestOf<S>::SetUp();
         ASSERT_TRUE(stack.subscribe(events));
     }
 
@@ -264,14 +278,17 @@ protected:
     }
 
     static void on_address(void* self, InterfaceId, const Ipv4Config& c) noexcept {
-        static_cast<ClaimTest*>(self)->addresses.push_back(c.address);
+        static_cast<ClaimTestOf*>(self)->addresses.push_back(c.address);
     }
     static void on_conflict(void* self, InterfaceId, Ipv4Address a) noexcept {
-        static_cast<ClaimTest*>(self)->conflicts.push_back(a);
+        static_cast<ClaimTestOf*>(self)->conflicts.push_back(a);
     }
     NetEventHandler events{this, nullptr, &on_address, &on_conflict};
     std::vector<Ipv4Address> addresses, conflicts;
 };
+using ClaimTest = ClaimTestOf<>;
+using QuickClaimTest = ClaimTestOf<TestStack>;  // the default: quick
+using UncheckedClaimTest = ClaimTestOf<Stack<TestPool, CheckConfig<AddressCheck::none>>>;
 
 TEST_F(ClaimTest, ProbesThenAnnouncesAndUsesTheAddress) {
     stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
@@ -321,6 +338,40 @@ TEST_F(ClaimTest, DefendsOnceThenGivesTheAddressUp) {
     deliver(arp(1, other_mac, device_ip, peer_ip));   // again within DEFEND_INTERVAL
     ASSERT_EQ(conflicts.size(), 1u);
     EXPECT_FALSE(stack.configured(eth));
+}
+
+TEST_F(QuickClaimTest, TwoProbesThenTheAddressWithinASecond) {
+    static_assert(TestStack::address_check == AddressCheck::quick);  // the default (ESP-IDF's lwIP: quick ARP check)
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    EXPECT_FALSE(stack.configured(eth));
+    const auto first = run(500);
+    ASSERT_EQ(first.size(), 3u);  // two probes, then the first announcement
+    EXPECT_EQ(first[0].sender, Ipv4Address::any());
+    EXPECT_EQ(first[1].sender, Ipv4Address::any());
+    EXPECT_EQ(first[2].sender, claimed_ip);
+    EXPECT_EQ(stack.local_address(eth), claimed_ip);
+    EXPECT_EQ(run(3000).size(), 1u);  // the second announcement
+    EXPECT_TRUE(conflicts.empty());
+}
+
+TEST_F(QuickClaimTest, ReplyToAProbeIsAConflict) {
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    (void)run(100);
+    deliver(arp(2, other_mac, claimed_ip, Ipv4Address::any()));
+    ASSERT_EQ(conflicts.size(), 1u);
+    EXPECT_TRUE(run(3000).empty());
+    EXPECT_FALSE(stack.configured(eth));
+}
+
+TEST_F(UncheckedClaimTest, AddressAtOnceAnnouncedAndDefended) {
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    const auto first = run(100);
+    ASSERT_EQ(first.size(), 1u);  // no probe: the announcement
+    EXPECT_EQ(first[0].sender, claimed_ip);
+    EXPECT_EQ(stack.local_address(eth), claimed_ip);
+    deliver(arp(1, other_mac, claimed_ip, peer_ip));  // someone else uses it: defended
+    EXPECT_TRUE(conflicts.empty());
+    EXPECT_TRUE(stack.configured(eth));
 }
 
 TEST_F(ClaimTest, DefendsAgainAfterTheInterval) {
