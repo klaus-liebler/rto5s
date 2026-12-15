@@ -23,6 +23,12 @@ public static class Provisioning
     public const string WebAdminUser = "admin";
     public const int Pbkdf2Iterations = 6000;  // as the FCU's builder; checked in steps (pbkdf2.hpp)
     public const int PasswordLength = 16;
+    /// <summary>Names a board has besides &lt;hostname&gt;.local (mDNS): the DHCP server's DNS
+    /// of a FRITZ!Box. The project CA must permit them (name constraints).</summary>
+    public static readonly string[] BoardDnsSuffixes = ["fritz.box"];
+    /// <summary>Addresses a board has without DHCP: its access point (the web manager's
+    /// softAP, apps/esp32s3/webmanager.cpp ap_ip).</summary>
+    public static readonly string[] BoardFallbackIps = ["192.168.4.1"];
     // no 0/O, 1/l/I: read off a label
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 
@@ -82,6 +88,20 @@ public static class Provisioning
         List<string> args = ["-I", Path.Combine(ctx.RootDir, "tools", "make_certs.py"), openssl, archive,
                              "--ca-cert", caCert, "--ca-key", caKey, "--host", $"{hostname}.local",
                              "--ip", "", "--opcua-uri", $"urn:rto5s:{hostname}"];  // a board gets its address by DHCP
+        foreach (var domain in BoardDnsSuffixes)
+        {
+            // a name the CA does not permit would make every client reject the certificate
+            var uaCa = ctx.PresetValue("RTOS_OPCUA_CA_CERT");
+            if (PermitsDns(openssl, caCert, domain) && (string.IsNullOrEmpty(uaCa) || !File.Exists(uaCa) || PermitsDns(openssl, uaCa, domain)))
+            {
+                args.AddRange(["--dns", $"{hostname}.{domain}"]);
+            }
+            else
+            {
+                Console.WriteLine($"WARNING: {hostname}.{domain} not in the certificate: the project CA's name constraints do not permit .{domain}");
+            }
+        }
+        foreach (var address in BoardFallbackIps) args.AddRange(["--extra-ip", address]);
         if (ctx.PresetValue("RTOS_OPCUA_CA_CERT") is { Length: > 0 } uaCert && File.Exists(uaCert) &&
             ctx.PresetValue("RTOS_OPCUA_CA_KEY") is { Length: > 0 } uaKey && File.Exists(uaKey))
         {
@@ -130,6 +150,20 @@ public static class Provisioning
             sb.Append(chars[i]);
         }
         return sb.ToString();
+    }
+
+    /// <summary>Whether a CA may sign the DNS domain: no name constraints, or a permitted DNS
+    /// subtree that is the domain or one of its parents.</summary>
+    public static bool PermitsDns(string openssl, string caCert, string domain)
+    {
+        var text = ProcessRunner.Run(openssl, ["x509", "-in", caCert, "-noout", "-ext", "nameConstraints"], ".");
+        var permitted = text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("DNS:", StringComparison.Ordinal))
+            .Select(l => l[4..].TrimStart('.')).ToList();
+        if (!text.Contains("Permitted", StringComparison.Ordinal) || (permitted.Count == 0 && !text.Contains("IP:", StringComparison.Ordinal)))
+        {
+            return true;  // no constraints, or none on names
+        }
+        return permitted.Any(p => domain.Equals(p, StringComparison.OrdinalIgnoreCase) || domain.EndsWith("." + p, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? Git(string root, string arguments)

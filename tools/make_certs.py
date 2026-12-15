@@ -83,14 +83,21 @@ def has_ips(openssl: str, crt: pathlib.Path, ip6: list[str]) -> bool:
     return all(ipv6_text(a) in found for a in ip6)
 
 
-def has_ipv4(openssl: str, crt: pathlib.Path) -> bool:
+def san_names(openssl: str, crt: pathlib.Path) -> set[str]:
+    """The DNS names and IP addresses of a certificate's subjectAltName, as openssl prints them."""
     text = subprocess.run([openssl, "x509", "-in", str(crt), "-noout", "-ext", "subjectAltName"],
                           capture_output=True, text=True).stdout
-    return any(t.strip().startswith("IP Address:") and "." in t for t in text.replace("\n", ",").split(","))
+    names = (t.strip() for t in text.replace("\n", ",").split(","))
+    return {n.removeprefix("IP Address:") if n.startswith("IP Address:") else n
+            for n in names if n.startswith(("DNS:", "IP Address:"))}
+
+
+def wanted_names(hosts: list[str], ips: list[str], ip6: list[str]) -> set[str]:
+    return {f"DNS:{h}" for h in hosts} | set(ips) | {ipv6_text(a) for a in ip6}
 
 
 def server_cert_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, host: str, ip: str,
-                      ip6: list[str]) -> bool:
+                      ip6: list[str], names: set[str] | None = None) -> bool:
     crt = out / "server.crt"
     if not all((out / f).exists() for f in ("server.crt", "server.der", "server.key.der")):
         return False
@@ -98,9 +105,9 @@ def server_cert_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, hos
     if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), "-purpose", "sslserver",
               "-verify_hostname", host, *ip_check, str(crt)):
         return False
-    if not ip and has_ipv4(openssl, crt):  # no IPv4 wanted: the certificate must name none
+    if names is not None and san_names(openssl, crt) != names:  # names added or dropped: issue again
         return False
-    if not has_ips(openssl, crt, ip6):
+    if names is None and not has_ips(openssl, crt, ip6):
         return False
     return ok(openssl, "x509", "-in", str(crt), "-noout", "-checkend", str(30 * 24 * 3600))
 
@@ -112,14 +119,17 @@ def has_uri(openssl: str, crt: pathlib.Path, uri: str) -> bool:
 
 
 def opcua_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, name: str,
-                host: str | None = None, ip: str | None = None, uri: str | None = None) -> bool:
+                host: str | None = None, ip: str | None = None, uri: str | None = None,
+                names: set[str] | None = None) -> bool:
     crt = out / f"{name}.crt"
     if not all((out / f).exists() for f in (f"{name}.crt", f"{name}.der", f"{name}.key.der")):
         return False
-    names = (["-verify_hostname", host] + (["-verify_ip", ip] if ip else [])) if host is not None else []
-    if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), *names, str(crt)):
+    checks = (["-verify_hostname", host] + (["-verify_ip", ip] if ip else [])) if host is not None else []
+    if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), *checks, str(crt)):
         return False
     if uri is not None and not has_uri(openssl, crt, uri):
+        return False
+    if names is not None and san_names(openssl, crt) != names:
         return False
     return ok(openssl, "x509", "-in", str(crt), "-noout", "-checkend", str(30 * 24 * 3600))
 
@@ -185,6 +195,10 @@ def main() -> None:
     ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA2)")
     ap.add_argument("--ip", default=DEFAULT_IP,
                     help="IPv4 address in the certificates (private range for rtoosCA2); \"\": none (a board on DHCP)")
+    ap.add_argument("--dns", action="append", default=[],
+                    help="a further DNS name of the device (repeatable; the CA must permit it)")
+    ap.add_argument("--extra-ip", action="append", default=[],
+                    help="a further IPv4 address, e.g. a fallback address (repeatable)")
     ap.add_argument("--ip6", action="append", default=[],
                     help="IPv6 address in the HTTPS certificate (repeatable; fd00::/8 or fe80::/10 for rtoosCA2)")
     ap.add_argument("--opcua-uri", default=DEFAULT_OPCUA_URI, help="OPC UA ApplicationUri of the server")
@@ -193,9 +207,14 @@ def main() -> None:
     args = ap.parse_args()
     openssl, out = args.openssl, args.out
     host, ip = args.host, args.ip
-    ip_san = f",IP:{ip}" if ip else ""
-    san = f"DNS:{host}{ip_san}" + "".join(f",IP:{ipaddress.IPv6Address(a).compressed}" for a in args.ip6)
-    opcua_san = f"URI:{args.opcua_uri},DNS:{host}{ip_san}"
+    hosts = [host, *args.dns]
+    ips = ([ip] if ip else []) + args.extra_ip
+    ip_san = "".join(f",IP:{a}" for a in ips)
+    dns_san = ",".join(f"DNS:{h}" for h in hosts)
+    san = f"{dns_san}{ip_san}" + "".join(f",IP:{ipaddress.IPv6Address(a).compressed}" for a in args.ip6)
+    opcua_san = f"URI:{args.opcua_uri},{dns_san}{ip_san}"
+    names = wanted_names(hosts, ips, args.ip6)
+    opcua_names = wanted_names(hosts, ips, [])
     out.mkdir(parents=True, exist_ok=True)
     ca_crt = out / "ca.crt"
 
@@ -240,10 +259,10 @@ def main() -> None:
             for f in ("opcua_ca.key.pem", "opcua_ca.key.der"):  # the former --opcua-rsa-ca layout
                 (out / f).unlink(missing_ok=True)
             print("make_certs: created a local test OPC UA CA")
-    if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
+    if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri, opcua_names):
         issue_rsa(openssl, out, "opcua", f"{host} OPC UA", opcua_san, "serverAuth,clientAuth", opcua_ca, opcua_ca_key)
         print(f"make_certs: issued OPC UA certificate for {opcua_san} under the OPC UA CA")
-        if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri):
+        if not opcua_valid(openssl, out, opcua_ca, "opcua", host, ip, args.opcua_uri, opcua_names):
             raise SystemExit("make_certs: the OPC UA certificate does not verify strictly against the OPC UA CA")
     chain = (out / "opcua_ca.der").read_bytes()
     if not (out / "opcua_chain.der").exists() or (out / "opcua_chain.der").read_bytes() != chain:
@@ -256,7 +275,7 @@ def main() -> None:
 
     ssh_keys(openssl, out)
 
-    if server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6):
+    if server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6, names):
         return
     key, csr, crt, ext = out / "server.key", out / "server.csr", out / "server.crt", out / "server.ext"
     ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
@@ -271,7 +290,7 @@ def main() -> None:
     run(openssl, "ec", "-in", str(key), "-outform", "DER", "-out", str(out / "server.key.der"))
     for f in (csr, ext, key):
         f.unlink()
-    if not server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6):
+    if not server_cert_valid(openssl, out, ca_crt, host, ip, args.ip6, names):
         raise SystemExit("make_certs: issued certificate does not verify strictly against the CA")
     print(f"make_certs: issued server certificate for {san}")
 

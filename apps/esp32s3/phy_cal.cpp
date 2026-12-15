@@ -97,6 +97,9 @@ Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
 void main_entry(void*) {
+    // on the board tools/esp32s3_ramrun.py opens the console only once esptool has let go of the
+    // port: what comes before is lost
+    kernel.sleep(1500);
     Adapter::start(kernel);
     const std::uint32_t t0 = s3::systimer::now32();
     Adapter::start_radio();

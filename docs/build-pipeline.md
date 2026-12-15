@@ -85,7 +85,7 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    minified now (9.6 KB -> 7.5 KB, 3.0 KB Brotli). `net_renode` 63/63.
    Open: a Lit/TypeScript base app instead of the plain page; sensact and labathome take the
    plugin from rto5s instead of `npm-packages`.
-4. **Board profile** (done 2026-12-15; board run pending): builder steps in
+4. **Board profile** (done 2026-12-15): builder steps in
    `tools/builder/rto5s_builder/BoardProfile.cs`.
    - `ReadBoard --port COMx`: `esptool flash-id` and `espefuse summary` into the board archive
      (`<archive>/<id>/board_info.json`, `efuse_summary.json`; id as sensact's,
@@ -112,6 +112,9 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    - `esp32s3_wifi_phy_trace_qemu` runs only without a board: with a profile's data the PHY state
      stays equal to libphy's, but the MAC's register accesses during the scan shift with the
      shorter start.
+   - On the board (COM11, ESP32-S3 48:27:e2:d2:5d:64, 2026-12-15): the PHY's start takes 31.9 ms
+     with the full calibration, 16.4 ms from the profile's data (`esp32s3_phy_cal` with
+     `--board d25d64_4827e2d25d64`: 5/5).
    - Not done: leaving the calibration code out of profile builds (the 15 KB): the fallback on
      another chip needs it; a build option for that comes when a product wants the flash.
 5. **Generic steps from the FCU builder** (done 2026-12-15; `Provisioning.cs`):
@@ -120,7 +123,10 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
      commit builds the same image). CMake: `rtos_build_info(<target>)`; the web manager shows it
      on its system page.
    - `GenerateBoardCertificate` (with a board): HTTPS and OPC UA certificates for
-     `<hostname>.local` (no IP: a board gets its address by DHCP; `make_certs.py --ip ""`),
+     `<hostname>.local`, `<hostname>.fritz.box` and the fallback address 192.168.4.1 (the access
+     point; no other IPv4: a board gets its address by DHCP; `make_certs.py --ip "" --dns
+     --extra-ip`; lists in `Provisioning.cs`). A domain the CA's name constraints do not permit
+     is left out with a warning: rtoosCA2 and rtoosOpcUaCA permit only `.local` (2026-12-15),
      signed by the project CA (`RTOS_CA_CERT`, read from the preset when the tree has no cache
      yet), kept in `<archive>/<id>/rto5s_certificates` and issued again only when they expire or
      their names change; `rtos_certificates(... BOARD)` embeds them instead of the development
