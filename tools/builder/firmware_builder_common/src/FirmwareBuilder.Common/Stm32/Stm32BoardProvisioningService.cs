@@ -27,6 +27,7 @@ public static class Stm32BoardProvisioningService
     public static HardwareIdsResult RecordHardwareIds(IBuildContextStm32 ctx, Stm32UidReadResult uid, string defaultBoardTypeName, Func<string, string?>? resolveBoardTypeNameByBoardId = null)
     {
         var hw = Stm32HardwareIdentityService.BuildIdentity(uid);
+        RequireUniqueShortId(ctx.BoardStorage, hw);
         var boardName = resolveBoardTypeNameByBoardId?.Invoke(hw.BoardId) ?? defaultBoardTypeName;
 
         Console.WriteLine(
@@ -51,6 +52,29 @@ public static class Stm32BoardProvisioningService
 
         Console.WriteLine($"Geschrieben: {HardwareIdentitySnapshotPath(ctx.BoardStorage, hw.BoardId)}");
         return new HardwareIdsResult(hw.BoardId, hw.Hostname, hw.ChipUid);
+    }
+
+    /// The short ID (wafer + X + Y, ChipIdStm32.ShortId) is unique only within a lot: another archived
+    /// board with the same one would get the same hostname. Refused unless this board has its own
+    /// hostname (boardSettings.overrideHostname in its board_info.json).
+    public static void RequireUniqueShortId(IBoardsDirectoryOptions boardStorage, Stm32HardwareIdentity hw)
+    {
+        if (!Directory.Exists(boardStorage.BoardsDir))
+        {
+            return;
+        }
+        var others = Directory.EnumerateDirectories(boardStorage.BoardsDir, $"{hw.ShortId}_*")
+            .Select(Path.GetFileName)
+            .Where(id => !string.Equals(id, hw.BoardId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var ownHostname = BoardStateStore.TryReadBoard(boardStorage, hw.BoardId)?.BoardSettings?
+            .GetValueOrDefault(BoardSettingsKeys.OverrideHostname);
+        if (others.Count > 0 && string.IsNullOrEmpty(ownHostname))
+        {
+            throw new InvalidOperationException(
+                $"Kurz-ID {hw.ShortId} (Wafer/X/Y) hat schon {string.Join(", ", others)} -- {hw.Hostname} waere doppelt. " +
+                $"Fuer {hw.BoardId} in board_info.json boardSettings.{BoardSettingsKeys.OverrideHostname} setzen.");
+        }
     }
 
     // httpsEcLeaf: additionally issue an EC_P256 leaf for HTTPS (device_https_certificate.der/

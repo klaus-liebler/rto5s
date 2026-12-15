@@ -12,8 +12,9 @@ namespace FirmwareBuilder.Common;
 // (FromStm32Words/ToStm32Words/FromChipUidHex/ToBoardUid) -- diese Datei selbst bleibt chip-neutral.
 public readonly record struct ChipId(uint Word0, uint Word1, uint Word2, uint Word3)
 {
-    // Kanonischer Board-Archiv-/Cache-Schluessel: {letzte 6 Hexstellen}_{voller Hex}. Gemeinsame
-    // Formatierungsregel fuer BEIDE Chips (s. ChipIdEsp32.ToBoardUid/ChipIdStm32.ToBoardUid) --
+    // Board-Archiv-/Cache-Schluessel des ESP32: {letzte 6 Hexstellen}_{voller Hex} (die letzten 6
+    // Stellen der MAC sind geraetespezifisch). STM32 bildet die Kurz-ID anders, weil dort die letzten
+    // Stellen der UID die Lot-Nummer sind (s. ChipIdStm32.ShortId/ToBoardUid) --
     // nimmt bewusst einen bereits chip-spezifisch formatierten Hex-String entgegen statt selbst
     // Woerter zu verketten: ESP32s 48 Bit fuellen keine ganzen 32-Bit-Woerter, ein generisches
     // Wort-Verketten wuerde also fuehrende Nullen einstreuen und die gewohnte 12-stellige

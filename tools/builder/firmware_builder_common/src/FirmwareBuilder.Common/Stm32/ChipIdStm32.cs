@@ -17,10 +17,19 @@ public static class ChipIdStm32
         Convert.ToUInt32(hex24[16..24], 16),
     ]);
 
-    // Ersetzt die vormals separate Stm32HardwareIdentity.BoardId-Formel ({ShortId}_{ChipUid}) --
-    // BoardUid ist jetzt eine reine Funktion von ChipId, dieselbe Formatierungsregel wie bei ESP32
-    // (s. ChipId.FormatBoardUid). STM32s 96 Bit sind exakt 3 volle 32-Bit-Woerter, das Verketten
-    // aller aktiven Woerter reproduziert deshalb (anders als bei ESP32) byte-identisch den
-    // bisherigen ChipUid-Hex-String.
-    public static string ToBoardUid(this ChipId id) => ChipId.FormatBoardUid(string.Concat(id.ToStm32Words().Select(w => w.ToString("x8"))));
+    // The six hex digits of hostname and board ID ("factory-box-092c4d"): wafer number, X and Y of the
+    // die on the wafer, one byte each. The UID (RM0433 61.1, RM0481) is W0 = X and Y coordinates
+    // (16 bit each), W1[7:0] = wafer number, W1[31:8] and W2 = lot number in ASCII. The last six hex
+    // digits (ESP32's rule, its MAC ends in the device-specific part) are lot number here, the same for
+    // every chip of a lot. ST guarantees only the whole 96 bits to be unique; wafer + X + Y tell the
+    // chips of one lot apart (fewer than 256 dies per axis), chips of different lots may share them,
+    // so the builder refuses a short ID another archived board has (Stm32BoardProvisioningService).
+    public static string ShortId(this ChipId id) =>
+        $"{id.Word1 & 0xff:x2}{(id.Word0 >> 16) & 0xff:x2}{id.Word0 & 0xff:x2}";
+
+    public static string ShortIdOfChipUidHex(string hex24) => FromChipUidHex(hex24).ShortId();
+
+    // Board archive directory and cache key: {ShortId}_{full UID in hex}.
+    public static string ToBoardUid(this ChipId id) =>
+        $"{id.ShortId()}_{string.Concat(id.ToStm32Words().Select(w => w.ToString("x8")))}";
 }

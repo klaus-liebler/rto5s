@@ -85,7 +85,7 @@ public abstract class Stm32BuildContextBase : AbstractBuildContext, IBuildContex
     // Board einfuehren.
     public override string Hostname => BoardSettings.GetValueOrDefault(BoardSettingsKeys.OverrideHostname) is { Length: > 0 } name
         ? name
-        : $"factory-box-{ChipUid[^6..].ToLowerInvariant()}";
+        : $"factory-box-{ChipIdStm32.ShortIdOfChipUidHex(ChipUid)}";
 
     // --- Ab hier bleibt projektspezifisch, keine sinnvolle gemeinsame Ableitung moeglich ---
     // (WebGeneratedDir/FirmwareGeneratedDir sind bereits auf AbstractBuildContext abstract.)

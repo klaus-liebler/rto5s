@@ -12,10 +12,7 @@ public sealed record Stm32HardwareIdentity(
     byte[] UsbNcmMac,
     byte[] EthMac)
 {
-    // Reine Funktion von ChipId, dieselbe Formel wie bei ESP32 (s. ChipId.FormatBoardUid) -- der
-    // Umweg ueber FromChipUidHex/ToBoardUid statt weiterhin "{ShortId}_{ChipUid}" von Hand zu
-    // bauen, ist hier ein No-Op (STM32s 96 Bit sind exakt 3 volle Woerter, s. ChipIdStm32.ToBoardUid-
-    // Kommentar), macht aber den gemeinsamen Code-Pfad tatsaechlich gemeinsam.
+    // "{ShortId}_{ChipUid}", s. ChipIdStm32.ToBoardUid.
     public string BoardId => ChipIdStm32.FromChipUidHex(ChipUid).ToBoardUid();
 }
 
@@ -116,7 +113,7 @@ public static class Stm32HardwareIdentityService
 
     public static Stm32HardwareIdentity BuildIdentity(Stm32UidReadResult uid)
     {
-        var shortId = uid.Uid[^6..].ToLowerInvariant();
+        var shortId = ChipIdStm32.FromStm32Words(uid.Words).ShortId();
         return new Stm32HardwareIdentity(
             ChipUid: uid.Uid,
             ShortId: shortId,
