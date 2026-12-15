@@ -648,3 +648,7 @@ measurement says otherwise.
   The first board on the bench has 8 MB (N8R2); the images boot there unchanged, the header's
   flash size is not used by a direct boot and the firmware stays far below 8 MB.
 - Second core: AMP (each core its own kernel), SMP kept possible (see stage 2).
+
+## Boot selector and A/B firmware slots
+
+`apps/esp32s3/boot_selector.cpp` is an 8 KB RAM-only image at flash offset 0, placed at the top of SRAM1 (data bus 0x3FCD8000..0x3FCE96F0). It reads the boot record (`rtos::update::select`), copies the chosen slot's RAM segments word by word to their load addresses, and passes the slot's flash offset to the firmware in a handoff at 0x3FCE96F0 ("RBSL", base, check word). The firmware's start-up maps its XIP pages from that base, so the same image runs in either slot. Layout: `boot::layout_8mb` (`port/esp32s3/include/rtos/port/esp32s3/boot.hpp`). QEMU models the two bus views of SRAM1 as separate memories, so the selector writes each segment through its own load address, as the ROM does. Tests: `esp32s3_boot_slots_qemu` (update, rollback, confirmation in five starts), and the same firmware on the board. The demo app is in `docs/webmanager.md`.

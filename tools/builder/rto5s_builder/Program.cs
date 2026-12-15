@@ -137,6 +137,39 @@ namespace Rto5s.Builder
             BuildStepRunner.Invoke(ctx, BuildWebApps);  // generates the WebSocket protocols first
         }
 
+        /// <summary>An update file (UpdateFile.cs): --out, --product, --chip, --version, optional
+        /// --firmware, --section type=file (repeatable), --target, --label, --magic.</summary>
+        [BuildStep]
+        public static void MakeUpdate(Rto5sContext ctx)
+        {
+            var a = ctx.Args;
+            var product = Cli.GetRequiredArgValue(a, "--product");
+            var sections = new List<(ushort, byte[])>();
+            var firmware = Cli.GetOptionalArgValue(a, "--firmware");
+            var version = Cli.GetOptionalArgValue(a, "--version") ?? "";
+            if (firmware is not null)
+            {
+                sections.Add((UpdateFile.FirmwareInfoSection, UpdateFile.FirmwareInfo(product, version,
+                    DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm"), Cli.GetRequiredArgValue(a, "--chip"))));
+                sections.Add((UpdateFile.FirmwareSection, File.ReadAllBytes(Path.GetFullPath(firmware, ctx.RootDir))));
+            }
+            for (var i = 0; i + 1 < a.Count; ++i)
+            {
+                if (a[i] != "--section") continue;
+                var (type, file) = (a[i + 1][..a[i + 1].IndexOf('=')], a[i + 1][(a[i + 1].IndexOf('=') + 1)..]);
+                var t = Convert.ToUInt16(type, type.StartsWith("0x", StringComparison.Ordinal) ? 16 : 10);
+                if (t == 0 || t >= 0x00F0) throw new ArgumentException($"--section {type}: application types are 0x0001..0x00EF");
+                sections.Add((t, File.ReadAllBytes(Path.GetFullPath(file, ctx.RootDir))));
+            }
+            if (sections.Count == 0) throw new ArgumentException("nothing to put in: --firmware or --section");
+            var bytes = UpdateFile.Build(Cli.GetOptionalArgValue(a, "--magic") ?? "RTO5SUPD", Cli.GetOptionalArgValue(a, "--target") ?? "",
+                UpdateFile.CompatOf(product), Cli.GetOptionalArgValue(a, "--label") ?? $"{product} {version}",
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds(), sections);
+            var output = Path.GetFullPath(Cli.GetRequiredArgValue(a, "--out"), ctx.RootDir);
+            File.WriteAllBytes(output, bytes);
+            Console.WriteLine($"{output}: {bytes.Length} bytes, {sections.Count} section(s)");
+        }
+
         /// <summary>Generate, then configure and build with CMake.</summary>
         [BuildStep]
         public static void Build(Rto5sContext ctx)
