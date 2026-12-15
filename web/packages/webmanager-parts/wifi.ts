@@ -24,7 +24,6 @@ async function load(scan: boolean): Promise<void> {
 }
 
 function show(n: wifimanager.ResponseNetworkInformation.Payload): void {
-	text("title", n.hostname || "Gerät");
 	const [state, cls] = stationStates[n.staState] ?? ["?", ""];
 	text("sta-ssid", n.ssidSta || "–");
 	$("sta-state").textContent = state;
@@ -70,7 +69,7 @@ function bind(): void {
 		const password = $<HTMLInputElement>("password").value;
 		text("connect-note", "verbindet …");
 		try {
-			const view = await request((c) => wifimanager.RequestWifiConnect.encode({ ssid, password }, c), 30000);
+			const view = await request((c) => wifimanager.RequestWifiConnect.encode({ ssid, password }, c), 40000);  // longer than the device's connect_timeout_ms (30 s)
 			const r = wifimanager.ResponseWifiConnect.decode(view, 0);
 			text("connect-note", r.success
 				? `verbunden, IP ${ip(r.ip)} – das Gerät ist jetzt auch unter dieser Adresse erreichbar`
