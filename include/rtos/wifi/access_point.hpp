@@ -212,6 +212,7 @@ public:
 
     [[nodiscard]] const Stats& stats() const noexcept { return stats_; }
     [[nodiscard]] bool running() const noexcept { return running_; }
+    [[nodiscard]] std::uint8_t channel() const noexcept { return identity_.channel; }
     [[nodiscard]] const ApIdentity& identity() const noexcept { return identity_; }
     /// The station table (free entries included).
     [[nodiscard]] std::array<StationInfo, MaxStations> stations() const noexcept {

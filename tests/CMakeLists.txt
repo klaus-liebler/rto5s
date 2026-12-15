@@ -32,6 +32,7 @@ add_executable(rtos_tests
     wifi_wpa_test.cpp
     wifi_link_test.cpp
     wifi_ap_test.cpp
+    wifi_dual_test.cpp
     block_pool_test.cpp
     sync_test.cpp
     seqlock_test.cpp
