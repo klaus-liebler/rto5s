@@ -255,6 +255,18 @@ public:
         return {tx_stats_.acknowledged, tx_stats_.retries, tx_stats_.lost, tx_stats_.errors};
     }
 
+    /// What the MAC handed over (diagnostics): every filled RX buffer counts under its RX state
+    /// (RX header word 11 bits 31..24: 0 received without error, 245 kept as well; the others are
+    /// the MAC's error codes - FCS, PHY - and are dropped like a too long or empty one).
+    struct RxStats {
+        std::uint32_t delivered = 0;
+        std::uint32_t dropped = 0;
+        RxInfo last_dropped{};
+        std::array<std::uint32_t, 256> by_state{};
+    };
+    [[nodiscard]] const RxStats& rx_stats() const noexcept { return rx_stats_; }
+    void clear_rx_stats() noexcept { rx_stats_ = {}; }
+
     /// Wi-Fi interrupts since take_over() (diagnostics).
     [[nodiscard]] std::uint32_t interrupts() const noexcept { return interrupts_; }
 
@@ -327,15 +339,20 @@ private:
 
     /// Hands the frame in a filled buffer (RX header, frame, FCS) of `buffer_bytes` to on_frame.
     template <class F>
-    static void deliver(const std::uint8_t* buffer, std::size_t buffer_bytes, F& on_frame) noexcept {
+    void deliver(const std::uint8_t* buffer, std::size_t buffer_bytes, F& on_frame) noexcept {
         const auto* header = reinterpret_cast<const volatile std::uint32_t*>(buffer);
         std::array<std::uint32_t, mac_hw::rx_header / 4> words;
         for (std::size_t i = 0; i < words.size(); ++i) {
             words[i] = header[i];
         }
         const RxInfo info = mac_format::parse_rx_header(words);
+        ++rx_stats_.by_state[info.rx_state];
         if (const std::size_t bytes = mac_format::rx_frame_bytes(info, buffer_bytes); bytes != 0) {
+            ++rx_stats_.delivered;
             on_frame(info, std::span<const std::uint8_t>(buffer + mac_hw::rx_header, bytes));
+        } else {
+            ++rx_stats_.dropped;
+            rx_stats_.last_dropped = info;
         }
     }
 
@@ -414,6 +431,7 @@ private:
     bool tx_retry_ok_ = false;     // unicast: an ACK is expected, a timeout is retried
     volatile std::uint8_t tx_tries_ = 0;
     volatile TxStats tx_stats_{};
+    RxStats rx_stats_{};  // only the owner thread (receive()) writes it
     volatile std::uint32_t interrupts_ = 0;
     K* kernel_ = nullptr;
     typename K::Thread* owner_ = nullptr;

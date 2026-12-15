@@ -162,6 +162,20 @@ if(TARGET rtos_esp32s3_wifi)
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
     target_compile_definitions(esp32s3_weather PRIVATE RTOS_WEATHER=1)
     target_compile_options(esp32s3_weather PRIVATE -include ${RTOS_WIFI_BENCH_HEADER})
+    # Wi-Fi reception diagnosis (board): survey of every channel, then one network in focus -
+    # reception rates, RX errors, noise, rates, unicast probes both ways. RTOS_WIFI_DIAG_SSID picks
+    # the network in focus (else the strongest).
+    set(RTOS_WIFI_DIAG_SSID "" CACHE STRING "esp32s3_wifi_diag: the network to focus on (empty: the strongest)")
+    # ..._libphy: the same over Espressif's libphy instead of the own PHY (the comparison)
+    foreach(variant "" _libphy)
+        rtos_add_firmware(esp32s3_wifi_diag${variant} SOURCES wifi_diag.cpp
+                          LIBRARIES rtos_esp32s3_wifi_radio${variant} rtos_wifi
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+        if(RTOS_WIFI_DIAG_SSID)
+            target_compile_definitions(esp32s3_wifi_diag${variant} PRIVATE "RTOS_WIFI_DIAG_SSID=\"${RTOS_WIFI_DIAG_SSID}\"")
+        endif()
+    endforeach()
+    target_compile_definitions(esp32s3_wifi_diag_libphy PRIVATE RTOS_WIFI_DIAG_LIBPHY=1)
     # demo app: the web manager (apps/esp32s3/webmanager.cpp) - the own upper MAC as station and
     # access point, HTTPS with the web app web/apps/webmanager, Wi-Fi manager, system page, update
     # upload into A/B slots; <name>.slots.bin: with the boot selector, for esptool at 0x0. The
