@@ -14,7 +14,11 @@
 #include <vector>
 
 #include "rtos/net/driver.hpp"
+#include "rtos/net/dhcp_server.hpp"
 #include "rtos/net/packet.hpp"
+#include "rtos/net/service.hpp"
+#include "rtos/net/stack.hpp"
+#include "rtos/web/wifi_dual_control.hpp"
 #include "rtos/wifi/dual.hpp"
 #include "rtos/wifi/wpa_crypto.hpp"
 
@@ -225,6 +229,92 @@ TEST_F(WifiDual, ForeignFramesAndOtherNetworksReachNeitherRole) {
     EXPECT_GT(device.stats().foreign, 0u);
     EXPECT_EQ(device.access_point().station_count(), 0u);
     EXPECT_EQ(device.stats().queue_full, 0u);
+}
+
+// ---- DualWifiControl: the Wi-Fi manager's adapter, with IP over both roles ----------------------
+using IpPool = net::PacketPool<32>;
+using IpStack = net::Stack<IpPool>;
+using IpDevice = w::Dual<AirRadio, IpPool>;
+using IpRouter = w::AccessPoint<AirRadio, IpPool, 2, 8>;
+using Control = rtos::web::DualWifiControl<IpDevice, IpStack>;
+static_assert(rtos::web::WifiControl<Control>);
+static_assert(net::NetService<Control> && net::NetService<IpDevice>);
+
+constexpr auto router_ip = net::Ipv4Address::from(192, 168, 178, 1);
+constexpr auto device_ap_ip = net::Ipv4Address::from(192, 168, 4, 1);
+constexpr auto mask24 = net::Ipv4Address::from(255, 255, 255, 0);
+
+struct WifiDualControl : ::testing::Test {
+    void SetUp() override {
+        now_ms = 1000;
+        air.attach(device_radio, 1);
+        air.attach(router_radio, 6);
+        ASSERT_TRUE(router.start("home", "home-passphrase", 6));
+        ASSERT_EQ(router_stack.attach(router, {router_ip, mask24, {}}), 0);
+        ASSERT_EQ(device_stack.attach(device.station()), 0);
+        ASSERT_EQ(device_stack.attach(device.access_point(), {device_ap_ip, mask24, {}}), 1);
+        router_stack.set_random([](void*) noexcept -> std::uint32_t { return 4711; }, nullptr);
+        device_stack.set_random([](void*) noexcept -> std::uint32_t { return 100000; }, nullptr);
+        router_stack.poll(now_ms);
+        device_stack.poll(now_ms);
+        ASSERT_TRUE(router_dhcp.start());
+        ASSERT_TRUE(router_loop.add(router));
+        ASSERT_TRUE(router_loop.add(router_dhcp));
+        ASSERT_TRUE(device_loop.add(device));
+        ASSERT_TRUE(device_loop.add(control));
+    }
+    void run(std::uint32_t ms) {
+        for (std::uint32_t t = 0; t < ms; t += 10) {
+            now_ms += 10;
+            (void)router_loop.run_once(now_ms);
+            (void)device_loop.run_once(now_ms);
+        }
+    }
+
+    Air air;
+    AirRadio device_radio, router_radio;
+    IpPool sta_pool, ap_pool, router_pool;
+    IpDevice device{device_radio, sta_pool, ap_pool, device_sta, device_ap, clock_ms, fill_random};
+    IpRouter router{router_radio, router_pool, router_mac, clock_ms, fill_random};
+    IpStack router_stack{router_pool};
+    IpStack device_stack{sta_pool};
+    net::DhcpServer<IpStack> router_dhcp{router_stack, 0, {.first = net::Ipv4Address::from(192, 168, 178, 20),
+                                                           .count = 2, .router = router_ip}};
+    Control control{device, device_stack, 0, "esp32s3", device_ap_ip};
+    net::NetRuntime<IpStack> router_loop{router_stack}, device_loop{device_stack};
+};
+
+TEST_F(WifiDualControl, ConnectScansJoinsAndTakesALease) {
+    using rtos::web::StaState;
+    ASSERT_TRUE(control.ap_start({.ssid = "rto5s-setup", .passphrase = "setup-passphrase", .channel = 1}));
+    EXPECT_TRUE(control.ap_active());
+    EXPECT_EQ(control.ap_address(), 0x0104A8C0u);  // 192.168.4.1, first octet lowest
+
+    // no scan yet: the connect scans first
+    ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));
+    EXPECT_EQ(control.sta_state(), StaState::connecting);
+    EXPECT_TRUE(control.scan_busy());
+    run(20'000);  // scan (13 x 120 ms), join, DHCP with the client's ARP probe
+    ASSERT_EQ(control.sta_state(), StaState::connected);
+    const auto info = control.sta_info();
+    EXPECT_EQ(info.ip, 0x14B2A8C0u);  // 192.168.178.20
+    EXPECT_EQ(info.gateway, 0x01B2A8C0u);
+    EXPECT_EQ(info.channel, 6);
+    EXPECT_EQ(control.channel(), 6);
+    EXPECT_TRUE(control.ap_active());  // the access point stays, on the station's channel
+    EXPECT_EQ(device.access_point().channel(), 6);
+
+    // the router loses its network: the station follows, the state says so
+    router.stop();
+    run(12'000);
+    EXPECT_EQ(control.sta_state(), StaState::failed);
+
+    // a network that is not there
+    ASSERT_TRUE(control.sta_connect("elsewhere", "some-passphrase"));
+    run(3'000);
+    EXPECT_EQ(control.sta_state(), StaState::failed);
+    control.sta_disconnect();
+    EXPECT_EQ(control.sta_state(), StaState::idle);
 }
 
 }  // namespace

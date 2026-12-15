@@ -13,7 +13,9 @@
 
 #include "nor_flash.hpp"
 #include "update_file_fixture.hpp"
+#include "rtos/storage/nvs.hpp"
 #include "rtos/web/manager.hpp"
+#include "rtos/web/nvs_credentials.hpp"
 #include "rtos/web/system_plugin.hpp"
 #include "rtos/web/update_upload.hpp"
 #include "rtos/web/wifi_manager.hpp"
@@ -155,6 +157,28 @@ struct FakeStore {
 };
 
 using Wifi = rtos::web::WifiManager<FakeWifi, FakeStore>;
+
+TEST(WebNvsCredentials, SurviveARemountAndErase) {
+    test::Nor<4096, 4, 4> flash;
+    rtos::storage::Nvs<decltype(flash)> nvs{flash};
+    nvs.mount();
+    rtos::web::NvsCredentialStore<decltype(nvs)> store{nvs};
+    static_assert(rtos::web::CredentialStore<decltype(store)>);
+    rtos::web::WifiCredentials c{};
+    EXPECT_FALSE(store.load(c));
+    std::ranges::copy(std::string_view("home"), c.ssid.begin());
+    std::ranges::copy(std::string_view("home-passphrase"), c.passphrase.begin());
+    ASSERT_TRUE(store.save(c));
+    rtos::storage::Nvs<decltype(flash)> again{flash};
+    again.mount();
+    rtos::web::NvsCredentialStore<decltype(again)> reloaded{again};
+    rtos::web::WifiCredentials out{};
+    ASSERT_TRUE(reloaded.load(out));
+    EXPECT_EQ(out.ssid_view(), "home");
+    EXPECT_EQ(out.passphrase_view(), "home-passphrase");
+    ASSERT_TRUE(reloaded.erase());
+    EXPECT_FALSE(reloaded.load(out));
+}
 constexpr rtos::web::WifiManagerSettings settings{.hostname = "rto5s-test", .ap = {.ssid = "rto5s-ap", .passphrase = "", .channel = 1}};
 
 struct Fixture {
