@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // The I2C sensor drivers (rtos/devices/: the PolledSensor steps and SensorRunner of i2c_sensor.hpp,
-// AHT2x, BH1750, HDC1080, CCS811, ADS1115, MS4525DO, MPU-6050, LSM6DS3, PCA9555, PCA9685, TAS5805M)
+// AHT2x, BH1750, HDC1080, CCS811, ADS1115, MS4525DO, MPU-6050, LSM6DS3, PCA9555, PCA9685, TAS5805M,
+// NAU88C22)
 // against simulated chips on a simulated bus. Each model answers the way its datasheet says: a
 // register pointer written first, data read from it on (auto increment), plain reads where the
 // chip has no pointer.
@@ -23,74 +24,17 @@
 #include "rtos/devices/lsm6ds3.hpp"
 #include "rtos/devices/mpu6050.hpp"
 #include "rtos/devices/ms4525do.hpp"
+#include "rtos/devices/nau88c22.hpp"
 #include "rtos/devices/pca9555.hpp"
 #include "rtos/devices/pca9685.hpp"
 #include "rtos/devices/tas5805m.hpp"
+#include "sim_i2c.hpp"
 
 namespace {
 
 using namespace rtos::devices;
-using Bytes = std::vector<std::uint8_t>;
 
-// ---- the bus: one model per address, every transfer logged --------------------------------------
-
-struct Model {
-    std::function<bool(const Bytes&)> write;   ///< false: NACK
-    std::function<bool(Bytes&)> read;          ///< fills rx (sized); false: NACK
-};
-
-struct Transfer {
-    std::uint8_t address;
-    Bytes tx;
-    std::size_t rx;
-};
-
-struct SimI2c {
-    enum class Result { Ok, Nack };
-    static inline std::map<std::uint8_t, Model> models;
-    static inline std::vector<Transfer> log;
-
-    static Result write_read(std::uint8_t address, std::span<const std::byte> tx, std::span<std::byte> rx) {
-        Bytes t;
-        for (auto b : tx) t.push_back(std::to_integer<std::uint8_t>(b));
-        log.push_back({address, t, rx.size()});
-        const auto it = models.find(address);
-        if (it == models.end()) return Result::Nack;
-        if (!t.empty() && it->second.write && !it->second.write(t)) return Result::Nack;
-        if (!rx.empty()) {
-            Bytes r(rx.size());
-            if (!it->second.read || !it->second.read(r)) return Result::Nack;
-            for (std::size_t i = 0; i < rx.size(); ++i) rx[i] = std::byte{r[i]};
-        }
-        return Result::Ok;
-    }
-    static void reset() {
-        models.clear();
-        log.clear();
-    }
-};
-static_assert(I2cBus<SimI2c>);
-
-/// A register file with a pointer (the first byte of a write), auto increment.
-struct RegisterFile {
-    std::array<std::uint8_t, 256> r{};
-    std::uint8_t pointer = 0;
-    std::vector<Bytes> writes;  ///< every write with data, pointer first
-    Model model() {
-        return {[this](const Bytes& t) {
-                    pointer = t[0];
-                    if (t.size() > 1) {
-                        writes.push_back(t);
-                        for (std::size_t i = 1; i < t.size(); ++i) r[static_cast<std::uint8_t>(pointer + i - 1)] = t[i];
-                    }
-                    return true;
-                },
-                [this](Bytes& rx) {
-                    for (std::size_t i = 0; i < rx.size(); ++i) rx[i] = r[static_cast<std::uint8_t>(pointer + i)];
-                    return true;
-                }};
-    }
-};
+using namespace sim;
 
 /// Runs the runner until it delivers a reading or `limit_ms` passes; returns the time used.
 template <class Runner>
@@ -573,6 +517,53 @@ TEST(Tas5805m, AppliesAPpc3TableWithBurstAndDelay) {
     EXPECT_EQ(delayed, 5);
     ASSERT_EQ(writes.size(), 2u);
     EXPECT_EQ(writes[1], (Bytes{0x18, 0x01, 0x02, 0x03, 0x04}));  // register 0x18 + 4 data bytes
+}
+
+// The codec's 9-bit registers: {address << 1 | D8, D7..D0}; the power-up order of datasheet 11.2.1.
+TEST(Nau88c22, PowerUpSequenceBtl) {
+    SimI2c::reset();
+    std::map<std::uint8_t, std::uint16_t> regs;
+    std::vector<std::pair<std::uint8_t, std::uint16_t>> order;
+    std::uint8_t pointer = 0;
+    SimI2c::models[0x1A] = {[&](const Bytes& t) {
+                                pointer = static_cast<std::uint8_t>(t[0] >> 1);
+                                if (t.size() == 2) {
+                                    const auto v = static_cast<std::uint16_t>(((t[0] & 1) << 8) | t[1]);
+                                    regs[pointer] = v;
+                                    order.emplace_back(pointer, v);
+                                }
+                                return true;
+                            },
+                            [&](Bytes& rx) {
+                                const std::uint16_t v = pointer == 63 ? 0x01A : regs[pointer];
+                                rx[0] = static_cast<std::uint8_t>(v >> 8);
+                                rx[1] = static_cast<std::uint8_t>(v);
+                                return true;
+                            }};
+    using Codec = Nau88c22<SimI2c, {.mclk_hz = 11'289'600, .sample_hz = 44'100, .vddspk_above_3v6 = true, .initial_volume = 228}>;
+    std::uint32_t waited = 0;
+    ASSERT_TRUE(Codec::init([&](std::uint32_t ms) { waited += ms; }));
+    EXPECT_EQ(waited, 250u);
+    ASSERT_GE(order.size(), 6u);
+    EXPECT_EQ(order[0], (std::pair<std::uint8_t, std::uint16_t>{0, 0}));        // software reset
+    EXPECT_EQ(order[1], (std::pair<std::uint8_t, std::uint16_t>{49, 0x05E}));   // LDACRMX, boosts, TSEN
+    const auto r1 = std::find_if(order.begin(), order.end(), [](auto& w) { return w.first == 1; });
+    ASSERT_NE(r1, order.end());
+    EXPECT_EQ(r1->second, 0x104);       // tie-off buffers first (datasheet value)
+    EXPECT_EQ((r1 + 1)->second, 0x10D); // then VREF through 80 k
+    EXPECT_EQ(regs[3], 0x06F);
+    EXPECT_EQ(regs[4], 0x010);   // 16 bit, I2S
+    EXPECT_EQ(regs[6], 0x000);   // MCLK pin, /1, slave
+    EXPECT_EQ(regs[43], 0x010);  // RSUBBYP: BTL
+    EXPECT_EQ(regs[54], 0x039);  // 0 dB
+    EXPECT_EQ(regs[55], 0x139);  // with the update bit
+    ASSERT_TRUE(Codec::set_volume(0));
+    EXPECT_EQ(regs[55], 0x140);  // muted
+    ASSERT_TRUE(Codec::set_volume(100));
+    ASSERT_TRUE(Codec::mute(true));
+    EXPECT_EQ(regs[54], 0x040);
+    ASSERT_TRUE(Codec::mute(false));
+    EXPECT_EQ(regs[55], 0x119);  // the volume comes back: 100 / 4 = 25 (-32 dB)
 }
 
 }  // namespace

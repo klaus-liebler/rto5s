@@ -14,11 +14,17 @@
 #include "rtos/devices/aht2x.hpp"
 #include "rtos/devices/bh1750.hpp"
 #include "rtos/devices/ccs811.hpp"
+#include "rtos/devices/ds18b20.hpp"
+#include "rtos/devices/ds2482.hpp"
 #include "rtos/devices/hdc1080.hpp"
+#include "rtos/audio/rtttl.hpp"
+#include "rtos/control/pid.hpp"
+#include "rtos/usb_pd/fusb302.hpp"
 #include "rtos/devices/hx711.hpp"
 #include "rtos/devices/lsm6ds3.hpp"
 #include "rtos/devices/mpu6050.hpp"
 #include "rtos/devices/ms4525do.hpp"
+#include "rtos/devices/nau88c22.hpp"
 #include "rtos/devices/pca9555.hpp"
 #include "rtos/devices/pca9685.hpp"
 #include "rtos/devices/tas5805m.hpp"
@@ -213,6 +219,34 @@ void drivers_check() noexcept {
         static constexpr std::array<dev::tas5805m::RegisterWrite, 2> tuning{{{0x00, 0x00}, {0x7F, 0x00}}};
         (void)(Amp::enter_hiz() && Amp::apply(tuning, [](std::uint32_t) {}) && Amp::play() && Amp::set_volume(100) &&
                Amp::mute(false) && Amp::power(true) && Amp::faults() && Amp::power_state() && Amp::shutdown());
+        // 1-Wire over the DS2482, DS18B20s on it
+        using Ow = dev::Ds2482<I2c1>;
+        static dev::Ds18b20Bus<Ow, 4> temps;
+        (void)(Ow::init() && temps.discover() && temps.poll(0));
+        // the codec, the PD controller as the sink's PHY (polled in a thread)
+        using Codec = dev::Nau88c22<I2c4, {.mclk_hz = 12'288'000, .sample_hz = 48'000}>;
+        (void)(Codec::init([](std::uint32_t) {}) && Codec::set_volume(100) && Codec::shutdown());
+        static rtos::usb_pd::Fusb302<I2c1> pd_phy;
+        static rtos::usb_pd::PollTimer pd_timer;
+        static rtos::usb_pd::Sink<rtos::usb_pd::Fusb302<I2c1>, rtos::usb_pd::PollTimer> pd_sink{pd_phy, pd_timer};
+        if (pd_phy.init()) {
+            pd_phy.poll(pd_sink);
+            if (pd_timer.take(0)) pd_sink.on_timer();
+        }
+        // a controller and a melody
+        static rtos::control::Pid<float> pid{{.out_min = 0, .out_max = 100, .cycle_ms = 100}};
+        (void)pid.set_parameters(2.0f, 30'000, 0);
+        pid.set_mode(rtos::control::Mode::closed_loop, 20.0f, 18.0f);
+        (void)pid.update(0, 20.0f, 18.0f);
+        struct Silent {
+            void tone(std::uint32_t) noexcept {}
+            void silence() noexcept {}
+        };
+        static Silent buzzer;
+        static rtos::audio::MelodyPlayer<Silent> melody{buzzer};
+        static constexpr auto jingle = rtos::audio::rtttl::melody<"j:d=8,o=5,b=140:c,e,g,c6">;
+        melody.play(jingle);
+        melody.poll(0);
     }
     {
         using Oled = rtos::devices::Ssd1306<I2c4, {.height = 64, .rotate180 = true}>;

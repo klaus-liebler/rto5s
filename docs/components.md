@@ -75,6 +75,28 @@ counts / 10 °F; BH1750 ignored the halved lux of H-resolution mode 2; PCA9555 s
 before the output level (a short pulse at the power-on level); the sensors slept inside their
 initialization.
 
+Second round, the same day (datasheets: DS2482-100 Rev 10, DS18B20, NAU88C22 Rev 1.1, FUSB302B):
+
+- **Controllers** ([control/pid.hpp](../include/rtos/control/pid.hpp)): `Pid` with conditional
+  integration and `PidT1` (difference equation, three anti-windup modes); values in, output out,
+  wrap-safe cycle timing. Fixed from the predecessor: `Direction::reverse` was ignored, Tn = 0
+  divided by zero, the PID-T1's state limit added the working point instead of subtracting it.
+- **1-Wire** ([onewire.hpp](../include/rtos/devices/onewire.hpp), [ds2482.hpp](../include/rtos/devices/ds2482.hpp),
+  [ds18b20.hpp](../include/rtos/devices/ds18b20.hpp)): the master as a concept (reset, bytes,
+  search triplet, strong pullup), the ROM search of application note 187, the DS2482-100 over
+  I2C, DS18B20s found by search and converted together (parasite power supported). Tests against a
+  DS2482 model with simulated devices ([onewire_test.cpp](../tests/onewire_test.cpp)).
+- **NAU88C22** ([nau88c22.hpp](../include/rtos/devices/nau88c22.hpp)): the datasheet's pop-free
+  power-up, BTL or stereo speakers, MCLK divider and sample-rate filter at compile time, volume
+  and mute. The predecessor switched on everything (PLL, microphone bias, ADC path).
+- **FUSB302B** ([usb_pd/fusb302.hpp](../include/rtos/usb_pd/fusb302.hpp)): the PD controller as
+  the PHY of the existing `usb_pd::Sink`; attach by VBUS and BC_LVL, GoodCRC and retries in the
+  chip, everything in one thread (I2C cannot run in an interrupt). Tested against a register
+  model with the real Sink ([fusb302_test.cpp](../tests/fusb302_test.cpp)); not yet on a board.
+- **RTTTL** ([audio/rtttl.hpp](../include/rtos/audio/rtttl.hpp)): `rtttl::melody<"...">` is parsed
+  by the compiler (a syntax error is a compile error), `MelodyPlayer` plays it on a `ToneOutput`
+  (a buzzer on a PWM) without blocking.
+
 To check on hardware (values from the datasheets, not yet measured): the MS4525DO temperature
 transfer function, the LSM6DS3 gyroscope sensitivity (the predecessor's 131 LSB/(°/s) differs from
 the datasheet's 114.3 at ±250 °/s).
@@ -108,16 +130,16 @@ Effort: S = a few hours, M = a day, L = several days.
 | vl53l0x | time of flight | yes (`vl53l0x.hpp`, single ranging) | the predecessor's extra registers (timing budget) only on demand | S | MIT |
 | audio | MP3 player (AudioPlayer, codec manager, sounds) | yes: `audio/mp3.hpp`, `audio/player.hpp`; minimp3 at upstream HEAD (eeac2cf, checked 2026-12-15) | the I2S sink for ESP32-S3 (continuous DMA, see below) | M | MIT, minimp3 CC0 |
 | max98357, ns4168 | I2S amplifiers with an enable pin | no | yes, with the I2S sink: only a GPIO for SD/CTRL | S | MIT |
-| nau88c22 | audio codec (labathome) | no | yes, when labathome moves (I2C register setup, like TAS5805M) | M | MIT |
+| nau88c22 | audio codec (labathome) | **yes, now** `nau88c22.hpp` (control port; playback needs the I2S sink, below) | done | - | MIT |
 | led, rgbled | single LEDs, RGB strips, animations, RMT | yes (`led/led.hpp`, `led/strip.hpp`, `esp32s3/led_rmt.hpp`, `devices/ws2812.hpp` for STM32 timer+DMA) | - | - | MIT |
-| ds2482 | I2C to 1-Wire bridge | no | yes (sensact uses it; then DS18B20 over it) | M | MIT |
-| ds18b20ext | DS18B20 on ESP-IDF's onewire_bus | no | with ds2482, or a 1-Wire master on the RMT/UART | M | MIT |
+| ds2482 | I2C to 1-Wire bridge | **yes, now** `onewire.hpp` (master concept, ROM search, CRC), `ds2482.hpp` (DS2482-100; not the -800) | done | - | MIT |
+| ds18b20ext | DS18B20 on ESP-IDF's onewire_bus | **yes, now** `ds18b20.hpp` on any 1-Wire master | a master on RMT/UART without DS2482 only on demand | M | MIT |
 | rotenc | rotary encoder on PCNT | partly: `esp32s3/pcnt.hpp`, STM32 timer encoder mode | a small encoder component (steps, acceleration) | S | MIT |
 | adc_buttons_and_encoder | buttons and an encoder on one ADC pin | no | yes, header-only on the ADC drivers | S | MIT |
-| pidcontroller | PID and PID-T1 controller templates | no | yes (labathome), header-only | S | MIT |
-| ringtones | RTTTL buzzer melodies (+ TS converter) | no | yes, on LEDC/timer PWM; the converter into the builder | S | MIT |
+| pidcontroller | PID and PID-T1 controller templates | **yes, now** `control/pid.hpp` | done | - | MIT |
+| ringtones | RTTTL buzzer melodies (+ TS converter) | **yes, now** `audio/rtttl.hpp`: parsed by the compiler (no converter), `MelodyPlayer` on any `ToneOutput` | done | - | MIT |
 | fft | arduinoFFT | no | no (GPL-3.0); if needed a new MIT radix-2 FFT | S | GPL-3.0 |
-| usb-pd | FUSB302 PD sink | no (rto5s: PD sink on STM32 UCPD) | yes for ESP32-S3 boards with FUSB302: a PHY for the existing `usb_pd::Sink` | M | MIT (PD_UFP, Ryan Ma) |
+| usb-pd | FUSB302 PD sink | **yes, now** `usb_pd/fusb302.hpp`: the FUSB302B as PHY of `usb_pd::Sink` (AUTO_CRC, AUTO_RETRY, polled in a thread) | done; test on a board with the chip | - | MIT (PD_UFP, Ryan Ma; only the PHY idea remains) |
 | modbus_rtu | Modbus RTU server | yes (`modbus/`) | - | - | MIT |
 | nrf24, milight, rx470c | 2.4 GHz radio, MiLight remote protocol, 433 MHz receiver | no | on demand (sensact) | M | MIT |
 | hoymiles | Hoymiles inverter protocol over nRF24 | no | on demand, with nrf24 | M | MIT |
@@ -144,9 +166,9 @@ unpushed (GitHub `klaus-liebler/stm32_libs`, last commit 2026-10-04). It is stil
 does not use it (one mention in its `docs/build-process.md`). Deleting `C:\repos\stm32_libs` loses
 nothing; the submodule entry in `factory_in_a_box` is a separate decision.
 
-## Open for the TAS5805M to play
+## Open for the TAS5805M and the NAU88C22 to play
 
-The driver is the control port. For sound, the ESP32-S3 needs an `AudioSink` (player.hpp) on I2S:
+Both drivers are the control port. For sound, the ESP32-S3 needs an `AudioSink` (player.hpp) on I2S:
 `esp32s3::I2s` sends one buffer and stops the clocks after it (TX_STOP_EN). The TAS5805M wants
 clocks without gaps (it mutes and re-locks when they stop), so the sink needs a continuous
 transmit: a ring of GDMA descriptors, the thread refilling the half that has been sent. Its test:

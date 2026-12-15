@@ -13,6 +13,7 @@
 
 #include "rtos/audio/mp3.hpp"
 #include "rtos/audio/player.hpp"
+#include "rtos/audio/rtttl.hpp"
 
 namespace {
 
@@ -197,6 +198,40 @@ TEST(AudioPlayer, ScaleIsLinearAndMutes) {
     EXPECT_EQ(s[1], -16448);
     scale(s, 0);
     EXPECT_TRUE(std::ranges::all_of(s, [](std::int16_t v) { return v == 0; }));
+}
+
+// RTTTL parsed by the compiler: defaults, durations, dots (before and after the octave), sharps, pauses.
+constexpr auto jingle = rtttl::melody<"Jingle:d=8,o=5,b=120:c,e.,4g#6,p,2h,16c.6">;
+static_assert(jingle.size() == 6);
+static_assert(rtttl::name<"Jingle:d=8,o=5,b=120:c"> == "Jingle");
+// b = 120: a whole note is 2000 ms
+static_assert(jingle[0] == Note{523, 250});           // c5, eighth
+static_assert(jingle[1] == Note{659, 375});           // e5 dotted
+static_assert(jingle[2] == Note{1661, 500});          // g#6 quarter
+static_assert(jingle[3] == Note{0, 250});             // pause
+static_assert(jingle[4] == Note{988, 1000});          // h = b5, half
+static_assert(jingle[5] == Note{1047, 187});          // c6 sixteenth dotted (dot after the octave)
+// the defaults without d/o/b: d=4, o=6, b=63
+static_assert(rtttl::melody<"x::a">[0] == Note{1760, 952});
+
+struct FakeTone {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> log;  // (time, hz), hz 0: silence
+    std::uint32_t now = 0;
+    void tone(std::uint32_t hz) { log.emplace_back(now, hz); }
+    void silence() { log.emplace_back(now, 0); }
+};
+static_assert(ToneOutput<FakeTone>);
+
+TEST(Rtttl, PlayerTimesNotesWithAGap) {
+    constexpr auto m = rtttl::melody<"t:d=4,o=5,b=60:c,c,p,d">;  // quarter = 1000 ms
+    FakeTone out;
+    MelodyPlayer<FakeTone, 10> player{out};
+    player.play(m);
+    for (out.now = 0; out.now < 5'000 && player.playing(); ++out.now) player.poll(out.now);
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> expect{
+        {0, 523}, {990, 0}, {1'000, 523}, {1'990, 0}, {2'000, 0}, {3'000, 587}, {3'990, 0}, {4'000, 0}};
+    EXPECT_EQ(out.log, expect);
+    EXPECT_FALSE(player.playing());
 }
 
 }  // namespace

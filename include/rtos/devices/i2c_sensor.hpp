@@ -37,6 +37,7 @@
 #include <optional>
 #include <span>
 
+#include "rtos/devices/i2c.hpp"
 #include "rtos/time.hpp"
 
 namespace rtos::devices {

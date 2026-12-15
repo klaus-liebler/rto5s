@@ -59,13 +59,14 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
+    "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
-    "devices": (r"include/rtos/devices/", ["devices", "sensors", "i2c_target", "display"], {"arm": "hx711|i2c"}),
+    "devices": (r"include/rtos/devices/", ["devices", "sensors", "onewire", "i2c_target", "display"], {"arm": "hx711|i2c"}),
     "led": (r"include/rtos/led/", ["led", "port_config_esp32s3"], {}),  # addressable LEDs; the ESP32-S3 RMT line is tested with the port
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
     "ui": (r"include/rtos/ui/", ["ui"], {}),
     "serial": (r"include/rtos/(serial|terminal)/", ["serial_frame", "terminal"], {}),
-    "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),
+    "usb": (r"include/rtos/usb(_pd)?/", ["usb*", "fusb302"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),
     "dwc2": (r"port/dwc2/", ["usb_otg_fs"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),  # the shared DWC2 USB core
 }
 # The C# code generators (tools/builder): dotnet test, fully when they changed or with --all. Their

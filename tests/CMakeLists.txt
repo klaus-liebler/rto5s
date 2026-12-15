@@ -13,6 +13,7 @@ add_executable(rtos_tests
     usb_drd_fs_test.cpp
     usb_otg_fs_test.cpp
     usb_pd_test.cpp
+    fusb302_test.cpp
     flash_disk_test.cpp
     flash_fs_test.cpp
     fs_path_test.cpp
@@ -53,6 +54,8 @@ add_executable(rtos_tests
     ssh_shell_test.cpp
     devices_test.cpp
     sensors_test.cpp
+    onewire_test.cpp
+    control_test.cpp
     led_test.cpp
     i2c_target_test.cpp
     display_test.cpp

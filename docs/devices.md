@@ -23,6 +23,10 @@
 | NXP PCA9555 | [pca9555.hpp](../include/rtos/devices/pca9555.hpp) | I2C | 16 I/O; output levels before directions, polarity |
 | NXP PCA9685 | [pca9685.hpp](../include/rtos/devices/pca9685.hpp) | I2C | 16 PWM channels; prescaler at compile time, staggered ON times, `flush()` writes only changed channels |
 | TI TAS5805M | [tas5805m.hpp](../include/rtos/devices/tas5805m.hpp) | I2C | class-D amplifier control: TI's start-up sequence, volume, mono mix, faults, PPC3 tables (`apply()`) |
+| Nuvoton NAU88C22 | [nau88c22.hpp](../include/rtos/devices/nau88c22.hpp) | I2C | audio codec control: the datasheet's pop-free power-up, BTL or stereo speakers, MCLK divider at compile time, volume |
+| Maxim DS2482-100 | [ds2482.hpp](../include/rtos/devices/ds2482.hpp) | I2C | 1-Wire master (`onewire::OneWireMaster`): reset, bytes, search triplet, strong pullup; ROM search in [onewire.hpp](../include/rtos/devices/onewire.hpp) |
+| Maxim DS18B20 | [ds18b20.hpp](../include/rtos/devices/ds18b20.hpp) | 1-Wire | temperature; `Ds18b20Bus` finds all, converts them together, reads each (CRC checked) |
+| onsemi FUSB302B | [usb_pd/fusb302.hpp](../include/rtos/usb_pd/fusb302.hpp) | I2C | USB Type-C/PD controller as the PHY of `usb_pd::Sink` (polled in a thread) |
 
 Sensors that convert for a while satisfy `devices::PolledSensor` ([i2c_sensor.hpp](../include/rtos/devices/i2c_sensor.hpp)): `probe()`, `init()`, `trigger()`, `readout()` never block and return how long to wait before the next step. `SensorRunner<Sensor>` drives one from any thread's loop (`poll(now_ms)`), probes it again after a failure or while it is missing, and keeps the last reading. Their tests are in [sensors_test.cpp](../tests/sensors_test.cpp); where they come from: [components.md](components.md).
 
