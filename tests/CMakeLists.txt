@@ -79,8 +79,9 @@ add_executable(rtos_tests
     plc_vm_test.cpp
     plc_corpus_test.cpp
     plc_slot_store_test.cpp
-    audio_test.cpp)
-target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_audio rtos_certs GTest::gtest_main)
+    audio_test.cpp
+    update_test.cpp)
+target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_audio rtos_update rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include ${PROJECT_SOURCE_DIR}/port/dwc2/include

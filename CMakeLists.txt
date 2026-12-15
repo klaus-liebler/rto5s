@@ -138,6 +138,10 @@ add_library(rtos_audio STATIC src/audio/mp3.cpp)
 target_include_directories(rtos_audio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/minimp3)
 target_link_libraries(rtos_audio PUBLIC rtos_kernel)
 
+# ---- Updates: update files, firmware and package slots (include/rtos/update) --------------------
+add_library(rtos_update STATIC src/update/sha256.cpp)
+target_link_libraries(rtos_update PUBLIC rtos_kernel rtos_wolfssl)
+
 # ---- OPC UA (the FCU's opcua_native library; crypto: wolfCrypt RSA-2048) ----------
 add_library(rtos_opcua STATIC
     src/opcua/application.cpp src/opcua/clock.cpp src/opcua/codec.cpp src/opcua/connection.cpp src/opcua/secure_channel.cpp

@@ -37,6 +37,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
     "audio": (r"(include/rtos|src)/audio/|third_party/minimp3/|tests/audio/", ["audio"], {}),  # MP3 on minimp3
+    "update": (r"(include/rtos|src)/update/", ["update"], {}),  # update files, firmware and package slots
     "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
     "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|web/",  # web/: fcu_net's web app
             ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
