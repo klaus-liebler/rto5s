@@ -118,12 +118,21 @@ if(RTOS_ESP_IDF)
     file(COPY_FILE ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT}.tmp ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT} ONLY_IF_DIFFERENT)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RTOS_ESP32S3_LINKER_SCRIPT}
                  ${idf}/esp_rom/esp32s3/ld/esp32s3.rom.ld)
+    # ... and the same for a RAM-only image (esptool load-ram): the board calibration esp32s3_phy_cal
+    set(RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/esp32s3_wifi_ram.ld)
+    set(RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT} PARENT_SCOPE)
+    file(READ ${RTOS_ESP32S3_RAM_LINKER_SCRIPT} ram_script)
+    file(WRITE ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT}.tmp
+         "/* GENERATED: ${RTOS_ESP32S3_RAM_LINKER_SCRIPT}\n   + ESP-IDF esp_rom/esp32s3/ld/esp32s3.rom.ld */\n${ram_script}\n${rom_symbols}")
+    file(COPY_FILE ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT}.tmp ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT} ONLY_IF_DIFFERENT)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RTOS_ESP32S3_RAM_LINKER_SCRIPT})
     # The radio without the MAC libraries (docs/esp32s3-wifi-open.md, phase 3): the adapter, its
     # stubs and the own PHY (phase 4: no libphy). No heap: without libnet80211/libpp nothing
     # allocates, and without the wraps free() stays newlib's (libstdc++'s operator delete would
     # otherwise keep the libraries' heap in the image).
     add_library(rtos_esp32s3_wifi_radio STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
     target_include_directories(rtos_esp32s3_wifi_radio PUBLIC wifi/include)
+    rtos_board_profile(rtos_esp32s3_wifi_radio)  # PHY calibration data of RTOS_BOARD (adapter.hpp)
     target_link_libraries(rtos_esp32s3_wifi_radio PUBLIC rtos_esp32s3)
     # Phase 4: the PHY is rto5s's own code (wifi/src/phy_*.cpp; wifi/phy/replaced.txt lists the
     # libphy functions and data it replaces). Espressif's libphy is linked only by the
@@ -166,6 +175,7 @@ if(RTOS_ESP_IDF)
     # The same with Espressif's libphy unchanged: the reference of the phase-4 trace check.
     add_library(rtos_esp32s3_wifi_radio_libphy STATIC wifi/src/stubs.cpp wifi/src/regulatory.cpp)
     target_include_directories(rtos_esp32s3_wifi_radio_libphy PUBLIC wifi/include)
+    rtos_board_profile(rtos_esp32s3_wifi_radio_libphy)
     target_link_libraries(rtos_esp32s3_wifi_radio_libphy PUBLIC rtos_esp32s3)
     target_link_libraries(rtos_esp32s3_wifi_radio_libphy INTERFACE -Wl,--start-group
                           ${idf}/esp_phy/lib/esp32s3/libphy.a $<TARGET_FILE:rtos_esp32s3_wifi_radio_libphy>

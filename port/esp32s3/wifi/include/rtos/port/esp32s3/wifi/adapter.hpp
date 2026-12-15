@@ -41,6 +41,7 @@
 #include "rtos/port/esp32s3/wifi/osi_funcs.hpp"
 #include "rtos/port/esp32s3/wifi/phy_init_data.hpp"
 #include "rtos/port/xtensa/port.hpp"
+#include "rtos_board_profile.hpp"  // the build tree's board profile (boards/no_profile: none)
 #include "rtos/sync/message_queue.hpp"
 #include "rtos/sync/event_group.hpp"
 #include "rtos/sync/recursive_mutex.hpp"
@@ -108,7 +109,11 @@ std::uint8_t phy_dig_reg_backup(bool backup, std::uint32_t* mem);
 void phy_param_track_tot(bool wifi, bool ble_154);
 char* get_phy_version_str();
 }
+inline constexpr int phy_rf_cal_none = 1;  // PHY_RF_CAL_NONE: the stored calibration data (board profile)
 inline constexpr int phy_rf_cal_full = 2;  // PHY_RF_CAL_FULL: no stored calibration data (no NVS)
+/// The part of esp_phy_calibration_data_t that the PHY fills: version, MAC, phy_param, checksum
+/// (phy_storage.cpp: the checksum at 0x2F0).
+inline constexpr std::size_t phy_calibration_bytes = 0x2F4;
 
 inline constexpr std::uint32_t osi_blocking = 0xFFFF'FFFF;  // OSI_FUNCS_TIME_BLOCKING
 inline constexpr int esp_ok = 0;
@@ -375,6 +380,14 @@ public:
     /// the PHY (libphy until phase 4, as the libraries' esp_phy_enable), the MAC reset
     /// (wifi_reset_mac) and the Wi-Fi MAC interrupt's route to CPU interrupt 0 (the libraries'
     /// _set_intr). Then mac_init::start() and Datapath::take_over(). After start().
+    /// The calibration data of the last start (esp32s3_phy_cal prints them for the board profile).
+    static std::span<const std::uint8_t> phy_calibration() noexcept {
+        return {reinterpret_cast<const std::uint8_t*>(&phy_cal_data_), phy_calibration_bytes};
+    }
+
+    /// Whether the PHY started from the board profile's calibration data (no calibration).
+    static bool phy_from_profile() noexcept { return phy_from_profile_; }
+
     static void start_radio() noexcept {
         // as the libraries: esp_wifi_init's PHY on (the full calibration) and off at its end,
         // esp_wifi_start's PHY on (phy_wakeup_init: the RX/AGC settings of the wake-up path,
@@ -686,9 +699,24 @@ private:
             log_write(3, "phy_init", "phy_version %s", get_phy_version_str());
             phy_init_param_set(1);  // SOC_PHY_COMBO_MODULE
             static constexpr auto init_data = phy_init_data<Cfg::max_tx_power_dbm>();
-            static esp_phy_calibration_data_t cal_data;  // the PHY keeps its own copy
-            cal_data = {};
-            (void)read_mac(cal_data.mac, 0);
+            // With the board profile's calibration data of this chip (their MAC is the chip's: the
+            // PHY's checksum does not cover the chip, esp_phy compares the MAC itself) the PHY starts
+            // from them without calibrating; register_chipv7_phy still calibrates when their
+            // version or checksum does not fit (it returns 1 then). Another chip: calibration.
+            constexpr auto& stored = rtos::board_profile::esp32s3_phy_calibration;
+            static_assert(stored.size() == 0 || stored.size() == phy_calibration_bytes);
+            phy_cal_data_ = {};
+            (void)read_mac(phy_cal_data_.mac, 0);
+            int cal_mode = phy_rf_cal_full;
+            if constexpr (stored.size() != 0) {
+                if (std::memcmp(stored.data() + offsetof(esp_phy_calibration_data_t, mac), phy_cal_data_.mac,
+                                sizeof phy_cal_data_.mac) == 0) {
+                    std::memcpy(&phy_cal_data_, stored.data(), stored.size());
+                    cal_mode = phy_rf_cal_none;
+                } else {
+                    log_write(2, "phy_init", "board profile %s is of another chip: calibrating", rtos::board_profile::id.data());
+                }
+            }
             // Without this the PHY's initialization switches the USB PHY off (it can lower the
             // Wi-Fi performance): the USB-Serial-JTAG (debugger, console) disappears from the host
             // as soon as the radio starts. ESP-IDF keeps it on by default on the ESP32-S3
@@ -699,7 +727,13 @@ private:
             } else {
                 phy_bbpll_en_usb(true);
             }
-            (void)register_chipv7_phy(init_data.data(), &cal_data, phy_rf_cal_full);
+            const int replaced = register_chipv7_phy(init_data.data(), &phy_cal_data_, cal_mode);
+            phy_from_profile_ = cal_mode == phy_rf_cal_none && replaced == 0;
+            if (cal_mode == phy_rf_cal_none) {  // id: a string literal, null-terminated
+                log_write(replaced != 0 ? 2 : 3, "phy_init", replaced != 0 ? "calibration data of board profile %s rejected: calibrated"
+                                                                           : "calibration data of board profile %s",
+                          rtos::board_profile::id.data());
+            }
             phy_calibrated_ = true;
         } else {
             phy_wakeup_init();
@@ -799,6 +833,8 @@ private:
     alignas(RecursiveMutex<K>) static inline std::byte phy_lock_storage_[sizeof(RecursiveMutex<K>)];
     static inline RecursiveMutex<K>* phy_lock_ = nullptr;
     static inline bool phy_calibrated_ = false;
+    static inline bool phy_from_profile_ = false;
+    static inline esp_phy_calibration_data_t phy_cal_data_{};  // the PHY's copy (it writes MAC and checksum)
     static inline bool phy_on_ = false;
     static inline std::uint64_t pll_tracked_us_ = 0;
     static inline EtsTimer pll_timer_{};

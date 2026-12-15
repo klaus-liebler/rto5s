@@ -83,13 +83,22 @@ def has_ips(openssl: str, crt: pathlib.Path, ip6: list[str]) -> bool:
     return all(ipv6_text(a) in found for a in ip6)
 
 
+def has_ipv4(openssl: str, crt: pathlib.Path) -> bool:
+    text = subprocess.run([openssl, "x509", "-in", str(crt), "-noout", "-ext", "subjectAltName"],
+                          capture_output=True, text=True).stdout
+    return any(t.strip().startswith("IP Address:") and "." in t for t in text.replace("\n", ",").split(","))
+
+
 def server_cert_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, host: str, ip: str,
                       ip6: list[str]) -> bool:
     crt = out / "server.crt"
     if not all((out / f).exists() for f in ("server.crt", "server.der", "server.key.der")):
         return False
+    ip_check = ["-verify_ip", ip] if ip else []
     if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), "-purpose", "sslserver",
-              "-verify_hostname", host, "-verify_ip", ip, str(crt)):
+              "-verify_hostname", host, *ip_check, str(crt)):
+        return False
+    if not ip and has_ipv4(openssl, crt):  # no IPv4 wanted: the certificate must name none
         return False
     if not has_ips(openssl, crt, ip6):
         return False
@@ -107,7 +116,7 @@ def opcua_valid(openssl: str, out: pathlib.Path, ca_crt: pathlib.Path, name: str
     crt = out / f"{name}.crt"
     if not all((out / f).exists() for f in (f"{name}.crt", f"{name}.der", f"{name}.key.der")):
         return False
-    names = ["-verify_hostname", host, "-verify_ip", ip] if host is not None else []
+    names = (["-verify_hostname", host] + (["-verify_ip", ip] if ip else [])) if host is not None else []
     if not ok(openssl, "verify", "-x509_strict", "-CAfile", str(ca_crt), *names, str(crt)):
         return False
     if uri is not None and not has_uri(openssl, crt, uri):
@@ -174,7 +183,8 @@ def main() -> None:
     ap.add_argument("--ca-cert", type=pathlib.Path)
     ap.add_argument("--ca-key", type=pathlib.Path)
     ap.add_argument("--host", default=DEFAULT_HOST, help="DNS name of the device (under .local for rtoosCA2)")
-    ap.add_argument("--ip", default=DEFAULT_IP, help="IPv4 address in the certificates (private range for rtoosCA2)")
+    ap.add_argument("--ip", default=DEFAULT_IP,
+                    help="IPv4 address in the certificates (private range for rtoosCA2); \"\": none (a board on DHCP)")
     ap.add_argument("--ip6", action="append", default=[],
                     help="IPv6 address in the HTTPS certificate (repeatable; fd00::/8 or fe80::/10 for rtoosCA2)")
     ap.add_argument("--opcua-uri", default=DEFAULT_OPCUA_URI, help="OPC UA ApplicationUri of the server")
@@ -183,8 +193,9 @@ def main() -> None:
     args = ap.parse_args()
     openssl, out = args.openssl, args.out
     host, ip = args.host, args.ip
-    san = f"DNS:{host},IP:{ip}" + "".join(f",IP:{ipaddress.IPv6Address(a).compressed}" for a in args.ip6)
-    opcua_san = f"URI:{args.opcua_uri},DNS:{host},IP:{ip}"
+    ip_san = f",IP:{ip}" if ip else ""
+    san = f"DNS:{host}{ip_san}" + "".join(f",IP:{ipaddress.IPv6Address(a).compressed}" for a in args.ip6)
+    opcua_san = f"URI:{args.opcua_uri},DNS:{host}{ip_san}"
     out.mkdir(parents=True, exist_ok=True)
     ca_crt = out / "ca.crt"
 

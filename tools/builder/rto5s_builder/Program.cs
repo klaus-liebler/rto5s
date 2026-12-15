@@ -11,7 +11,7 @@ using FirmwareBuilder.Common;
 using Rto5s.Builder;
 using UniversalRegisterAccess;
 
-BuildStepRunner.Run(args, a => new Rto5sContext(a), typeof(Steps));
+BuildStepRunner.Run(args, a => new Rto5sContext(a), typeof(Steps), typeof(BoardSteps), typeof(Provisioning));
 
 namespace Rto5s.Builder
 {
@@ -135,6 +135,8 @@ namespace Rto5s.Builder
         {
             BuildStepRunner.Invoke(ctx, GenerateRegisterMaps);
             BuildStepRunner.Invoke(ctx, BuildWebApps);  // generates the WebSocket protocols first
+            BuildStepRunner.Invoke(ctx, Provisioning.GenerateBuildInfo);
+            BuildStepRunner.Invoke(ctx, BoardSteps.GenerateBoardProfile);  // with a board: its certificate too
         }
 
         /// <summary>An update file (UpdateFile.cs): --out, --product, --chip, --version, optional
@@ -184,6 +186,7 @@ namespace Rto5s.Builder
         {
             List<string> configure = ["--preset", ctx.Preset];
             if (ctx.BinaryDirOverride is not null) configure.AddRange(["-B", ctx.BinaryDir]);
+            if (Cli.GetOptionalArgValue(ctx.Args, "--board") is { } board) configure.Add($"-DRTOS_BOARD={board}");
             ProcessRunner.RunInherit("cmake", configure, ctx.RootDir);
             if (ctx.BinaryDirOverride is not null)
             {
@@ -206,6 +209,53 @@ namespace Rto5s.Builder
         public string? BinaryDirOverride => Cli.GetOptionalArgValue(Args, "--binary-dir");
         public string BinaryDir => Path.GetFullPath(BinaryDirOverride ?? Path.Combine("build", Preset), RootDir);
         public string GeneratedDir => Path.Combine(BinaryDir, "generated");
+
+        /// <summary>The board archive: --board-archive, else RTOS_BOARD_ARCHIVE, else esp32_boards in
+        /// the OneDrive folder (docs/build-pipeline.md). Board data never go into the repository.</summary>
+        public string BoardArchive => Cli.GetOptionalArgValue(Args, "--board-archive")
+            ?? Environment.GetEnvironmentVariable("RTOS_BOARD_ARCHIVE")
+            ?? Path.Combine(Environment.GetEnvironmentVariable("OneDriveCommercial") ?? Environment.GetEnvironmentVariable("OneDrive")
+                            ?? throw new InvalidOperationException("no board archive: --board-archive or RTOS_BOARD_ARCHIVE"), "esp32_boards");
+
+        /// <summary>The build tree's board: --board, else RTOS_BOARD of its CMakeCache.txt; null: none.</summary>
+        public string? Board => Cli.GetOptionalArgValue(Args, "--board") is { Length: > 0 } b ? b
+            : CacheValue("RTOS_BOARD") is { Length: > 0 } c ? c : null;
+
+        /// <summary>A cache variable as the build tree has it, else as the preset sets it
+        /// (CMakePresets.json with its inherits; $penv{}, $env{}, ${sourceDir}, ${presetName}): the
+        /// builder runs before the first configure.</summary>
+        public string? PresetValue(string name) => CacheValue(name) ?? PresetCacheVariable(Preset, name);
+
+        private string? PresetCacheVariable(string preset, string name)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RootDir, "CMakePresets.json")));
+            var presets = doc.RootElement.GetProperty("configurePresets").EnumerateArray()
+                .ToDictionary(p => p.GetProperty("name").GetString()!, p => p.Clone());
+            string? Find(string n)
+            {
+                if (!presets.TryGetValue(n, out var p)) return null;
+                if (p.TryGetProperty("cacheVariables", out var vars) && vars.TryGetProperty(name, out var v))
+                {
+                    return v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : v.GetProperty("value").GetString();
+                }
+                if (!p.TryGetProperty("inherits", out var inh)) return null;
+                var parents = inh.ValueKind == System.Text.Json.JsonValueKind.String ? [inh.GetString()!] : inh.EnumerateArray().Select(e => e.GetString()!).ToArray();
+                return parents.Select(Find).FirstOrDefault(x => x is not null);
+            }
+            var value = Find(preset);
+            if (value is null) return null;
+            value = System.Text.RegularExpressions.Regex.Replace(value, @"\$p?env\{(\w+)\}", m => Environment.GetEnvironmentVariable(m.Groups[1].Value) ?? "");
+            return value.Replace("${sourceDir}", RootDir).Replace("${presetName}", preset);
+        }
+
+        /// <summary>A cache variable of the build tree (null: no tree yet, or not set).</summary>
+        public string? CacheValue(string name)
+        {
+            var path = Path.Combine(BinaryDir, "CMakeCache.txt");
+            if (!File.Exists(path)) return null;
+            var line = File.ReadLines(path).FirstOrDefault(l => l.StartsWith(name + ":", StringComparison.Ordinal));
+            return line?[(line.IndexOf('=') + 1)..];
+        }
 
         private static string FindRoot()
         {

@@ -104,6 +104,18 @@ if(TARGET rtos_esp32s3_wifi)
     # phase 4: the own PHY functions that only compute, against libphy's on random inputs
     rtos_add_firmware(esp32s3_wifi_phy_diff SOURCES wifi_phy_diff.cpp LIBRARIES rtos_esp32s3_phy_ref rtos_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
+    # the board calibration of the board profile (docs/build-pipeline.md): a RAM image, the builder
+    # loads it with esptool load-ram (CalibrateBoard) and stores its output in the board archive
+    rtos_add_firmware(esp32s3_phy_cal SOURCES phy_cal.cpp LIBRARIES rtos_esp32s3_wifi_radio
+                      LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT})
+    # ... and with test board profiles from the QEMU calibration (tests/esp32s3_profile; the
+    # target's own include path comes before the library's profile): the emulator's chip (the
+    # PHY starts from the data) and another chip (it calibrates)
+    foreach(profile own foreign)
+        rtos_add_firmware(esp32s3_phy_cal_${profile} SOURCES phy_cal.cpp LIBRARIES rtos_esp32s3_wifi_radio
+                          LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_RAM_LINKER_SCRIPT})
+        target_include_directories(esp32s3_phy_cal_${profile} PRIVATE ${PROJECT_SOURCE_DIR}/tests/esp32s3_profile/${profile})
+    endforeach()
     # ... and with Espressif's libphy unchanged: the reference of the phase-4 trace check
     rtos_add_firmware(esp32s3_wifi_radio_libphy SOURCES wifi_radio.cpp LIBRARIES rtos_esp32s3_wifi_radio_libphy rtos_wifi
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
@@ -151,7 +163,7 @@ if(TARGET rtos_esp32s3_wifi)
     # the web device: Wi-Fi, DHCP, mDNS esp32s3.local, HTTPS (built in every tree; without
     # RTOS_WIFI_SSID it reports that and stops). Its certificate (ECDSA P-256, the project CA) lives
     # in the build tree: development keys never go into version control.
-    rtos_certificates(esp32s3_web_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3 HOST esp32s3.local)
+    rtos_certificates(esp32s3_web_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3 HOST esp32s3.local BOARD)
     rtos_add_firmware(esp32s3_wifi_web SOURCES wifi_web.cpp
                       LIBRARIES rtos_esp32s3_wifi rtos_tls rtos_esp32s3_wolfcrypt esp32s3_web_certs
                       LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
@@ -189,6 +201,7 @@ if(TARGET rtos_esp32s3_wifi)
                           LINKER_SCRIPT ${RTOS_ESP32S3_WIFI_LINKER_SCRIPT})
         rtos_generated(${target} web/protocol)
         rtos_generated(${target} web/apps/webmanager EMBED)
+        rtos_build_info(${target})  # firmware version and date on the system page
         rtos_esp32s3_slots_image(${target})
     endforeach()
     # ... with the bench network of the build tree stored at the first start (board test)
@@ -227,6 +240,11 @@ if(TARGET rtos_esp32s3_wifi)
             ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_WIFI_TX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_own_scan_tx.pcap")
         # the radio without the MAC libraries against the same model (with the MAC's reset values
         # measured on the board, among them the stale RX list in MAC 0x088)
+        foreach(variant phy_cal phy_cal_own phy_cal_foreign)
+            add_test(NAME esp32s3_${variant}_qemu
+                     COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_${variant}>/esp32s3_${variant}.flash.bin
+                             --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 120)
+        endforeach()
         add_test(NAME esp32s3_wifi_radio_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_radio>/esp32s3_wifi_radio.flash.bin
                          --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
@@ -243,13 +261,18 @@ if(TARGET rtos_esp32s3_wifi)
         add_test(NAME esp32s3_wifi_phy_diff_qemu
                  COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_wifi_phy_diff>/esp32s3_wifi_phy_diff.flash.bin
                          --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --timeout 150)
-        add_test(NAME esp32s3_wifi_phy_trace_qemu
-                 COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_phy_trace_check.py
-                         $<TARGET_FILE_DIR:esp32s3_wifi_radio_libphy>/esp32s3_wifi_radio_libphy.flash.bin
-                         $<TARGET_FILE_DIR:esp32s3_wifi_radio>/esp32s3_wifi_radio.flash.bin
-                         ${RTOS_QEMU_ESP32} ${CMAKE_CURRENT_BINARY_DIR}/phy_trace)
-        set_tests_properties(esp32s3_wifi_phy_trace_qemu PROPERTIES
-            FIXTURES_REQUIRED esp32s3_wifi_frames
-            ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_RADIO_FILL=61")
+        # without a board profile only: it compares the start with the full calibration (with a
+        # profile's data the PHY state stays equal, but the MAC's register accesses during the scan
+        # shift with the shorter start, QEMU 2026-12-15)
+        if(RTOS_BOARD STREQUAL "")
+            add_test(NAME esp32s3_wifi_phy_trace_qemu
+                     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/wifi_phy_trace_check.py
+                             $<TARGET_FILE_DIR:esp32s3_wifi_radio_libphy>/esp32s3_wifi_radio_libphy.flash.bin
+                             $<TARGET_FILE_DIR:esp32s3_wifi_radio>/esp32s3_wifi_radio.flash.bin
+                             ${RTOS_QEMU_ESP32} ${CMAKE_CURRENT_BINARY_DIR}/phy_trace)
+            set_tests_properties(esp32s3_wifi_phy_trace_qemu PROPERTIES
+                FIXTURES_REQUIRED esp32s3_wifi_frames
+                ENVIRONMENT "ESP32S3_WIFI_RX_PCAP=${CMAKE_CURRENT_BINARY_DIR}/wifi_beacon.pcap;ESP32S3_RADIO_FILL=61")
+        endif()
     endif()
 endif()

@@ -85,11 +85,53 @@ with `FirmwareBuilder.DisplayFonts` and checked in so that rto5s builds without 
    minified now (9.6 KB -> 7.5 KB, 3.0 KB Brotli). `net_renode` 63/63.
    Open: a Lit/TypeScript base app instead of the plain page; sensact and labathome take the
    plugin from rto5s instead of `npm-packages`.
-4. **Board profile pipeline:** `builder board read`, `RTOS_BOARD`, `board_profile.hpp` with the
-   identity part; ESP32-S3 eFuse/calibration sections as soon as the Wi-Fi thread defines them.
-5. **Generic steps from the FCU builder** that every rto5s firmware needs (device certificate
-   from the project CA, git/version constants, web credentials) become `rtos_*` functions; the
-   FCU builder keeps only what is FCU-specific (labels, DFU, Renode board, flashing).
+4. **Board profile** (done 2026-12-15; board run pending): builder steps in
+   `tools/builder/rto5s_builder/BoardProfile.cs`.
+   - `ReadBoard --port COMx`: `esptool flash-id` and `espefuse summary` into the board archive
+     (`<archive>/<id>/board_info.json`, `efuse_summary.json`; id as sensact's,
+     `<last 6 hex>_<MAC>`). Archive: `--board-archive`, else `RTOS_BOARD_ARCHIVE`, else
+     `<OneDrive>\esp32_boards`.
+   - `CalibrateBoard --port COMx --preset esp32s3`: loads `esp32s3_phy_cal` into RAM
+     (`tools/esp32s3_ramrun.py`, nothing flashed), which starts the PHY with the full calibration
+     and prints its calibration data (`PHYCAL` lines); stored as `esp32s3_phy.json` (the 0x2F4
+     bytes the PHY fills - version, MAC, `phy_param`, checksum - and some decoded values for
+     people). `--qemu` does the same in Espressif's QEMU.
+   - `GenerateBoardProfile` (part of `Generate` when the tree has a board: `--board <id>`, which
+     `Compile` passes on as `-DRTOS_BOARD`, or `RTOS_BOARD` in its cache):
+     `generated/board/rtos_board_profile.hpp` - id, hostname, MAC, the web account's record (5),
+     the PHY calibration data. Without a board `boards/no_profile/rtos_board_profile.hpp` (same
+     names, empty) is used. CMake: `rtos_board_profile(<target>)` (`cmake/rtos_generated.cmake`).
+   - The firmware (`adapter.hpp`, `phy_enable`): with calibration data whose MAC is the chip's,
+     the PHY starts from them (mode "stored data", no calibration); on another chip, or with
+     data the PHY rejects (version, checksum), it calibrates and logs a warning. The MAC
+     comparison is the adapter's own: the PHY's checksum covers the data, not the chip (its MAC
+     is only copied in) - without it another board's valid profile was taken. Regression tests
+     in QEMU: `esp32s3_phy_cal_own_qemu` (the emulator's data: start from them),
+     `esp32s3_phy_cal_foreign_qemu` (another chip's: calibrates); profiles in
+     `tests/esp32s3_profile` (emulator data, not a board's).
+   - `esp32s3_wifi_phy_trace_qemu` runs only without a board: with a profile's data the PHY state
+     stays equal to libphy's, but the MAC's register accesses during the scan shift with the
+     shorter start.
+   - Not done: leaving the calibration code out of profile builds (the 15 KB): the fallback on
+     another chip needs it; a build option for that comes when a product wants the flash.
+5. **Generic steps from the FCU builder** (done 2026-12-15; `Provisioning.cs`):
+   - `GenerateBuildInfo` (every `Generate`): `generated/build_info/rtos_build_info.hpp` -
+     `git describe --tags --always --dirty`, commit, dirty, commit date (no build time: the same
+     commit builds the same image). CMake: `rtos_build_info(<target>)`; the web manager shows it
+     on its system page.
+   - `GenerateBoardCertificate` (with a board): HTTPS and OPC UA certificates for
+     `<hostname>.local` (no IP: a board gets its address by DHCP; `make_certs.py --ip ""`),
+     signed by the project CA (`RTOS_CA_CERT`, read from the preset when the tree has no cache
+     yet), kept in `<archive>/<id>/rto5s_certificates` and issued again only when they expire or
+     their names change; `rtos_certificates(... BOARD)` embeds them instead of the development
+     certificate (`esp32s3_web_certs`).
+   - Web credentials (with a board): the board's one-time password in `board_info.json`
+     (`webAdminPassword`, created once and printed for the label), in the profile only as
+     PBKDF2-HMAC-SHA256 record (`web_admin_*`, 6000 iterations, salt from board and password).
+   - The development certificates of the emulator and test trees (`certs/`, the esp32s3 demo
+     certificates) stay as they are: `make_certs.py` at configure; they are test data of those
+     trees, not a board's.
+   - Labels, DFU, the Renode board and flashing stay in the FCU's builder.
 
 ## Decisions (Klaus, 2026-12-14)
 

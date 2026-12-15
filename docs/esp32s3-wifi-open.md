@@ -190,6 +190,10 @@ Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296),
   the profile's at start; on a different chip it calibrates at run time if the calibration code
   is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
   parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
+  Done (2026-12-15, docs/build-pipeline.md step 4): `esp32s3_phy_cal` (RAM image) prints the
+  calibration data, the builder stores and renders them, `phy_enable` starts from them when their
+  MAC is the chip's, else calibrates (the code stays linked for that fallback). Not done: the
+  calibration code left out of profile builds.
 - Done (2026-12-15): the firmware links no libphy; every libphy function and datum it used is
   own code (193 symbols in `port/esp32s3/wifi/phy/replaced.txt`). libphy remains only in the
   references: `esp32s3_wifi_radio_libphy` (trace check), `esp32s3_wifi_net_libphy` (board A/B)

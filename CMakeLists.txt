@@ -83,13 +83,24 @@ set(RTOS_TOOLS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools)
 set(RTOS_OPCUA_CA_CERT "$ENV{RTOS_OPCUA_CA_CERT}" CACHE FILEPATH "OPC UA CA certificate (PEM, RSA)")
 set(RTOS_OPCUA_CA_KEY "$ENV{RTOS_OPCUA_CA_KEY}" CACHE FILEPATH "OPC UA CA private key (PEM); only read by openssl")
 
-# rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [IP6 <address>...] [OPCUA_URI <uri>])
+# rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [IP6 <address>...] [OPCUA_URI <uri>] [BOARD])
 # Creates/refreshes the HTTPS (ECDSA P-256) and OPC UA (RSA-2048) certificates of a device in
 # <dir> (development only: the keys are not encrypted - keep <dir> out of version control)
 # and an INTERFACE target <target> whose users can #embed "server.der", "server.key.der",
 # "opcua.der", "opcua.key.der", "opcua_chain.der" (sent after the OPC UA certificate) and "ca.der".
+# BOARD: in a build tree with a board (RTOS_BOARD) the board's certificates instead, for
+# <hostname>.local, which the builder issued (GenerateBoardCertificate, generated/board/certs).
 function(rtos_certificates target)
-    cmake_parse_arguments(C "" "DIR;HOST;IP;OPCUA_URI" "IP6" ${ARGN})
+    cmake_parse_arguments(C "BOARD" "DIR;HOST;IP;OPCUA_URI" "IP6" ${ARGN})
+    if(C_BOARD AND NOT RTOS_BOARD STREQUAL "")
+        set(board_certs ${CMAKE_BINARY_DIR}/generated/board/certs)
+        if(NOT EXISTS ${board_certs}/server.der)
+            message(FATAL_ERROR "${target}: no certificate of board ${RTOS_BOARD} - run: dotnet run --project tools/builder/rto5s_builder -- Generate --preset <preset> --binary-dir ${CMAKE_BINARY_DIR} --board ${RTOS_BOARD}")
+        endif()
+        add_library(${target} INTERFACE)
+        target_compile_options(${target} INTERFACE --embed-dir=${board_certs})
+        return()
+    endif()
     set(args)
     if(RTOS_CA_CERT AND EXISTS "${RTOS_CA_CERT}" AND EXISTS "${RTOS_CA_KEY}")
         list(APPEND args --ca-cert "${RTOS_CA_CERT}" --ca-key "${RTOS_CA_KEY}")
