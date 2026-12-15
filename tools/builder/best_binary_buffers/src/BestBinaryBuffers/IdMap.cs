@@ -54,7 +54,7 @@ public sealed class IdMap
 			"# One entry per line: <kind> <name> <id>",
 		};
 		lines.AddRange(insertionOrder.Select(key => $"{key} {ids[key]}"));
-		File.WriteAllLines(path, lines);
+		File.WriteAllText(path, string.Join("\n", lines) + "\n");  // LF on every OS (.gitattributes)
 	}
 
 	private int NextIdFor(string kindPrefix) =>

@@ -133,8 +133,7 @@ namespace Rto5s.Builder
         public static void Generate(Rto5sContext ctx)
         {
             BuildStepRunner.Invoke(ctx, GenerateRegisterMaps);
-            BuildStepRunner.Invoke(ctx, GenerateWsProtocol);
-            BuildStepRunner.Invoke(ctx, BuildWebApps);
+            BuildStepRunner.Invoke(ctx, BuildWebApps);  // generates the WebSocket protocols first
         }
 
         /// <summary>Generate, then configure and build with CMake.</summary>
