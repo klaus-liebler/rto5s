@@ -59,6 +59,12 @@ public:
 
     /// How long the 4-way handshake may take after the association before the link gives up.
     static constexpr std::uint32_t handshake_timeout_ms = 5000;
+    /// How long the link waits after message 4 before it reports up (and the stack sends). The AP
+    /// installs its pairwise key only once message 4 has arrived; a protected frame right behind
+    /// message 4 can reach it before that and is dropped (board against an AVM AP, 2026-12-15: the
+    /// DHCP discover 2 ms after message 4 went unanswered in 4 of 5 joins, the client's retry
+    /// came 3 s later). Frames received meanwhile are delivered.
+    static constexpr std::uint32_t key_settle_ms = 100;
     static constexpr std::size_t max_frame = 1600;
 
     Link(Radio& radio, Pool& pool, const MacAddress& own, Clock clock, RandomFill random) noexcept
@@ -130,13 +136,20 @@ public:
         if (state_ == State::joining && station_.state() == Station<Radio>::State::failed) {
             state_ = State::failed;
         }
-        if (state_ == State::handshake && now - associated_at_ >= handshake_timeout_ms) {
+        if (state_ == State::handshake && pairwise_.valid() && now - keys_at_ >= key_settle_ms) {
+            state_ = State::up;
+        }
+        if (state_ == State::handshake && !pairwise_.valid() && now - associated_at_ >= handshake_timeout_ms) {
             ++stats_.handshake_failures;
             leave();
             state_ = State::failed;
         }
     }
     [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        if (state_ == State::handshake && pairwise_.valid()) {
+            const std::uint32_t at = keys_at_ + key_settle_ms;
+            return at == 0 ? 1 : at;
+        }
         if (state_ == State::joining || state_ == State::handshake) {
             const std::uint32_t at = clock_() + Station<Radio>::timeout_ms / 4;
             return at == 0 ? 1 : at;
@@ -197,7 +210,7 @@ private:
             on_eapol(d->payload, was_protected);
             return;
         }
-        if (state_ != State::up || d->ethertype == 0) {
+        if ((state_ != State::up && !(state_ == State::handshake && pairwise_.valid())) || d->ethertype == 0) {
             return;
         }
         deliver(*d);
@@ -242,7 +255,7 @@ private:
         if (!pairwise_.valid()) {  // message 4 is out: the keys go in (12.7.6.5)
             pairwise_ = CcmpKey(std::span<const std::uint8_t, 16>(supplicant_.pairwise().tk), 0, 0);
             install_group();
-            state_ = State::up;
+            keys_at_ = clock_();  // up after key_settle_ms (service())
         } else if (supplicant_.group_updates() != updates) {
             install_group();
             ++stats_.group_rekeys;
@@ -317,6 +330,7 @@ private:
     bool rsn_ = false;
     State state_ = State::idle;
     std::uint32_t associated_at_ = 0;
+    std::uint32_t keys_at_ = 0;  // message 4 out, keys in
     Supplicant supplicant_;
     CcmpKey pairwise_;
     CcmpKey group_;

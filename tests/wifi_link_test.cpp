@@ -146,6 +146,9 @@ struct WifiLink : ::testing::Test {
         ASSERT_EQ(radio.sent.size(), 4u);
         EXPECT_EQ(radio.sent[3][1] & 0x40, 0);  // message 4 goes out before the keys are in
         EXPECT_EQ(body(radio.sent[3]), m4);
+        EXPECT_FALSE(link.link_up());  // the AP's key goes in first (key_settle_ms)
+        now_ms += Link::key_settle_ms;
+        link.service();
         EXPECT_TRUE(link.link_up());
     }
 
@@ -255,6 +258,44 @@ TEST_F(WifiLink, RepeatedMessage3) {
     EXPECT_FALSE(link.receive());
     EXPECT_EQ(link.stats().rx_undecryptable, 1u);
     EXPECT_TRUE(link.link_up());
+}
+
+TEST_F(WifiLink, FirstFrameWaitsForTheApsKey) {
+    // Regression (board against an AVM AP, 2026-12-15): the link reported up as soon as message 4
+    // was out, so the DHCP discover followed 2 ms behind it, protected with the new key, before
+    // the AP had installed its key: dropped, and the client's retry came 3 s later (4 of 5
+    // joins). Now the link stays down for key_settle_ms (the stack sends nothing), frames from
+    // the AP are delivered meanwhile, and the handshake timeout no longer applies.
+    ASSERT_TRUE(link.join(bss, pmk));
+    radio.inbox.push_back(management(0xB0, {0, 0, 2, 0, 0, 0}));
+    radio.inbox.push_back(management(0x10, {0x31, 0x04, 0, 0, 0x01, 0xC0}));
+    (void)link.receive();
+    radio.inbox.push_back(from_ap(spa, aa, w::ethertype_eapol, m1));
+    (void)link.receive();
+    now_ms += Link::handshake_timeout_ms - 50;  // message 3 late in the handshake time
+    radio.inbox.push_back(from_ap(spa, aa, w::ethertype_eapol, m3));
+    (void)link.receive();
+    ASSERT_EQ(radio.sent.size(), 4u);  // message 4
+    EXPECT_FALSE(link.link_up());
+    EXPECT_EQ(link.next_deadline(), now_ms + Link::key_settle_ms);
+
+    net::PacketRef out = pool.allocate(0);
+    out->append(std::as_bytes(std::span<const std::uint8_t>(Bytes(20, 0))));
+    EXPECT_TRUE(link.transmit(std::move(out)));  // the stack does not send while down; if it does, the frame is dropped
+    EXPECT_EQ(radio.sent.size(), 4u);
+
+    const w::MacAddress host{0x0A, 0, 0, 0, 0, 0x07};
+    radio.inbox.push_back(sealed(tk, 1, 0, from_ap(spa, host, 0x0800, {1, 2, 3})));
+    EXPECT_TRUE(link.receive());  // the AP's frames arrive meanwhile
+
+    now_ms += Link::key_settle_ms - 1;
+    link.service();
+    EXPECT_FALSE(link.link_up());
+    EXPECT_EQ(link.state(), Link::State::handshake);  // past the handshake timeout, but the keys are in
+    now_ms += 1;
+    link.service();
+    EXPECT_TRUE(link.link_up());
+    EXPECT_EQ(link.stats().handshake_failures, 0u);
 }
 
 TEST_F(WifiLink, HandshakeTimesOut) {
