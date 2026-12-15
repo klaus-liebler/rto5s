@@ -33,12 +33,24 @@ the DAC up in its range table and reads past it for any other value.
 ESP32S3_RADIO_FILL (tools/wifi_phy_trace_check.py): bits 0..4 start the PHY's digital register
 blocks with a pattern of their address; bit 5 makes the measurements vary in a fixed
 pseudo-random sequence: the SAR result words, the TX DC comparator bits, and the IQ/DC
-estimation (FE 0x148..0x164, shaped like sums over the sample count of FE 0x144).
+estimation (FE 0x148..0x164, shaped like sums over the sample count of FE 0x144). The power
+detector's word (SAR word 1) follows the TX tone (FE 0x040: level, attenuation in 0.25 dB) and
+the TX capacitors (I2C block 107), and reads the detector's zero or reference when its reference
+register (ANA 0x05C) is 0 or 0x5555, so that the TX power control and the TX capacitor search
+converge as on the hardware.
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
 +++ b/hw/xtensa/esp32s3.c
-@@ -41,6 +41,9 @@
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include <math.h>
+ #include "qemu/log.h"
+ #include "qemu/error-report.h"
+ #include "qemu/units.h"
+@@ -41,6 +42,9 @@
  #include "sysemu/blockdev.h"
  #include "sysemu/block-backend.h"
  #include "exec/exec-all.h"
@@ -48,7 +60,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #include "net/net.h"
  #include "elf.h"
  
-@@ -171,6 +174,15 @@
+@@ -171,6 +175,15 @@
  #define ESP32S3_ANA_BBPLL_STOP_HIGH BIT(2)
  #define ESP32S3_ANA_BBPLL_STOP_LOW  BIT(3)
  #define ESP32S3_ANA_BBPLL_CAL_DONE  BIT(24)
@@ -64,7 +76,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  
  typedef struct Esp32s3SocState {
      /*< private >*/
-@@ -231,8 +243,21 @@
+@@ -231,8 +244,21 @@
       * 8-bit registers (BBPLL, digital LDOs, ...), addressed by block id and register */
      uint32_t ana_i2c_regs[ESP32S3_ANA_I2C_SIZE / 4];
      uint8_t ana_slave[256][256];
@@ -86,7 +98,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  } Esp32s3SocState;
  
  
-@@ -755,7 +780,434 @@
+@@ -755,7 +781,434 @@
  }
  
  
@@ -522,7 +534,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -764,6 +1216,24 @@
+@@ -764,6 +1217,45 @@
          if (ana == ESP32S3_ANA_CONF0 && (r & ESP32S3_ANA_BBPLL_STOP_LOW) && !(r & ESP32S3_ANA_BBPLL_STOP_HIGH)) {
              r |= ESP32S3_ANA_BBPLL_CAL_DONE;
          }
@@ -543,11 +555,32 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +        if ((s->radio_fill & 0x20) && ana >= 0x080 && ana < 0x0A0) {
 +            s->sar_seq = s->sar_seq * 1103515245u + 12345u;
 +            r = (r & ~0x1FFFu) | ((s->sar_seq >> 16) & 0x1FFFu);
++            /* The power detector's word (1) follows the TX tone (FE 0x040: bits 0..9 level / 4,
++             * bits 10..17 -attenuation in 0.25 dB) and the TX capacitors (I2C block 107 register
++             * 1 bits 0..3, register 2 bits 0..3 and 4..7; best at 9, 12, 6), with a little noise:
++             * the TX power control and TX capacitor searches then converge as on the hardware.
++             * The detector's reference register (0x6000E05C bits 0..15) selects its zero (0) and
++             * its reference (0x5555) instead of the tone */
++            if (ana == 0x084) {
++                const uint32_t tone = *esp32s3_radio_reg(s, 0x60006040);
++                const unsigned level = tone & 0x3FFu;
++                const unsigned atten = (0x100u - ((tone >> 10) & 0xFFu)) & 0xFFu;
++                const uint8_t *cap = s->ana_slave[107];
++                const int dist = abs((cap[1] & 0xF) - 9) + abs((cap[2] & 0xF) - 12) + abs((cap[2] >> 4) - 6);
++                const double gain = (dist < 22 ? 48 - 2 * dist : 4) / 48.0;
++                const double amp = level * 64.0 * gain * pow(2.0, -(double)atten / 24.0);
++                const uint32_t reference = s->ana_i2c_regs[0x05C / 4] & 0xFFFFu;
++                const unsigned noise = (s->sar_seq >> 16) & 0xFu;
++                const unsigned v = reference == 0 ? 300u + noise
++                                   : reference == 0x5555u ? 900u + noise
++                                   : 300u + (unsigned)amp + noise;
++                r = (r & ~0x1FFFu) | (v > 0x1FFFu ? 0x1FFFu : v);
++            }
 +        }
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1258,54 @@
+@@ -788,6 +1280,59 @@
          }
          return r;
      }
@@ -577,8 +610,10 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +                    const int64_t x = (ESP32S3_IQ_RAND() & 1) ? -x_size : x_size;
 +                    const int64_t y_size = 512 + ESP32S3_IQ_RAND() % 3584;
 +                    const int64_t y = (ESP32S3_IQ_RAND() & 1) ? -y_size : y_size;
-+                    const int64_t e1 = (int64_t)(ESP32S3_IQ_RAND() % 257) - 128;
-+                    const int64_t e2 = (int64_t)(ESP32S3_IQ_RAND() % 257) - 128;
++                    /* the mismatch up to 1/32 of the correlations: a phase and gain error
++                     * within the correction's range (+-31) */
++                    const int64_t e1 = (int64_t)(ESP32S3_IQ_RAND() % (x_size / 16 + 1)) - x_size / 32;
++                    const int64_t e2 = (int64_t)(ESP32S3_IQ_RAND() % (y_size / 16 + 1)) - y_size / 32;
 +                    s->iq_est[0] = (uint32_t)((x + e1) * m);   /* 0x148 */
 +                    s->iq_est[1] = (uint32_t)((y + e2) * m);   /* 0x14C */
 +                    s->iq_est[2] = (uint32_t)((-y + e2) * m);  /* 0x150 */
@@ -588,7 +623,10 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +                    const int64_t di = di_full >> (ESP32S3_IQ_RAND() % 4);
 +                    const int64_t dq_full = (int64_t)(ESP32S3_IQ_RAND() % 127) - 63;
 +                    const int64_t dq = dq_full >> (ESP32S3_IQ_RAND() % 4);
-+                    const int64_t extra = ESP32S3_IQ_RAND() % 4096;
++                    /* the noise power: 0..51 dB, so that the calibrations' power limits
++                     * (35, 45, 47 dB) are crossed both ways */
++                    const unsigned bits = ESP32S3_IQ_RAND() % 17;
++                    const int64_t extra = ((int64_t)1 << bits) + ESP32S3_IQ_RAND() % (1u << bits);
 +                    s->iq_est[5] = (uint32_t)(di * 64 * n);                         /* 0x15C */
 +                    s->iq_est[6] = (uint32_t)(dq * 64 * n);                         /* 0x160 */
 +                    s->iq_est[7] = (uint32_t)((di * di + dq * dq + extra) * n / 8);  /* 0x164 */
@@ -602,7 +640,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1313,7 @@
+@@ -795,7 +1340,7 @@
  }
  
  
@@ -611,7 +649,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -843,12 +1361,121 @@
+@@ -843,12 +1388,121 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -733,7 +771,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -1042,6 +1669,7 @@
+@@ -1042,6 +1696,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);

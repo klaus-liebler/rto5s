@@ -175,3 +175,36 @@ TEST(Esp32s3WifiPhy, RxGainTables) {
     EXPECT_EQ(entry(t0, 19), 0x8428u);  // gain 12: VGA step 2 (code 5 * 8), fine step 0
     EXPECT_EQ(entry(t0, 87), 0xFEEAu);
 }
+
+// libphy's tsens_dac_to_index / tsens_dac_cal_new / ram_temp_to_power, recomputed from the
+// disassembly's branches (docs/esp32s3-wifi-hw/phy.md, "Temperature sensor")
+TEST(Esp32s3WifiPhy, TemperatureSensorRanges) {
+    using namespace rtos::port::esp32s3::wifi::phy_format;
+    EXPECT_EQ(tsens_index(15), 2);
+    EXPECT_EQ(tsens_index(5), 0);
+    EXPECT_EQ(tsens_index(10), 4);
+    EXPECT_EQ(tsens_index(0), 5);
+    EXPECT_EQ(tsens_range(5).dac, 15);
+    EXPECT_EQ(tsens_dac(25, 2).dac, 15);
+    EXPECT_TRUE(tsens_dac(25, 2).keep);
+    EXPECT_TRUE(tsens_dac(80, 2).keep);
+    EXPECT_EQ(tsens_dac(81, 2).dac, 7);
+    EXPECT_EQ(tsens_dac(80, 3).dac, 7);
+    EXPECT_EQ(tsens_dac(79, 3).dac, 15);
+    EXPECT_EQ(tsens_dac(100, 1).dac, 7);
+    EXPECT_TRUE(tsens_dac(100, 1).keep);
+    EXPECT_EQ(tsens_dac(100, 2).dac, 5);
+    EXPECT_EQ(tsens_dac(-9, 4).dac, 10);
+    EXPECT_TRUE(tsens_dac(-9, 4).keep);
+    EXPECT_EQ(tsens_dac(-9, 0).dac, 15);
+    EXPECT_EQ(tsens_dac(-10, 0).dac, 11);
+    EXPECT_EQ(tsens_dac(-29, 0).dac, 11);
+    EXPECT_EQ(tsens_dac(-30, 0).dac, 10);
+    EXPECT_FALSE(tsens_dac(-30, 0).keep);
+    EXPECT_EQ(temp_to_power(30, 20), 2);
+    EXPECT_EQ(temp_to_power(24, 20), 0);
+    EXPECT_EQ(temp_to_power(20, 20), 0);
+    EXPECT_EQ(temp_to_power(13, 20), -1);
+    EXPECT_EQ(temp_to_power(-28, 20), -12);
+    EXPECT_EQ(temp_to_power(-32, 20), -14);
+}

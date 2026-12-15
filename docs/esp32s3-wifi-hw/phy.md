@@ -393,3 +393,67 @@ register 6, bits 0..3) and looks it up in its five-entry range table (`tsens_dac
 0, 7 -> 1, 15 -> 2, 11 -> 3, 10 -> 4, else 5). Any other DAC value indexes past the table, so the
 result depends on what the linker put behind it. The board reads 0x2F (DAC 15) before any software
 writes it; the QEMU model starts with that value (patch 0037). The own code will bound the index.
+
+## TX power control
+
+`phy_pwctrl.cpp`. The QEMU model's power detector follows the TX tone and the TX capacitors
+(patch 0037), so that the searches below converge in the trace check. Each calibration runs once (a flag in phy_param 0x120) in pbus debug mode
+(`txcal_debuge_mode` ... `txcal_work_mode`), with the TX tone (`start_tx_tone_step(1, level,
+attenuation)`).
+
+- `pwdet_ref_code(level)`: the power detector's zero and reference: the reference register
+  (0x6000E05C bits 0..15) at 0, the SAR reading (`get_tone_sar_dout(4)`) into phy_param 0x0DA; at
+  0x5555 into 0x0DC; the register is left at 0xAAAA. `pwdet_code_cal` (flag bit 24) runs it at 80.
+- `tx_cap_init` (flag bit 18): at the channels 1, 6 and 11 the three TX capacitor stages (I2C block
+  107: register 1 bits 0..3, register 2 bits 0..3 and 4..7) start at 10, 13 and 4; at channel 1
+  `get_power_atten(128, 80, 40, 224)` gives the attenuation; `rfcal_txcap` per channel into
+  phy_param 0x158 (three per channel).
+- `rfcal_txcap(level, attenuation, debug, out)`: each stage from 15 (stage 2: 7) down: the value
+  with the highest SAR reading (`get_tone_sar_dout(1)`) wins; the search stops when a lower value
+  reads more than 20 below the best.
+- `tx_pwctrl_init` (flag bit 20): channel 1 with its TX capacitors (ROM `set_txcap_reg`),
+  `pwdet_ref_code(80)`, start attenuation 80 (phy_param 0x0D8); unless phy_param 0x204 bits 0..3
+  are 1, `tx_pwctrl_init_cal(0)` into phy_param 0x16F (offsets), 0x175 (base) and 0x172; then the
+  channel is 11.
+- `tx_pwctrl_init_cal(mode, offsets, base, steps)`: mode 0 (Wi-Fi) the tone at 128 to 40 dB with
+  each channel's TX capacitors, else (Bluetooth) at 32 to 6 dB with channel 6's; per channel 1, 6,
+  11 one `rfcal_pwrctrl` for 56 dB from the previous result (phy_param 0x0D8 = reference + the
+  result). If the first offset is outside 8..28 (else 12..40), all three move by its distance from
+  15 (19), limited to +-40 (ROM `get_data_sat`), and the base is 56 + that; else 56.
+- `rfcal_pwrctrl(level, targets, count, reference, out, offset, attenuation, debug)`: for each
+  target from the last, the attenuation (0..100) at which the tone gives the target power: the
+  mean of two `get_power_db(offset)`, (a + b + 4) >> 3, at least 0. At most ten steps from the
+  attenuation plus the accumulated differences of the targets; the error (limited to +-24) adds to
+  the correction, beyond +-2 only 3/4 of it. Done when the error is 0 after the first step, goes
+  from +1 to -1, was 0 before, or the attenuation is at 0 with too little power or at 100 with too
+  much. `out` = attenuation - reference, at least -24.
+
+## Temperature sensor
+
+`phy_tsens.cpp`. SENS SAR_TSENS_CTRL (0x60008850, ESP-IDF `temperature_sensor_ll.h`): bits 22..23
+power, bit 24 dump out, bits 0..7 the reading; the range is the DAC in I2C_SAR_ADC (block 0x69)
+register 6 bits 0..3. libphy's range table is ESP-IDF's `temperature_sensor_attributes`:
+
+| Index | Offset | DAC | Range (°C) |
+|---|---|---|---|
+| 0 | -2 | 5 | 50..125 |
+| 1 | -1 | 7 | 20..100 |
+| 2 | 0 | 15 | -10..80 |
+| 3 | 1 | 11 | -30..50 |
+| 4 | 2 | 10 | -40..20 |
+
+- `tsens_read_init_new`: SENS 0x034 bit 22, SENS 0x904 bits 31 and 29, power on, dump out off.
+- `ram_tsens_temp_read_new`: the DAC's index into phy_param 0x0AA, the code (`ram_tsens_code_read`
+  through the ROM table: dump out set and cleared, then bits 0..7, read after the clear), ROM
+  `code_to_temp(code, offset)`, then `tsens_dac_cal_new(temperature, index)`: the range's DAC if it
+  covers the temperature, else (written) 5 above 99, 7 above 79, 15 from -9, 11 from -29, 10 below.
+  libphy answers index 5 for a DAC outside the table and reads past it; the own code uses the
+  reset range (index 2) instead. The table, the range choice and `ram_temp_to_power` are
+  `constexpr` in `phy_format.hpp` (host test `Esp32s3WifiPhy.TemperatureSensorRanges`): QEMU runs at
+  room temperature and never changes the range.
+- `ram_tsens_temp_read`: a reading into phy_param 0x092.
+- `get_temp_init(first, no_track)`: a reading; the reference temperature (phy_param 0x20A) from
+  0x206 if phy_param 0x204 is 17, else from the reading when `no_track`; reference and reading into
+  0x2C4/0x2C6 and 0x096/0x094.
+- `ram_temp_to_power(now, reference)`: above the reference the difference / 5, else / 4 (both
+  towards zero), one less below -12.

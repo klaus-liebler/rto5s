@@ -111,4 +111,73 @@ inline constexpr RxGainStages rx_stages_0 = {{0xA0, 0x84, 0x8E, 0xE8, 0xEE, 0xD2
                                              {7, 13, 10, 5, 12, 8, 5, 9},
                                              {0, 0, 0, 0, 0, 0, 4, 4, 8}};
 
+/// One of the temperature sensor's five ranges (docs/esp32s3-wifi-hw/phy.md, "Temperature
+/// sensor"): the offset for ROM `code_to_temp`, the DAC (I2C_SAR_ADC register 6 bits 0..3) and
+/// the temperatures it covers - libphy's `phy_tsens_attribute`, ESP-IDF's
+/// `temperature_sensor_attributes`.
+struct TsensRange {
+    std::int8_t offset;
+    std::uint8_t dac;
+    std::int16_t min;
+    std::int16_t max;
+};
+inline constexpr std::array<TsensRange, 5> tsens_ranges = {{
+    {-2, 5, 50, 125},
+    {-1, 7, 20, 100},
+    {0, 15, -10, 80},
+    {1, 11, -30, 50},
+    {2, 10, -40, 20},
+}};
+
+/// The range index of DAC value `dac`; 5 for a value that is none of the five.
+constexpr std::uint8_t tsens_index(std::uint8_t dac) {
+    for (std::uint8_t i = 0; i < tsens_ranges.size(); ++i) {
+        if (tsens_ranges[i].dac == dac) {
+            return i;
+        }
+    }
+    return 5;
+}
+
+/// The range of `index`. libphy reads past its table for index 5; here that is the reset range
+/// (DAC 15, the board's value before any software writes it).
+constexpr const TsensRange& tsens_range(unsigned index) { return tsens_ranges[index < 5 ? index : 2]; }
+
+/// The DAC for `temperature` measured in range `index`: that range's if it covers the
+/// temperature (`keep`), else 5 above 99, 7 above 79, 15 from -9, 11 from -29, 10 below.
+struct TsensDac {
+    std::uint8_t dac;
+    bool keep;
+};
+constexpr TsensDac tsens_dac(std::int16_t temperature, unsigned index) {
+    const TsensRange& r = tsens_range(index);
+    if (temperature >= r.min && temperature <= r.max) {
+        return {r.dac, true};
+    }
+    if (temperature > 99) {
+        return {5, false};
+    }
+    if (temperature > 79) {
+        return {7, false};
+    }
+    if (temperature >= -9) {
+        return {15, false};
+    }
+    if (temperature >= -29) {
+        return {11, false};
+    }
+    return {10, false};
+}
+
+/// The TX power correction (0.25 dB) for the temperature `now` against `reference`: above, the
+/// difference / 5, else / 4 (both towards zero), one less below -12.
+constexpr std::int8_t temp_to_power(std::int16_t now, std::int16_t reference) {
+    const int d = static_cast<std::int16_t>(now - reference);
+    if (d >= 1) {
+        return static_cast<std::int8_t>(d / 5);
+    }
+    const int q = d / 4;
+    return static_cast<std::int8_t>(static_cast<std::int8_t>(q) < -12 ? q - 1 : q);
+}
+
 }  // namespace rtos::port::esp32s3::wifi::phy_format
