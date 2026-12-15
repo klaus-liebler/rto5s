@@ -44,6 +44,7 @@ add_executable(rtos_tests
     net_services_test.cpp
     dhcp_dns_test.cpp
     tcp_server_test.cpp
+    http_redirect_test.cpp
     dhcp_server_test.cpp
     tls_test.cpp
     auth_test.cpp
