@@ -58,14 +58,39 @@ TEST(ProfileStepper, SigmoidIsGentleAtBothEndsAndCoversTheSameDistance) {
     EXPECT_EQ(sig.ramp_steps(), lin.ramp_steps());
     sig.begin(2000);
     lin.begin(2000);
-    // near the start the sigmoid accelerates more slowly than the linear ramp, in the middle faster
+    // near the start the sigmoid accelerates more slowly than the linear ramp, in the middle faster:
+    // the acceleration dv/dt = v dv/ds peaks at k / (4 (sig(k/2) - sig(-k/2))) a = 2.5 a (k = 10)
     EXPECT_GT(sig.period(20), lin.period(20));
-    const std::uint32_t mid = sig.ramp_steps() / 2;
-    EXPECT_GT(sig.rate(mid + 10) - sig.rate(mid - 10), lin.rate(mid + 10) - lin.rate(mid - 10));
+    double peak = 0;
+    for (std::uint32_t s = 1; s < sig.ramp_steps(); ++s) peak = std::max(peak, double(sig.rate(s)) * (sig.rate(s) - sig.rate(s - 1)));
+    EXPECT_NEAR(peak / 20'000, 2.5, 0.2);
     // the rate never falls during the ramp, and it reaches the cruise rate at its end
     for (std::uint32_t s = 1; s < sig.ramp_steps(); ++s) EXPECT_GE(sig.rate(s), sig.rate(s - 1)) << s;
     EXPECT_NEAR(sig.rate(0), 200.0f, 0.5f);
     EXPECT_NEAR(sig.rate(sig.ramp_steps() - 1), 4000.0f, 40.0f);
+}
+
+// The sigmoid runs over the time of the linear ramp, not over its distance: over the distance, the
+// rate stayed near the start rate for the first fifth of the steps, and with a low start rate those
+// steps took seconds - the FCU's stepper 2 needed 17 s for 400 steps (v0 6.25/s, vc 250/s,
+// a 112.5/s^2) where the linear ramp needs 3.9 s.
+TEST(ProfileStepper, SigmoidTakesAboutTheTimeOfTheLinearRamp) {
+    const auto move_s = [](ProfileStepper& p, std::int32_t n) {
+        p.begin(n);
+        double t = 0;
+        for (std::uint32_t k = 0; k < p.total(); ++k) t += p.period(k);
+        return t / tick_hz;
+    };
+    // FCU stepper 2 in 1/16 microsteps: 400 full steps = 6400 steps, rates x 16
+    auto lin = make(RampShape::Linear, 100, 4000, 1800), sig = make(RampShape::Sigmoid, 100, 4000, 1800);
+    const double t_lin = move_s(lin, 6400), t_sig = move_s(sig, 6400);
+    EXPECT_NEAR(t_lin, 3.7, 0.1);
+    EXPECT_LT(t_sig, 1.3 * t_lin) << "sigmoid " << t_sig << " s, linear " << t_lin << " s";
+    // a full ramp takes the linear ramp's time T = (vc - v0) / a
+    sig.begin(20'000);
+    double ramp = 0;
+    for (std::uint32_t s = 0; s < sig.ramp_steps(); ++s) ramp += sig.period(s);
+    EXPECT_NEAR(ramp / tick_hz, (4000.0 - 100) / 1800, 0.03);
 }
 
 TEST(ProfileStepper, DecelerationMirrorsTheRampAndShortMovesAreTriangles) {

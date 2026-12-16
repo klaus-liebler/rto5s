@@ -214,6 +214,7 @@ public:
                 return HomingResult::InProgress;
             case Phase::DeadTime:
                 if (in_phase >= homing_.dead_time_ms) {
+                    sg_trace_ = {};
                     next(Phase::StallDetect, now_ms);
                 }
                 return HomingResult::InProgress;
@@ -222,12 +223,15 @@ public:
                     (void)velocity(0);  // stop first, then find out why DIAG rose
                     const auto status = read(tmc2209::drv_status);
                     const auto gstat = read(tmc2209::gstat);
+                    if (const auto sg = read(tmc2209::sg_result)) trace_sg(*sg & 0x3FF);
                     stall_by_signal_ = true;
+                    diag_cause_ = {.drv_status = status, .gstat = gstat};
                     const bool stall = status && (*status & tmc2209::drv_status_errors) == 0 && gstat &&
                                        (*gstat & tmc2209::gstat_errors) == 0;
                     return finish(stall ? HomingResult::Done : HomingResult::Error);
                 }
                 const auto sg = read(tmc2209::sg_result);
+                if (sg) trace_sg(*sg & 0x3FF);
                 if (sg && (*sg & 0x3FF) <= 2u * homing_.stall_threshold) {
                     stall_by_signal_ = false;
                     return finish(HomingResult::Done);
@@ -244,6 +248,19 @@ public:
     }
     /// The last homing ended by the DIAG signal (true) or by polling SG_RESULT (false).
     [[nodiscard]] bool stall_by_signal() const noexcept { return stall_by_signal_; }
+    /// DRV_STATUS and GSTAT as read when DIAG rose during the last homing (empty: not answered):
+    /// a driver error there names its cause (tmc2209::drv_status_errors, gstat_errors).
+    struct DiagCause {
+        std::optional<std::uint32_t> drv_status, gstat;
+    };
+    [[nodiscard]] const DiagCause& diag_cause() const noexcept { return diag_cause_; }
+    /// SG_RESULT over the stall detection of the last homing: the lowest and highest value read,
+    /// and the last one (at the stop: stall, DIAG or timeout). count 0: none read.
+    struct SgTrace {
+        std::uint16_t min = 0, max = 0, last = 0;
+        std::uint32_t count = 0;
+    };
+    [[nodiscard]] const SgTrace& sg_trace() const noexcept { return sg_trace_; }
 
     // ---- register access ----------------------------------------------------------------
     bool write(std::uint8_t reg, std::uint32_t value) noexcept {
@@ -319,6 +336,15 @@ private:
     std::uint32_t phase_start_ = 0;
     Tmc2209Homing homing_{};
     bool stall_by_signal_ = false;
+    DiagCause diag_cause_{};
+    SgTrace sg_trace_{};
+    void trace_sg(std::uint32_t sg) noexcept {
+        const auto v = static_cast<std::uint16_t>(sg);
+        sg_trace_.min = sg_trace_.count == 0 || v < sg_trace_.min ? v : sg_trace_.min;
+        sg_trace_.max = sg_trace_.count == 0 || v > sg_trace_.max ? v : sg_trace_.max;
+        sg_trace_.last = v;
+        ++sg_trace_.count;
+    }
     std::uint32_t microsteps_ = 256;  ///< per full step (MRES of init())
 };
 

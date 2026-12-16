@@ -6,10 +6,16 @@
 //
 //   Linear  constant acceleration a (steps/s^2): v(s) = sqrt(v0^2 + 2 a s); the ramp ends at the
 //           cruise rate after S = (vc^2 - v0^2) / (2 a) steps.
-//   Sigmoid the same distance S, the rate along a logistic curve over the distance:
-//           v(s) = v0 + (vc - v0) * (sig(k s/S - k/2) - sig(-k/2)) / (sig(k/2) - sig(-k/2)) -
-//           gentle at both ends (no jerk at the start and at the cruise rate), the strongest
-//           acceleration in the middle (about k/4 times the linear one at k = 10: ~2.5).
+//   Sigmoid the rate along a logistic curve over the time of the linear ramp, T = (vc - v0) / a:
+//           v(t) = v0 + (vc - v0) * y(t/T), y(u) = (sig(k u - k/2) - sig(-k/2)) / (sig(k/2) - sig(-k/2))
+//           - gentle at both ends (no jerk at the start and at the cruise rate), the strongest
+//           acceleration in the middle (k / (4 (sig(k/2) - sig(-k/2))) times a: ~2.5 at k = 10).
+//           y is point-symmetric, so the ramp covers the same S steps as the linear one, in the
+//           same time T. The rate of step s: the time t at which the ramp has covered s steps
+//           (Newton on the integral of v, a few iterations from the linear ramp's t), then v(t).
+//           (A logistic curve over the distance instead stays near v0 for the first fifth of the
+//           steps: at a low start rate those steps took seconds - 400 steps at v0 = 6.25/s,
+//           vc = 250/s, a = 112.5/s^2 took 17 s instead of 4.)
 //
 // A move of n steps accelerates over min(S, n/2) steps, cruises, and decelerates through the
 // same periods in reverse: short moves get a symmetric triangle (the interface of SigmoidStepper
@@ -54,6 +60,7 @@ public:
         const float k = static_cast<float>(p.steepness);
         sig_lo_ = sigmoid(-k / 2);
         sig_span_ = sigmoid(k / 2) - sig_lo_;
+        ramp_s_ = static_cast<float>((vc - v0) / p.accel);
         cruise_ticks_ = ticks(static_cast<float>(p.cruise_hz));
         return nullptr;
     }
@@ -82,9 +89,16 @@ public:
         const float v0 = static_cast<float>(profile_.start_hz), vc = static_cast<float>(profile_.cruise_hz);
         if (s >= ramp_) return vc;
         if (profile_.shape == RampShape::Linear) return std::sqrt(v0 * v0 + 2.0f * static_cast<float>(profile_.accel) * static_cast<float>(s));
-        const float k = static_cast<float>(profile_.steepness);
-        const float y = (sigmoid(k * static_cast<float>(s) / static_cast<float>(ramp_) - k / 2) - sig_lo_) / sig_span_;
-        return v0 + (vc - v0) * y;
+        // u = t/T where the ramp has covered s steps: d(u) = T (v0 u + (vc - v0) Y(u)) = s,
+        // d'(u) = T v(u) > 0. Start: the linear ramp's u (same T, same S), then Newton.
+        const float a = static_cast<float>(profile_.accel), T = ramp_s_, target = static_cast<float>(s);
+        float u = (std::sqrt(v0 * v0 + 2.0f * a * target) - v0) / a / T;
+        for (int i = 0; i < 6; ++i) {
+            const float d = T * (v0 * u + (vc - v0) * sigmoid_integral(u));
+            u -= (d - target) / (T * (v0 + (vc - v0) * sigmoid_share(u)));
+            u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+        }
+        return v0 + (vc - v0) * sigmoid_share(u);
     }
 
     [[nodiscard]] std::uint32_t total() const noexcept { return total_; }
@@ -94,6 +108,18 @@ public:
 
 private:
     static float sigmoid(float x) noexcept { return 1.0f / (1.0f + std::exp(-x)); }
+    /// ln(1 + e^x), without overflow for large x.
+    static float softplus(float x) noexcept { return x > 0 ? x + std::log1p(std::exp(-x)) : std::log1p(std::exp(x)); }
+    /// y(u): the share of the rate step v0 -> vc at u = t/T (0 at u = 0, 1 at u = 1).
+    [[nodiscard]] float sigmoid_share(float u) const noexcept {
+        const float k = static_cast<float>(profile_.steepness);
+        return (sigmoid(k * u - k / 2) - sig_lo_) / sig_span_;
+    }
+    /// Y(u): the integral of y from 0 to u (Y(1) = 1/2: y is point-symmetric).
+    [[nodiscard]] float sigmoid_integral(float u) const noexcept {
+        const float k = static_cast<float>(profile_.steepness);
+        return ((softplus(k * u - k / 2) - softplus(-k / 2)) / k - sig_lo_ * u) / sig_span_;
+    }
     [[nodiscard]] std::uint32_t ticks(float hz) const noexcept { return static_cast<std::uint32_t>(static_cast<float>(tick_hz_) / hz + 0.5f); }
     [[nodiscard]] std::uint32_t ramp_period(std::uint32_t s) const noexcept { return ticks(rate(s)); }
 
@@ -104,6 +130,7 @@ private:
     std::uint32_t tick_hz_ = 0;
     std::uint32_t ramp_ = 0, ramp_steps_ = 0, total_ = 0, cruise_ticks_ = 0;
     float sig_lo_ = 0, sig_span_ = 0;
+    float ramp_s_ = 0;  ///< T: the time of a full ramp, (vc - v0) / a
 };
 
 }  // namespace rtos::motion

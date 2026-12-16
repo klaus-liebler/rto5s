@@ -344,9 +344,16 @@ TEST(Tmc2209, SensorlessHomingStopsAtTheDiagSignal) {
     }
     ASSERT_EQ(r, R::InProgress);
     ASSERT_EQ(line.regs[tmc2209::vactual], tmc2209::vactual_value(-200, 16)) << "towards the end stop";
+    line.regs[tmc2209::sg_result] = 150;  // the load at the end stop, read with the DIAG edge
     EXPECT_EQ(driver.tick_homing(now, true), R::Done);
     EXPECT_EQ(line.regs[tmc2209::vactual], 0u);
     EXPECT_TRUE(driver.stall_by_signal());
+    // SG_RESULT over the stall detection, for the log and the web page
+    EXPECT_GT(driver.sg_trace().count, 1u);
+    EXPECT_EQ(driver.sg_trace().min, 150u);
+    EXPECT_EQ(driver.sg_trace().max, 400u);
+    EXPECT_EQ(driver.sg_trace().last, 150u);
+    line.regs[tmc2209::sg_result] = 400;
 
     // DIAG from a driver error (short to GND, coil A): not an end stop
     line.regs[tmc2209::drv_status] = 1u << 2;
@@ -358,6 +365,8 @@ TEST(Tmc2209, SensorlessHomingStopsAtTheDiagSignal) {
     ASSERT_EQ(r, R::InProgress);
     EXPECT_EQ(driver.tick_homing(now, true), R::Error);
     EXPECT_EQ(line.regs[tmc2209::vactual], 0u) << "stopped anyway";
+    EXPECT_EQ(driver.diag_cause().drv_status, 1u << 2) << "the cause kept for the log";
+    EXPECT_EQ(driver.diag_cause().gstat, 0u);
 
     // DIAG from a charge pump undervoltage (GSTAT uv_cp): not an end stop either
     line.regs[tmc2209::drv_status] = 0;
