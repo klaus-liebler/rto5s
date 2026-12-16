@@ -204,6 +204,11 @@ and `esp32s3_webmanager`).
   (asleep only while the access point is closed). Found on the way: the own access point beaconed
   every 102 ms instead of at the TBTTs of its TSF (102.4 ms) - a station in power save computes
   the TBTTs from the timestamps and missed most of its beacons; it now beacons at the TBTTs.
+  In QEMU, `esp32s3_wifi_radio_qemu` (`apps/esp32s3/wifi_radio.cpp`) drives `wifi::Radio`'s modem
+  sleep on the own PHY: 30 times receiver off and on, the modem clocks gated while off (the model
+  receives nothing then, patch 0037), the simulated access point's beacons after every wake-up,
+  a frame sent while asleep wakes the radio and completes. The association with power save
+  needs an access point that answers; QEMU replays a pcap, so that part runs on the host only.
 
 ## Phase 4 state
 

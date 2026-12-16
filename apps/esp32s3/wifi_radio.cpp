@@ -15,7 +15,12 @@
 //   - beacons are heard on their own channel, and none further than 4 channels away (the channel
 //     switch tunes; 2.4 GHz channels 5 MHz apart overlap: on the board a strong access point is
 //     heard on the neighbouring channels too),
-//   - neither libnet80211 nor libpp is in the image.
+//   - neither libnet80211 nor libpp is in the image,
+//   - modem sleep (wifi::Radio::set_receiver, the station's power save): the RF closed and the
+//     modem clocks gated (the MAC receives nothing then; QEMU models the gate), woken again 30
+//     times; after every wake-up the beacons of the tuned
+//     channel arrive again (the RF PLL back on the channel, the receive list reloaded: QEMU hears a
+//     beacon only on its channel), a frame sent while asleep wakes the radio and completes.
 //
 // After the scan it calls the PHY paths the start-up does not take (exercise_phy_paths), for the
 // phase-4 trace check (esp32s3_wifi_phy_trace_qemu, libphy against the own PHY code).
@@ -36,6 +41,7 @@
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
 #include "rtos/port/esp32s3/wifi/phy_param.hpp"
 #include "rtos/port/esp32s3/wifi/phy_rom.hpp"
+#include "rtos/port/esp32s3/wifi/radio.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/wifi/frame.hpp"
@@ -490,6 +496,76 @@ void exercise_phy_paths() {
     con::write("\n");
 }
 
+/// Modem sleep as the station's power save drives it (rtos::wifi::Link through wifi::Radio): the
+/// receiver off for 30 ms and on again, 30 times, on the channel of the simulated access point.
+void exercise_modem_sleep() {
+    using Radio = wifi::Radio<decltype(datapath), Adapter>;
+    static Radio radio{datapath};
+    const auto found = table.sorted();
+    const std::uint8_t channel = found.empty() ? 1 : found[0].channel;
+    (void)radio.set_channel(channel);
+    current_channel = channel;
+    std::uint32_t heard = 0;
+    const auto count = [&](std::span<const std::uint8_t> f, std::int8_t, std::uint32_t) {
+        heard += f.size() > 36 && f[0] == 0x80 ? 1 : 0;
+    };
+    for (rtos::Tick t = 0; t < 50; t += 10) {
+        (void)datapath.wait(10);
+        (void)radio.receive(count);
+    }
+    report("beacons arrive on the access point's channel before the modem sleep", heard > 0);
+
+    constexpr unsigned cycles = 30;
+    volatile auto* const clk_en = reinterpret_cast<volatile std::uint32_t*>(wifi::hw::wifi_clk_en);
+    unsigned refused = 0;
+    unsigned gated = 0;   // the modem clocks off while asleep
+    unsigned silent = 0;  // nothing delivered while asleep
+    unsigned heard_after = 0;
+    for (unsigned c = 0; c < cycles; ++c) {
+        refused += radio.set_receiver(false) ? 0 : 1;
+        gated += (*clk_en & wifi::hw::clk_wifi_bt_common) == 0 ? 1 : 0;
+        datapath.receive([](const wifi::RxInfo&, std::span<const std::uint8_t>) {});  // before the gate
+        std::size_t while_asleep = 0;  // what the MAC itself delivers without its clocks
+        for (rtos::Tick t = 0; t < 30; t += 10) {
+            (void)datapath.wait(10);
+            while_asleep += datapath.receive([](const wifi::RxInfo&, std::span<const std::uint8_t>) {});
+        }
+        silent += while_asleep == 0 ? 1 : 0;
+        refused += radio.set_receiver(true) ? 0 : 1;
+        heard = 0;
+        for (rtos::Tick t = 0; t < 60 && heard == 0; t += 5) {
+            (void)datapath.wait(5);
+            (void)radio.receive(count);
+        }
+        heard_after += heard > 0 ? 1 : 0;
+    }
+    report("the receiver goes off and on 30 times without a refusal, gated modem clocks, nothing received while off",
+           refused == 0 && gated == cycles && silent == cycles);
+    report("after every wake-up the access point's beacons arrive again", heard_after == cycles);
+
+    const std::uint32_t acknowledged = datapath.tx_stats().acknowledged;
+    (void)radio.set_receiver(false);
+    std::array<std::uint8_t, 80> request{};
+    const std::size_t len = w::build_probe_request(request, Adapter::mac_address(0), "", 0x0F00);
+    const bool queued = radio.transmit(std::span<const std::uint8_t>(request.data(), len));
+    for (unsigned waited = 0; waited < 10 && !radio.tx_idle(); ++waited) {
+        (void)datapath.wait(2);
+    }
+    report("a frame sent while asleep wakes the radio and completes",
+           queued && !radio.asleep() && radio.tx_idle() && datapath.tx_stats().acknowledged == acknowledged + 1);
+
+    const auto& st = radio.stats();
+    con::write("[radio] modem sleep: ");
+    con::write_dec(st.sleeps);
+    con::write(" sleeps, ");
+    con::write_dec(st.wakes);
+    con::write(" wakes, wake-up max ");
+    con::write_dec(st.wake_us_max);
+    con::write(" us, sleep max ");
+    con::write_dec(st.sleep_us_max);
+    con::write(" us (emulator: instructions, not hardware time)\n");
+}
+
 Kernel::Thread main_thread;
 alignas(16) std::array<std::byte, 8192> main_stack;
 
@@ -536,6 +612,7 @@ void main_entry(void*) {
     dump_phy_param("scan");
     exercise_phy_paths();
     dump_phy_param("paths");
+    exercise_modem_sleep();
     report("neither libnet80211 nor libpp is linked", ppTask == nullptr && wifi_hw_start == nullptr);
 
     con::write(failed == 0 ? "SELFTEST RESULT: PASS (" : "SELFTEST RESULT: FAIL (");

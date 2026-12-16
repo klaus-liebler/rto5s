@@ -274,6 +274,10 @@ bits 7..0 = (MHz - 2400) x 2, see `phy.md`), a beacon or probe response is heard
 channel of its DS parameter set; frames without one on every channel. `esp32s3_wifi_own_scan_qemu`
 fails when the own channel switch leaves the PLL where it was.
 
+With the modem's clocks gated (SYSCON_WIFI_CLK_EN_REG: all of SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M
+0x78078F cleared, the modem sleep's `esp_phy_common_clock_disable`) the model receives nothing
+(`esp32s3_wifi_radio_qemu`, modem sleep).
+
 Differences from the board: there is no BSSID filter: an idle station that the board leaves alone
 takes the simulated beacons in QEMU.
 

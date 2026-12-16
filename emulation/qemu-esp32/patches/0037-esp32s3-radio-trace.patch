@@ -46,6 +46,8 @@ against the capacitor written, so that libphy's capacitor searches take their pa
 The RF PLL's frequency memory behind the analog I2C master is kept (0x0C4 bits 7..0 entry,
 0x148 write data latched by 0x0C4 bit 9, 0x0C0 read data); the master's registers reach to
 0x1FF (the hardware frequency sequencer's).
+With the modem's clocks gated (SYSCON_WIFI_CLK_EN_REG, all of SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M
+cleared: the modem sleep's esp_phy_common_clock_disable) the MAC receives nothing.
 With these, the unmodified libraries start, scan and find a simulated access point, and send.
 
 --- a/hw/xtensa/esp32s3.c
@@ -146,7 +148,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  
      qemu_register_reset((QEMUResetHandler*) esp32s3_soc_reset, dev);
  
-@@ -755,15 +787,509 @@
+@@ -755,15 +787,515 @@
  }
  
  
@@ -366,6 +368,12 @@ With these, the unmodified libraries start, scan and find a simulated access poi
 +    Esp32s3SocState *s = opaque;
 +    timer_mod(&s->wifi_rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ESP32S3_WIFI_RX_GAP_NS);
 +    if (!(*esp32s3_wifi_mac(s, 0x084) & BIT(31)) || s->wifi_rx_size == 0) {
++        return;
++    }
++    /* The modem's clocks gated (SYSCON_WIFI_CLK_EN_REG, SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M 0x78078F,
++     * esp_hal_clock clk_gate_ll.h: the modem sleep's esp_phy_common_clock_disable): the MAC does
++     * not run and receives nothing. */
++    if ((esp32s3_apbctrl_regs[0x14 / 4] & 0x78078Fu) == 0) {
 +        return;
 +    }
 +    const uint32_t d = ESP32S3_WIFI_DMA_BASE | (*esp32s3_wifi_mac(s, 0x088) & 0xFFFFFu);
@@ -657,7 +665,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          return r;
      }
      if (ESP32S3_IO_START_ADDR + addr >= ESP32S3_SENS_BASE &&
-@@ -788,6 +1314,59 @@
+@@ -788,6 +1320,59 @@
          }
          return r;
      }
@@ -717,7 +725,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  #if ESP32S3_IO_WARNING
      warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
  #endif
-@@ -795,7 +1374,7 @@
+@@ -795,7 +1380,7 @@
  }
  
  
@@ -726,7 +734,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  {
      Esp32s3SocState *s = opaque;
      const hwaddr ana = ESP32S3_IO_START_ADDR + addr - ESP32S3_ANA_I2C_BASE;
-@@ -805,9 +1384,14 @@
+@@ -805,9 +1390,14 @@
              uint8_t *slave_reg = &s->ana_slave[v & 0xFF][(v >> 8) & 0xFF];
              if (v & ESP32S3_ANA_I2C_WR_CNTL) {
                  *slave_reg = (v >> 16) & 0xFF;
@@ -741,7 +749,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
          s->ana_i2c_regs[ana / 4] = v;
          return;
      }
-@@ -843,12 +1427,123 @@
+@@ -843,12 +1433,123 @@
          s->tsens_ctrl = (uint32_t)value;
          return;
      }
@@ -865,7 +873,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  /* Define operations for I/OS */
  static const MemoryRegionOps esp32s3_io_ops = {
      .read =  esp32s3_io_read,
-@@ -856,6 +1551,27 @@
+@@ -856,6 +1557,27 @@
      .endianness = DEVICE_LITTLE_ENDIAN,
  };
  
@@ -893,7 +901,7 @@ With these, the unmodified libraries start, scan and find a simulated access poi
  
  
  static void esp32s3_soc_init(Object *obj)
-@@ -1042,6 +1758,7 @@
+@@ -1042,6 +1764,7 @@
      object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
  
      DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
