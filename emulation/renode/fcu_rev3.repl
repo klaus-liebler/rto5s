@@ -63,11 +63,14 @@ spi2:
     MOSI -> hx711@0
 
 // Steppers: two TMC2209 on UART5 (single wire, nodes 0b10 = axis 1, 0b00 = axis 2; the model listens
-// on the UART). STEP from TIM2/TIM3 CH1, DIR PD5/PD4, EN PD3 (both); DIAG to PD6/PE4.
+// on the UART). STEP from TIM2/TIM3 CH1, DIR PD5/PD4, EN PD3 (both); DIAG to PD6/PE4. End stops at
+// both ends, 2000 full steps apart (stepper 1: 450 mm on a GT2 belt are 2250): a homing towards
+// either end finishes within the firmware's 20 s.
 tmc: Sensors.TMC2209 @ gpioPortD 6
     uart: uart5
     nodes: "2,0"
     startPosition: 1600
+    travelSteps: 2000
     0 -> gpioPortD@6
     1 -> gpioPortE@4
 

@@ -22,10 +22,15 @@
 // report what the axis does; others read 0.
 //
 // The axis (the plant: no physics beyond this): position in 1/256 steps, from 0 (the negative end
-// stop) to travelSteps full steps. It moves with VACTUAL (v = VACTUAL x 12 MHz / 2^24 microsteps of
-// MRES per second; GCONF.shaft inverts) and with every STEP edge (DEDGE: both edges) in the DIR
-// direction, while EN is low. At the end stop the motor stalls: SG_RESULT reads 0 and - while
-// VACTUAL drives into it and SGTHRS is set - DIAG is high; otherwise SG_RESULT reads 400.
+// stop) to travelSteps full steps (the positive end stop). It moves with every STEP edge (DEDGE: both
+// edges) in the DIR direction (high: positive) and with VACTUAL (v = VACTUAL x 12 MHz / 2^24
+// microsteps of MRES per second), while EN is low; GCONF.shaft inverts both. VACTUAL's direction as
+// measured on the FCU revision 3 board: with DIR low, a negative VACTUAL moves the way of positive
+// steps (VACTUAL's sign is opposite to the STEP/DIR direction). With DIR high the model assumes the
+// pin flips it (positive VACTUAL = positive steps): not measured, the datasheet speaks of VACTUAL's
+// sign only - the FCU firmware drives DIR low for its homing. At an end stop the motor stalls:
+// SG_RESULT reads 0 and - while VACTUAL drives into it and SGTHRS is set - DIAG is high; otherwise
+// SG_RESULT reads 400.
 // Readable in the monitor: tmc Position 0 (microsteps of MRES), tmc AtEndStop 0, tmc SetPosition 0 3200.
 using System;
 using System.Collections.Generic;
@@ -73,12 +78,13 @@ namespace Antmicro.Renode.Peripherals.Sensors
             UpdateDiag();
         }
 
-        public bool AtEndStop(int index) => driver[index].Position256 <= 0;
+        public bool AtEndStop(int index) => AtNegativeEnd(driver[index]) || AtPositiveEnd(driver[index]);
         public bool Enabled => !enablePin;
         /// Microsteps per full step (MRES) of axis `index`.
         public int Microsteps(int index) => driver[index].Microsteps;
-        /// Internal step generator speed of axis `index` in microsteps per second (0: STEP/DIR control).
-        public double Velocity(int index) => driver[index].VelocityMicrosteps;
+        /// Internal step generator speed of axis `index` in microsteps per second, positive towards the
+        /// positive end stop (0: STEP/DIR control).
+        public double Velocity(int index) => driver[index].VactualMicrosteps * (dirLevel[index] ? 1 : -1);
 
         public void Reset()
         {
@@ -128,6 +134,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
             if(number % 2 == 1)
             {
                 dirLevel[i] = value;
+                UpdateDiag();  // DIR also turns VACTUAL's direction
                 return;
             }
             if(stepLevel[i] == value)
@@ -203,7 +210,7 @@ namespace Antmicro.Renode.Peripherals.Sensors
                 case Ifcnt: return d.Ifcnt;
                 case Ioin: return (uint)Version << 24 | (enablePin ? 1u : 0u);
                 case Vactual: return d.Vactual;
-                case SgResult: return d.Position256 <= 0 ? 0u : SgResultFree;
+                case SgResult: return AtNegativeEnd(d) || AtPositiveEnd(d) ? 0u : SgResultFree;
                 case Chopconf: return d.Chopconf;
                 case DrvStatus: return 0;
                 case Pwmconf: return d.Registers.TryGetValue(Pwmconf, out var p) ? p : PwmconfReset;
@@ -217,9 +224,10 @@ namespace Antmicro.Renode.Peripherals.Sensors
             {
                 return;
             }
-            foreach(var d in driver)
+            for(var i = 0; i < driver.Length; i++)
             {
-                var v = d.VelocityMicrosteps;
+                var d = driver[i];
+                var v = Velocity(i);
                 if(v != 0)
                 {
                     Move(d, v * (256.0 / d.Microsteps) * TickMicroseconds / 1e6);
@@ -227,6 +235,9 @@ namespace Antmicro.Renode.Peripherals.Sensors
             }
             UpdateDiag();
         }
+
+        private static bool AtNegativeEnd(Driver d) => d.Position256 <= 0;
+        private bool AtPositiveEnd(Driver d) => d.Position256 >= (double)travelSteps * 256;
 
         private void Move(Driver d, double delta256)
         {
@@ -239,7 +250,8 @@ namespace Antmicro.Renode.Peripherals.Sensors
             {
                 var d = driver[i];
                 var sgthrs = d.Registers.TryGetValue(Sgthrs, out var t) ? t : 0;
-                var stall = !enablePin && d.Position256 <= 0 && d.VelocityMicrosteps < 0 && sgthrs != 0;
+                var v = Velocity(i);
+                var stall = !enablePin && sgthrs != 0 && ((AtNegativeEnd(d) && v < 0) || (AtPositiveEnd(d) && v > 0));
                 Connections[i].Set(stall);
             }
         }
@@ -266,8 +278,8 @@ namespace Antmicro.Renode.Peripherals.Sensors
             public readonly Dictionary<int, uint> Registers = new Dictionary<int, uint>();
 
             public int Microsteps => 256 >> (int)Math.Min(8, (Chopconf >> 24) & 0xF);
-            /// VACTUAL as microsteps (of MRES) per second, signed, with GCONF.shaft.
-            public double VelocityMicrosteps
+            /// VACTUAL as microsteps (of MRES) per second, signed, with GCONF.shaft (the motion: Velocity()).
+            public double VactualMicrosteps
             {
                 get
                 {
