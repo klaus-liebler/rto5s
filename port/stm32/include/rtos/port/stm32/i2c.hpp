@@ -39,7 +39,9 @@
 // Silicon errata (ES0565 STM32H563 2.14.x, ES0392 STM32H743 2.19.x, ES0431 STM32G431 2.11.x):
 //   * "Spurious bus error detection in controller mode": BERR can be set while the transfer goes
 //     on undisturbed; ST: clear it, nothing else. The driver does so - a transfer ends with a
-//     NACK, STOP, lost arbitration or its timeout, never on BERR alone.
+//     NACK, STOP, lost arbitration or its timeout, never on BERR alone. A real disturbance can
+//     make the controller ask for a byte again that was already sent: the interrupt-driven
+//     transfer then ends as BusError (i2c_tx_action()) instead of an endless TXIS interrupt.
 //   * "Wrong data sampling when tSU;DAT is shorter than one I2C kernel clock period": the kernel
 //     clock must be at least 4 / 10 / 20 MHz for standard / fast / fast-mode plus
 //     (i2c_kernel_clock_ok(), checked at compile time).
@@ -182,6 +184,21 @@ inline constexpr std::uint32_t icr_all = (1u << 3) | (1u << 4) | (1u << 5) | (1u
                                          (1u << 11) | (1u << 12) | (1u << 13);
 }  // namespace i2c_detail
 
+/// What the event interrupt does about TXIS in the write phase (on_event_irq()).
+enum class I2cTxAction : std::uint8_t { None, SendByte, Abort };
+
+/// TXIS asks for the next byte: send it while the transfer has one. A request beyond the transfer's
+/// bytes cannot be answered - TXIS stays set until TXDR is written, so the interrupt would come
+/// again at once, forever, starving every lower priority. The transfer ends with an error instead.
+/// Seen on the FCU revision 3 (STM32H743, I2C3 at 100 kHz, register read of an INA226 while a
+/// stepper motor ran): ISR 0x8003 (BUSY, TXIS, TXE), CR2 one byte to 0x40 without AUTOEND, the one
+/// byte already written - a disturbance on the bus (the "spurious bus error" the driver clears and
+/// goes on with) made the controller ask for the byte again.
+[[nodiscard]] constexpr I2cTxAction i2c_tx_action(std::uint32_t isr, std::size_t pos, std::size_t tx_size) noexcept {
+    if ((isr & i2c_detail::isr_txis) == 0) return I2cTxAction::None;
+    return pos < tx_size ? I2cTxAction::SendByte : I2cTxAction::Abort;
+}
+
 template <I2cHw Hw, I2cConfig Config, class Wait = I2cPolled>
 class I2cMaster {
     static_assert(std::is_same_v<Wait, I2cPolled> || I2cWait<Wait>, "Wait: I2cPolled or an I2cWait policy");
@@ -305,8 +322,14 @@ public:
             finish();
             return;
         }
-        if ((isr & isr_txis) != 0 && x_.pos < x_.tx_size) {
-            TXDR::write(static_cast<std::uint32_t>(x_.tx[x_.pos++]));
+        switch (i2c_tx_action(isr, x_.pos, x_.tx_size)) {
+            case I2cTxAction::None: break;
+            case I2cTxAction::SendByte: TXDR::write(static_cast<std::uint32_t>(x_.tx[x_.pos++])); break;
+            case I2cTxAction::Abort:  // a byte the transfer does not have: end it (see i2c_tx_action())
+                x_.result = I2cResult::BusError;
+                (void)fail(x_.result);
+                finish();
+                return;
         }
         if ((isr & isr_rxne) != 0) {
             const auto b = static_cast<std::byte>(RXDR::read());

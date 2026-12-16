@@ -25,6 +25,7 @@
 #include "rtos/port/stm32h7/gpio.hpp"
 #include "rtos/port/stm32h7/mpu.hpp"
 #include "rtos/port/stm32h7/i2c.hpp"
+#include "rtos/port/stm32h7/iwdg.hpp"
 #include "rtos/port/stm32h7/rng.hpp"
 #include "rtos/port/stm32h7/sdmmc.hpp"
 #include "rtos/port/stm32h7/spi.hpp"
@@ -94,6 +95,8 @@ using Pressure = h7::Adc<h7::AdcId::Adc1, {.cpu_hz = cpu_hz, .channel = 18}>;
 using CpuTemperature = h7::CpuTemperature<{.cpu_hz = cpu_hz}>;
 using Can = h7::Fdcan<{.kernel_hz = clocks.pll1_q_hz(), .cpu_hz = cpu_hz, .bitrate = 500'000}>;
 h7::flash::Region<0x081C'0000, 256 * 1024, cpu_hz> missions;
+using Watchdog = h7::Iwdg<{.pclk1_hz = clocks.pclk1_hz(), .timeout_ms = 5'000}>;
+static_assert(Watchdog::registers.earliest_ms() >= 5'000 && Watchdog::registers.latest_ms() <= 5'300);
 using Pool = rtos::net::PacketPool<16>;
 RTOS_DMA_BUFFER Pool pool;
 RTOS_DMA_BUFFER h7::Ethernet<Pool> ethernet{pool, rtos::net::MacAddress{}, 0};
@@ -219,6 +222,10 @@ void drivers_check() noexcept {
     (void)missions.program(0, 0, word);
     (void)missions.read(0, 0, word);
     (void)missions.last_status();
+
+    h7::freeze_iwdg_in_debug();
+    Watchdog::start();
+    Watchdog::kick();
 
     (void)ethernet.init(clocks.hclk_hz());
     (void)ethernet.poll_link();

@@ -20,6 +20,7 @@
 #include "rtos/port/stm32h7/flash_program.hpp"
 #include "rtos/port/stm32h7/gpio.hpp"
 #include "rtos/port/stm32h7/i2c.hpp"
+#include "rtos/port/stm32h7/iwdg.hpp"
 #include "rtos/port/stm32h7/mpu.hpp"
 #include "rtos/port/stm32h7/sdmmc.hpp"
 #include "rtos/port/stm32h7/spi.hpp"
@@ -112,6 +113,17 @@ TEST(H7Flash, WaitStatesMatchCubeMx) {
     EXPECT_EQ(h7::flash::programming_delay(70'000'000), 0u);
     EXPECT_EQ(h7::flash::programming_delay(70'000'001), 1u);
     EXPECT_EQ(h7::flash::programming_delay(185'000'001), 2u);
+}
+
+TEST(H7Iwdg, TimeoutNeverEarlierThanAskedAtTheFastestLsi) {
+    // STM32CubeMX db IP/RCC-STM32H7_rcc_v1_0_Modes.xml, LSI_VALUE: 31.4 .. 32.6 kHz
+    constexpr h7::IwdgRegisters r = h7::iwdg_registers(5'000);
+    ASSERT_TRUE(r.valid);
+    EXPECT_GE(r.earliest_ms(), 5'000u);
+    EXPECT_LE(r.earliest_ms(), 5'010u);
+    EXPECT_LE(r.latest_ms(), 5'200u);  // at 31.4 kHz
+    EXPECT_EQ(h7::iwdg_hw.base, 0x5800'4800u);
+    EXPECT_FALSE(h7::iwdg_registers(33'000).valid) << "above 4096 x 256 / 32.6 kHz = 32 s";
 }
 
 TEST(H7Gpio, PinDatabaseOfTheLqfp100) {

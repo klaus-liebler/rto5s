@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
-// Independent watchdog of the STM32F1 and STM32F4 (RM0008 rev 21 chapter 19, RM0090 chapter 21;
-// same registers KR, PR, RLR, SR at the same address 0x4000'3000): once started it cannot be
+// Independent watchdog of the STM32F1, STM32F4 and STM32H7 (RM0008 rev 21 chapter 19, RM0090
+// chapter 21, RM0433: the registers KR, PR, RLR, SR - on the F1/F4 at 0x4000'3000, the H7's IWDG1
+// at 0x5800'4800 with WINR, its window off after the reset): once started it cannot be
 // stopped; it resets the chip unless kick() comes in time. It runs from the LSI, whose frequency
 // the datasheet only bounds - so the timeout is a range. The chip bindings (stm32f1::Iwdg,
-// stm32f4::Iwdg) supply the LSI limits of their datasheet:
+// stm32f4::Iwdg, stm32h7::Iwdg) supply the LSI limits:
 //
 //   using Watchdog = Iwdg<{.pclk1_hz = clocks.pclk1_hz(), .timeout_ms = 2000}>;
 //   Watchdog::start();                         // the LSI starts with it

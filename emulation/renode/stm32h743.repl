@@ -6,7 +6,8 @@
 // Modelled: core (NVIC, SysTick, DWT cycle counter, MPU, FPU), flash, ITCM, DTCM, AXI SRAM,
 // SRAM1-3 (one block), SRAM4, backup SRAM, system memory (UID at 0x1FF1E800; zero-filled),
 // RCC (register file with ready/status flags), PWR (supply and voltage scale: ready at once),
-// FLASH_ACR, GPIOA..K, USART1..3, Ethernet MAC (Synopsys DWC EQoS), RNG.
+// FLASH_ACR, GPIOA..K, USART1..3, Ethernet MAC (Synopsys DWC EQoS), RNG, IWDG1 (Renode's model;
+// QEMU's stm32h743 machine has none yet - no H743 test there starts the watchdog).
 // Tagged (reads 0, writes logged): EXTI, SYSCFG, DBGMCU.
 // Renode's own platforms/cpus/stm32h7.repl has many more peripheral models (Ethernet, timers,
 // I2C, SPI, DMA, ...); they come in with the drivers that need them.
@@ -82,6 +83,13 @@ ethernet: Network.SynopsysDWCEthernetQualityOfService @ {
 // RNG: an own model (STM32_TRNG.cs: full 32-bit words; Renode's STM32_RNG never sets bit 31). IRQ 80.
 rng: Miscellaneous.STM32_TRNG @ sysbus 0x48021800
     -> nvic@80
+
+// IWDG1 (SVD: IWDG 0x58004800, with WINR): Renode's model, LSI 32 kHz; it resets the machine when
+// the firmware stops kicking it.
+iwdg1: Timers.STM32_IndependentWatchdog @ sysbus 0x58004800
+    frequency: 32000
+    windowOption: true
+    defaultPrescaler: 0x4
 
 // GPIO reset values: GPIOA from the SVD; GPIOB with the usual debug-pin defaults (the SVD
 // derives it from GPIOA); the others all analog. Must match QEMU's stm32h743_soc.c.

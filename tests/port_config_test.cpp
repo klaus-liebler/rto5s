@@ -71,6 +71,23 @@ TEST(I2cTiming, ComparableToTheVendorToolAt80MHz) {
 static_assert(h5::checked_i2c_timing<h5::I2cConfig{.kernel_hz = 250'000'000, .cpu_hz = 250'000'000}>().valid);
 static_assert(h5::checked_uart_registers<h5::UartConfig{.kernel_hz = 250'000'000, .baud = 115'200}>().brr == 2170);
 
+// The FCU revision 3 hung in the I2C3 event interrupt: a register read of the INA226 (one byte to
+// 0x40, then the read), the byte already written, and the controller asked for a byte again after a
+// disturbance on the bus while a stepper ran - ISR 0x8003 (BUSY, TXIS, TXE). The interrupt only
+// wrote TXDR while a byte was left, so TXIS stayed set and the interrupt came again forever (USB,
+// SysTick and every lower priority starved). Causes together: the disturbance, the driver going on
+// after a bus error (erratum "spurious bus error"), and no way out of the interrupt for a request
+// beyond the transfer's bytes. Such a request now ends the transfer.
+TEST(I2cMaster, TxRequestBeyondTheTransferEndsIt) {
+    namespace st = rtos::port::stm32;
+    constexpr std::uint32_t stuck_isr = 0x8003;  // BUSY | TXIS | TXE, as read on the board
+    EXPECT_EQ(st::i2c_tx_action(stuck_isr, 1, 1), st::I2cTxAction::Abort);
+    EXPECT_EQ(st::i2c_tx_action(stuck_isr, 0, 1), st::I2cTxAction::SendByte);  // the register byte
+    EXPECT_EQ(st::i2c_tx_action(stuck_isr, 2, 3), st::I2cTxAction::SendByte);
+    EXPECT_EQ(st::i2c_tx_action(0x8001, 1, 1), st::I2cTxAction::None);  // no TXIS: nothing to send
+    EXPECT_EQ(st::i2c_tx_action(0x8041, 1, 1), st::I2cTxAction::None);  // TC: the read follows
+}
+
 // Errata ES0565 2.14.1 / ES0392 2.19.3 / ES0431 2.11.1: SDA is sampled wrongly when the
 // kernel clock period exceeds the mode's minimum data setup time - at least 4 / 10 / 20 MHz.
 TEST(I2cTiming, KernelClockCoversTheDataSetupTime) {
