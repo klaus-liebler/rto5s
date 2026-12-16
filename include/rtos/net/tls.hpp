@@ -101,6 +101,18 @@ struct TlsStats {
 
 /// Bucket layout of the static pool: block sizes (ascending) and how many blocks of each per
 /// round; wolfSSL repeats the rounds until the memory is used up. Empty: wolfSSL's defaults.
+/// The ECDHE groups the server accepts, in its order of preference.
+enum class TlsKeyExchange : std::uint8_t {
+    /// X25519 first (the key share every browser sends), P-256 as fallback: where X25519 is fast
+    /// (Thumb-2 assembly on the Cortex-M).
+    X25519First,
+    /// P-256 only: where wolfSSL's X25519 is slow. On Xtensa wolfSSL uses its small constant-time
+    /// Curve25519 code (settings.h), 225 ms per operation on the ESP32-S3 at 240 MHz against
+    /// 22 ms for P-256 (apps/esp32s3/crypto_bench.cpp). A client that sent only an X25519 key
+    /// share gets a HelloRetryRequest for P-256: one round trip instead of 450 ms of CPU.
+    P256Only,
+};
+
 struct TlsPoolLayout {
     std::span<const std::uint32_t> sizes;
     std::span<const std::uint32_t> counts;
@@ -123,7 +135,8 @@ public:
     /// all its sessions, divided into buckets per `layout`; at most `max_sessions` sessions
     /// are open at the same time.
     [[nodiscard]] TlsInitResult init(std::span<std::byte> memory, const TlsCredentials& credentials,
-                                     int max_sessions, const TlsPoolLayout& layout = {}) noexcept;
+                                     int max_sessions, const TlsPoolLayout& layout = {},
+                                     TlsKeyExchange key_exchange = TlsKeyExchange::X25519First) noexcept;
     /// wolfSSL error code of the failed step (0 if none).
     [[nodiscard]] int last_error() const noexcept { return last_error_; }
 

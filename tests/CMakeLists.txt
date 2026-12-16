@@ -8,10 +8,12 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(rtos_tests
     kernel_test.cpp
+    app_config_test.cpp
     log_test.cpp
     usb_drd_fs_test.cpp
     usb_otg_fs_test.cpp
     usb_pd_test.cpp
+    fusb302_test.cpp
     flash_disk_test.cpp
     flash_fs_test.cpp
     fs_path_test.cpp
@@ -27,19 +29,36 @@ add_executable(rtos_tests
     port_config_f1_test.cpp
     port_config_f4_test.cpp
     port_config_esp32s3_test.cpp
+    esp32s3_wifi_mac_test.cpp
+    wifi80211_test.cpp
+    wifi_wpa_test.cpp
+    wifi_link_test.cpp
+    wifi_ap_test.cpp
+    wifi_dual_test.cpp
+    wifi_power_save_test.cpp
+    wifi_iq_test.cpp
     block_pool_test.cpp
     sync_test.cpp
+    seqlock_test.cpp
     sync_foreign_test.cpp
     foreign_heap_test.cpp
     net_test.cpp
+    ipv6_test.cpp
     net_services_test.cpp
     dhcp_dns_test.cpp
     tcp_server_test.cpp
+    http_redirect_test.cpp
     dhcp_server_test.cpp
     tls_test.cpp
     auth_test.cpp
     ssh_test.cpp
+    ssh_shell_test.cpp
     devices_test.cpp
+    sensors_test.cpp
+    onewire_test.cpp
+    control_test.cpp
+    led_test.cpp
+    i2c_target_test.cpp
     display_test.cpp
     ui_test.cpp
     http_ws_test.cpp
@@ -70,11 +89,15 @@ add_executable(rtos_tests
     terminal_test.cpp
     plc_vm_test.cpp
     plc_corpus_test.cpp
-    plc_slot_store_test.cpp)
-target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_opcua rtos_bacnet rtos_plc rtos_certs GTest::gtest_main)
+    plc_slot_store_test.cpp
+    audio_test.cpp
+    update_test.cpp
+    web_manager_test.cpp)
+rtos_generated(rtos_tests web/protocol)  # ws_protocol.hpp of the web manager (include/rtos/web)
+target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opcua rtos_bacnet rtos_plc rtos_audio rtos_update rtos_certs GTest::gtest_main)
 # The chip drivers' compile-time configuration (constexpr register values) is tested on the host.
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                           ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include
+                           ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include ${PROJECT_SOURCE_DIR}/port/dwc2/include
                            ${PROJECT_SOURCE_DIR}/port/stm32h563/include ${PROJECT_SOURCE_DIR}/port/cortex_m33/include
                            ${PROJECT_SOURCE_DIR}/port/stm32g431/include ${PROJECT_SOURCE_DIR}/port/stm32h743/include
                            ${PROJECT_SOURCE_DIR}/port/cortex_m7/include ${PROJECT_SOURCE_DIR}/port/stm32f103/include
@@ -85,6 +108,8 @@ target_compile_definitions(rtos_tests PRIVATE RTOS_STM32G431_PACKAGE=UFQFPN48 RT
 # the differential tests' images and traces (docs/plc.md)
 target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plc_corpus"
                            JSON_SUITE="${CMAKE_CURRENT_SOURCE_DIR}/json_suite.tsv")
+# the audio tests' sound files (#embed)
+set_source_files_properties(audio_test.cpp PROPERTIES COMPILE_OPTIONS "--embed-dir=${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_compile_options(rtos_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(RTOS_HOST_SANITIZERS STREQUAL "trap")
     # UBSan in trap mode needs no runtime library; static linking makes the test
@@ -96,6 +121,14 @@ endif()  # address: set for the whole build (CMakeLists.txt)
 include(GoogleTest)
 gtest_discover_tests(rtos_tests)
 
+# The application configuration with an application header (rtos/app_config.hpp): its own program,
+# since the header applies to every translation unit of a program (tests/app_config).
+add_executable(app_config_test app_config/override_test.cpp)
+target_link_libraries(app_config_test PRIVATE rtos_kernel GTest::gtest_main)
+rtos_app_config(app_config_test app_config)
+target_compile_options(app_config_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME app_config COMMAND app_config_test --gtest_brief=1)
+
 # rtos::fs::Fat against a PC's FAT: dosfstools and mtools check what fat_tool writes, fat_tool reads
 # what they write (tools/fat_compat.py). They are in the rto5s-fuzz image (presets linux-asan); on
 # Windows the test reports "skipped".
@@ -106,9 +139,9 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME fat_compat COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/fat_compat.py $<TARGET_FILE:fat_tool>)
     set_tests_properties(fat_compat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-endif()# ssh_test.cpp includes wolfSSH's headers (see cmake/wolfssh.cmake)
+endif()# ssh_test.cpp and ssh_shell_test.cpp include wolfSSH's headers (see cmake/wolfssh.cmake)
 if(RTOS_WOLFSSH_HOST_FLAGS)
-    set_source_files_properties(ssh_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
+    set_source_files_properties(ssh_test.cpp ssh_shell_test.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
 endif()
 
 # The implementation under test for the BACnet VTS scripts (emulation/conformance/vts/vts.py,

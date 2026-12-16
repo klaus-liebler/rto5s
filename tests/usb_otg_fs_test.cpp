@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// The STM32H743 USB2_OTG_FS device driver (stm32/usb_otg_device.hpp) against a simulated DWC2 core
+// The DWC2 device driver (dwc2/usb_device.hpp) on the STM32H743's USB2_OTG_FS against a simulated DWC2 core
 // in device mode with the register semantics the driver relies on (ST's stm32h743xx.h, the
 // sequences of stm32h7xx_hal_pcd.c / stm32h7xx_ll_usb.c):
 //   GINTSTS     rc_w1; RXFLVL while the RX status queue holds an entry; OEPINT / IEPINT while an
@@ -35,7 +35,7 @@
 namespace {
 
 namespace h7 = rtos::port::stm32h7;
-namespace otg = rtos::port::stm32::otg;
+namespace otg = rtos::port::dwc2::otg;
 namespace usb = rtos::usb;
 using Bytes = std::vector<std::uint8_t>;
 
@@ -190,6 +190,9 @@ struct SimRegs {
     static constexpr std::uint8_t irq = 101;
     static constexpr std::uint32_t trdt = 6;
     static constexpr std::uint32_t tx_fifo_words = 16;
+    static constexpr unsigned endpoints = 8;
+    static constexpr std::uint32_t fifo_words = 1024;
+    static constexpr bool st_gccfg = true;
     SimulatedOtg* s = nullptr;
     struct Masked {};
     std::uint32_t read(std::uint32_t o) noexcept {
@@ -333,7 +336,7 @@ TEST(UsbOtgFs, StartConfiguresTheCoreAsAFullSpeedDevice) {
     EXPECT_EQ(sim.get(otg::grxfsiz), 128u);
     EXPECT_EQ(sim.get(otg::dieptxf0), (16u << 16) | 128u);
     std::uint32_t end = 128 + 16;
-    for (unsigned n = 1; n < otg::endpoints; ++n) {
+    for (unsigned n = 1; n < SimRegs::endpoints; ++n) {
         const std::uint32_t f = sim.get(otg::dieptxf(n));
         EXPECT_EQ(f & 0xFFFF, end) << n;
         end = (f & 0xFFFF) + (f >> 16);

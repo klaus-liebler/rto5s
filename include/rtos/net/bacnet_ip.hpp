@@ -170,7 +170,7 @@ public:
         if (trace_) {
             rtos::trace::Operation op = operation;
             op.interface = from.link;
-            op.peer = from.mac_len == 6 ? from.ip_address() : 0;
+            op.peer = from.mac_len == 6 ? net::IpAddress{net::Ipv4Address{from.ip_address()}} : net::IpAddress{};
             trace_(op);
         }
     }
@@ -329,8 +329,8 @@ private:
     void handle(const UdpDatagram& d) noexcept {
         ++stats_.received;
         const InterfaceId i = d.interface;
-        if (std::ranges::find(ports_, i) == ports_.end() || d.source == stack_.local_address(i)) {
-            return;  // not a BACnet port, or our own broadcast
+        if (std::ranges::find(ports_, i) == ports_.end() || !d.source.is_v4() || d.source == stack_.local_address(i)) {
+            return;  // not a BACnet port (BACnet/IP is IPv4: Annex J), or our own broadcast
         }
         activity_.at(i).message(d.source, stack_.now_ms());
         bacnet::Bvlc b;
@@ -339,7 +339,7 @@ private:
             ++activity_.at(i).errors;
             return;
         }
-        const bacnet::BipAddress src{d.source.value, d.source_port};
+        const bacnet::BipAddress src{d.source.v4().value, d.source_port};
         const bool bbmd = mode_of(i) == bacnet::IpMode::Bbmd;
         const std::uint32_t now = stack_.now_ms();
         using F = bacnet::BvlcFunction;
@@ -415,7 +415,7 @@ private:
                     if (!tables_.in_bdt(src) || b.origin == own(i)) {
                         break;  // only peers forward to a BBMD (J.4.5); our own broadcast came back
                     }
-                    if (!d.destination.is_broadcast() && d.destination != stack_.config(i).subnet_broadcast()) {
+                    if (!d.destination.v4().is_broadcast() && d.destination != stack_.config(i).subnet_broadcast()) {
                         // two-hop distribution: the peer sent it to us, the subnet has not seen it
                         (void)local_broadcast(i, F::ForwardedNpdu, &b.origin, b.payload);
                     }

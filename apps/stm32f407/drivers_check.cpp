@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/devices/can.hpp"
 #include "rtos/port/stm32f4/bxcan.hpp"
 #include "rtos/port/stm32f4/clocks.hpp"
 #include "rtos/port/stm32f4/gpio.hpp"
@@ -50,6 +51,7 @@ using I2c1 = f4::I2cMaster<f4::I2cId::I2c1, {.pclk1_hz = clocks.pclk1_hz(), .cpu
 using I2c3Fast = f4::I2cMaster<f4::I2cId::I2c3, {.pclk1_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bus_hz = 400'000,
                                                  .scl = {GpioPort::A, 8}, .sda = {GpioPort::C, 9}}>;
 using Can = f4::BxCan<{.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bitrate = 125'000}>;
+static_assert(rtos::devices::CanController<Can>);
 static_assert(Can::bit_timing.valid && Can::bit_timing.prescaler * Can::bit_timing.quanta() == 336);
 using Tick = f4::Timer<f4::TimerId::Tim2, {.kernel_hz = clocks.timer1_hz(), .update_hz = 1'000}>;
 using Watchdog = f4::Iwdg<{.pclk1_hz = clocks.pclk1_hz(), .timeout_ms = 2'000}>;

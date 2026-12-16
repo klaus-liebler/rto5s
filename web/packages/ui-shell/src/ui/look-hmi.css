@@ -1,0 +1,282 @@
+/* SPDX-License-Identifier: MIT */
+/* The HMI look (ShellConfig.look = "hmi"): a dark navy control-room design with glowing cyan, green, amber
+   and red accents, glass cards with thin coloured borders, pill-shaped state labels and a dotted grid behind
+   the pages. Everything is scoped to html[data-look="hmi"], so the classic look stays untouched; the shell
+   sets the attribute and switches the inverting dark theme off (this look is dark by itself).
+   The tokens below are the ones of tokens.css with dark values; the rest overrides the few places in
+   base.css, components.css, shell.css and dialogs.css that use fixed light colours. */
+
+html[data-look="hmi"] {
+	color-scheme: dark;
+
+	--ui-font-family: "Segoe UI", "Inter", system-ui, Roboto, "DejaVu Sans", Arial, sans-serif;
+	--ui-font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "DejaVu Sans Mono", monospace;
+	--ui-radius-sm: 6px;
+	--ui-radius-md: 10px;
+	--ui-radius-lg: 14px;
+
+	/* surfaces: deep navy, cards a little lighter and slightly transparent (glass) */
+	--ui-color-bg-app: #0a1420;
+	--ui-color-bg-surface: rgba(18, 34, 52, 0.82);
+	--ui-color-bg-subtle: rgba(22, 42, 64, 0.7);
+	--ui-color-bg-muted: rgba(30, 54, 80, 0.55);
+	--ui-color-border: rgba(94, 160, 210, 0.28);
+	--ui-color-border-soft: rgba(94, 160, 210, 0.16);
+	--ui-color-border-input: rgba(94, 160, 210, 0.34);
+	--ui-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+	--ui-shadow-popup: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(56, 189, 248, 0.2);
+
+	/* text */
+	--ui-color-text-primary: #e7f0fa;
+	--ui-color-text-secondary: #b3c4d6;
+	--ui-color-text-muted: #7d93ab;
+
+	/* buttons */
+	--ui-btn-neutral-inactive: rgba(22, 42, 64, 0.8);
+	--ui-btn-neutral-hover: rgba(34, 211, 238, 0.1);
+	--ui-btn-neutral-active: rgba(34, 211, 238, 0.18);
+
+	/* meaning: bright "neon" strong colours, dark translucent soft backgrounds, light texts */
+	--ui-color-accent: #22d3ee;
+	--ui-color-accent-soft: rgba(34, 211, 238, 0.12);
+	--ui-color-accent-text: #67e8f9;
+	--ui-color-ok: #34d399;
+	--ui-color-ok-soft: rgba(52, 211, 153, 0.12);
+	--ui-color-ok-text: #6ee7b7;
+	--ui-color-warn: #fbbf24;
+	--ui-color-warn-soft: rgba(251, 191, 36, 0.12);
+	--ui-color-warn-text: #fcd34d;
+	--ui-color-error: #f43f5e;
+	--ui-color-error-soft: rgba(244, 63, 94, 0.14);
+	--ui-color-error-text: #fda4af;
+	--ui-color-info: #38bdf8;
+
+	/* extra accents of this look (cards with a coloured edge, gauges) */
+	--hmi-cyan: #22d3ee;
+	--hmi-green: #34d399;
+	--hmi-amber: #fbbf24;
+	--hmi-red: #f43f5e;
+	--hmi-violet: #a78bfa;
+	--hmi-orange: #fb923c;
+	--hmi-glow: 0 0 12px;
+	--hmi-grid-dot: rgba(120, 170, 215, 0.13);
+	--hmi-card-bg: linear-gradient(180deg, rgba(24, 44, 68, 0.9), rgba(14, 28, 44, 0.9));
+	--hmi-label-font: 600 11px/1.2 var(--ui-font-mono);
+
+	/* indicators */
+	--ui-led-off: #243548;
+	--ui-led-green: #34d399;
+	--ui-led-amber: #fbbf24;
+	--ui-led-red: #f43f5e;
+	--ui-led-blue: #22d3ee;
+	--ui-color-track: rgba(94, 160, 210, 0.16);
+	--ui-color-grid: rgba(94, 160, 210, 0.12);
+	--ui-color-lcd: #050b12;
+
+	background: var(--ui-color-bg-app);
+}
+
+/* ---- page: navy with a fine dotted grid and a soft cyan glow from above ---- */
+html[data-look="hmi"] body {
+	background: var(--ui-color-bg-app);
+	color: var(--ui-color-text-primary);
+}
+html[data-look="hmi"] ::selection { background: rgba(34, 211, 238, 0.35); color: #fff; }
+html[data-look="hmi"] * { scrollbar-color: rgba(94, 160, 210, 0.35) transparent; }
+
+/* ---- base.css ---- */
+html[data-look="hmi"] button.primary {
+	background: rgba(34, 211, 238, 0.14);
+	border-color: var(--hmi-cyan);
+	color: var(--ui-color-accent-text);
+	box-shadow: var(--hmi-glow) rgba(34, 211, 238, 0.25);
+}
+html[data-look="hmi"] button.primary:hover:not(:disabled) { background: rgba(34, 211, 238, 0.24); }
+html[data-look="hmi"] button.danger {
+	background: rgba(244, 63, 94, 0.16);
+	border-color: var(--hmi-red);
+	color: var(--ui-color-error-text);
+}
+html[data-look="hmi"] button.selected { box-shadow: var(--hmi-glow) rgba(34, 211, 238, 0.25); }
+html[data-look="hmi"] .panel-input { background: rgba(6, 14, 24, 0.6); color: var(--ui-color-text-primary); }
+html[data-look="hmi"] .panel-section {
+	background: var(--hmi-card-bg);
+	border-color: var(--ui-color-border-soft);
+	border-radius: var(--ui-radius-lg);
+	backdrop-filter: blur(6px);
+}
+html[data-look="hmi"] .panel-label,
+html[data-look="hmi"] .register-table th {
+	font: var(--hmi-label-font);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--ui-color-text-muted);
+}
+html[data-look="hmi"] .register-table { background: transparent; }
+html[data-look="hmi"] .register-table th { background: rgba(10, 22, 36, 0.6); }
+
+/* ---- components.css ---- */
+/* chip: a pill with a glowing dot in front */
+html[data-look="hmi"] .chip {
+	padding: 3px 12px 3px 10px;
+	gap: 7px;
+	background: rgba(30, 54, 80, 0.5);
+	border-color: var(--ui-color-border);
+	color: var(--ui-color-text-secondary);
+}
+html[data-look="hmi"] .chip::before {
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
+	opacity: 0.6;
+}
+html[data-look="hmi"] .chip.ok { background: var(--ui-color-ok-soft); border-color: rgba(52, 211, 153, 0.6); color: var(--ui-color-ok-text); }
+html[data-look="hmi"] .chip.warn { background: var(--ui-color-warn-soft); border-color: rgba(251, 191, 36, 0.6); color: var(--ui-color-warn-text); }
+html[data-look="hmi"] .chip.bad { background: var(--ui-color-error-soft); border-color: rgba(244, 63, 94, 0.6); color: var(--ui-color-error-text); }
+html[data-look="hmi"] .chip.ok::before, html[data-look="hmi"] .chip.warn::before, html[data-look="hmi"] .chip.bad::before {
+	opacity: 1;
+	box-shadow: 0 0 6px currentColor;
+}
+
+html[data-look="hmi"] .led { border-color: rgba(255, 255, 255, 0.08); }
+html[data-look="hmi"] .led.on, html[data-look="hmi"] .led.on.green { box-shadow: 0 0 10px var(--ui-led-green); }
+html[data-look="hmi"] .led.on.amber { box-shadow: 0 0 10px var(--ui-led-amber); }
+html[data-look="hmi"] .led.on.red { box-shadow: 0 0 10px var(--ui-led-red); }
+html[data-look="hmi"] .led.on.blue { box-shadow: 0 0 10px var(--ui-led-blue); }
+
+html[data-look="hmi"] .meter { background: rgba(4, 10, 18, 0.7); box-shadow: inset 0 0 0 1px var(--ui-color-border-soft); }
+html[data-look="hmi"] .meter > span {
+	background: linear-gradient(90deg, #0e7490, var(--hmi-cyan));
+	box-shadow: 0 0 8px rgba(34, 211, 238, 0.55);
+}
+
+/* toggle: dark track, the knob lights up green when on */
+html[data-look="hmi"] .toggle-switch { width: 46px; height: 24px; }
+html[data-look="hmi"] .toggle-slider-track {
+	background: rgba(36, 53, 72, 0.9);
+	box-shadow: inset 0 0 0 1px var(--ui-color-border);
+}
+html[data-look="hmi"] .toggle-slider-track::before { background: #7d93ab; width: 18px; height: 18px; }
+html[data-look="hmi"] .toggle-switch input:checked + .toggle-slider-track {
+	background: rgba(52, 211, 153, 0.22);
+	box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.7);
+}
+html[data-look="hmi"] .toggle-switch input:checked + .toggle-slider-track::before {
+	background: var(--hmi-green);
+	box-shadow: 0 0 10px var(--hmi-green);
+	transform: translateX(22px);
+}
+
+/* ---- shell.css: title bar, ribbon, menus, status bar ---- */
+html[data-look="hmi"] app-shell {
+	background:
+		radial-gradient(ellipse 80% 50% at 50% -10%, rgba(34, 211, 238, 0.08), transparent 70%),
+		radial-gradient(circle, var(--hmi-grid-dot) 1px, transparent 1.4px) 0 0 / 22px 22px,
+		var(--ui-color-bg-app);
+}
+html[data-look="hmi"] .app-shell-content { background: transparent; }
+html[data-look="hmi"] .tb {
+	background: linear-gradient(180deg, #0f1e2e, #0b1724);
+	border-bottom: 1px solid var(--ui-color-border-soft);
+}
+html[data-look="hmi"] .tb-quick,
+html[data-look="hmi"] .tb-user { border-color: var(--ui-color-border-soft); }
+html[data-look="hmi"] .tb-btn:hover { background: var(--ui-btn-neutral-hover); border-color: var(--ui-color-border); }
+html[data-look="hmi"] .tb-btn.tb-on { background: var(--ui-color-accent-soft); border-color: rgba(34, 211, 238, 0.6); }
+html[data-look="hmi"] .tb-doc {
+	background: rgba(18, 34, 52, 0.95);
+	border-color: var(--ui-color-border);
+	box-shadow: inset 0 2px 0 var(--hmi-cyan), 0 -4px 14px rgba(34, 211, 238, 0.12);
+}
+html[data-look="hmi"] .tb-doc-host { font-family: var(--ui-font-mono); color: var(--ui-color-accent-text); opacity: 0.8; }
+html[data-look="hmi"] .tb-conn { font-family: var(--ui-font-mono); }
+html[data-look="hmi"] .tb-dot { box-shadow: none; }
+html[data-look="hmi"] .tb-conn-open .tb-dot { background: var(--hmi-green); box-shadow: 0 0 8px var(--hmi-green); }
+html[data-look="hmi"] .tb-conn-connecting .tb-dot { background: var(--hmi-amber); box-shadow: 0 0 8px var(--hmi-amber); }
+html[data-look="hmi"] .tb-conn-closed .tb-dot { background: var(--hmi-red); box-shadow: 0 0 8px var(--hmi-red); }
+html[data-look="hmi"] .tb-conn-closed { color: var(--ui-color-error-text); }
+html[data-look="hmi"] .tb-badge { background: var(--hmi-red); box-shadow: 0 0 8px rgba(244, 63, 94, 0.8); }
+
+html[data-look="hmi"] .rb {
+	background: rgba(12, 24, 38, 0.92);
+	border-bottom: 1px solid var(--ui-color-border-soft);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+html[data-look="hmi"] .rb-switcher {
+	background: var(--hmi-card-bg);
+	border: 1px solid var(--ui-color-border);
+	border-radius: var(--ui-radius-md);
+	color: var(--ui-color-text-primary);
+}
+html[data-look="hmi"] .rb-switcher:hover,
+html[data-look="hmi"] .rb-switcher[aria-expanded="true"] {
+	border-color: var(--hmi-cyan);
+	box-shadow: 0 0 14px rgba(34, 211, 238, 0.25);
+}
+html[data-look="hmi"] .rb-switcher-name { letter-spacing: 0.1em; }
+html[data-look="hmi"] .rb-tab { color: var(--ui-color-text-muted); font-family: var(--ui-font-mono); font-size: 12px; letter-spacing: 0.14em; }
+html[data-look="hmi"] .rb-tab:hover { color: var(--ui-color-text-primary); background: var(--ui-btn-neutral-hover); }
+html[data-look="hmi"] .rb-tab-active {
+	color: var(--ui-color-accent-text);
+	border-bottom-color: var(--hmi-cyan);
+	text-shadow: 0 0 10px rgba(34, 211, 238, 0.5);
+}
+html[data-look="hmi"] .rb-group { border-right-color: var(--ui-color-border-soft); }
+html[data-look="hmi"] .rb-group-caption { color: var(--ui-color-text-muted); font-family: var(--ui-font-mono); font-size: 10px; letter-spacing: 0.14em; }
+html[data-look="hmi"] .rb-group-caption:hover { color: var(--ui-color-text-primary); }
+html[data-look="hmi"] .rb-cmd { color: var(--ui-color-text-secondary); }
+html[data-look="hmi"] .rb-cmd:hover:not(:disabled) { background: var(--ui-btn-neutral-hover); border-color: var(--ui-color-border); color: var(--ui-color-text-primary); }
+html[data-look="hmi"] .rb-cmd.rb-active { background: var(--ui-color-accent-soft); border-color: rgba(34, 211, 238, 0.6); }
+/* the two-tone icons get a soft glow, like lit symbols on a panel */
+html[data-look="hmi"] .rb .icon,
+html[data-look="hmi"] .tb .icon,
+html[data-look="hmi"] .ws-switcher-menu .icon { filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.35)) saturate(1.15); }
+
+html[data-look="hmi"] .ws-switcher-menu,
+html[data-look="hmi"] .rb-menu {
+	background: rgba(12, 24, 38, 0.97);
+	border-color: var(--ui-color-border);
+	border-radius: var(--ui-radius-lg);
+	box-shadow: var(--ui-shadow-popup);
+	backdrop-filter: blur(10px);
+}
+html[data-look="hmi"] .ws-menu-group { font-family: var(--ui-font-mono); letter-spacing: 0.14em; }
+html[data-look="hmi"] .ws-menu-active { background: var(--ui-color-accent-soft); box-shadow: inset 2px 0 0 var(--hmi-cyan); }
+
+html[data-look="hmi"] .shell-status {
+	background: #060e17;
+	border-top: 1px solid var(--ui-color-border-soft);
+	color: var(--ui-color-text-muted);
+	font-family: var(--ui-font-mono);
+	font-size: 11.5px;
+}
+html[data-look="hmi"] .shell-status .sb-ws { color: var(--ui-color-text-secondary); }
+html[data-look="hmi"] .shell-status .sb-ws-open .sb-dot { background: var(--hmi-green); box-shadow: 0 0 8px var(--hmi-green); }
+html[data-look="hmi"] .shell-status .sb-ws-connecting .sb-dot { background: var(--hmi-amber); box-shadow: 0 0 8px var(--hmi-amber); }
+html[data-look="hmi"] .shell-status .sb-ws-closed .sb-dot { background: var(--hmi-red); box-shadow: 0 0 8px var(--hmi-red); }
+html[data-look="hmi"] .shell-status .sb-mode {
+	border-radius: 999px;
+	background: rgba(125, 147, 171, 0.15);
+	border: 1px solid rgba(125, 147, 171, 0.4);
+	color: var(--ui-color-text-secondary);
+}
+html[data-look="hmi"] .shell-status .sb-mode-ok { background: var(--ui-color-ok-soft); border-color: rgba(52, 211, 153, 0.6); color: var(--ui-color-ok-text); }
+html[data-look="hmi"] .shell-status .sb-mode-busy,
+html[data-look="hmi"] .shell-status .sb-mode-warning { background: var(--ui-color-warn-soft); border-color: rgba(251, 191, 36, 0.6); color: var(--ui-color-warn-text); }
+html[data-look="hmi"] .shell-status .sb-mode-error { background: var(--ui-color-error-soft); border-color: rgba(244, 63, 94, 0.6); color: var(--ui-color-error-text); }
+html[data-look="hmi"] .shell-status .sb-warn { color: var(--ui-color-warn-text); }
+
+/* ---- dialogs.css ---- */
+html[data-look="hmi"] dialog.ui-dialog {
+	background: linear-gradient(180deg, #13263a, #0d1b2b);
+	color: var(--ui-color-text-primary);
+	border: 1px solid var(--ui-color-border);
+	box-shadow: var(--ui-shadow-popup);
+}
+html[data-look="hmi"] dialog::backdrop { background: rgba(2, 6, 12, 0.7); backdrop-filter: blur(3px); }
+html[data-look="hmi"] .ui-dialog-field input { background: rgba(6, 14, 24, 0.6); color: var(--ui-color-text-primary); }
+html[data-look="hmi"] .ui-dialog-problem { color: var(--ui-color-error-text); }
+html[data-look="hmi"] .ui-dialog-buttons button.ui-dialog-primary { background: rgba(34, 211, 238, 0.14); border-color: var(--hmi-cyan); color: var(--ui-color-accent-text); }
+html[data-look="hmi"] .ui-dialog-buttons button.ui-dialog-danger { background: rgba(244, 63, 94, 0.16); border-color: var(--hmi-red); color: var(--ui-color-error-text); }

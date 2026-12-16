@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+//
+// The configuration of the app_config test (override_test.cpp): what an application writes into its
+// rto5s_config.hpp. Only some values are set; the others keep their defaults (rtos/app_config.hpp).
+#pragma once
+
+namespace rto5s_config::kernel {
+inline constexpr std::size_t max_threads = 6;
+inline constexpr bool run_statistics = false;
+}  // namespace rto5s_config::kernel
+
+namespace rto5s_config::port {
+inline constexpr unsigned kernel_interrupt_priority = 3;
+}
+
+namespace rto5s_config::net {
+inline constexpr auto address_check = rtos::net::AddressCheck::none;
+inline constexpr int tcp_connections = 9;  // another type than the default's: converted
+inline constexpr bool tcp_keepalive = true;
+inline constexpr std::uint32_t tcp_keepalive_idle_ms = 60'000;
+inline constexpr bool ipv6 = true;
+inline constexpr std::uint8_t ipv6_dad_transmits = 0;
+}  // namespace rto5s_config::net
+
+namespace rto5s_config::wifi {
+inline constexpr auto power_save = rtos::wifi::PowerSave::max_modem;
+inline constexpr std::uint8_t listen_interval = 5;
+}  // namespace rto5s_config::wifi

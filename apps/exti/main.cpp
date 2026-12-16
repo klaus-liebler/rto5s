@@ -184,7 +184,7 @@ int main() {
     Port::configure(board::sysclk_hz, 1000);
     cm33::CycleCounter::enable();
     for (const unsigned irq : {unsigned{Barrier::irq}, unsigned{Alert::irq}, unsigned{Bus::irq_event}, unsigned{Bus::irq_error}}) {
-        cm33::nvic::ipr(irq) = 6u << (8 - RTOS_CM33_PRIO_BITS);
+        cm33::nvic::ipr(irq) = 6u << (8 - rtos::config::port::nvic_priority_bits);
         cm33::nvic::enable(irq);
     }
     kernel.create_thread(main_tcb, {.name = "main", .entry = &main_thread, .stack = main_stack, .priority = 10});

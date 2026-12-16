@@ -1,0 +1,391 @@
+esp32s3: MCPWM dead time, ADC2, I2S slave receiver, touch FSM timer
+
+MCPWM: each operator's dead-time block (DT_CFG, DT_FED_CFG, DT_RED_CFG) after the TRM's switch
+topology: rising- and falling-edge delays on PWMA or PWMB, dual-edge mode, inversion, bypass and
+swap of the outputs; the delays in timer or group clock ticks.
+
+SAR ADC2 on the RTC controller like ADC1: SAR_MEAS2_CTRL2 (0x30), pads GPIO11..20, the initial
+code in block 0x69 registers 4/3; the arbiter grants every conversion (flag bits 0).
+
+I2S: a transmitter in slave mode makes no clocks; a master's transmit data also goes to the other
+port's receiver when that is a started slave whose BCK and data inputs come from the pads the
+master drives (through the GPIO matrix).
+
+Touch: the FSM timer (TOUCH_SLP_TIMER_EN with TOUCH_START_FORCE 0) measures one channel of the
+scan map every TOUCH_SLEEP_CYCLES RTC_SLOW cycles plus the measurement time, round
+after round, TOUCH_SCAN_DONE after each.
+
+--- a/hw/misc/esp32s3_mcpwm.c
++++ b/hw/misc/esp32s3_mcpwm.c
+@@ -12,8 +12,17 @@
+  * for B's): high at zero and low at the comparator gives count < compare, the reverse count >=
+  * compare; a stopped timer leaves the UTEZ level (low before it ever ran). The GPIO matrix samples
+  * the level (esp32s3_mcpwm_signal_level) when the firmware reads GPIO_IN. Not modelled: shadow
+- * registers (comparators and periods take effect at once), down and up-down counting, sync, dead
+- * time, carrier, fault, capture, interrupts.
++ * registers (comparators and periods take effect at once), down and up-down counting, sync,
++ * carrier, fault, capture, interrupts.
++ *
++ * Dead time (rto5s): each operator's DT_CFG (+0x1C), DT_FED_CFG (+0x20), DT_RED_CFG (+0x24) after
++ * the TRM's switch topology: the rising-edge delay (RED + 1 ticks) takes PWMA or PWMB (RED_INSEL),
++ * the falling-edge delay (FED + 1 ticks) PWMA, PWMB (FED_INSEL) or, in dual-edge mode (DEB_MODE),
++ * the rising-edge delay's output; each may be inverted (RED/FED_OUTINVERT); output A is PWMA
++ * (A_OUTBYPASS) or the RED path (the FED path with A_OUTSWAP), B likewise with B_OUTBYPASS and
++ * B_OUTSWAP. A delayed level is the generator's level that many ticks earlier (the timer counts
++ * from its start: before it, low). Delays count timer ticks (DT_CLK_SEL 1) or group clock ticks
++ * (0: divided by the timer prescale here).
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 or
+@@ -40,6 +49,9 @@
+ #define GEN_TSTMP_B         0x08
+ #define GEN_A               0x14
+ #define GEN_B               0x18
++#define DT_CFG              0x1C
++#define DT_FED_CFG          0x20
++#define DT_RED_CFG          0x24
+ #define A_VERSION           0x124
+ 
+ static uint64_t ticks(Esp32s3McpwmState *s, unsigned t)
+@@ -58,7 +70,8 @@
+     return (uint32_t)(ticks(s, t) % period);
+ }
+ 
+-bool esp32s3_mcpwm_signal_level(Esp32s3McpwmState *s, unsigned op, bool b)
++/* generator A or B of operator `op`, `back` timer ticks ago */
++static bool gen_level(Esp32s3McpwmState *s, unsigned op, bool b, uint64_t back)
+ {
+     const unsigned t = (R(A_OPERATOR_TIMERSEL) >> (2 * op)) & 3;
+     if (t > 2) {
+@@ -71,7 +84,12 @@
+         return s->started[t] && at_zero == 2;
+     }
+     const uint32_t cmp = R(A_OP(op, b ? GEN_TSTMP_B : GEN_TSTMP_A)) & 0xFFFF;
+-    const uint32_t cnt = count(s, t);
++    const uint64_t now = ticks(s, t);
++    if (back > now) {
++        return false;   /* before the timer started */
++    }
++    const uint64_t period = ((R(A_TIMER_CFG0(t)) >> 8) & 0xFFFF) + 1;
++    const uint32_t cnt = (uint32_t)((now - back) % period);
+     if (at_zero == 2 && at_cmp == 1) {
+         return cnt < cmp;
+     }
+@@ -81,6 +99,42 @@
+     return at_zero == 2;
+ }
+ 
++/* the dead-time block's paths at `back` ticks ago, before the outputs' selection */
++static bool dt_path(Esp32s3McpwmState *s, unsigned op, bool fed, uint64_t back)
++{
++    const uint32_t cfg = R(A_OP(op, DT_CFG));
++    const unsigned t = (R(A_OPERATOR_TIMERSEL) >> (2 * op)) & 3;
++    const uint64_t pre = t <= 2 ? (R(A_TIMER_CFG0(t)) & 0xFF) + 1 : 1;
++    const uint64_t red = ((R(A_OP(op, DT_RED_CFG)) & 0xFFFF) + 1) / ((cfg & BIT(17)) ? 1 : pre);
++    const uint64_t fedd = ((R(A_OP(op, DT_FED_CFG)) & 0xFFFF) + 1) / ((cfg & BIT(17)) ? 1 : pre);
++    if (!fed) {
++        const bool in_b = cfg & BIT(11);
++        const bool v = gen_level(s, op, in_b, back) && gen_level(s, op, in_b, back + red);
++        return (cfg & BIT(13)) ? !v : v;
++    }
++    bool v;
++    if (cfg & BIT(8)) {         /* DEB_MODE: FED after RED */
++        const bool in_b = cfg & BIT(11);
++        const bool now = gen_level(s, op, in_b, back) && gen_level(s, op, in_b, back + red);
++        const bool then = gen_level(s, op, in_b, back + fedd) && gen_level(s, op, in_b, back + fedd + red);
++        v = now || then;
++    } else {
++        const bool in_b = cfg & BIT(12);
++        v = gen_level(s, op, in_b, back) || gen_level(s, op, in_b, back + fedd);
++    }
++    return (cfg & BIT(14)) ? !v : v;
++}
++
++bool esp32s3_mcpwm_signal_level(Esp32s3McpwmState *s, unsigned op, bool b)
++{
++    const uint32_t cfg = R(A_OP(op, DT_CFG));
++    if (cfg & (b ? BIT(16) : BIT(15))) {        /* A/B_OUTBYPASS */
++        return gen_level(s, op, b, 0);
++    }
++    const bool swap = cfg & (b ? BIT(10) : BIT(9));
++    return dt_path(s, op, b != swap, 0);         /* A: RED path, B: FED path; swapped */
++}
++
+ static uint64_t esp32s3_mcpwm_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32s3McpwmState *s = ESP32S3_MCPWM(opaque);
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -144,11 +144,14 @@
+  * once: DONE_SAR [16] and DATA_SAR [15:0]. With a pad selected (SAR1_EN_PAD [30:19], channel n =
+  * GPIO n+1) the data is its level, 4095 or 0; with none (the self-calibration on internal ground)
+  * it is 0 from the initial code 2272 on (block 0x69 registers 1 [3:0] and 0: the value the board
+- * calibrated to), 50 below.
++ * calibrated to), 50 below. ADC2 likewise (rto5s): SAR_MEAS2_CTRL2 (0x30), SAR2_EN_PAD channel n =
++ * GPIO n+11, the initial code in block 0x69 registers 4 [3:0] and 3; the arbiter grants every
++ * conversion (no Wi-Fi power detector): the flag bits [14:13] stay 0.
+  */
+ #define ESP32S3_SENS_BASE           0x60008800
+ #define ESP32S3_SENS_ADC_SIZE       0x48
+ #define ESP32S3_SENS_MEAS1_CTRL2    0x0C
++#define ESP32S3_SENS_MEAS2_CTRL2    0x30
+ #define ESP32S3_ADC_INIT_CODE_ZERO  2272
+ 
+ #define ESP32S3_SENS_TSENS_CTRL     0x60008850
+@@ -567,6 +570,22 @@
+     return esp32s3_gpio_signal_in_level(&s->gpio, sig);
+ }
+ 
++/* rto5s: I2S `slave_port`'s receiver takes BCK and data from the pads I2S `master_port`'s
++ * transmitter drives: its BCK input (the transmitter's slave signal I2SnO_BCK 22/28 with
++ * SIG_LOOPBACK, else I2SnI_BCK 26/31) and its data input (I2SnI_SD 25/30) come through the matrix
++ * from the pads of the master's I2SnO_BCK and I2SnO_SD outputs */
++static bool esp32s3_i2s_slave_of(void *opaque, int master_port, int slave_port)
++{
++    Esp32s3SocState *s = opaque;
++    const bool loopback = s->i2s[slave_port].regs[0x24 / 4] & BIT(27);
++    const int bck_in = slave_port ? (loopback ? 28 : 31) : (loopback ? 22 : 26);
++    const int sd_in = slave_port ? 30 : 25;
++    const int bck_pad = esp32s3_gpio_signal_pad(&s->gpio, master_port ? 28 : 22);
++    const int sd_pad = esp32s3_gpio_signal_pad(&s->gpio, master_port ? 30 : 25);
++    return bck_pad >= 0 && sd_pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, bck_in, bck_pad) &&
++           esp32s3_gpio_signal_from_pad(&s->gpio, sd_in, sd_pad);
++}
++
+ /* GPSPI2's MISO (gpio_sig_map.h FSPIQ_IN_IDX 102): from the pad that MOSI (FSPID_OUT_IDX 103)
+  * drives, or a constant pad level */
+ static int esp32s3_gpspi2_miso(void *opaque)
+@@ -796,17 +815,20 @@
+         ESP32S3_IO_START_ADDR + addr < ESP32S3_SENS_BASE + ESP32S3_SENS_ADC_SIZE) {
+         const hwaddr off = ESP32S3_IO_START_ADDR + addr - ESP32S3_SENS_BASE;
+         uint32_t v = (uint32_t)value;
+-        if (off == ESP32S3_SENS_MEAS1_CTRL2) {
++        if (off == ESP32S3_SENS_MEAS1_CTRL2 || off == ESP32S3_SENS_MEAS2_CTRL2) {
++            const bool adc2 = off == ESP32S3_SENS_MEAS2_CTRL2;
+             const uint32_t old = s->sens_adc[off / 4];
+             v = (v & ~(BIT(16) | 0xFFFFu)) | (old & (BIT(16) | 0xFFFFu));
+             if ((v & BIT(17)) && !(old & BIT(17))) {
+                 const uint32_t pads = (v >> 19) & 0xFFF;
+                 uint32_t data;
+                 if (pads == 0) {
+-                    const uint32_t code = (uint32_t)(s->ana_slave[0x69][1] & 0xF) << 8 | s->ana_slave[0x69][0];
++                    const uint8_t *bus = s->ana_slave[0x69];
++                    const uint32_t code = adc2 ? (uint32_t)(bus[4] & 0xF) << 8 | bus[3]
++                                               : (uint32_t)(bus[1] & 0xF) << 8 | bus[0];
+                     data = code >= ESP32S3_ADC_INIT_CODE_ZERO ? 0 : 50;
+                 } else {
+-                    const unsigned pad = ctz32(pads) + 1;
++                    const unsigned pad = ctz32(pads) + (adc2 ? 11 : 1);
+                     data = (s->gpio.in >> pad & 1) ? 4095 : 0;
+                 }
+                 v = (v & ~0xFFFFu) | BIT(16) | data;
+@@ -1190,6 +1212,8 @@
+             ss->i2s[p].port = p;
+             ss->i2s[p].rx_source = esp32s3_i2s_rx_source;
+             ss->i2s[p].rx_opaque = ss;
++            ss->i2s[p].slave_of = esp32s3_i2s_slave_of;
++            ss->i2s[p].other = &ss->i2s[1 - p];
+             ss->i2s[p].gdma = ESP_GDMA(&ss->gdma);
+             qdev_realize(DEVICE(&ss->i2s[p]), &ss->periph_bus, &error_fatal);
+             esp32s3_soc_add_periph_device(sys_mem, &ss->i2s[p], p ? ESP32S3_I2S1_BASE : ESP32S3_I2S0_BASE);
+--- a/hw/misc/esp32s3_i2s.c
++++ b/hw/misc/esp32s3_i2s.c
+@@ -12,8 +12,12 @@
+  * clocks) takes RX_EOF_NUM bytes: the transmitted ones when its data input comes from the pad the
+  * transmit data drives (rx_source), else the pad's constant level; they go to the IN channel when
+  * their bits have passed, then RX_DONE. It gets nothing if the transmitter sends fewer (the clocks
+- * stop). Not modelled: slave mode, the receiver on its own clocks, PDM, TDM slot layouts (the
+- * bytes pass unchanged), mono, the FIFOs without DMA, the interrupts' line beyond INT_RAW & INT_ENA.
++ * stop). Slave (rto5s): a transmitter in SLAVE_MOD [3] makes no clocks and sends nothing; a
++ * receiver started in slave mode on the other port whose BCK and data come from the pads this
++ * master drives (the SoC's slave_of) takes RX_EOF_NUM bytes of the master's data like the
++ * loopback receiver, from the first frame on. Not modelled: the receiver on its own clocks, PDM,
++ * TDM slot layouts (the bytes pass unchanged: both ends use the same layout), mono, the FIFOs
++ * without DMA, the interrupts' line beyond INT_RAW & INT_ENA.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 or
+@@ -43,6 +47,7 @@
+ #define A_DATE          0x80
+ 
+ #define CONF_START      BIT(2)
++#define CONF_SLAVE      BIT(3)
+ #define CONF_UPDATE     BIT(8)
+ #define SIG_LOOPBACK    BIT(27)
+ #define INT_RX_DONE     BIT(0)
+@@ -89,7 +94,7 @@
+     }
+     const uint32_t link = (uint32_t)esp_gdma_read_chan_register(s->gdma, ESP_GDMA_OUT_IDX, chan, GDMA_LINK_REG);
+     const uint32_t n = esp32s3_i2s_list_bytes(((ESP_GDMA_RAM_ADDR >> 20) << 20) | (link & 0xFFFFF));
+-    if (n == 0) {
++    if (n == 0 || (R(A_TX_CONF) & CONF_SLAVE)) {
+         return;
+     }
+     g_autofree uint8_t *data = g_malloc0(n);
+@@ -98,6 +103,18 @@
+     const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     timer_mod(&s->tx_timer, now + (int64_t)muldiv64((uint64_t)n * 8, 1000000000, hz));
+ 
++    Esp32s3I2sState *peer = s->other;
++    if (peer && (peer->regs[A_RX_CONF / 4] & CONF_START) && (peer->regs[A_RX_CONF / 4] & CONF_SLAVE) &&
++        s->slave_of && s->slave_of(s->rx_opaque, s->port, peer->port)) {
++        const uint32_t want = peer->regs[A_RX_EOF_NUM / 4] & 0xFFF;
++        if (want != 0 && want <= n) {
++            g_free(peer->rx_data);
++            peer->rx_data = g_memdup2(data, want);
++            peer->rx_len = want;
++            timer_mod(&peer->rx_timer, now + (int64_t)muldiv64((uint64_t)want * 8, 1000000000, hz));
++        }
++    }
++
+     if ((R(A_RX_CONF) & CONF_START) && (R(A_TX_CONF) & SIG_LOOPBACK)) {
+         const uint32_t want = R(A_RX_EOF_NUM) & 0xFFF;
+         if (want == 0 || want > n) {
+--- a/include/hw/misc/esp32s3_i2s.h
++++ b/include/hw/misc/esp32s3_i2s.h
+@@ -22,7 +22,13 @@
+  * data drives (a loopback), else the constant level of its pad (0 or 1) */
+ typedef int (*Esp32s3I2sRxSource)(void *opaque, int port);
+ 
+-typedef struct Esp32s3I2sState {
++/* rto5s: whether `slave_port`'s receiver, a slave, takes its BCK and data from the pads that
++ * `master_port`'s transmitter drives (through the GPIO matrix) */
++typedef bool (*Esp32s3I2sSlaveOf)(void *opaque, int master_port, int slave_port);
++
++typedef struct Esp32s3I2sState Esp32s3I2sState;
++
++struct Esp32s3I2sState {
+     SysBusDevice parent_obj;
+     MemoryRegion iomem;
+     qemu_irq irq;
+@@ -34,4 +40,6 @@
+     Esp32s3I2sRxSource rx_source;
+     void *rx_opaque;
+     ESPGdmaState *gdma;
+-} Esp32s3I2sState;
++    Esp32s3I2sSlaveOf slave_of;
++    Esp32s3I2sState *other;     /* the other port */
++};
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -43,8 +43,13 @@
+  * channels of TOUCH_SCAN_PAD_MAP [24:10] of TOUCH_SCAN_CTRL at once: a pad that the GPIO matrix
+  * drives cannot charge and ends the scan with TOUCH_TIMEOUT [18] in INT_RAW; a free one reads
+  * 48.8 RTC_FAST cycles per charge cycle (TOUCH_MEAS_NUM [31:16] of TOUCH_CTRL1: 500 give 24400, as
+- * a free pad of the board) with TOUCH_DONE [6] and TOUCH_SCAN_DONE [4]. INT_CLR clears them. Not
+- * modelled: the FSM timer, benchmarks, thresholds, filters, the interrupt line.
++ * a free pad of the board) with TOUCH_DONE [6] and TOUCH_SCAN_DONE [4]. INT_CLR clears them. The
++ * FSM timer (TOUCH_SLP_TIMER_EN [13] with TOUCH_START_FORCE [16] 0) measures one channel of the
++ * map every TOUCH_SLEEP_CYCLES [15:0] of TOUCH_CTRL1 RTC_SLOW cycles plus the measurement's time
++ * (48.8 RTC_FAST cycles per charge cycle), in channel order, round
++ * after round: TOUCH_DONE per channel, TOUCH_SCAN_DONE after the last; a driven pad gives
++ * TOUCH_TIMEOUT and the next channel follows. Not modelled: benchmarks, thresholds, filters, the
++ * interrupt line.
+  */
+ #define TOUCH_REG(a)    (s->touch_regs[((a) - ESP32S3_RTC_CNTL_TOUCH_FIRST) / 4])
+ #define TOUCH_INT_MASK  (BIT(4) | BIT(6) | BIT(7) | BIT(8) | BIT(18) | BIT(20))
+@@ -69,6 +74,57 @@
+     s->touch_meas_done = true;
+ }
+ 
++static bool esp32s3_rtc_touch_fsm_on(Esp32s3RtcCntlState *s)
++{
++    return (TOUCH_REG(0x10C) & BIT(13)) && !(TOUCH_REG(0x10C) & BIT(16));
++}
++
++static void esp32s3_rtc_touch_fsm_arm(Esp32s3RtcCntlState *s)
++{
++    const uint32_t hz = s->rtc_slowclk_freq ? s->rtc_slowclk_freq : 150000;
++    const uint32_t cycles = MAX(TOUCH_REG(0x108) & 0xFFFF, 1);
++    /* the interval, then the measurement itself: 48.8 RTC_FAST (17.5 MHz) cycles per charge
++     * cycle (board: 500 charges, 150 interval cycles give 4..5 rounds of two channels in 30 ms) */
++    const uint64_t meas_ns = (uint64_t)(TOUCH_REG(0x108) >> 16) * 488 * 1000 / 175;
++    timer_mod(&s->touch_fsm_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)meas_ns +
++                                   (int64_t)muldiv64(cycles, NANOSECONDS_PER_SECOND, hz));
++}
++
++/* The FSM timer's next channel: measured like a software start of that channel alone */
++static void esp32s3_rtc_touch_fsm(void *opaque)
++{
++    Esp32s3RtcCntlState *s = opaque;
++    const uint32_t map = (TOUCH_REG(0x110) >> 10) & 0x7FFF;
++    if (!esp32s3_rtc_touch_fsm_on(s) || (map & 0x7FFE) == 0) {
++        return;
++    }
++    int ch = s->touch_fsm_next;
++    while (ch < 15 && !(map & BIT(ch))) {
++        ++ch;
++    }
++    if (ch >= 15) {
++        for (ch = 1; !(map & BIT(ch)); ++ch) {
++        }
++    }
++    if (s->touch_pad_driven && s->touch_pad_driven(s->touch_opaque, ch)) {
++        s->touch_int_raw |= BIT(18);
++    } else {
++        s->touch_data[ch] = (uint32_t)((TOUCH_REG(0x108) >> 16) * 488 / 10) & 0x3FFFFF;
++        s->touch_int_raw |= BIT(6);
++    }
++    int next = ch + 1;
++    while (next < 15 && !(map & BIT(next))) {
++        ++next;
++    }
++    if (next >= 15) {
++        s->touch_int_raw |= BIT(4);
++        s->touch_meas_done = true;
++        next = 1;
++    }
++    s->touch_fsm_next = next;
++    esp32s3_rtc_touch_fsm_arm(s);
++}
++
+ /*
+  * RTC watchdog (rto5s): WDTCONFIG0 (0x98) .. WDTCONFIG4 (0xA8) are written only after the key
+  * 0x50D83AA1 in WDTWPROTECT (0xB0). With WDT_EN [31] stage 0 expires after twice WDTCONFIG1
+@@ -94,6 +150,8 @@
+ {
+     timer_del(&s->sleep_timer);
+     timer_del(&s->wake_poll_timer);
++    timer_del(&s->touch_fsm_timer);
++    s->touch_fsm_next = 1;
+     s->slp_reject_conf = 0;
+     s->reject_cause = 0;
+     timer_del(&s->wake_poll_timer);
+@@ -506,10 +564,17 @@
+     }
+     if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
+         const bool start = addr == 0x10C && (value & BIT(15)) && !(TOUCH_REG(addr) & BIT(15));
++        const bool fsm_was = esp32s3_rtc_touch_fsm_on(s);
+         TOUCH_REG(addr) = (uint32_t)value;
+         if (start) {
+             esp32s3_rtc_touch_measure(s);
+         }
++        if (esp32s3_rtc_touch_fsm_on(s) && !fsm_was) {
++            s->touch_fsm_next = 1;
++            esp32s3_rtc_touch_fsm_arm(s);
++        } else if (!esp32s3_rtc_touch_fsm_on(s)) {
++            timer_del(&s->touch_fsm_timer);
++        }
+         return;
+     }
+     if (addr == 0x4C) {         /* RTC_CNTL_INT_CLR */
+@@ -745,6 +810,7 @@
+     timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
+     timer_init_ns(&s->sleep_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake, s);
+     timer_init_ns(&s->wake_poll_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake_poll, s);
++    timer_init_ns(&s->touch_fsm_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_touch_fsm, s);
+     timer_init_ns(&s->ulp_timer, QEMU_CLOCK_VIRTUAL, esp32s3_ulp_timer_expired, s);
+     s->rtc_slowclk = ESP32_SLOW_CLK_RC;
+     s->rtc_fastclk = ESP32_FAST_CLK_8M;
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -119,6 +119,9 @@
+     uint32_t slp_reject_conf;
+     uint32_t reject_cause;
+     QEMUTimer wake_poll_timer;
++    /* rto5s: the touch FSM timer: the next channel of the scan, its QEMU timer */
++    int touch_fsm_next;
++    QEMUTimer touch_fsm_timer;
+     /* ULP-RISC-V (rto5s): ULP_CP_TIMER, ULP_CP_CTRL, COCPU_CTRL, ULP_CP_TIMER_1 and the ULP timer;
+      * the coprocessor itself is an RV32IM interpreter that runs a wake-up to its halt at once */
+     uint32_t ulp_cp_timer;

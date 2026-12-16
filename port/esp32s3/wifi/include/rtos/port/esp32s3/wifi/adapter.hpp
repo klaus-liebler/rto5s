@@ -41,6 +41,7 @@
 #include "rtos/port/esp32s3/wifi/osi_funcs.hpp"
 #include "rtos/port/esp32s3/wifi/phy_init_data.hpp"
 #include "rtos/port/xtensa/port.hpp"
+#include "rtos_board_profile.hpp"  // the build tree's board profile (boards/no_profile: none)
 #include "rtos/sync/message_queue.hpp"
 #include "rtos/sync/event_group.hpp"
 #include "rtos/sync/recursive_mutex.hpp"
@@ -67,6 +68,7 @@ inline constexpr std::uintptr_t wifi_rst_en = 0x6002'6000 + 0x18; // syscon_reg.
 inline constexpr std::uint32_t wifimac_rst = 1u << 2;             // SYSTEM_WIFIMAC_RST
 inline constexpr std::uintptr_t rtc_slow_clk_cal = 0x6000'8000 + 0x54;  // RTC_CNTL_STORE1_REG (RTC_SLOW_CLK_CAL_REG)
 inline constexpr unsigned wifi_cpu_interrupt = 0;  // ETS_WMAC_INUM: level 1 (soc.h)
+inline constexpr unsigned wifi_mac_source = 0;     // ETS_WIFI_MAC_INTR_SOURCE (soc/interrupts.h)
 // Clock gates and resets of the modem (syscon_reg.h; esp_hal_clock/esp32s3 clk_gate_ll.h)
 inline constexpr std::uintptr_t wifi_clk_en = 0x6002'6000 + 0x14;      // SYSCON_WIFI_CLK_EN_REG
 inline constexpr std::uint32_t clk_wifi_bt_common = 0x0078'078F;       // SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M
@@ -98,6 +100,7 @@ struct esp_phy_calibration_data_t {
 };
 int register_chipv7_phy(const std::uint8_t* init_data, esp_phy_calibration_data_t* cal_data, int cal_mode);
 void phy_wakeup_init();
+void phy_bbpll_en_usb(bool en);
 void phy_close_rf();
 void phy_xpd_tsens();
 void phy_wifi_enable_set(std::uint8_t enable);
@@ -106,7 +109,11 @@ std::uint8_t phy_dig_reg_backup(bool backup, std::uint32_t* mem);
 void phy_param_track_tot(bool wifi, bool ble_154);
 char* get_phy_version_str();
 }
+inline constexpr int phy_rf_cal_none = 1;  // PHY_RF_CAL_NONE: the stored calibration data (board profile)
 inline constexpr int phy_rf_cal_full = 2;  // PHY_RF_CAL_FULL: no stored calibration data (no NVS)
+/// The part of esp_phy_calibration_data_t that the PHY fills: version, MAC, phy_param, checksum
+/// (phy_storage.cpp: the checksum at 0x2F0).
+inline constexpr std::size_t phy_calibration_bytes = 0x2F4;
 
 inline constexpr std::uint32_t osi_blocking = 0xFFFF'FFFF;  // OSI_FUNCS_TIME_BLOCKING
 inline constexpr int esp_ok = 0;
@@ -301,7 +308,12 @@ public:
 
     /// The Wi-Fi CPU interrupt (level 1): the handler the libraries registered with _set_isr.
     static void on_interrupt() noexcept {
-        if (isr_ != nullptr) {
+        if (observer_ != nullptr) {
+            observer_();
+        }
+        if (handler_ != nullptr) {
+            handler_();
+        } else if (isr_ != nullptr) {
             isr_(isr_arg_);
         }
     }
@@ -342,6 +354,96 @@ public:
     /// Where the libraries' events go (esp_event_post): the application sets it.
     using EventHandler = void (*)(const char* base, std::int32_t id, const void* data, std::size_t size);
     static void set_event_handler(EventHandler h) noexcept { event_handler_ = h; }
+
+    /// Called in the Wi-Fi interrupt before the libraries' handler: for reading the interrupt
+    /// status the libraries are about to handle (apps/esp32s3/wifi_probe.cpp, docs/esp32s3-wifi-hw).
+    using InterruptObserver = void (*)() noexcept;
+    static void set_interrupt_observer(InterruptObserver o) noexcept { observer_ = o; }
+
+    /// Takes the Wi-Fi interrupt from the libraries: `h` runs instead of their handler
+    /// (datapath.hpp, phase 1 of docs/esp32s3-wifi-open.md); nullptr gives it back.
+    static void set_interrupt_handler(InterruptObserver h) noexcept {
+        handler_ = h;
+        if (h != nullptr) {  // without the libraries nobody else enables it (_ints_on)
+            xtensa::write_intenable(xtensa::read_intenable() | (1u << hw::wifi_cpu_interrupt));
+        }
+    }
+
+    /// The efuse MAC address of `type` (0 station, 1 SoftAP; esp_read_mac).
+    static std::array<std::uint8_t, 6> mac_address(unsigned type) noexcept {
+        std::array<std::uint8_t, 6> m{};
+        (void)read_mac(m.data(), type);
+        return m;
+    }
+
+    /// Starts the radio without esp_wifi_init/esp_wifi_start (docs/esp32s3-wifi-open.md, phase 3):
+    /// the PHY (libphy until phase 4, as the libraries' esp_phy_enable), the MAC reset
+    /// (wifi_reset_mac) and the Wi-Fi MAC interrupt's route to CPU interrupt 0 (the libraries'
+    /// _set_intr). Then mac_init::start() and Datapath::take_over(). After start().
+    /// The calibration data of the last start (esp32s3_phy_cal prints them for the board profile).
+    static std::span<const std::uint8_t> phy_calibration() noexcept {
+        return {reinterpret_cast<const std::uint8_t*>(&phy_cal_data_), phy_calibration_bytes};
+    }
+
+    /// Whether the PHY started from the board profile's calibration data (no calibration).
+    static bool phy_from_profile() noexcept { return phy_from_profile_; }
+
+    /// Modem sleep of the station's power save (rtos/wifi/link.hpp), as ESP-IDF's esp_phy_disable
+    /// for it: the PHY's digital registers saved, the RF closed (phy_close_rf), the Wi-Fi/BT
+    /// common modem clocks gated - the MAC keeps its state but neither receives nor counts. The
+    /// temperature sensor stays on (esp_phy_disable powers it down with phy_xpd_tsens; the
+    /// application may read it). The caller makes sure no frame is on the air. Returns the
+    /// microseconds it took.
+    static std::uint32_t radio_sleep() noexcept {
+        const std::uint64_t t0 = micros();
+        phy_lock_->lock();
+        phy_wifi_enable_set(0);
+        phy_on_ = false;
+        timer_disarm(&pll_timer_);
+        (void)phy_dig_reg_backup(true, phy_dig_regs_.data());  // phy_digital_regs_store
+        phy_close_rf();
+        if constexpr (gate_modem_clocks) {
+            clear_bits(hw::wifi_clk_en, hw::clk_wifi_bt_common);  // esp_phy_common_clock_disable
+        }
+        phy_lock_->unlock();
+        return static_cast<std::uint32_t>(micros() - t0);
+    }
+    /// The radio back from radio_sleep (esp_phy_enable after a modem sleep): clocks, the PHY's
+    /// wake-up (phy_wakeup_init), its digital registers, the PLL tracking when its period is due.
+    static std::uint32_t radio_wake() noexcept {
+        const std::uint64_t t0 = micros();
+        phy_lock_->lock();
+        set_bits(hw::wifi_clk_en, hw::clk_wifi_bt_common);
+        set_bits(hw::wifi_clk_en, hw::clk_phy | hw::clk_rng);
+        phy_wakeup_init();
+        (void)phy_dig_reg_backup(false, phy_dig_regs_.data());  // phy_digital_regs_load
+        phy_track_pll_start();
+        phy_on_ = true;
+        phy_track_pll(false);
+        phy_wifi_enable_set(1);
+        phy_lock_->unlock();
+        return static_cast<std::uint32_t>(micros() - t0);
+    }
+    /// Whether radio_sleep gates the modem clocks (Config::modem_sleep_gates_clocks, default true).
+    static constexpr bool gate_modem_clocks = [] {
+        if constexpr (requires { Cfg::modem_sleep_gates_clocks; }) {
+            return static_cast<bool>(Cfg::modem_sleep_gates_clocks);
+        } else {
+            return true;
+        }
+    }();
+
+    static void start_radio() noexcept {
+        // as the libraries: esp_wifi_init's PHY on (the full calibration) and off at its end,
+        // esp_wifi_start's PHY on (phy_wakeup_init: the RX/AGC settings of the wake-up path,
+        // rx_11b_opt, noise_floor_auto_set; QEMU trace 2026-12-14)
+        phy_enable();
+        phy_disable();
+        phy_enable();
+        hw::reg(hw::wifi_rst_en) = hw::reg(hw::wifi_rst_en) | hw::wifimac_rst;
+        hw::reg(hw::wifi_rst_en) = hw::reg(hw::wifi_rst_en) & ~hw::wifimac_rst;
+        intmatrix::map(hw::wifi_mac_source) = hw::wifi_cpu_interrupt;
+    }
 
 private:
     static Heap& heap() noexcept {
@@ -642,10 +744,41 @@ private:
             log_write(3, "phy_init", "phy_version %s", get_phy_version_str());
             phy_init_param_set(1);  // SOC_PHY_COMBO_MODULE
             static constexpr auto init_data = phy_init_data<Cfg::max_tx_power_dbm>();
-            static esp_phy_calibration_data_t cal_data;  // the PHY keeps its own copy
-            cal_data = {};
-            (void)read_mac(cal_data.mac, 0);
-            (void)register_chipv7_phy(init_data.data(), &cal_data, phy_rf_cal_full);
+            // With the board profile's calibration data of this chip (their MAC is the chip's: the
+            // PHY's checksum does not cover the chip, esp_phy compares the MAC itself) the PHY starts
+            // from them without calibrating; register_chipv7_phy still calibrates when their
+            // version or checksum does not fit (it returns 1 then). Another chip: calibration.
+            constexpr auto& stored = rtos::board_profile::esp32s3_phy_calibration;
+            static_assert(stored.size() == 0 || stored.size() == phy_calibration_bytes);
+            phy_cal_data_ = {};
+            (void)read_mac(phy_cal_data_.mac, 0);
+            int cal_mode = phy_rf_cal_full;
+            if constexpr (stored.size() != 0) {
+                if (std::memcmp(stored.data() + offsetof(esp_phy_calibration_data_t, mac), phy_cal_data_.mac,
+                                sizeof phy_cal_data_.mac) == 0) {
+                    std::memcpy(&phy_cal_data_, stored.data(), stored.size());
+                    cal_mode = phy_rf_cal_none;
+                } else {
+                    log_write(2, "phy_init", "board profile %s is of another chip: calibrating", rtos::board_profile::id.data());
+                }
+            }
+            // Without this the PHY's initialization switches the USB PHY off (it can lower the
+            // Wi-Fi performance): the USB-Serial-JTAG (debugger, console) disappears from the host
+            // as soon as the radio starts. ESP-IDF keeps it on by default on the ESP32-S3
+            // (CONFIG_ESP_PHY_ENABLE_USB, esp_phy/src/phy_init.c); Cfg::keep_usb_phy = false turns
+            // it off.
+            if constexpr (requires { Cfg::keep_usb_phy; }) {
+                phy_bbpll_en_usb(Cfg::keep_usb_phy);
+            } else {
+                phy_bbpll_en_usb(true);
+            }
+            const int replaced = register_chipv7_phy(init_data.data(), &phy_cal_data_, cal_mode);
+            phy_from_profile_ = cal_mode == phy_rf_cal_none && replaced == 0;
+            if (cal_mode == phy_rf_cal_none) {  // id: a string literal, null-terminated
+                log_write(replaced != 0 ? 2 : 3, "phy_init", replaced != 0 ? "calibration data of board profile %s rejected: calibrated"
+                                                                           : "calibration data of board profile %s",
+                          rtos::board_profile::id.data());
+            }
             phy_calibrated_ = true;
         } else {
             phy_wakeup_init();
@@ -737,12 +870,16 @@ private:
     static inline Semaphore<K>* timer_wake_ = nullptr;
     static inline std::array<ThreadSem, 16> thread_sems_{};
     static inline EventHandler event_handler_ = nullptr;
+    static inline InterruptObserver observer_ = nullptr;
+    static inline InterruptObserver handler_ = nullptr;
     alignas(PpQueue) static inline std::byte pp_queue_storage_[sizeof(PpQueue)];
     static inline PpQueue* pp_queue_ = nullptr;
     static inline std::array<void*, 2> pp_queue_handle_{};
     alignas(RecursiveMutex<K>) static inline std::byte phy_lock_storage_[sizeof(RecursiveMutex<K>)];
     static inline RecursiveMutex<K>* phy_lock_ = nullptr;
     static inline bool phy_calibrated_ = false;
+    static inline bool phy_from_profile_ = false;
+    static inline esp_phy_calibration_data_t phy_cal_data_{};  // the PHY's copy (it writes MAC and checksum)
     static inline bool phy_on_ = false;
     static inline std::uint64_t pll_tracked_us_ = 0;
     static inline EtsTimer pll_timer_{};

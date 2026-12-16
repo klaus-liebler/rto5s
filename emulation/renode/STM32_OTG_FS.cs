@@ -9,7 +9,7 @@
 //   sysbus.usb ResultFile @result.txt
 //
 // Why an own model: Renode has no model of this core. This one implements what rto5s'
-// stm32/usb_otg_device.hpp uses, with the register semantics of ST's stm32h743xx.h and RM0433
+// dwc2/usb_device.hpp uses, with the register semantics of ST's stm32h743xx.h and RM0433
 // (the same as the host test tests/usb_otg_fs_test.cpp):
 //   GINTSTS rc_w1, RXFLVL while the RX status queue holds an entry, OEPINT/IEPINT from the
 //   endpoint interrupts, CMOD = 0 once GUSBCFG.FDMOD is set; GRSTCTL.AHBIDL reads 1, CSRST and

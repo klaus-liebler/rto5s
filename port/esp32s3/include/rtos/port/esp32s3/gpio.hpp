@@ -52,6 +52,7 @@ struct PinConfig {
     OutSignal out_signal{};
     bool has_in_signal = false;   ///< the pad feeds in_signal (any mode: an output reads itself)
     InSignal in_signal{};
+    bool peripheral_oe = false;   ///< the peripheral switches the driver (OEN_SEL 0), not GPIO_ENABLE
 };
 
 [[nodiscard]] constexpr PinConfig input(Pin p, Pull pull = Pull::None, Interrupt irq = Interrupt::None) noexcept {
@@ -69,6 +70,13 @@ struct PinConfig {
 /// A peripheral input from a pad (UART RX, SPI MISO, ...).
 [[nodiscard]] constexpr PinConfig peripheral_input(Pin p, InSignal sig, Pull pull = Pull::None) noexcept {
     return {.pin = p, .mode = Mode::Input, .pull = pull, .has_in_signal = true, .in_signal = sig};
+}
+/// A pad that a peripheral drives and reads, and whose driver the peripheral turns off to receive
+/// (SD CMD/DATA: push-pull, the card answers on the same line; esp_rom_gpio_connect_out_signal
+/// with OEN_SEL 0).
+[[nodiscard]] constexpr PinConfig peripheral_bidirectional(Pin p, InSignal in, OutSignal out, Pull pull = Pull::Up) noexcept {
+    return {.pin = p, .mode = Mode::Output, .pull = pull, .has_out_signal = true, .out_signal = out,
+            .has_in_signal = true, .in_signal = in, .peripheral_oe = true};
 }
 /// A pad that a peripheral drives and reads (I2C SDA/SCL: open drain with pull-up).
 [[nodiscard]] constexpr PinConfig peripheral_inout(Pin p, InSignal in, OutSignal out, bool open_drain = true,
@@ -124,7 +132,8 @@ inline constexpr std::uint32_t sig_in_sel = 1u << 7; // the input signal comes t
 
 /// GPIO_FUNCn_OUT_SEL_CFG: the GPIO_OUT bit or the output signal; GPIO_ENABLE switches the driver.
 [[nodiscard]] constexpr std::uint32_t func_out_value(const PinConfig& c) noexcept {
-    return c.has_out_signal ? static_cast<std::uint32_t>(c.out_signal) | field::oen_sel : field::out_sel_gpio;
+    return c.has_out_signal ? static_cast<std::uint32_t>(c.out_signal) | (c.peripheral_oe ? 0 : field::oen_sel)
+                            : field::out_sel_gpio;
 }
 
 /// GPIO_FUNC<in_signal>_IN_SEL_CFG: the signal through the matrix from this pad.
@@ -195,6 +204,28 @@ inline void toggle(Pin p) noexcept {
     const bool high = p.number < 32 ? ((detail::r(reg::out) >> p.number) & 1u) != 0
                                     : ((detail::r(reg::out1) >> (p.number - 32)) & 1u) != 0;
     write(p, !high);
+}
+
+/// An input signal held at a constant level through the matrix (gpio_pins.h
+/// GPIO_MATRIX_CONST_ONE_INPUT 0x38, GPIO_MATRIX_CONST_ZERO_INPUT 0x3C): the USB OTG's ID/VBUS lines.
+inline void constant_input(InSignal sig, bool high) noexcept {
+    detail::r(reg::func_in_sel(static_cast<unsigned>(sig))) = field::sig_in_sel | (high ? 0x38u : 0x3Cu);
+}
+
+/// A pad's drive strength (IO_MUX FUN_DRV) without touching its function: pads a peripheral uses
+/// directly, such as USB D-/D+ (GPIO19/20).
+inline void set_drive(Pin p, Drive d) noexcept {
+    auto& r = detail::r(reg::io_mux_pad(p.number));
+    r = (r & ~(3u << field::fun_drv_shift)) | static_cast<std::uint32_t>(d) << field::fun_drv_shift;
+}
+
+/// A pad for an analog function (touch, ADC): GPIO function without input, pulls or output
+/// driver, as ESP-IDF's gpio_config_as_analog (its RTC IO part is the analog driver's).
+inline void analog(Pin p) noexcept {
+    detail::set_bit(reg::enable_w1tc, reg::enable1_w1tc, p.number);
+    detail::r(reg::func_out_sel(p.number)) = field::out_sel_gpio;
+    detail::r(reg::io_mux_pad(p.number)) = field::pin_func_gpio << field::mcu_sel_shift |
+                                           static_cast<std::uint32_t>(Drive::mA20) << field::fun_drv_shift;
 }
 
 /// Pad interrupts pending for this CPU (GPIO_PCPU_INT/INT1), as a 64-bit pad mask.

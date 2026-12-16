@@ -1,0 +1,340 @@
+esp32s3: USB OTG scripted host for a composite CDC-ACM + CDC-NCM device
+
+A configuration with a CDC-NCM function (communication interface subclass 0x0D) next to a CDC-ACM
+one gets a second script after SET_CONFIGURATION: SET_CONTROL_LINE_STATE DTR on the ACM interface,
+"help\r" on its bulk OUT endpoint and, on its bulk IN endpoint, the echo, a list naming "uptime"
+and a prompt "> "; then SET_INTERFACE alternate 1 of the NCM data interface, one NTB16 with an ARP
+request of 02:e5:f3:00:00:02/192.168.7.2 for 192.168.7.1, and the device's NTBs (validated: NTH16,
+NDP16 chain, datagrams inside the block) until one holds the ARP reply. Setup packets can carry
+wIndex; the host's IN buffer holds a whole 2048-byte NTB.
+
+--- a/hw/misc/esp32s3_usb_otg.c
++++ b/hw/misc/esp32s3_usb_otg.c
+@@ -19,7 +19,15 @@
+  * completes); GET_DESCRIPTOR configuration (9 bytes, then all); SET_CONFIGURATION 1; then on the
+  * first CDC data interface (class 0x0A) with two bulk endpoints it sends "rto5s usb echo
+  * 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ" (79 bytes: two packets) and
+- * reads it back. The result, "USB RESULT: PASS <details>" or "USB RESULT: FAIL <step>", goes to
++ * reads it back.
++ * A composite device with a CDC-ACM console and a CDC-NCM network (apps/esp32s3/usb_net.cpp) gets
++ * another script instead: SET_CONTROL_LINE_STATE DTR on the ACM interface (a terminal opens the
++ * port), "help\r" on its bulk OUT endpoint, and on its bulk IN endpoint the echo "help\r\n", a
++ * list that names "uptime" and a prompt "> " at the end; then SET_INTERFACE alternate 1 of the NCM
++ * data interface and one NTB16 with an ARP request of 02:e5:f3:00:00:02/192.168.7.2 for
++ * 192.168.7.1, and among the NTBs the device sends (mDNS announcements too) the ARP reply of
++ * 192.168.7.1 to that address.
++ * The result, "USB RESULT: PASS <details>" or "USB RESULT: FAIL <step>", goes to
+  * stderr (emulation/run.py --result "USB RESULT").
+  * Not modelled: the PHY and USB_WRAP (writes are taken, reads 0), host mode, DMA, isochronous
+  * and interrupt timing, SOF, suspend/resume.
+@@ -307,13 +315,234 @@
+     }
+ }
+ 
+-static void set_setup(Esp32s3UsbOtgHost *h, uint8_t t, uint8_t r, uint16_t v, uint16_t len)
++static void set_setup_index(Esp32s3UsbOtgHost *h, uint8_t t, uint8_t r, uint16_t v, uint16_t ix, uint16_t len)
+ {
+-    const uint8_t p[8] = { t, r, v & 0xFF, v >> 8, 0, 0, len & 0xFF, len >> 8 };
++    const uint8_t p[8] = { t, r, v & 0xFF, v >> 8, ix & 0xFF, ix >> 8, len & 0xFF, len >> 8 };
+     memcpy(h->setup, p, 8);
+     h->phase = 0;
+ }
+ 
++static void set_setup(Esp32s3UsbOtgHost *h, uint8_t t, uint8_t r, uint16_t v, uint16_t len)
++{
++    set_setup_index(h, t, r, v, 0, len);
++}
++
++/* ---- the composite device's script: console on CDC-ACM, ARP over CDC-NCM -------------------- */
++
++static const char console_keys[] = "help\r";
++
++/* An NTB16 with one datagram: the ARP request of 02:e5:f3:00:00:02/192.168.7.2 for 192.168.7.1 */
++static const uint8_t arp_ntb[70] = {
++    'N', 'C', 'M', 'H', 12, 0, 0, 0, 70, 0, 12, 0,                  /* NTH16: header, block, NDP */
++    'N', 'C', 'M', '0', 16, 0, 0, 0, 28, 0, 42, 0, 0, 0, 0, 0,     /* NDP16: one datagram, end */
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02, 0xE5, 0xF3, 0, 0, 2, 0x08, 0x06,
++    0, 1, 0x08, 0, 6, 4, 0, 1,                                      /* Ethernet, IPv4, request */
++    0x02, 0xE5, 0xF3, 0, 0, 2, 192, 168, 7, 2,                      /* sender */
++    0, 0, 0, 0, 0, 0, 192, 168, 7, 1,                               /* target */
++};
++
++static bool has_text(const uint8_t *p, unsigned n, const char *text)
++{
++    const unsigned t = strlen(text);
++    for (unsigned i = 0; i + t <= n; ++i) {
++        if (memcmp(p + i, text, t) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static unsigned le16(const uint8_t *p)
++{
++    return p[0] | p[1] << 8;
++}
++
++/* Whether the NTB holds the ARP reply of 192.168.7.1 to the host; *bad: a malformed NTB */
++static bool ntb_has_arp_reply(const uint8_t *ntb, unsigned n, bool *bad)
++{
++    static const uint8_t reply[] = { 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 2 };
++    static const uint8_t host[] = { 0x02, 0xE5, 0xF3, 0, 0, 2, 192, 168, 7, 2 };
++    static const uint8_t device_ip[] = { 192, 168, 7, 1 };
++    *bad = n < 12 || memcmp(ntb, "NCMH", 4) != 0 || le16(ntb + 8) > n;
++    if (*bad) {
++        return false;
++    }
++    for (unsigned ndp = le16(ntb + 10), hops = 0; ndp != 0 && hops < 4; ++hops) {
++        if (ndp + 8 > n || memcmp(ntb + ndp, "NCM0", 4) != 0) {
++            *bad = true;
++            return false;
++        }
++        const unsigned len = le16(ntb + ndp + 4);
++        for (unsigned e = ndp + 8; e + 4 <= ndp + len && e + 4 <= n; e += 4) {
++            const unsigned at = le16(ntb + e), dl = le16(ntb + e + 2);
++            if (at == 0 || dl == 0) {
++                break;
++            }
++            if (at + dl > n) {
++                *bad = true;
++                return false;
++            }
++            const uint8_t *d = ntb + at;
++            if (dl >= 42 && memcmp(d + 12, reply, sizeof(reply)) == 0 && memcmp(d + 28, device_ip, 4) == 0 &&
++                memcmp(d + 32, host, sizeof(host)) == 0 && memcmp(d, host, 6) == 0) {
++                return true;
++            }
++        }
++        ndp = le16(ntb + ndp + 6);
++    }
++    return false;
++}
++
++/* One token of the composite device's script (steps 20..) */
++static void console_tick(Esp32s3UsbOtgState *s)
++{
++    Esp32s3UsbOtgHost *h = &s->host;
++    const char *fail = NULL;
++    char detail[160];
++    int r;
++    switch (h->step) {
++    case 20:    /* SET_CONTROL_LINE_STATE: DTR */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0) {
++            snprintf(detail, sizeof(detail), "SET_CONTROL_LINE_STATE: %s", fail);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        h->tries = 0;
++        h->step = 21;
++        return;
++    case 21: {  /* the keys */
++        const Handshake hs = tok_out(s, h->out_ep, (const uint8_t *)console_keys, sizeof(console_keys) - 1, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "console OUT stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                finish(s, "FAIL ", "console OUT NAKed");
++            }
++            return;
++        }
++        h->tries = 0;
++        h->in_len = 0;
++        h->step = 22;
++        return;
++    }
++    case 22: {  /* the console's answer: echo, the list, the prompt */
++        uint8_t p[64];
++        unsigned n = 0;
++        const Handshake hs = tok_in(s, h->in_ep, p, &n, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "console IN stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                snprintf(detail, sizeof(detail), "console: %u bytes, no help list and prompt", h->in_len);
++                finish(s, "FAIL ", detail);
++            }
++            return;
++        }
++        h->tries = 0;
++        memcpy(h->in + h->in_len, p, MIN(n, sizeof(h->in) - h->in_len));
++        h->in_len = MIN(h->in_len + n, sizeof(h->in));
++        if (!(has_text(h->in, h->in_len, "help\r\n") && has_text(h->in, h->in_len, "uptime") &&
++              h->in_len >= 2 && memcmp(h->in + h->in_len - 2, "> ", 2) == 0)) {
++            return;
++        }
++        set_setup_index(h, 0x01, 11, 1, h->ncm_if + 1, 0);
++        h->step = 23;
++        return;
++    }
++    case 23:    /* SET_INTERFACE: the NCM data interface, alternate 1 */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0) {
++            snprintf(detail, sizeof(detail), "SET_INTERFACE NCM: %s", fail);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        h->out_at = 0;
++        h->tries = 0;
++        h->step = 24;
++        return;
++    case 24: {  /* the NTB with the ARP request, 64 bytes per packet (70: the short packet ends it) */
++        const unsigned n = MIN(64u, sizeof(arp_ntb) - h->out_at);
++        const Handshake hs = tok_out(s, h->ncm_out_ep, arp_ntb + h->out_at, n, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "NCM OUT stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                finish(s, "FAIL ", "NCM OUT NAKed");
++            }
++            return;
++        }
++        h->tries = 0;
++        h->out_at += n;
++        if (h->out_at == sizeof(arp_ntb)) {
++            h->in_len = 0;
++            h->ntbs = 0;
++            h->step = 25;
++        }
++        return;
++    }
++    case 25: {  /* NTBs from the device until the ARP reply */
++        uint8_t p[64];
++        unsigned n = 0;
++        const Handshake hs = tok_in(s, h->ncm_in_ep, p, &n, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "NCM IN stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                snprintf(detail, sizeof(detail), "NCM: no ARP reply in %u NTBs", h->ntbs);
++                finish(s, "FAIL ", detail);
++            }
++            return;
++        }
++        h->tries = 0;
++        if (h->in_len + n > sizeof(h->in)) {
++            finish(s, "FAIL ", "NCM: NTB longer than 2048 bytes");
++            return;
++        }
++        memcpy(h->in + h->in_len, p, n);
++        h->in_len += n;
++        if (n == 64) {
++            return;     /* the NTB goes on (one of a multiple of 64 bytes ends with a ZLP) */
++        }
++        ++h->ntbs;
++        bool bad = false;
++        const bool found = ntb_has_arp_reply(h->in, h->in_len, &bad);
++        if (bad) {
++            snprintf(detail, sizeof(detail), "NCM: malformed NTB %u (%u bytes)", h->ntbs, h->in_len);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        h->in_len = 0;
++        if (!found) {
++            if (h->ntbs > 32) {
++                finish(s, "FAIL ", "NCM: no ARP reply in 32 NTBs");
++            }
++            return;
++        }
++        snprintf(detail, sizeof(detail),
++                 "(VID %04X PID %04X, console on ep%d/%d: help, NCM on ep%d/%d: ARP reply in NTB %u)", h->vid,
++                 h->pid, h->out_ep, h->in_ep, h->ncm_out_ep, h->ncm_in_ep, h->ntbs);
++        finish(s, "PASS ", detail);
++        return;
++    }
++    default:
++        timer_del(&s->tick);
++        return;
++    }
++}
++
+ static void host_tick(void *opaque)
+ {
+     Esp32s3UsbOtgState *s = opaque;
+@@ -418,6 +647,33 @@
+             finish(s, "FAIL ", "no CDC data interface with two bulk endpoints");
+             return;
+         }
++        /* a composite device with CDC-ACM and CDC-NCM: the console script */
++        h->acm_if = h->ncm_if = h->ncm_out_ep = h->ncm_in_ep = -1;
++        int itf = -1, alt = 0, cls = 0;
++        for (unsigned i = 0; i + 1 < h->in_len && cd[i] != 0; i += cd[i]) {
++            if (cd[i + 1] == 4) {
++                itf = cd[i + 2];
++                alt = cd[i + 3];
++                cls = cd[i + 5];
++                if (cls == 0x02 && cd[i + 6] == 0x02 && h->acm_if < 0) {
++                    h->acm_if = itf;
++                } else if (cls == 0x02 && cd[i + 6] == 0x0D && h->ncm_if < 0) {
++                    h->ncm_if = itf;
++                }
++            } else if (cd[i + 1] == 5 && cls == 0x0A && alt == 1 && h->ncm_if >= 0 && itf == h->ncm_if + 1 &&
++                       (cd[i + 3] & 3) == 2) {
++                if (cd[i + 2] & 0x80) {
++                    h->ncm_in_ep = cd[i + 2] & 0xF;
++                } else {
++                    h->ncm_out_ep = cd[i + 2] & 0xF;
++                }
++            }
++        }
++        if (h->ncm_if >= 0 && (h->acm_if < 0 || h->ncm_out_ep < 0 || h->ncm_in_ep < 0 ||
++                               h->ncm_out_ep >= EPS || h->ncm_in_ep >= EPS)) {
++            finish(s, "FAIL ", "CDC-NCM without CDC-ACM or without its bulk endpoints");
++            return;
++        }
+         set_setup(h, 0x00, 9, 1, 0);
+         h->step = 6;
+         return;
+@@ -435,6 +691,10 @@
+         h->in_len = 0;
+         h->tries = 0;
+         h->step = 7;
++        if (h->ncm_if >= 0) {
++            set_setup_index(h, 0x21, 0x22, 0x0001, h->acm_if, 0);
++            h->step = 20;
++        }
+         return;
+     case 7: {   /* bulk OUT the text, 64 bytes per packet */
+         const unsigned total = sizeof(echo_text) - 1;
+@@ -489,6 +749,10 @@
+         return;
+     }
+     default:
++        if (h->step >= 20) {
++            console_tick(s);
++            return;
++        }
+         timer_del(&s->tick);
+         return;
+     }
+--- a/include/hw/misc/esp32s3_usb_otg.h
++++ b/include/hw/misc/esp32s3_usb_otg.h
+@@ -32,11 +32,14 @@
+     int phase;                      /* within a control transfer: SETUP, data, status */
+     int tries;                      /* NAKs of the current token */
+     uint8_t setup[8];
+-    uint8_t in[512];                /* a control IN data stage, a bulk IN */
++    uint8_t in[2048];               /* a control IN data stage, a bulk IN (an NTB) */
+     unsigned in_len;
+     unsigned out_at;                /* bulk OUT: bytes sent */
+     uint16_t vid, pid, total;
+     int out_ep, in_ep;
++    int acm_if, ncm_if;             /* CDC-ACM / CDC-NCM communication interfaces; -1: none */
++    int ncm_out_ep, ncm_in_ep;      /* the NCM data interface's bulk endpoints (alternate 1) */
++    unsigned ntbs;                  /* NTBs the device sent */
+     bool done;
+ } Esp32s3UsbOtgHost;
+ 

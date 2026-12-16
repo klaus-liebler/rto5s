@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="best_binary_buffers/src/BestBinaryBuffers/BestBinaryBuffers.csproj" />
+    <Project Path="universal_register_access/src/UniversalRegisterAccess/UniversalRegisterAccess.csproj" />
+    <Project Path="firmware_builder_common/src/FirmwareBuilder.Common/FirmwareBuilder.Common.csproj" />
+    <Project Path="firmware_builder_common/src/FirmwareBuilder.DisplayFonts/FirmwareBuilder.DisplayFonts.csproj" />
+    <Project Path="firmware_builder_common/src/FirmwareBuilder.DisplayFonts.Cli/FirmwareBuilder.DisplayFonts.Cli.csproj" />
+    <Project Path="rto5s_builder/rto5s_builder.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="best_binary_buffers/test/BestBinaryBuffers.Tests/BestBinaryBuffers.Tests.csproj" />
+    <Project Path="universal_register_access/test/UniversalRegisterAccess.Tests/UniversalRegisterAccess.Tests.csproj" />
+    <Project Path="firmware_builder_common/tests/FirmwareBuilder.DisplayFonts.Tests/FirmwareBuilder.DisplayFonts.Tests.csproj" />
+  </Folder>
+</Solution>

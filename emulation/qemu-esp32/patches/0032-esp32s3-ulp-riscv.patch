@@ -1,0 +1,316 @@
+esp32s3: ULP-RISC-V coprocessor in RTC_CNTL
+
+The ULP timer (ULP_CP_TIMER.SLP_TIMER_EN, period ULP_CP_TIMER_1.SLP_CYCLE RTC_SLOW ticks) starts
+the coprocessor at address 0 while COCPU_CTRL.COCPU_SEL selects RISC-V (ulp_riscv_run in
+ESP-IDF's ulp_riscv.c). An RV32IM interpreter runs the program in one go, in no virtual time: the
+RTC slow memory at 0 (the main CPUs' 0x50000000), the RTC peripherals at 0x8000.. (ESP-IDF
+ulp/ld/esp32s3.peripherals.ld). Writing COCPU_DONE ends the run (ulp_riscv_halt), the timer starts
+the next period. An illegal instruction or an instruction budget overrun sets COCPU_TRAP_INT in
+INT_RAW. ULP_CP_TIMER, ULP_CP_CTRL, COCPU_CTRL and ULP_CP_TIMER_1 (inside the touch block's
+register range: decoded before it) are stored with their reset values.
+
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -20,6 +20,7 @@
+ #include "hw/qdev-properties.h"
+ #include "hw/misc/esp32s3_reg.h"
+ #include "hw/misc/esp32s3_rtc_cntl.h"
++#include "exec/address-spaces.h"
+ 
+ static void esp32s3_rtc_update_cpu_stall(Esp32s3RtcCntlState* s);
+ static void esp32s3_rtc_update_clk(Esp32s3RtcCntlState* s);
+@@ -115,6 +116,195 @@
+     }
+ }
+ 
++/* ---- ULP-RISC-V (rto5s) --------------------------------------------------------------------------
++ * The coprocessor sees the RTC slow memory at 0 (8 KB, the main CPUs' 0x50000000) and the RTC
++ * peripherals at 0x8000.. (RTC_CNTL 0x8000, RTCIO 0xA400, SENS 0xC800: the main CPUs' 0x60000000 +
++ * the same offset; ESP-IDF ulp/ld/esp32s3.peripherals.ld). The ULP timer (ULP_CP_TIMER.SLP_TIMER_EN,
++ * period ULP_CP_TIMER_1.SLP_CYCLE RTC_SLOW ticks) starts it at 0 when COCPU_SEL selects RISC-V; it
++ * runs until it writes COCPU_DONE (ulp_riscv_halt), then the timer starts the next period. The
++ * interpreter runs RV32I + M (no C: rto5s builds ULP programs with -march=rv32im) in one go, in no
++ * virtual time; an illegal instruction or an instruction budget overrun raises COCPU_TRAP_INT. */
++#define COCPU_DONE          BIT(25)
++#define COCPU_SEL           BIT(23)
++#define COCPU_TRAP_INT      BIT(17)
++#define ULP_BUDGET          (1u << 24)
++
++static uint32_t ulp_addr(uint32_t a)
++{
++    return a < 0x8000 ? 0x50000000u + (a & 0x1FFF) : 0x60000000u + (a & 0xFFFF);
++}
++
++static uint32_t ulp_load(uint32_t a, int size, bool sign)
++{
++    uint32_t v = address_space_ldl_le(&address_space_memory, ulp_addr(a & ~3u), MEMTXATTRS_UNSPECIFIED, NULL);
++    v >>= (a & 3) * 8;
++    if (size == 1) {
++        return sign ? (uint32_t)(int32_t)(int8_t)v : (v & 0xFF);
++    }
++    if (size == 2) {
++        return sign ? (uint32_t)(int32_t)(int16_t)v : (v & 0xFFFF);
++    }
++    return v;
++}
++
++static void ulp_store(uint32_t a, int size, uint32_t v)
++{
++    if (size == 4) {
++        address_space_stl_le(&address_space_memory, ulp_addr(a), v, MEMTXATTRS_UNSPECIFIED, NULL);
++    } else if (size == 2) {
++        address_space_stw_le(&address_space_memory, ulp_addr(a), v, MEMTXATTRS_UNSPECIFIED, NULL);
++    } else {
++        address_space_stb(&address_space_memory, ulp_addr(a), v, MEMTXATTRS_UNSPECIFIED, NULL);
++    }
++}
++
++/* runs from the reset vector until the program halts; false on a trap */
++static bool esp32s3_ulp_run(Esp32s3RtcCntlState *s)
++{
++    uint32_t x[32] = {0};
++    uint32_t pc = 0;
++    s->ulp_running = true;
++    for (uint32_t n = 0; n < ULP_BUDGET; ++n) {
++        if (!s->ulp_running) {
++            return true;            /* COCPU_DONE written */
++        }
++        const uint32_t i = ulp_load(pc, 4, false);
++        const uint32_t op = i & 0x7F, rd = (i >> 7) & 31, f3 = (i >> 12) & 7, rs1 = (i >> 15) & 31,
++                       rs2 = (i >> 20) & 31, f7 = i >> 25;
++        const uint32_t a = x[rs1], b = x[rs2];
++        const int32_t imm_i = (int32_t)i >> 20;
++        const int32_t imm_s = ((int32_t)i >> 25) << 5 | ((i >> 7) & 31);
++        const int32_t imm_b = ((int32_t)i >> 31) << 12 | ((i >> 7) & 1) << 11 | ((i >> 25) & 0x3F) << 5 |
++                              ((i >> 8) & 0xF) << 1;
++        const int32_t imm_j = ((int32_t)i >> 31) << 20 | ((i >> 12) & 0xFF) << 12 | ((i >> 20) & 1) << 11 |
++                              ((i >> 21) & 0x3FF) << 1;
++        uint32_t next = pc + 4, r = 0;
++        bool write = true;
++        if ((i & 3) != 3) {
++            break;                  /* compressed: not supported */
++        }
++        switch (op) {
++        case 0x37: r = i & 0xFFFFF000u; break;                               /* LUI */
++        case 0x17: r = pc + (i & 0xFFFFF000u); break;                        /* AUIPC */
++        case 0x6F: r = next; next = pc + imm_j; break;                       /* JAL */
++        case 0x67: r = next; next = (a + imm_i) & ~1u; break;                /* JALR */
++        case 0x63: {                                                         /* branches */
++            bool t;
++            switch (f3) {
++            case 0: t = a == b; break;
++            case 1: t = a != b; break;
++            case 4: t = (int32_t)a < (int32_t)b; break;
++            case 5: t = (int32_t)a >= (int32_t)b; break;
++            case 6: t = a < b; break;
++            case 7: t = a >= b; break;
++            default: goto trap;
++            }
++            if (t) {
++                next = pc + imm_b;
++            }
++            write = false;
++            break;
++        }
++        case 0x03:                                                           /* loads */
++            switch (f3) {
++            case 0: r = ulp_load(a + imm_i, 1, true); break;
++            case 1: r = ulp_load(a + imm_i, 2, true); break;
++            case 2: r = ulp_load(a + imm_i, 4, false); break;
++            case 4: r = ulp_load(a + imm_i, 1, false); break;
++            case 5: r = ulp_load(a + imm_i, 2, false); break;
++            default: goto trap;
++            }
++            break;
++        case 0x23:                                                           /* stores */
++            if (f3 > 2) {
++                goto trap;
++            }
++            ulp_store(a + imm_s, 1 << f3, b);
++            write = false;
++            break;
++        case 0x13: {                                                         /* OP-IMM */
++            const uint32_t sh = rs2;
++            switch (f3) {
++            case 0: r = a + imm_i; break;
++            case 2: r = (int32_t)a < imm_i; break;
++            case 3: r = a < (uint32_t)imm_i; break;
++            case 4: r = a ^ imm_i; break;
++            case 6: r = a | imm_i; break;
++            case 7: r = a & imm_i; break;
++            case 1: r = a << sh; break;
++            case 5: r = (f7 & 0x20) ? (uint32_t)((int32_t)a >> sh) : a >> sh; break;
++            }
++            break;
++        }
++        case 0x33:                                                           /* OP, M */
++            if (f7 == 1) {
++                switch (f3) {
++                case 0: r = a * b; break;
++                case 1: r = (uint32_t)(((int64_t)(int32_t)a * (int32_t)b) >> 32); break;
++                case 2: r = (uint32_t)(((int64_t)(int32_t)a * (uint64_t)b) >> 32); break;
++                case 3: r = (uint32_t)(((uint64_t)a * b) >> 32); break;
++                case 4: r = b == 0 ? UINT32_MAX : ((int32_t)a == INT32_MIN && (int32_t)b == -1) ? a
++                                                : (uint32_t)((int32_t)a / (int32_t)b); break;
++                case 5: r = b == 0 ? UINT32_MAX : a / b; break;
++                case 6: r = b == 0 ? a : ((int32_t)a == INT32_MIN && (int32_t)b == -1) ? 0
++                                       : (uint32_t)((int32_t)a % (int32_t)b); break;
++                case 7: r = b == 0 ? a : a % b; break;
++                }
++            } else {
++                switch (f3) {
++                case 0: r = (f7 & 0x20) ? a - b : a + b; break;
++                case 1: r = a << (b & 31); break;
++                case 2: r = (int32_t)a < (int32_t)b; break;
++                case 3: r = a < b; break;
++                case 4: r = a ^ b; break;
++                case 5: r = (f7 & 0x20) ? (uint32_t)((int32_t)a >> (b & 31)) : a >> (b & 31); break;
++                case 6: r = a | b; break;
++                case 7: r = a & b; break;
++                }
++            }
++            break;
++        case 0x0F: write = false; break;                                     /* FENCE */
++        case 0x73:                                                           /* SYSTEM: CSRs read 0 */
++            if (f3 == 0) {
++                goto trap;          /* ECALL, EBREAK, WFI */
++            }
++            r = 0;
++            break;
++        default:
++            goto trap;
++        }
++        if (write && rd != 0) {
++            x[rd] = r;
++        }
++        pc = next;
++    }
++trap:
++    s->ulp_running = false;
++    s->touch_int_raw |= COCPU_TRAP_INT;
++    qemu_log_mask(LOG_GUEST_ERROR, "esp32s3 ULP-RISC-V: trap at pc 0x%x\n", pc);
++    return false;
++}
++
++static void esp32s3_ulp_arm(Esp32s3RtcCntlState *s)
++{
++    if (!(s->ulp_cp_timer & BIT(31)) || (s->cocpu_ctrl & COCPU_SEL)) {
++        timer_del(&s->ulp_timer);
++        return;
++    }
++    const uint64_t cycles = s->ulp_cp_timer_1 >> 8;
++    const uint32_t hz = s->rtc_slowclk_freq ? s->rtc_slowclk_freq : 150000;
++    timer_mod(&s->ulp_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                             (int64_t)muldiv64(cycles ? cycles : 1, NANOSECONDS_PER_SECOND, hz));
++}
++
++static void esp32s3_ulp_timer_expired(void *opaque)
++{
++    Esp32s3RtcCntlState *s = opaque;
++    if (esp32s3_ulp_run(s)) {
++        esp32s3_ulp_arm(s);
++    }
++}
++
+ static void esp32s3_rtc_wdt_arm(Esp32s3RtcCntlState *s)
+ {
+     if (!(s->wdt_config[0] & BIT(31)) || ((s->wdt_config[0] >> 28) & 7) == 0) {
+@@ -155,6 +345,9 @@
+     if (addr == 0x130) {        /* RTC_CNTL_SLP_WAKEUP_CAUSE (inside the touch block's range) */
+         return s->wakeup_cause;
+     }
++    if (addr == 0x134) {        /* RTC_CNTL_ULP_CP_TIMER_1, inside the touch block's range */
++        return s->ulp_cp_timer_1;
++    }
+     if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
+         return TOUCH_REG(addr);
+     }
+@@ -173,6 +366,15 @@
+     if (addr == 0x90) {         /* RTC_CNTL_DIG_PWC */
+         return s->dig_pwc;
+     }
++    if (addr == 0xFC) {
++        return s->ulp_cp_timer;
++    }
++    if (addr == 0x100) {
++        return s->ulp_cp_ctrl;
++    }
++    if (addr == 0x104) {
++        return s->cocpu_ctrl;
++    }
+     if (addr >= 0x98 && addr <= 0xA8) {
+         return s->wdt_config[(addr - 0x98) / 4];
+     }
+@@ -231,6 +433,10 @@
+                                  unsigned int size)
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(opaque);
++    if (addr == 0x134) {        /* RTC_CNTL_ULP_CP_TIMER_1, inside the touch block's range */
++        s->ulp_cp_timer_1 = (uint32_t)value;
++        return;
++    }
+     if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
+         const bool start = addr == 0x10C && (value & BIT(15)) && !(TOUCH_REG(addr) & BIT(15));
+         TOUCH_REG(addr) = (uint32_t)value;
+@@ -255,6 +461,23 @@
+         s->dig_pwc = (uint32_t)value;
+         return;
+     }
++    if (addr == 0xFC) {         /* ULP_CP_TIMER: GPIO_WAKEUP_CLR [30] is write-only */
++        s->ulp_cp_timer = (uint32_t)value & ~BIT(30);
++        esp32s3_ulp_arm(s);
++        return;
++    }
++    if (addr == 0x100) {
++        s->ulp_cp_ctrl = (uint32_t)value & ~BIT(22);
++        return;
++    }
++    if (addr == 0x104) {        /* COCPU_CTRL: SW_INT_TRIGGER [26] is write-only */
++        s->cocpu_ctrl = (uint32_t)value & ~BIT(26);
++        if ((value & COCPU_DONE) && s->ulp_running) {
++            s->ulp_running = false;     /* ulp_riscv_halt */
++        }
++        esp32s3_ulp_arm(s);
++        return;
++    }
+     if (addr == 0x18) {         /* RTC_CNTL_STATE0: SLEEP_EN [31] */
+         if ((value & BIT(31)) && !s->light_sleep) {
+             esp32s3_rtc_sleep(s);
+@@ -411,6 +634,12 @@
+     s->wdt_wprotect = 0;
+     s->int_ena = 0;
+     timer_del(&s->sleep_timer);
++    timer_del(&s->ulp_timer);
++    s->ulp_cp_timer = 0;
++    s->ulp_cp_ctrl = 0x00100200;        /* MEM_ADDR_SIZE 512, MEM_ADDR_INIT 512 */
++    s->cocpu_ctrl = 0x008A0810;         /* SEL, SHUT_2_CLK_DIS 40, START_2_INTR_EN 16, START_2_RESET_DIS 8 */
++    s->ulp_cp_timer_1 = 200 << 8;       /* SLP_CYCLE 200 */
++    s->ulp_running = false;
+     s->slp_timer[0] = s->slp_timer[1] = 0;
+     s->wakeup_state = 0xC << 15;        /* WAKEUP_ENA reset value 0b1100 (rtc_cntl_reg.h) */
+     s->wakeup_cause = 0;
+@@ -448,6 +677,7 @@
+ 
+     timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
+     timer_init_ns(&s->sleep_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake, s);
++    timer_init_ns(&s->ulp_timer, QEMU_CLOCK_VIRTUAL, esp32s3_ulp_timer_expired, s);
+     s->rtc_slowclk = ESP32_SLOW_CLK_RC;
+     s->rtc_fastclk = ESP32_FAST_CLK_8M;
+     s->soc_clk = ESP32_SOC_CLK_XTAL;
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -110,6 +110,14 @@
+     bool deep_sleep;            /* asleep with the digital part powered down: both cores stalled */
+     bool deep_sleep_wake;       /* the reset that ends a deep sleep: the RTC keeps its state */
+     QEMUTimer sleep_timer;
++    /* ULP-RISC-V (rto5s): ULP_CP_TIMER, ULP_CP_CTRL, COCPU_CTRL, ULP_CP_TIMER_1 and the ULP timer;
++     * the coprocessor itself is an RV32IM interpreter that runs a wake-up to its halt at once */
++    uint32_t ulp_cp_timer;
++    uint32_t ulp_cp_ctrl;
++    uint32_t cocpu_ctrl;
++    uint32_t ulp_cp_timer_1;
++    bool ulp_running;
++    QEMUTimer ulp_timer;
+ } Esp32s3RtcCntlState;
+ 
+ REG32(RTC_CNTL_OPTIONS0, 0x00)

@@ -12,6 +12,23 @@
 | Trinamic TMC2209 | [tmc2209.hpp](../include/rtos/devices/tmc2209.hpp) | single-wire UART (with echo) | init (micro steps, StealthChop), currents, internal step generator, sensorless homing with StallGuard4 (StealthChop, CoolStep off, as the datasheet requires): SG_RESULT polled over UART and/or the DIAG output by edge interrupt (stop ~1 ms after the stall; DIAG from a driver error, reset or charge pump undervoltage fails the homing); `velocity()` in full steps/s at the set microstep resolution |
 | Feetech STS servos | [feetech_sts.hpp](../include/rtos/devices/feetech_sts.hpp) | UART (1 Mbit/s) | sync write of positions, feedback, torque |
 | WS2812 LEDs | [ws2812.hpp](../include/rtos/devices/ws2812.hpp) | timer + DMA | timing from the timer clock, bit slots for the compare register |
+| Aosong AHT20/AHT21 | [aht2x.hpp](../include/rtos/devices/aht2x.hpp) | I2C | humidity, temperature; calibration repair of an uncalibrated chip, CRC checked (`PolledSensor`) |
+| Rohm BH1750 | [bh1750.hpp](../include/rtos/devices/bh1750.hpp) | I2C | ambient light in millilux, mode as template argument (`PolledSensor`) |
+| TI HDC1080 | [hdc1080.hpp](../include/rtos/devices/hdc1080.hpp) | I2C | humidity, temperature, resolutions and heater at compile time (`PolledSensor`) |
+| ams CCS811 | [ccs811.hpp](../include/rtos/devices/ccs811.hpp) | I2C | eCO2, TVOC; application start, environment compensation, baseline (`PolledSensor`) |
+| TI ADS1115 | [ads1115.hpp](../include/rtos/devices/ads1115.hpp) | I2C | 16-bit ADC, single-shot; config word, range and rate at compile time; cycles the configured channels (`PolledSensor`) |
+| TE MS4525DO | [ms4525do.hpp](../include/rtos/devices/ms4525do.hpp) | I2C | differential pressure in mPa and temperature, output types A/B (`PolledSensor`) |
+| InvenSense MPU-6050 | [mpu6050.hpp](../include/rtos/devices/mpu6050.hpp) | I2C | acceleration, rotation, temperature in one burst (`PolledSensor`) |
+| ST LSM6DS3 | [lsm6ds3.hpp](../include/rtos/devices/lsm6ds3.hpp) | I2C | acceleration, rotation (`PolledSensor`) |
+| NXP PCA9555 | [pca9555.hpp](../include/rtos/devices/pca9555.hpp) | I2C | 16 I/O; output levels before directions, polarity |
+| NXP PCA9685 | [pca9685.hpp](../include/rtos/devices/pca9685.hpp) | I2C | 16 PWM channels; prescaler at compile time, staggered ON times, `flush()` writes only changed channels |
+| TI TAS5805M | [tas5805m.hpp](../include/rtos/devices/tas5805m.hpp) | I2C | class-D amplifier control: TI's start-up sequence, volume, mono mix, faults, PPC3 tables (`apply()`) |
+| Nuvoton NAU88C22 | [nau88c22.hpp](../include/rtos/devices/nau88c22.hpp) | I2C | audio codec control: the datasheet's pop-free power-up, BTL or stereo speakers, MCLK divider at compile time, volume |
+| Maxim DS2482-100 | [ds2482.hpp](../include/rtos/devices/ds2482.hpp) | I2C | 1-Wire master (`onewire::OneWireMaster`): reset, bytes, search triplet, strong pullup; ROM search in [onewire.hpp](../include/rtos/devices/onewire.hpp) |
+| Maxim DS18B20 | [ds18b20.hpp](../include/rtos/devices/ds18b20.hpp) | 1-Wire | temperature; `Ds18b20Bus` finds all, converts them together, reads each (CRC checked) |
+| onsemi FUSB302B | [usb_pd/fusb302.hpp](../include/rtos/usb_pd/fusb302.hpp) | I2C | USB Type-C/PD controller as the PHY of `usb_pd::Sink` (polled in a thread) |
+
+Sensors that convert for a while satisfy `devices::PolledSensor` ([i2c_sensor.hpp](../include/rtos/devices/i2c_sensor.hpp)): `probe()`, `init()`, `trigger()`, `readout()` never block and return how long to wait before the next step. `SensorRunner<Sensor>` drives one from any thread's loop (`poll(now_ms)`), probes it again after a failure or while it is missing, and keeps the last reading. Their tests are in [sensors_test.cpp](../tests/sensors_test.cpp); where they come from: [components.md](components.md).
 
 Drivers that wait for an answer (TMC2209, Feetech) block the calling thread for a few milliseconds: they belong in an I/O thread, never in the network thread.
 
@@ -29,6 +46,29 @@ The Renode test `hx711_renode` ([apps/hx711](../apps/hx711/main.cpp)) checks all
 ## INA226: conversion ready on ALERT
 
 `enable_conversion_ready_alert()` sets MASK/ENABLE.CNVR: ALERT (open drain, active low) goes low when a measurement is done and stays low until `acknowledge()` reads MASK/ENABLE. An EXTI interrupt on the ALERT pin tells the thread when `read()` has new values instead of reading on a fixed period. The default configuration (0x4327: 4 averages, 1.1 ms per conversion) gives a new measurement every 8.8 ms.
+
+## I2C target: the chip as an I2C EEPROM
+
+[i2c_target.hpp](../include/rtos/devices/i2c_target.hpp) is the target (slave) side, the same for every chip: a driver (`devices::I2cTargetDriver`: `init(handler)`, `on_interrupt()`, `disable()`) hands the bus events to a handler (`devices::I2cTargetHandler`: `start(read)`, `write(byte)`, `read()`, `stop(unsent)`). The drivers hold SCL (clock stretching) until the handler has answered, so the handler may take as long as it needs; `stop(unsent)` reports the bytes the driver fetched ahead and never sent.
+
+`EepromTarget<Size, AddressBytes, Hooks>` makes the chip look like an I2C EEPROM (24Cxx): the first bytes of a write set the address (big-endian, 1 or 2 bytes), the rest is stored there; a read starts at the address, which counts on and wraps at `Size`. Hooks: `pre_read(memory, address)` runs when a read is addressed, before its first byte (fill the memory with fresh values there), `post_write(memory, address, length)` after the STOP (or repeated START) that ends a write with data.
+
+| Chip | Driver | Tested |
+|---|---|---|
+| STM32H5/G4/H7 | `stm32h5::I2cTarget<I2cId, {.kernel_hz, .address, .bus_hz}, Handler>` (shared `stm32::I2cTarget`) | Renode `i2c_renode`: I2C4 writes and reads I2C1 as an EEPROM ([apps/i2c](../apps/i2c/main.cpp); the I2C model links the two instances, `ConnectTarget`) |
+| ESP32-S3 | `esp32s3::I2cTarget<i2c1_hw, {.address}, Handler>` | on the board, I2C0 to I2C1 over two jumpers ([apps/esp32s3/i2c_target.cpp](../apps/esp32s3/i2c_target.cpp)); QEMU has no I2C for the S3 |
+| STM32F1/F4 | not yet (first-generation I2C, Renode's own model has no target mode) | |
+
+## CAN: one interface for every chip
+
+[can.hpp](../include/rtos/devices/can.hpp) holds the classic CAN types the chip drivers share (`devices::CanFrame`, `devices::CanStatus` with the last error in the FDCAN's numbering, `devices::CanLastError`) and the concept `devices::CanController`: `init()`, `send(frame)`, `receive(frame)`, `rx_overflowed()`, `status()`, `recover()`. Every driver satisfies it (checked in the drivers_check of each chip and in the ESP32-S3 self-test).
+
+| Chip | Driver | Tested |
+|---|---|---|
+| STM32H5/G4 | `stm32h5::Fdcan`, `stm32g4::Fdcan` (shared `stm32::Fdcan`) | bit timing on the host; compiled in drivers_check |
+| STM32H7 | `stm32h7::Fdcan` | bit timing on the host; compiled in drivers_check |
+| STM32F1/F4 | `stm32f1::BxCan`, `stm32f4::BxCan` (shared `stm32::BxCan`) | bit timing on the host; compiled in drivers_check |
+| ESP32-S3 | `esp32s3::Twai<{.apb_hz, .bitrate, .tx, .rx}>` (SJA1000 in PeliCAN mode) | self test mode over one pad (no transceiver), QEMU and the board |
 
 ## Tests
 

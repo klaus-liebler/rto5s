@@ -56,6 +56,7 @@
 #include <span>
 #include <type_traits>
 
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/port/cortex_m/cycle_counter.hpp"
 #include "rtos/port/cortex_m/registers.hpp"
 #include "rtos/port/stm32/rcc.hpp"
@@ -207,6 +208,7 @@ class I2cMaster {
     static constexpr std::uint32_t cycles_per_us = Config.cpu_hz / 1'000'000;
 
 public:
+    using Result = I2cResult;  ///< rtos::devices::I2cController
     static constexpr std::uintptr_t base = Hw.base;  ///< the instance (resource checks: rtos/distinct.hpp)
     static constexpr std::uint8_t irq_event = Hw.irq_event, irq_error = Hw.irq_error;
 
@@ -474,6 +476,115 @@ private:
     using RXDR = cortex_m::Reg<Hw.base + 0x24>;
     using TXDR = cortex_m::Reg<Hw.base + 0x28>;
 
+};
+
+
+// ---- target (slave) -------------------------------------------------------------------------
+
+struct I2cTargetConfig {
+    std::uint32_t kernel_hz;         ///< kernel clock of the I2C
+    std::uint8_t address;            ///< 7-bit own address
+    std::uint32_t bus_hz = 100'000;  ///< the bus's speed: data setup time (SCLDEL) of what the target sends
+};
+
+namespace i2c_detail {
+inline constexpr std::uint32_t cr1_txie = 1u << 1, cr1_rxie = 1u << 2, cr1_addrie = 1u << 3, cr1_nackie = 1u << 4,
+                               cr1_stopie = 1u << 5, cr1_errie = 1u << 7;
+inline constexpr std::uint32_t oar1_oa1en = 1u << 15;
+inline constexpr std::uint32_t isr_addr = 1u << 3, isr_ovr = 1u << 10, isr_dir = 1u << 16;
+inline constexpr std::uint32_t icr_addrcf = 1u << 3, icr_nackcf = 1u << 4, icr_stopcf = 1u << 5,
+                               icr_errors = (1u << 8) | (1u << 9) | (1u << 10);
+}  // namespace i2c_detail
+
+/// I2C target (slave) at a 7-bit address: the bus events go to a handler
+/// (rtos::devices::I2cTargetHandler, e.g. EepromTarget); satisfies rtos::devices::I2cTargetDriver.
+/// Route I2Cx_EV to on_interrupt() and I2Cx_ER to on_error_irq(). Clock stretching (NOSTRETCH = 0):
+/// the controller's clock waits while ADDR is set (the handler's start() runs before the first
+/// byte), while TXDR is empty and while RXDR is full - the handler has as long as it needs.
+/// RM0481/RM0440/RM0433 "Slave transmitter" (NOSTRETCH = 0): TXIS asks for the next byte as soon as
+/// the previous one moved to the shift register, so at the controller's final NACK one byte is
+/// left in TXDR - stop() gets it back as unsent (TXE = 0), and the next read flushes it (TXE
+/// written before ADDR is cleared).
+template <I2cHw Hw, I2cTargetConfig Config, devices::I2cTargetHandler Handler>
+class I2cTarget {
+    static_assert(Config.address >= 0x08 && Config.address < 0x78, "7-bit address outside the reserved ranges");
+    static constexpr I2cTiming timing =
+        checked_i2c_timing<I2cConfig{.kernel_hz = Config.kernel_hz, .cpu_hz = Config.kernel_hz, .bus_hz = Config.bus_hz}>();
+
+public:
+    static constexpr std::uintptr_t base = Hw.base;
+    static constexpr std::uint8_t irq_event = Hw.irq_event, irq_error = Hw.irq_error;
+
+    static void init(Handler& handler) noexcept {
+        using namespace i2c_detail;
+        handler_ = &handler;
+        active_ = reading_ = false;
+        rcc::enable(Hw.gate);
+        CR1::write(0);
+        TIMINGR::write(timing.timingr());  // SCLDEL/SDADEL: the target's data setup and hold
+        OAR1::write(0);
+        OAR1::write(oar1_oa1en | std::uint32_t{Config.address} << 1);
+        ICR::write(icr_all);
+        CR1::write(cr1_pe | cr1_txie | cr1_rxie | cr1_addrie | cr1_nackie | cr1_stopie | cr1_errie);
+    }
+
+    /// Off the bus (PE = 0 releases the lines; the address is no longer acknowledged).
+    static void disable() noexcept {
+        CR1::write(0);
+        OAR1::write(0);
+        active_ = reading_ = false;
+    }
+
+    /// Event interrupt: received bytes, the address, the next byte to send, the STOP.
+    static void on_interrupt() noexcept {
+        using namespace i2c_detail;
+        const std::uint32_t isr = ISR::read();
+        if ((isr & isr_rxne) != 0) {  // before ADDR: the write part of a write-then-read
+            const auto b = static_cast<std::byte>(RXDR::read());
+            if (active_ && !reading_) {
+                handler_->write(b);
+            }
+        }
+        if ((isr & isr_addr) != 0) {
+            reading_ = (isr & isr_dir) != 0;
+            if (reading_) {
+                ISR::write(isr_txe);  // a byte left from the last read: flush it
+            }
+            active_ = true;
+            handler_->start(reading_);
+            ICR::write(icr_addrcf);  // releases SCL
+        }
+        if ((isr & isr_txis) != 0 && active_ && reading_) {
+            TXDR::write(std::to_integer<std::uint32_t>(handler_->read()));
+        }
+        if ((isr & isr_nackf) != 0) {
+            ICR::write(icr_nackcf);  // the controller's NACK after its last byte
+        }
+        if ((isr & isr_stopf) != 0) {
+            ICR::write(icr_stopcf);
+            if (active_) {
+                handler_->stop(reading_ && (ISR::read() & isr_txe) == 0 ? 1 : 0);
+            }
+            active_ = reading_ = false;
+        }
+    }
+
+    /// Error interrupt: bus error, lost arbitration (transmitting), overrun - cleared; the
+    /// transfer ends with the STOP as usual.
+    static void on_error_irq() noexcept { ICR::write(i2c_detail::icr_errors); }
+
+private:
+    using CR1 = cortex_m::Reg<Hw.base + 0x00>;
+    using OAR1 = cortex_m::Reg<Hw.base + 0x08>;
+    using TIMINGR = cortex_m::Reg<Hw.base + 0x10>;
+    using ISR = cortex_m::Reg<Hw.base + 0x18>;
+    using ICR = cortex_m::Reg<Hw.base + 0x1C>;
+    using RXDR = cortex_m::Reg<Hw.base + 0x24>;
+    using TXDR = cortex_m::Reg<Hw.base + 0x28>;
+
+    static inline Handler* handler_ = nullptr;
+    static inline bool active_ = false;
+    static inline bool reading_ = false;
 };
 
 }  // namespace rtos::port::stm32

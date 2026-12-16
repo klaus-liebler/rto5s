@@ -51,7 +51,7 @@ A typical network firmware (see [`apps/net`](../apps/net/main.cpp)) has very few
 |---|---|
 | network thread (one) | `NetRuntime::run_once()`: receives frames of all interfaces, runs every service (DHCP, DNS, mDNS, SNTP, HTTPS, SSH, Modbus TCP, MQTT, OPC UA, BACnet/IP, USB device, Modbus RTU, your own), runs one background step, flushes |
 | application threads | control loops, sensors, actuators, the PLC, the EtherCAT and CANopen slaves; they exchange data with the services through shared, locked data (e.g. the Modbus `RegisterBank`) or messages |
-| kernel-aware ISRs (priority ≥ `RTOS_CM33_KERNEL_PRIORITY`) | drivers; they wake the network thread with `notify_from_isr` |
+| kernel-aware ISRs (priority ≥ `rto5s_config::port::kernel_interrupt_priority`) | drivers; they wake the network thread with `notify_from_isr` |
 | zero-latency ISRs (priority < kernel priority) | never masked by the kernel; they may only use the lock-free services |
 | idle thread | owned by the kernel |
 
@@ -74,9 +74,9 @@ sequenceDiagram
 
 ## Memory model
 
-- **No heap.** `malloc` is not linked. wolfSSL runs with `WOLFSSL_STATIC_MEMORY` from a pool that the application passes in. Its bucket layout comes from measurements ([decisions](decisions.md#wolfssl-pool-sized-from-measurements)).
+- **No heap.** Nothing in rto5s allocates. newlib's `malloc` may still be in the image (its printf family references it), but `_sbrk` refuses every request, so it always returns `nullptr`. wolfSSL runs with `WOLFSSL_STATIC_MEMORY` from a pool that the application passes in. Its bucket layout comes from measurements ([decisions](decisions.md#wolfssl-pool-sized-from-measurements)).
 - **DMA memory.** The linker script has a region for DMA (`RAM_DMA`: on the STM32H563 64 KB at 0x20090000, on the STM32H743 in the D2 SRAM) that the MPU makes non-cacheable. Objects that a DMA engine touches carry `RTOS_DMA_BUFFER`: the packet pool, the Ethernet descriptors and any application DMA target.
-- **Zero-copy packets.** Every transmit buffer comes from `Stack::allocate()` with 64 bytes of headroom. Each layer prepends its header with `push_front` instead of copying the payload.
+- **Zero-copy packets.** Every transmit buffer comes from `Stack::allocate()` with 76 bytes of headroom. Each layer prepends its header with `push_front` instead of copying the payload.
 - **Stacks.** Thread stacks are static arrays. PSPLIM guards them on the hardware and in QEMU. Renode does not enforce PSPLIM, so stacks are sized from the frames of the deepest path (`arm-none-eabi-objdump -d`, `sub sp`), not only from stack painting.
 - **Contracts.** Preconditions are C++26 contracts. The host uses the `enforce` semantic, the target uses `quick_enforce` (trap without library code).
 

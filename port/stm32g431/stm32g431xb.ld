@@ -16,6 +16,10 @@ _estack = ORIGIN(RAM) + LENGTH(RAM);
 
 SECTIONS
 {
+  /* no external RAM here: RTOS_EXT_RAM objects (rtos/ext_ram.hpp) must not link (ld reports a
+   * reference to a discarded section) instead of landing in internal RAM as an orphan section */
+  /DISCARD/ : { *(.ext_ram.bss .ext_ram.bss.*) }
+
   .isr_vector : ALIGN(512)
   {
     KEEP(*(.isr_vector))

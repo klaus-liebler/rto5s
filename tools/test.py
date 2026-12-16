@@ -25,19 +25,26 @@ NET = {"arm-h743": "net_renode"}  # the target hardware (FCU revision 3); the sa
 
 # package: changed paths, its test files (glob in tests/), emulator tests and other ctests (preset: ctest -R)
 PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
-    "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32|xtensa_lx7)/|apps/selftest/", ["kernel", "sync", "sync_foreign", "block_pool"], SELFTEST),
+    # the application configuration (rtos/app_config.hpp): the defaults are read by every package, the
+    # header mechanism has its own program (tests/app_config, ctest app_config)
+    "config": (r"include/rtos/(app_)?config\.hpp|tests/app_config/", ["app_config"], {"host": "app_config"}),
+    "kernel": (r"include/rtos/(kernel|sync)/|port/(cortex_m|stm32|xtensa_lx7)/|apps/selftest/", ["kernel", "sync", "seqlock", "sync_foreign", "block_pool"], SELFTEST),
     "foreign": (r"include/rtos/foreign/", ["foreign_heap"], {"esp32s3": "."}),  # OS adapter objects of foreign code (Wi-Fi blobs)
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["port_config"], {"arm": "."}),
     "g431": (r"port/(stm32g431|cortex_m4)/|apps/stm32g431/", ["port_config_g4"], {"arm-g431": "."}),
     "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/(stm32h743|hwtest)/", ["port_config_h7"], {"arm-h743": "."}),
     "f103": (r"port/(stm32f103|cortex_m3)/|apps/stm32f103/", ["port_config_f1"], {"arm-f103": "."}),
     "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["port_config_f4"], {"arm-f407": "."}),
-    "esp32s3": (r"port/(esp32s3|xtensa_lx7)/|apps/esp32s3/|cmake/xtensa-esp32s3|tools/esp_image\.py|tools/gen_esp32s3_(signals|wifi_osi|wifi_regulatory|phy_init_data)\.py|emulation/qemu-esp32/",
-                ["port_config_esp32s3"], {"esp32s3": "."}),
+    "esp32s3": (r"port/(esp32s3|xtensa_lx7)/|apps/esp32s3/|cmake/xtensa-esp32s3|tools/esp_image\.py|tools/ulp_embed\.py|tools/riscv/|tools/gen_esp32s3_(signals|wifi_osi|wifi_regulatory|phy_init_data)\.py|tools/wifi_(frames|trace_diff|phy_trace_check)\.py|emulation/qemu-esp32/|tests/esp32s3_profile/|boards/no_profile/",
+                ["port_config_esp32s3", "esp32s3_wifi_mac"], {"esp32s3": "."}),
     "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
-    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test",
-            ["net", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "mqtt", "modbus"], NET),
+    "audio": (r"(include/rtos|src)/audio/|third_party/minimp3/|tests/audio/", ["audio"], {}),  # MP3 on minimp3
+    "update": (r"(include/rtos|src)/update/", ["update"], {}),  # update files, firmware and package slots
+    "web": (r"include/rtos/web/|web/protocol/", ["web_manager", "wifi_dual"], {}),  # web manager, its plugins and driver adapters
+    "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link", "wifi_ap", "wifi_dual", "wifi_power_save", "wifi_iq"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
+    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|web/",  # web/: fcu_net's web app
+            ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),
     "modbus": (r"include/rtos/modbus/", ["modbus"], NET),
     "json": (r"include/rtos/json/|tests/json_suite", ["json", "mqtt"], {}),
@@ -52,14 +59,22 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
+    "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
-    "devices": (r"include/rtos/devices/", ["devices", "display"], {"arm": "hx711|i2c"}),
+    "devices": (r"include/rtos/devices/", ["devices", "sensors", "onewire", "i2c_target", "display"], {"arm": "hx711|i2c"}),
+    "led": (r"include/rtos/led/", ["led", "port_config_esp32s3"], {}),  # addressable LEDs; the ESP32-S3 RMT line is tested with the port
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
     "ui": (r"include/rtos/ui/", ["ui"], {}),
     "serial": (r"include/rtos/(serial|terminal)/", ["serial_frame", "terminal"], {}),
-    "usb": (r"include/rtos/usb(_pd)?/", ["usb*"], {"arm-h743": "usb_renode"}),
+    "usb": (r"include/rtos/usb(_pd)?/", ["usb*", "fusb302"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),
+    "dwc2": (r"port/dwc2/", ["usb_otg_fs"], {"arm-h743": "usb_renode", "esp32s3": "esp32s3_usb"}),  # the shared DWC2 USB core
 }
-NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|\.git|web/"
+# The C# code generators (tools/builder): dotnet test, fully when they changed or with --all. Their
+# output is checked by the C++ tests of what they generate, so unchanged they run nothing here.
+BUILDER = r"tools/builder/"
+# The web packages with their own tests (vitest): npm test in the package, when it changed or with --all.
+WEB_TESTS = {"web/packages/ui-shell/": "web/packages/ui-shell"}
+NO_TESTS = r"docs/|README|CLAUDE|task\.md|performance_comparisons/|tools/|tests/fuzz/|web/packages/ui-shell/|\.git"
 
 
 def git(*args: str) -> list[str]:
@@ -73,6 +88,11 @@ def suites(file: Path) -> list[tuple[str, str]]:
 
 def patterns(suite: str, test: str = "*") -> list[str]:
     return [f"{suite}.{test}", f"{suite}/*.{test}", f"*/{suite}.{test}/*"]  # plain, typed, parameterized
+
+
+def generate(preset: str) -> bool:
+    """The builder generates what the build tree compiles in (register maps, ...) before CMake runs."""
+    return run("dotnet", "run", "--project", str(ROOT / "tools/builder/rto5s_builder"), "--", "Generate", "--preset", preset)
 
 
 def run(*cmd: str) -> bool:
@@ -113,16 +133,24 @@ def main() -> int:
             selected += [p for s in dict.fromkeys(s for s, _ in found) for p in patterns(s)]
         elif found:
             selected += patterns(*found[0])
+    builder = args.all or any(re.match(BUILDER, f) for f in changed)
+    if builder:
+        packages.append("builder")
+    web = [d for prefix, d in WEB_TESTS.items() if args.all or any(f.startswith(prefix) for f in changed)]
+    packages += web
     print("changed packages:", ", ".join(packages) or "none")
     print("emulator tests:", ", ".join(f"{p}: {'|'.join(sorted(r))}" for p, r in emulator.items()) or "none")
     if args.dry_run:
         return 0
 
-    ok = run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
+    ok = not builder or run("dotnet", "test", str(ROOT / "tools/builder/builder.slnx"))
+    for d in web:
+        ok = ok and subprocess.run("npm test", cwd=ROOT / d, shell=True).returncode == 0
+    ok = ok and generate("host") and run("cmake", "--preset", "host") and run("cmake", "--build", "--preset", "host")
     exe = str(ROOT / "build/host/tests/rtos_tests.exe")
     ok = ok and run(exe, "--gtest_brief=1", *([] if everything else ["--gtest_filter=" + ":".join(selected)]))
     for preset, regex in emulator.items():
-        ok = ok and run("cmake", "--preset", preset) and run("cmake", "--build", "--preset", preset) \
+        ok = ok and generate(preset) and run("cmake", "--preset", preset) and run("cmake", "--build", "--preset", preset) \
             and run("ctest", "--preset", preset, "-R", "|".join(sorted(regex)))
     print("=> passed" if ok else "=> FAILED")
     return 0 if ok else 1

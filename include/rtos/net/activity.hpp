@@ -22,9 +22,9 @@ struct Activity {
     std::uint32_t sent = 0;      ///< responses, notifications
     std::uint32_t errors = 0;    ///< refused or malformed messages, failed sends and handshakes
     std::uint32_t last_ms = 0;   ///< stack time of the last received message (valid if received != 0)
-    Ipv4Address peer{};          ///< who sent it
+    IpAddress peer{};            ///< who sent it
 
-    void message(Ipv4Address from, std::uint32_t now) noexcept {
+    void message(const IpAddress& from, std::uint32_t now) noexcept {
         ++received;
         last_ms = now;
         peer = from;

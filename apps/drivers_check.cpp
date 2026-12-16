@@ -8,7 +8,26 @@
 #include <cstdint>
 
 #include "board/fcu.hpp"
+#include "rtos/devices/can.hpp"
+#include "rtos/devices/i2c_target.hpp"
+#include "rtos/devices/ads1115.hpp"
+#include "rtos/devices/aht2x.hpp"
+#include "rtos/devices/bh1750.hpp"
+#include "rtos/devices/ccs811.hpp"
+#include "rtos/devices/ds18b20.hpp"
+#include "rtos/devices/ds2482.hpp"
+#include "rtos/devices/hdc1080.hpp"
+#include "rtos/audio/rtttl.hpp"
+#include "rtos/control/pid.hpp"
+#include "rtos/usb_pd/fusb302.hpp"
 #include "rtos/devices/hx711.hpp"
+#include "rtos/devices/lsm6ds3.hpp"
+#include "rtos/devices/mpu6050.hpp"
+#include "rtos/devices/ms4525do.hpp"
+#include "rtos/devices/nau88c22.hpp"
+#include "rtos/devices/pca9555.hpp"
+#include "rtos/devices/pca9685.hpp"
+#include "rtos/devices/tas5805m.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/devices/lan9253.hpp"
 #include "rtos/devices/ssd1306.hpp"
@@ -49,6 +68,11 @@ struct CheckWait {  // interrupt-driven I2C: a waiting policy (here without a ke
 using I2c4Irq = h5::I2cMaster<h5::I2cId::I2c4, {.kernel_hz = board::clocks.pclk3_hz(), .cpu_hz = board::sysclk_hz}, CheckWait>;
 using I2c1 = h5::I2cMaster<h5::I2cId::I2c1,
                            {.kernel_hz = board::clocks.pclk1_hz(), .cpu_hz = board::sysclk_hz, .bus_hz = 400'000}>;
+static_assert(rtos::devices::I2cController<I2c4> && rtos::devices::I2cController<I2c4Irq> &&
+              rtos::devices::I2cController<I2c1>);
+using EepromTarget = rtos::devices::EepromTarget<128, 1>;
+using I2cTargetCheck = h5::I2cTarget<h5::I2cId::I2c2, {.kernel_hz = board::clocks.pclk1_hz(), .address = 0x50, .bus_hz = 400'000}, EepromTarget>;
+static_assert(rtos::devices::I2cTargetDriver<I2cTargetCheck, EepromTarget>);
 using Spi2 = h5::SpiMaster<h5::SpiId::Spi2, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = 1'000'000,
                                              .cpu_hz = board::sysclk_hz}>;
 using Pwm = h5::Timer<h5::TimerId::Tim4, {.kernel_hz = board::clocks.timer1_hz(), .update_hz = 20'000, .min_steps = 1000}>;
@@ -58,6 +82,7 @@ using Pressure = h5::Adc<h5::AdcId::Adc1, {.kernel_hz = board::clocks.hclk_hz(),
                                            .channel = 18, .sample = h5::AdcSample::Cycles2_5}>;
 using CpuTemperature = h5::Dts<{.pclk_hz = board::clocks.pclk1_hz()}>;
 using Can = h5::Fdcan<{.kernel_hz = board::pll1_q_hz, .cpu_hz = board::sysclk_hz, .bitrate = 500'000}>;
+static_assert(rtos::devices::CanController<Can>);
 using Wide = h5::Timer<h5::TimerId::Tim2, {.kernel_hz = board::clocks.timer1_hz(), .tick_hz = 250'000'000}>;
 h5::UsbDrdFs<> usb_fs;
 using LedDma = h5::DmaChannel<{.channel = 2, .request = h5::DmaRequest::Tim15Ch1,
@@ -95,6 +120,13 @@ void drivers_check() noexcept {
     uart5.on_irq();
     (void)uart5.tx_idle();
 
+    {
+        static EepromTarget eeprom;
+        I2cTargetCheck::init(eeprom);
+        I2cTargetCheck::on_interrupt();
+        I2cTargetCheck::on_error_irq();
+        I2cTargetCheck::disable();
+    }
     I2c4::init();
     (void)I2c4::read_register(0x40, 0x02, b);
     (void)I2c4::write_register(0x40, 0x00, b);
@@ -165,6 +197,57 @@ void drivers_check() noexcept {
     I2c4Irq::on_event_irq();
     I2c4Irq::on_error_irq();
     (void)rtos::devices::Ina226<I2c4Irq, {.shunt_micro_ohm = 10'000, .max_current_ma = 8'000}>::read();
+    {
+        // the I2C sensors (i2c_sensor.hpp) through their runner, the actuators directly
+        namespace dev = rtos::devices;
+        static dev::SensorRunner<dev::Aht2x<I2c1>> aht;
+        static dev::SensorRunner<dev::Bh1750<I2c1>> light;
+        static dev::SensorRunner<dev::Hdc1080<I2c4>> hdc;
+        static dev::SensorRunner<dev::Ccs811<I2c4Irq>> air;
+        static dev::SensorRunner<dev::Ads1115<I2c1, {.channels = 0b0011}>> adc;
+        static dev::SensorRunner<dev::Ms4525do<I2c1>> pitot;
+        static dev::SensorRunner<dev::Mpu6050<I2c4>> imu;
+        static dev::SensorRunner<dev::Lsm6ds3<I2c4>> imu2;
+        (void)(aht.poll(0) || light.poll(0) || hdc.poll(0) || air.poll(0) || adc.poll(0) || pitot.poll(0) || imu.poll(0) || imu2.poll(0));
+        (void)dev::Ccs811<I2c4Irq>::set_environment(2'000, 5'000);
+        using Io = dev::Pca9555<I2c1, {.inputs = 0x00FF}>;
+        (void)(Io::init() && Io::read_inputs() && Io::modify_outputs(1, 0));
+        using Pwm = dev::Pca9685<I2c1, {.frequency_hz = 200}>;
+        Pwm::set(0, 0x8000);
+        (void)(Pwm::init() && Pwm::flush() && Pwm::reset_all());
+        using Amp = dev::Tas5805m<I2c4, {.mono_mix = true}>;
+        static constexpr std::array<dev::tas5805m::RegisterWrite, 2> tuning{{{0x00, 0x00}, {0x7F, 0x00}}};
+        (void)(Amp::enter_hiz() && Amp::apply(tuning, [](std::uint32_t) {}) && Amp::play() && Amp::set_volume(100) &&
+               Amp::mute(false) && Amp::power(true) && Amp::faults() && Amp::power_state() && Amp::shutdown());
+        // 1-Wire over the DS2482, DS18B20s on it
+        using Ow = dev::Ds2482<I2c1>;
+        static dev::Ds18b20Bus<Ow, 4> temps;
+        (void)(Ow::init() && temps.discover() && temps.poll(0));
+        // the codec, the PD controller as the sink's PHY (polled in a thread)
+        using Codec = dev::Nau88c22<I2c4, {.mclk_hz = 12'288'000, .sample_hz = 48'000}>;
+        (void)(Codec::init([](std::uint32_t) {}) && Codec::set_volume(100) && Codec::shutdown());
+        static rtos::usb_pd::Fusb302<I2c1> pd_phy;
+        static rtos::usb_pd::PollTimer pd_timer;
+        static rtos::usb_pd::Sink<rtos::usb_pd::Fusb302<I2c1>, rtos::usb_pd::PollTimer> pd_sink{pd_phy, pd_timer};
+        if (pd_phy.init()) {
+            pd_phy.poll(pd_sink);
+            if (pd_timer.take(0)) pd_sink.on_timer();
+        }
+        // a controller and a melody
+        static rtos::control::Pid<float> pid{{.out_min = 0, .out_max = 100, .cycle_ms = 100}};
+        (void)pid.set_parameters(2.0f, 30'000, 0);
+        pid.set_mode(rtos::control::Mode::closed_loop, 20.0f, 18.0f);
+        (void)pid.update(0, 20.0f, 18.0f);
+        struct Silent {
+            void tone(std::uint32_t) noexcept {}
+            void silence() noexcept {}
+        };
+        static Silent buzzer;
+        static rtos::audio::MelodyPlayer<Silent> melody{buzzer};
+        static constexpr auto jingle = rtos::audio::rtttl::melody<"j:d=8,o=5,b=140:c,e,g,c6">;
+        melody.play(jingle);
+        melody.poll(0);
+    }
     {
         using Oled = rtos::devices::Ssd1306<I2c4, {.height = 64, .rotate180 = true}>;
         static Oled::Framebuffer fb;

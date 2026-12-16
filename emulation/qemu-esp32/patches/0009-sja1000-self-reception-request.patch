@@ -1,0 +1,29 @@
+SJA1000 (ESP32-S3 TWAI): self reception request.
+
+CMR.SRR (bit 4) sends the frame like a transmission request and the controller receives it
+itself (through its acceptance filter), as the SJA1000 and the TWAI do: a self test needs no
+other node (ESP-IDF's enable_self_test). Before, SRR did nothing and the frame never left.
+
+--- a/hw/net/can/can_sja1000.c
++++ b/hw/net/can/can_sja1000.c
+@@ -474,7 +474,9 @@
+             break;
+ 
+         case SJA_CMR: /* Command register. */
+-            if (0x01 & val) { /* Send transmission request. */
++            /* Transmission request, or self reception request (SRR, bit 4): the frame goes out
++             * and the controller receives it itself (self test without another node) */
++            if (0x11 & val) {
+                 buff2frame_pel(s->tx_buff, &frame);
+                 if (DEBUG_FILTER) {
+                     can_display_msg("[cansja]: Tx request " , &frame);
+@@ -499,6 +501,9 @@
+                 s->status_pel &= ~(1 << 5);
+                 s->interrupt_pel |= 0x02;
+                 can_sja_update_pel_irq(s);
++                if ((0x10 & val) && can_sja_can_receive(&s->bus_client)) {
++                    can_sja_receive(&s->bus_client, &frame, 1);
++                }
+             }
+             if (0x04 & val) { /* Release Receive Buffer */
+                 if (s->rxmsg_cnt <= 0) {

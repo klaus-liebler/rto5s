@@ -1,0 +1,184 @@
+ESP32-S3: SD/MMC host (DesignWare) with its card clock.
+
+Wires Espressif's dwc_sdmmc model (as the ESP32 uses it) into the ESP32-S3 SoC at 0x60028000
+(DR_REG_SDMMC_BASE) on ETS_SDIO_HOST_INTR_SOURCE, without a card on its bus. The model keeps
+CLKDIV, CLKSRC, CLKENA and the S3's clock generator register (CLOCK, 0x800) and gives the GPIO
+matrix the level of the slots' card clocks (SDHOST_CCLK_OUT_1/2, signals 172/173), from the
+virtual clock: the rto5s self-test counts 400 kHz on the pad, as on the board.
+
+--- a/hw/sd/dwc_sdmmc.c
++++ b/hw/sd/dwc_sdmmc.c
+@@ -6,6 +6,13 @@
+  * Based on Allwinner SD Host controller emulation (allwinner-sdhost.c),
+  *   Copyright (C) 2019 Niek Linnenbank <nieklinnenbank@gmail.com>
+  *
++ * Card clock (rto5s, emulation/qemu-esp32/patches): CLKDIV, CLKSRC, CLKENA and the ESP32-S3's
++ * clock generator (CLOCK at 0x800: CLK_SEL 23, DIV_FACTOR_L 20:17; sdmmc_struct.h) are kept, and
++ * dwc_sdmmc_cclk_level gives the level of a slot's card clock now (from the virtual clock), for the
++ * GPIO matrix: PLL_F160M (or XTAL 40 MHz) / (DIV_FACTOR_L + 1) / (2 * CLKDIV of the slot's divider,
++ * 1 for 0), while the slot's CCLK_ENABLE. The values take effect when written, not with the
++ * clock update command; the low-power gating (CCLK_LOW_POWER) is not modelled.
++ *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License as published by
+  * the Free Software Foundation, either version 2 of the License, or
+@@ -40,6 +47,7 @@
+ #include "trace.h"
+ #include "qom/object.h"
+ #include "hw/registerfields.h"
++#include "qemu/timer.h"
+ 
+ /* This implementation is simplified:
+  * - Only DMA mode is implemented, with 32-bit DMA descriptor pointers.
+@@ -167,6 +175,7 @@
+ REG32(SDMMC_UHS_REG_EXT, 0x108)
+ REG32(SDMMC_EMMC_DDR_REG, 0x10c)
+ REG32(SDMMC_ENABLE_SHIFT, 0x110)
++REG32(SDMMC_CLOCK, 0x800)
+ 
+ #define SDMMC_INTMASK_IO_SLOT1  BIT(17)
+ #define SDMMC_INTMASK_IO_SLOT0  BIT(16)
+@@ -210,6 +219,19 @@
+     return hw_cmd;
+ }
+ 
++bool dwc_sdmmc_cclk_level(const DWCSDMMCState *s, unsigned slot)
++{
++    if (slot > 1 || !(s->clkena >> slot & 1)) {
++        return false;
++    }
++    const uint64_t src_ps = (s->clock >> 23 & 1) ? 6250 : 25000;   /* 160 MHz : 40 MHz */
++    const unsigned div = s->clksrc >> (2 * slot) & 3;
++    const uint64_t card = (s->clkdiv >> (8 * div)) & 0xFF;
++    const uint64_t period_ps = src_ps * (((s->clock >> 17) & 0xF) + 1) * (card ? 2 * card : 1);
++    const uint64_t ps = (uint64_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) * 1000;
++    return ps % period_ps < period_ps / 2;
++}
++
+ static void dwc_sdmmc_handle_reset(DWCSDMMCState *s)
+ {
+     const uint32_t reset_mask = R_SDMMC_CTRL_FIFO_RST_MASK | R_SDMMC_CTRL_RST_MASK | R_SDMMC_CTRL_DMA_RST_MASK;
+@@ -421,6 +443,18 @@
+             s->clksrc = value;
+             break;
+ 
++        case A_SDMMC_CLKDIV:
++            s->clkdiv = value;
++            break;
++
++        case A_SDMMC_CLKENA:
++            s->clkena = value;
++            break;
++
++        case A_SDMMC_CLOCK:
++            s->clock = value;
++            break;
++
+         case A_SDMMC_CMD: {
+             s->cmd = value;
+             if (FIELD_EX32(value, SDMMC_CMD, START)) {
+@@ -490,6 +524,12 @@
+             return s->ctrl;
+         case A_SDMMC_CLKSRC:
+             return s->clksrc;
++        case A_SDMMC_CLKDIV:
++            return s->clkdiv;
++        case A_SDMMC_CLKENA:
++            return s->clkena;
++        case A_SDMMC_CLOCK:
++            return s->clock;
+         case A_SDMMC_INTMASK:
+             return s->intmask;
+         case A_SDMMC_CMD:
+@@ -565,6 +605,9 @@
+     s->bytcnt = 0;
+     s->dbaddr = 0;
+     s->pldmnd = 0;
++    s->clkdiv = 0;
++    s->clkena = 0;
++    s->clock = 0;
+     memset(s->resp, 0, sizeof(s->resp));
+ }
+ 
+--- a/include/hw/sd/dwc_sdmmc.h
++++ b/include/hw/sd/dwc_sdmmc.h
+@@ -36,6 +36,9 @@
+ 
+     uint32_t ctrl;
+     uint32_t clksrc;
++    uint32_t clkdiv;
++    uint32_t clkena;
++    uint32_t clock;     /* ESP32-S3 SDMMC.clock (0x800): the clock generator */
+     uint32_t cmd;
+     uint32_t cmdarg;
+     uint32_t resp[4];
+@@ -54,6 +57,9 @@
+ 
+ } DWCSDMMCState;
+ 
++/* The level of card clock `slot` (0, 1) now (cclk_out_1/2 to the GPIO matrix) */
++bool dwc_sdmmc_cclk_level(const DWCSDMMCState *s, unsigned slot);
++
+ #define TYPE_DWC_SDMMC  "dwc_sdmmc"
+ #define DWC_SDMMC(obj)  OBJECT_CHECK(DWCSDMMCState, (obj), \
+                                          TYPE_DWC_SDMMC)
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -57,6 +57,7 @@
+ #include "hw/misc/esp32s3_i2s.h"
+ #include "hw/misc/esp32s3_lcd_cam.h"
+ #include "hw/misc/esp32s3_uhci.h"
++#include "hw/sd/dwc_sdmmc.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -186,6 +187,7 @@
+     Esp32s3I2sState i2s[2];
+     Esp32s3LcdCamState lcd_cam;
+     Esp32s3UhciState uhci;
++    DWCSDMMCState sdmmc;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -436,8 +438,10 @@
+ }
+ 
+ 
++#define ESP32S3_SDHOST_CCLK_OUT_1 172
++
+ /* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7,
+- * RMT_SIG_OUT0..3, PWM0/1_OUT0A..2B */
++ * RMT_SIG_OUT0..3, PWM0/1_OUT0A..2B, LCD_CAM, SDHOST_CCLK_OUT_1/2 (gpio_sig_map.h 172, 173) */
+ static bool esp32s3_signal_level(void *opaque, unsigned sig)
+ {
+     Esp32s3SocState *s = opaque;
+@@ -455,6 +459,9 @@
+         sig == ESP32S3_LCD_SIG_PCLK) {
+         return esp32s3_lcd_cam_signal_level(&s->lcd_cam, sig);
+     }
++    if (sig == ESP32S3_SDHOST_CCLK_OUT_1 || sig == ESP32S3_SDHOST_CCLK_OUT_1 + 1) {
++        return dwc_sdmmc_cclk_level(&s->sdmmc, sig - ESP32S3_SDHOST_CCLK_OUT_1);
++    }
+     return false;
+ }
+ 
+@@ -924,6 +931,7 @@
+     object_initialize_child(OBJECT(ss), "i2s1", &ss->i2s[1], TYPE_ESP32S3_I2S);
+     object_initialize_child(OBJECT(ss), "lcd_cam", &ss->lcd_cam, TYPE_ESP32S3_LCD_CAM);
+     object_initialize_child(OBJECT(ss), "uhci", &ss->uhci, TYPE_ESP32S3_UHCI);
++    object_initialize_child(OBJECT(ss), "sdmmc", &ss->sdmmc, TYPE_DWC_SDMMC);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1129,6 +1137,11 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->uhci, ESP32S3_UHCI_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->uhci), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_UHCI0_INTR_SOURCE));
++        /* SD/MMC host (Espressif's DesignWare model, as on the ESP32): no card on its bus */
++        qdev_realize(DEVICE(&ss->sdmmc), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->sdmmc, DR_REG_SDMMC_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->sdmmc), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_SDIO_HOST_INTR_SOURCE));
+         ss->lcd_cam.outputs_changed = esp32s3_lcd_outputs_changed;
+         ss->lcd_cam.signal_in = esp32s3_signal_in;
+         ss->lcd_cam.opaque = ss;

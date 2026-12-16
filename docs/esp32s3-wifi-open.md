@@ -1,0 +1,434 @@
+# ESP32-S3 Wi-Fi without Espressif's libraries: inventory and plan
+
+Goal: replace the binary Wi-Fi libraries (`libnet80211`, `libpp`, `libphy`, `libcoexist`,
+`libcore`) and the WPA supplicant behind the shim of `docs/esp32s3.md` (stage 4) step by step with
+rto5s code: C++26, MIT, no heap, configuration at compile time, testable on the host and in QEMU.
+This document refines stage 4, step 2 ("reverse engineering, piece by piece") of `docs/esp32s3.md`.
+
+State: 2026-12-14, decisions taken (below); phase 0 under way: QEMU traces the radio registers and
+runs `esp_wifi_start` and a scan of the unmodified libraries to the end (`docs/esp32s3-wifi-hw/`).
+
+## What the shim carries today
+
+Measured on `esp32s3_wifi_scan` (map file, ESP-IDF v6.0 libraries):
+
+| Library | Code linked (flash) | Role |
+|---|---|---|
+| `libnet80211` | ~122 KB | upper MAC: scan, auth/assoc, BSS state machines, key handling towards the supplicant, power save policy |
+| `libpp` | ~57 KB | lower MAC: `hal_*` register layer, TX/RX DMA, queues, `ppTask`, rate control (`RC_*`) |
+| `libphy` | ~32 KB | RF: channel set-up, calibration, TX power, temperature tracking (most of the PHY is in the ROM, `rom_*`) |
+| `libcore`, `libcoexist` | < 1 KB linked | glue; coexistence is not linked (no BLE) |
+| supplicant (BSD, compiled from ESP-IDF) | separate | WPA2-PSK 4-way handshake, PMF |
+
+Plus: a heap of 35 KB in 34 blocks after init, peak 66 KB of 96 KB in `wifi_web`
+(`rtos::foreign::Heap`), one Wi-Fi task at FreeRTOS priority 24, an ETSTimer thread, the OS
+table with 118 entries, and 99 ROM functions the libraries call.
+
+## Hardware the libraries touch
+
+`tools/wifi_blob_inventory.py` lists, per 4 KB MMIO page, the functions whose literal pools name
+an address there (a lower bound: base-plus-offset accesses show only the base):
+
+| Page | Name (ESP-IDF `reg_base.h`) | Users |
+|---|---|---|
+| `0x60033000` | not in `reg_base.h`: **Wi-Fi MAC** | libpp 52 functions/90 addresses, ROM 42 (`hal_mac_init`, `hal_enable_mac`, BA sessions, beacon filter, interrupts) |
+| `0x60034000` | not in `reg_base.h`: **MAC TX/PLCP, crypto key table** | libpp 12 (`hal_crypto_set_key_entry`, ...), ROM 11 (`mac_tx_set_plcp1/2`, `mac_tx_set_htsig`, `hal_mac_tx_set_ppdu`) |
+| `0x60035000` | not in `reg_base.h`: **WDEV**: TSF/TBTT, power, DMA state, RNG (`WDEV_RND_REG`) | libpp 46, libnet80211 25, ROM 26 (`lmacTxFrame`, `hal_get_sta_tsf`) |
+| `0x60006000`, `0x60005000` | FE, FE2 (front end) | libphy 25, ROM 28 (`rom_fe_reg_init`, IQ estimation, DAC rate) |
+| `0x6001C000`, `0x6001D000` | NRX/AGC, BB | libphy 22, ROM 27 + 13 (`rom_agc_reg_init`, `rom_bb_reg_init`, noise floor, BB watchdog) |
+| `0x6000E000` | regi2c master (analog: BBPLL, RF PLL, SAR) | libphy 21, ROM 28 (`rom_i2c_*`, `rom_phy_bbpll_cal`) |
+| `0x60026000` | SYSCON (`WIFI_CLK_EN`, `WIFI_RST_EN`) | libphy 5, the shim's `phy_enable` |
+
+The MAC block sits at the same addresses as on the classic ESP32 (its `0x3FF73000` mirrors
+`0x60033000`), so the esp32-open-mac findings are a starting point, not an answer: descriptor
+layouts differ (see below).
+
+ESP-IDF's own headers cover only the PHY power-down bits (`bb_reg.h`, `fe_reg.h`, `nrx_reg.h`);
+there is no TRM chapter and no SVD for the MAC.
+
+## Prior work: esp32-open-mac
+
+- Project (Jasper Devreker and others, Ghent University), MIT:
+  <https://github.com/esp32-open-mac/esp32-open-mac>, blog <https://esp32-open-mac.be/>,
+  first write-up <https://zeus.ugent.be/blog/23-24/open-source-esp32-wifi-mac/>.
+- Done there for the **classic ESP32** (and the S2 in the Rust HAL `esp-wifi-hal`): TX and RX of
+  frames with their own DMA descriptor handling, hardware auto-ACK, channel and rate switching, TX
+  power, the MAC's address filters; WPA2 with the hardware crypto engine (post 0010); an async
+  Rust 802.11 stack (FoA).
+- Still from the blobs there: the whole hardware **initialization** (`esp_phy_enable`: RF
+  calibration, MAC init, filters, buffers, ACK policy) and power save.
+- ESP32-S3: not supported on `esp-wifi-hal` main. A third-party PR (#23, Sept 2026) claimed a
+  working S3 port and was closed unmerged; two RX DMA fixes were taken from it. Its description
+  names the S3 differences: a 48-byte RX header, a TX descriptor stride of 0x4C, other PLCP2
+  fields, HT20/short-GI encoding, other DMA register offsets and status bits. Unverified, but a
+  list of what to check first.
+- Method there: Ghidra with an Xtensa module, a QEMU fork that logs every Wi-Fi MMIO access
+  with a stack trace, JTAG, and an RF-shielded bench (USB Wi-Fi adapter, 60 dB attenuators).
+- `esp-wifi-hal` has no license file: rto5s takes no code from it, only facts. The maintainers
+  have asked not to receive AI-generated contributions; rto5s does not send any there.
+
+## Legal frame
+
+Not legal advice; the points that decide the method:
+
+1. **The libraries are Apache-2.0 in object form** (`LICENSE` and `README.rst` of
+   `esp32-wifi-lib`, `esp-phy-lib`, `esp-coex-lib`: "the license text refers to this as 'Object'
+   form"). Apache-2.0 grants the right to reproduce, analyse and prepare derivative works; it has
+   no reverse-engineering ban. So disassembly is permitted by the licence itself; Art. 6 of
+   Directive 2009/24/EC (§ 69e UrhG, decompilation for interoperability) is not needed as a
+   justification, and its narrower conditions do not bind us.
+2. **The licence of our code.** Code translated from a library is a derivative work: allowed,
+   but it must carry the Apache-2.0 notice and a change notice (§ 4), file by file. MIT and
+   Apache-2.0 combine without conflict, so even a slip would not make rto5s undistributable.
+   The goal is still plain MIT files, which needs the method below.
+3. **The ROM** (`esp32s3_rev0_rom.elf` from esp-rom-elfs) is part of the chip. Calling ROM
+   functions copies nothing; rto5s may keep calling them for as long as it wants, at no flash
+   cost.
+4. **Radio regulation.** Our own MAC/PHY code changes how the device transmits. Before rto5s
+   transmits on its own (phase 2), the RED essentials have to hold: channels and TX power from
+   the regulatory table (EU: channels 1-13, 20 dBm EIRP), EN 300 328 medium access (the MAC's
+   EDCA/CCA, which we configure, not replace), and from 1 Aug 2025 Delegated Regulation
+   (EU) 2022/30 for internet-connected radio equipment. Bench tests transmit only shielded or
+   at minimum power.
+
+## Method: specification first, code from the specification
+
+A full clean room (two separate people) is not possible here and, given point 1, not needed. The
+discipline that keeps the new files MIT:
+
+- **Analysis produces behaviour, not code**: register addresses, bit meanings, sequences ("write
+  A, wait for bit B, then C"), descriptor layouts and constants are recorded in
+  `docs/esp32s3-wifi-hw/*.md` (one file per block: MAC, WDEV, TX/PLCP, crypto, DMA descriptors,
+  PHY sequences), each fact with its source: trace, ROM symbol, esp32-open-mac post, measurement.
+  Facts and interfaces are not protected; expression is.
+- **Sources of facts**, in this order: traces of the unmodified libraries (QEMU MMIO trace,
+  register dumps on the board), symbol names and their call graph, esp32-open-mac's
+  publications, and only where those don't answer, reading the disassembly (Ghidra on the ELF
+  objects and the ROM ELF; Espressif's ELFs keep function names).
+- **Code is written from the docs** in rto5s style (register structs, `constexpr` encodings with
+  host tests, compile-time config), never as a translation of a disassembled function. No
+  disassembly listings go into the repository; the tools only print symbols, addresses and
+  constants.
+- If a sequence cannot be understood (RF calibration), its code is kept as assembly with the
+  calls to the outside redirected, in an Apache-2.0 file (decision 1 below); ROM functions are
+  called.
+
+## Plan
+
+Every phase ends with a working Wi-Fi station on the board and keeps the previous path buildable
+until the new one passes the same tests.
+
+**Phase 0: instrumentation (no behaviour change).**
+- QEMU (`emulation/qemu-esp32/patches`): a trace device on `0x60033000..0x60035FFF`, FE/FE2,
+  NRX/BB and the regi2c master: logs every access with PC and the caller's symbol. Its first use
+  is the trace of `esp_wifi_init_internal` in the existing `esp32s3_wifi_init_qemu`.
+- Board: a register dump of the MAC pages after `esp_wifi_start` and after association (the
+  "golden state"), compared run to run to separate configuration from status bits.
+- `tools/wifi_blob_inventory.py` (done), extended to the call graph: which `hal_*`/ROM
+  functions each `esp_wifi_*` entry reaches.
+- Output: `docs/esp32s3-wifi-hw/` with the MAC interrupt, the RX/TX DMA descriptor formats on the
+  S3, the TX slot registers, the address filters.
+
+**Phase 1: own lower data path, blobs still initialise.**
+- The libraries start the radio (`esp_wifi_start`, channel set), then rto5s takes the MAC
+  interrupt and its own static RX/TX descriptors (as esp32-open-mac does on the ESP32): raw
+  802.11 TX/RX, auto-ACK, address filter, channel and rate.
+- A `RawWifi` interface (monitor and injection) with a compile-time config.
+- Tests: descriptor encodings as host tests; QEMU model of the MAC DMA (frames in and out
+  through a socket, like the USB host script of patch 0033), so a self-test runs without a radio;
+  on the board, frames against a PC adapter (see "Testing").
+
+**Phase 2: own upper MAC for a station, `libnet80211` goes.**
+- Scan (active/passive), authentication, association, the station state machine, beacon loss,
+  rate control (Minstrel-like, host-tested), as `NetDriver` behind `wifi::Station`'s interface.
+- Keys: CCMP in the MAC's crypto engine (`hal_crypto_set_key_entry` → the key table at
+  `0x60034000`; esp32-open-mac post 0010 for the ESP32), software CCMP (AES unit) as fallback
+  and as test reference.
+- 4-way handshake and PMF: decision below (keep ESP-IDF's supplicant or own EAPOL on wolfCrypt).
+- The heap goes with it: all buffers static. Flash saving about 120 KB.
+
+**Phase 3: own MAC initialization, `libpp` goes.**
+- `hal_mac_init` and the rest of `ppTask`'s set-up from the phase-0 traces, checked by
+  comparing the register state with the golden state; ETSTimer and the Wi-Fi task disappear.
+  The OS table and `adapter.hpp` are then only needed by `libphy`.
+
+**Phase 4: PHY.**
+- First: `libphy` alone behind a minimal adapter (the few OS calls it makes).
+- Then the parts that are configuration (channel table, TX power, init data, the start-up order
+  of `docs/esp32s3-wifi-hw/phy.md`) in rto5s; the ROM's `rom_*` functions are called (no flash
+  cost). The calibration routines of `libphy` (TX DC, IQ, PLL, power detector) are written from
+  their documented behaviour where the trace explains them, otherwise taken over as assembly
+  (decision 1); the comparison is the register state and, on the board, the calibration results
+  of both versions side by side. `libphy` is then gone.
+
+Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296), BLE.
+
+## Power save (modem sleep)
+
+Since 2026-12-16 the own upper MAC sleeps between beacons, as ESP-IDF's modem sleep does
+(`WIFI_PS_MIN_MODEM` / `WIFI_PS_MAX_MODEM`); chip independent in `include/rtos/wifi/link.hpp`
+and `power_save.hpp`, the radio side in `port/esp32s3/wifi/.../radio.hpp` (used by `esp32s3_io`
+and `esp32s3_webmanager`).
+
+- **Protocol** (IEEE Std 802.11-2020, 11.2.3): once the link is up and has been quiet for
+  `power_save_awake_ms` (100 ms; the first 2 s after link-up always awake), a Null frame with PM 1
+  goes to the AP; only when it is acknowledged does the receiver go off. It comes on
+  `power_save_wake_lead_ms` (3 ms) before the next beacon the station listens to, waits up to
+  `power_save_beacon_wait_ms` (10 ms) for it and reads the TIM: its own AID set - a PS-Poll per
+  buffered frame (More Data: one more), after 3 unanswered PS-Polls a Null frame with PM 0
+  instead (`power_save_ps_poll = false`: always that); the group bit of a DTIM - receive until a
+  group frame without More Data, at most 20 ms after the last; nothing - asleep again. Sending
+  wakes the station: data frames carry PM 0, the AP sends at once from then on, until the station
+  has been quiet for `power_save_awake_ms` again.
+- **Which beacons**: `min_modem` every DTIM; `max_modem` every `listen_interval` beacons (3,
+  announced in the association request), on DTIM beacons when the DTIM period divides it -
+  otherwise group frames of the DTIMs in between are lost (as in ESP-IDF).
+- **Beacon times** (`BeaconClock`): the TBTT on the station's clock is the beacon's reception
+  time (kernel milliseconds less its age from the RX header's timestamp, WDEV 0x000) less
+  timestamp mod beacon interval. Beacons are only ever late, so the clock takes an earlier one at
+  once and moves towards later ones by 1/16 (clock drift). A beacon more than a quarter interval
+  off, or with another DTIM count, starts it over. A missed beacon is waited for at the next
+  wake-up; after 4 in a row the receiver stays on until one comes.
+- **Radio** (`Adapter::radio_sleep` / `radio_wake`, ESP-IDF's `esp_phy_disable` / `esp_phy_enable`
+  for the Wi-Fi modem): PHY digital registers saved, `phy_close_rf`, the Wi-Fi/BT common modem
+  clocks gated (the MAC keeps its state, its microsecond clock stands); back: clocks,
+  `phy_wakeup_init`, the registers, the PLL tracking when its second is due, an RX list reload.
+  Unlike `esp_phy_disable` the temperature sensor stays powered (the application reads it). The
+  radio refuses to sleep while a frame is on the air; `Dual` refuses while its access point is
+  open or a scan runs (the station then stays awake with PM 0).
+- **Configuration**: `rto5s_config::wifi` (docs/configuration.md); default `min_modem`, as
+  ESP-IDF. A radio without `set_receiver` (QEMU firmware, the cycle test) compiles it out.
+- **Tests**: `tests/wifi_power_save_test.cpp` against a scripted AP that buffers as 11.2.3 asks
+  (PS-Poll, More Data, group frames behind the DTIM, late beacons, a silent AP and a restarted one,
+  max_modem, Null-frame retrieval, a refused sleep); `WifiDualPowerSave` in `wifi_dual_test.cpp`
+  (asleep only while the access point is closed). Found on the way: the own access point beaconed
+  every 102 ms instead of at the TBTTs of its TSF (102.4 ms) - a station in power save computes
+  the TBTTs from the timestamps and missed most of its beacons; it now beacons at the TBTTs.
+  In QEMU, `esp32s3_wifi_radio_qemu` (`apps/esp32s3/wifi_radio.cpp`) drives `wifi::Radio`'s modem
+  sleep on the own PHY: 30 times receiver off and on, the modem clocks gated while off (the model
+  receives nothing then, patch 0037), the simulated access point's beacons after every wake-up,
+  a frame sent while asleep wakes the radio and completes. The association with power save
+  needs an access point that answers; QEMU replays a pcap, so that part runs on the host only.
+
+## Phase 4 state
+
+- Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
+  data/literals in 18 objects; state in `phy_param`, ROM functions reached through the
+  `g_phyFuns` table with 42 newer `ram_*` versions in libphy.
+- Method (2026-12-14): function by function, bottom up. The build weakened replaced functions in
+  its copy of libphy (`port/esp32s3/wifi/phy/replaced.txt`); each replacement had to leave the QEMU
+  trace of `esp32s3_wifi_radio` unchanged (`tools/wifi_trace_diff.py --reads`) and pass on the
+  board. Order: register-only leaves first (pbus, i2c, hw_freq, rx gain table, features), then
+  the channel and the start-up sequence (`rfpll`, `phy_init`, `phy_api`) with `phy_param` as an
+  own structure, then the calibrations (`rx_cal`, `tx_cal`, `analog_cal`, `pwdet`, `track`):
+  from their behaviour where the trace explains it, else as assembly (decision 1).
+- Board profile (Klaus, 2026-12-14), optional per build tree. The frame is the build pipeline's
+  (`docs/build-pipeline.md`, "Board profile": `builder board read`, the board archive with
+  `board_info.json`, the cache variable `RTOS_BOARD`, `board_profile.hpp` in the build tree);
+  this plan defines the ESP32-S3 PHY content: the eFuse fields (package version, bias, temperature
+  sensor and ADC trims; the MAC is the profile's identity), a calibration firmware that runs the
+  full calibration on the board and prints the calibration data and the phy_param fields it
+  fills, its output stored by the builder as `esp32s3_phy.json` next to `board_info.json`, and
+  the generator that renders it into the constexpr structure the PHY code reads (never in the
+  repository: board data, like the Wi-Fi credentials). With a profile the firmware starts in the mode
+  "use stored data" from the compiled-in values: no eFuse decoding, no calibration at start, no
+  calibration data in flash, and the calibration code can be left out of the image; at run time
+  only the temperature tracking (`phy_track`) remains. The firmware compares the chip's MAC with
+  the profile's at start; on a different chip it calibrates at run time if the calibration code
+  is linked, else it refuses to start the radio and says so. Fixed Espressif values (init
+  parameters, gain tables, power limits, PLL dividers) are constexpr in every build.
+  Done (2026-12-15, docs/build-pipeline.md step 4): `esp32s3_phy_cal` (RAM image) prints the
+  calibration data, the builder stores and renders them, `phy_enable` starts from them when their
+  MAC is the chip's, else calibrates (the code stays linked for that fallback). Not done: the
+  calibration code left out of profile builds.
+- Done (2026-12-15): the firmware links no libphy; every libphy function and datum it used is
+  own code (193 symbols in `port/esp32s3/wifi/phy/replaced.txt`). libphy remains only in the
+  references: `esp32s3_wifi_radio_libphy` (trace check), `esp32s3_wifi_net_libphy` (board A/B)
+  and the differential test's renamed objects.
+- Replaced: the register-level leaves (list in `docs/esp32s3-wifi-hw/phy.md`, "Own
+  PHY functions"), the channel change ("Channel change") and the PHY start's sequence with `rf_init` and `bb_init` ("PHY start") and the gain tables as
+  compile-time tables ("Gain tables"), the power detector's measurements ("Power detector"), the TX DC and TX IQ calibrations ("TX
+  calibrations") and the RX DC and RX IQ calibrations ("RX calibrations"), the TX power control ("TX power control"), the temperature sensor ("Temperature sensor") and the TX gain selection ("TX gain"), the RF PLL capacitor ("RF PLL capacitor") and the hardware frequency sequencer ("Hardware frequency change"), the analog I2C bus's PHY side ("Analog I2C") and the periodic tracking ("Tracking"), the register-level settings ("Register settings") and esp_phy's interface with the RF's close and wake-up ("Wake-up and interface"), the state with
+  its start values, the ROM function table's set-up, the init parameters and the calibration data
+  ("PHY state and calibration data"), the pbus memory ("pbus memory"), the RC calibration ("RC
+  calibration"), the spur filters ("Spur filters"), Bluetooth's TX calibrations ("Bluetooth TX
+  calibrations"), 802.11p and the RX sensitivity ("802.11p and RX sensitivity"), on `phy_param` (layout in
+  the same file) and through the ROM's function table (`phy_rom.hpp`).
+- Checks: the trace check (`esp32s3_wifi_phy_trace_qemu`: every radio register access and
+  `phy_param` the same as with libphy, for one start-up and scan; the QEMU model shapes the
+  measurements so that the calibrations take their real paths) and the differential test
+  (`esp32s3_wifi_phy_diff_qemu`: the computing functions against libphy's own object files,
+  renamed, on random inputs, for the branches one start-up never takes; since 2026-12-15 also the
+  init parameters, the calibration data's checksum, sub, recovery and comparison, the RC
+  calibration for every measurement and setting, the 2448 MHz spur's power and the spur
+  filters, from the same `phy_param` and register state). Mutation runs on every step: each
+  changed constant or comparison fails one of the two, except the equivalent ones (a value that
+  equals the limit it is compared with; `rom_bt_bb_to_index(0)` is always 0 on this ROM; the
+  spur power loop's exit in QEMU, whose estimates stay constant within one call).
+
+## Testing without a Wi-Fi network
+
+- QEMU: the trace device (phase 0) and a DMA/frame model (phase 1+) keep the self-tests in CI
+  without a radio. The radio itself (calibration) is not modelled: QEMU tests start after it.
+- Board, without infrastructure: the PC as the counterpart.
+  - Windows "Mobile hotspot" turns the PC's Wi-Fi into a WPA2 access point: enough for the
+    station tests of phase 2 (and for the blob-based reference).
+  - Raw frames (phase 1) need a USB adapter with monitor mode and injection under Linux
+    (Docker/WSL with usbipd, or a Linux machine); then scapy sends and captures.
+- Differential: the same test once on the blob path, once on the rto5s path; frames on air
+  compared in the capture, register state compared with the golden state.
+
+## Decisions (Klaus, 2026-12-14)
+
+1. **All of Espressif's libraries go**, `libphy` and its calibration included. Where a part
+   (RF calibration) cannot be understood well enough to be written from a specification, it is
+   taken over as assembly from the disassembly, unchanged in its algorithm, with its calls to the
+   outside redirected to rto5s. Such files are derived from the libraries: they carry the
+   Apache-2.0 notice and a change note (Apache-2.0 § 4) and stay the exception, each listed here.
+   Functions in the chip's ROM are not a library in the image and may still be called.
+2. Everything else follows the method above: specification first, MIT files.
+3. Test equipment: the PC has Wi-Fi (Windows mobile hotspot as WPA2 access point) and a
+   monitor-mode adapter is available.
+4. WPA: an own heap-free EAPOL/4-way handshake on wolfCrypt replaces ESP-IDF's supplicant.
+
+Files derived from the libraries (Apache-2.0): none yet.
+
+## Phase 0 state
+
+- QEMU patch 0037: `ESP32S3_MMIO_TRACE=<file>` logs every CPU access to the radio's registers
+  with pc, caller and virtual time; the digital radio registers keep their values, and the four
+  status bits the start-up waits for are modelled. With it, `esp_wifi_start` and a blocking scan
+  (13 channels, a probe request each) of the unmodified libraries run to the end in QEMU.
+- `tools/wifi_trace.py` symbolizes a trace (firmware ELF and ROM ELF), collapsing polling loops.
+- First facts: `docs/esp32s3-wifi-hw/phy.md` (PHY sequence and status bits), `mac.md` (MAC
+  start-up, 103 registers, probe request TX).
+- `docs/esp32s3-wifi-hw/dma.md`: RX/TX descriptors (lldesc layout, 20-bit DMA offsets from
+  0x3FC00000), the TX slot registers of a probe request, the RX classification entries (ARP,
+  EAPOL, DHCP), the interrupt registers.
+- On the board (`apps/esp32s3/wifi_probe.cpp`): 102 MAC/WDEV registers after start, scan and
+  while receiving, the RX list, the 48-byte RX header; MAC 0xC3C bit 7 = TX done, bits 5/14/24 =
+  frame received (`dma.md`).
+- QEMU models the frame path (`dma.md`, "The QEMU model"): TX into a pcap file, RX from one. The
+  unmodified libraries find a simulated access point and complete their frames
+  (`esp32s3_wifi_probe_qemu`). Next: phase 1, the own TX/RX data path on top of the libraries'
+  start-up.
+
+## Phase 1 state
+
+- `port/esp32s3/wifi/include/rtos/port/esp32s3/wifi/datapath.hpp` (MIT, heap-free): after the
+  libraries' start-up, `Datapath::take_over()` moves the RX list (own static descriptors and
+  buffers), TX queue 0 and the Wi-Fi interrupt (`Adapter::set_interrupt_handler`) to rto5s;
+  `transmit()` sends a raw frame at 1 Mb/s, `receive()` hands over received frames with RSSI and
+  timestamp, the interrupt notifies the owning thread. Every register comes from `dma.md`.
+- `apps/esp32s3/wifi_datapath.cpp`, test `esp32s3_wifi_datapath_qemu`: 20 own probe requests,
+  each with a TX done interrupt, beacons in the own list, no frame reaches the libraries any more.
+- On the board (2026-12-14): the same 7 checks pass; access points answer the own probe requests
+  (11 probe responses), beacons arrive in the own list (`dma.md`). The MAC leaves the owner bit
+  of a filled RX descriptor set; the QEMU model follows the board there.
+- Rates and compile-time configuration: `mac_format.hpp` encodes descriptors, the RX header and
+  the TX registers of all 28 rates (host test `esp32s3_wifi_mac_test.cpp` against the values the
+  libraries write, the same in QEMU and on the board); `Datapath<K, DatapathConfig{rx_buffers,
+  rate}>`, `transmit<Rate>()`. On the board every rate completes; 1 Mb/s and 6 Mb/s are
+  confirmed on the air so far (probe responses).
+- Open: a sniffer check of the higher rates (monitor-mode adapter); auto-ACK; MAC 0xD08 bit 22.
+
+## Phase 2 state
+
+- `include/rtos/wifi` (MIT, heap-free, independent of the chip): `frame.hpp` reads management
+  headers, elements, beacons and probe responses (SSID, channel from the DS or HT Operation
+  element, security from the RSN/WPA elements: open, WEP, WPA-PSK, WPA2-PSK, WPA3-SAE,
+  transition mode, 802.1X) and builds probe requests (IEEE Std 802.11-2020 9.3.3, 9.4.2);
+  `scan.hpp` keeps one entry per BSSID in a fixed table. Host test `wifi80211_test.cpp`.
+- `apps/esp32s3/wifi_own_scan.cpp`, test `esp32s3_wifi_own_scan_qemu`: after the libraries'
+  start-up and a scan of theirs (for comparison) the own driver and upper MAC scan channels
+  1..13 (two probe requests, 150 ms per channel); only the channel switch is still
+  `esp_wifi_set_channel` (libphy).
+- On the board (2026-12-14): the own scan found 15 BSS where the libraries' found 10, including
+  every one the libraries heard above -85 dBm; 10 checks pass. Found on the way: after the
+  take-over the MAC still fills the libraries' fetched descriptors (`dma.md`); the driver takes
+  them, the QEMU model reproduces it.
+- Joining: `include/rtos/wifi/station.hpp` (Open System authentication, association with the
+  RSN element of a WPA2-PSK CCMP station, retries, deauthentication/disassociation, data frames
+  to and from the AP; host tests with a fake radio). `apps/esp32s3/wifi_join.cpp` (board only,
+  built when the build tree has `RTOS_WIFI_SSID`): on the board (2026-12-14) the bench's WPA2
+  access point answered authentication and association within 11 ms (AID 1) and sent 4-way
+  handshake message 1 (key information 0x008A) twice, one second apart; no frame of the AP to
+  the station carried the retry bit, so the MAC acknowledges in monitor mode.
+- WPA2-Personal: `include/rtos/wifi/wpa_crypto.hpp` (PSK from the passphrase, PRF, HMAC-SHA1,
+  AES Key Unwrap; on wolfCrypt's SHA-1 and AES, `src/wifi/wpa_crypto.cpp`, library `rtos_wifi`;
+  wolfSSL gains `HAVE_AES_KEYWRAP`/`WOLFSSL_AES_DIRECT`) and `handshake.hpp` (the supplicant of
+  the 4-way and the group key handshake: MIC, replay counter, ANonce and the AP's RSN element
+  checked, GTK unwrapped). Host test `wifi_wpa_test.cpp`: the primitives against IEEE 802.11
+  Annex J and RFC 2202/3394 vectors, the handshakes against frames computed independently in
+  Python. On the board (2026-12-14) against the bench's WPA2 access point: PSK in 186 ms,
+  association in 25 ms, the 4-way handshake complete 33 ms after it (group key ID 2), and the
+  access point keeps the station: 11 checks pass.
+- CCMP in software: `include/rtos/wifi/ccmp.hpp`, `src/wifi/ccmp.cpp` (IEEE 802.11-2020
+  12.5.3: AAD and nonce from the MAC header, CCMP header with PN and key ID, AES-CCM with an
+  8-byte MIC on wolfCrypt; wolfSSL gains `HAVE_AESCCM`). `CcmpKey` counts the transmit PN up
+  from 1 and keeps one receive replay counter per TID, starting at the handshake's RSC. Host
+  tests: the Annex J.6.4 vector and a QoS frame computed independently in Python (encrypt,
+  decrypt, replay, forged MIC, wrong key ID). The MAC's hardware key slots are not used yet.
+- On the board (2026-12-14) against the notebook's Windows mobile hotspot (2.4 GHz, WPA2-PSK):
+  the keys go in right after message 4, a DHCPDISCOVER encrypted with the pairwise key gets a
+  DHCPOFFER, decrypted with the group key; no frame of the AP fails to decrypt; 13 checks pass,
+  3 of 3 runs. Found on the way: the hotspot refuses an association request whose RSN element
+  is not accompanied by the Privacy capability bit with status 45 ("invalid RSNE
+  capabilities"); the bench's other AP did not care. The request now sets Privacy with an RSN
+  element, as the libraries do (regression check in `wifi80211_test.cpp`).
+- IP over the own Wi-Fi: `include/rtos/wifi/link.hpp` is the station as an rto5s `NetDriver`
+  and `NetService`: the upper MAC, the supplicant and CCMP between a frame radio and Ethernet
+  frames (802.1H LLC/SNAP); the keys go in after message 4, a renewed group key after the group
+  key handshake; with the keys in, only EAPOL may come unprotected. Host test
+  `wifi_link_test.cpp`: a scripted AP (authentication, association, the handshake vectors in
+  data frames, Ethernet frames both ways under CCMP, group key renewal, replays, deauthentication,
+  handshake timeout). `apps/esp32s3/wifi_net.cpp` (board only): own scan, link, the stack's DHCP
+  client, then the stack answers pings.
+- On the board (2026-12-14) against the Windows mobile hotspot: link up 29..313 ms after the
+  join, DHCP lease after 9..10 s, ping from the notebook 10 of 10 (2..7 ms), no frame
+  undecryptable, no replay; 12 checks pass. Found on the way, each with a regression test:
+  - the MAC discards protected unicast frames to the station while its crypto engine is off
+    (MAC 0x800 bit 16, `docs/esp32s3-wifi-hw/dma.md`); `take_over()` clears the bit, the QEMU
+    model discards such frames like the board (`esp32s3_wifi_datapath_qemu`);
+  - message 4 can get lost (the own TX path did not retry then); the AP then repeats message 3
+    unprotected. The link passes unprotected EAPOL to the supplicant, which answers with message
+    4 (unprotected, as the frame came) without installing the group key again
+    (`WifiLink.RepeatedMessage3`, `WifiWpaHandshake.RepeatedMessage3KeepsTheGroupKey`).
+- TX retries: the MAC waits for the ACK only with an ACK policy in the slot (bits 25..24) and
+  never retries by itself; the own driver now sends unicast frames with policy 1 and repeats them
+  on an ACK timeout, up to 7 tries (`docs/esp32s3-wifi-hw/dma.md`, regression check in
+  `esp32s3_wifi_datapath_qemu`). The 9 s lease was not a lost frame: every frame was acknowledged
+  at the first try; the DHCP client probes the address for 5.6 s (RFC 5227), and right after the
+  hotspot starts its DHCP server answers only after 4..13 s.
+- Channel switch without libnet80211 and libpp (2026-12-14): `Datapath::set_channel` pauses the
+  MAC's TX blocks itself and calls libphy's `phy_change_channel` with the frequency in MHz
+  (`docs/esp32s3-wifi-hw/phy.md`). The QEMU model now hears a beacon only on its channel
+  (regression check `esp32s3_wifi_own_scan_qemu`, host test `Esp32s3WifiMac.ChannelFrequencies`).
+- Open: libphy starts the PHY and tunes (phase 4).
+
+## Phase 3 state
+
+- The MAC's set-up is rto5s's own (2026-12-14): `mac_init.hpp` replays what `esp_wifi_init`,
+  `esp_wifi_start` and monitor mode leave in the MAC (hal_init, mac_txrx_init, the RX queue
+  policies and classification table, ACK rates, crypto, antenna words, TSF, coexistence
+  priorities, the address filters, the sniffer), each read-modify-write with the masks of the
+  libraries' machine code; `Adapter::start_radio()` starts the PHY in the libraries' order
+  (libphy), pulses the MAC reset and routes the interrupt. Firmware that uses it links
+  `rtos_esp32s3_wifi_radio`: libphy and the adapter only - libnet80211, libpp, libcore,
+  libcoexist, wpa_supplicant and the libraries' heap are not in the image.
+- Checked on the board: the MAC's registers after the own set-up equal those after the
+  libraries' start (whole MAC page, MAC2 and WDEV; what differs are counters, the TSF, the RNG
+  and the RX list); the receiver hears the same beacons at the same RSSI on channels 1, 6 and 11.
+  `esp32s3_wifi_net` without the libraries: scan, WPA2, DHCP, the stack answers pings (9 of 9
+  checks, ping 10 of 10).
+- Found on the way: after the reset the MAC holds a stale RX list (MAC 0x088 = 0x000C8000, with
+  reception on); the own `take_over()` adopted descriptors from that RAM and crashed on the first
+  frame. The set-up clears MAC 0x088. The QEMU model now starts with the board's reset values
+  (regression check `esp32s3_wifi_radio_qemu`, `apps/esp32s3/wifi_radio.cpp`).
+- Size of `esp32s3_wifi_net` (the IP stack with the own MAC and WPA2): flash (text, rodata, data)
+  339 KB -> 116 KB, RAM (data, bss) 211 KB -> 98 KB. What is left of Espressif: libphy (about
+  33 KB) and the ROM's functions.
+- Not taken over: power save (own since 2026-12-16, "Power save (modem sleep)"), the coexistence
+  scheduler (no Bluetooth), the libraries' periodic noise check (only with power save,
+  `pm_tbtt_process`). Still on the libraries: `wifi_join`,
+  `wifi_own_scan` (compares with the libraries' scan), the web device.

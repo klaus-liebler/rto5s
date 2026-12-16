@@ -12,7 +12,9 @@
 // A fresh thread stores EXC_RETURN = 0 (sentinel, cortex_m::CoreServices::init_stack) and is
 // resumed with the EXC_RETURN template captured by the start-up SVC (Thread mode, PSP, no FP
 // frame, same security state as the kernel).
-#include "rtos/port/cm33/port.hpp"
+// Only the C interface: this file is compiled once per build tree (rtos_port_cm33) and must not
+// depend on an application's configuration (rtos/app_config.hpp), which port.hpp reads.
+#include <cstdint>
 
 extern "C" {
 
@@ -95,11 +97,7 @@ std::uint64_t rtos_port_switch(void* sp) noexcept;  // RTOS_CM33_BIND_KERNEL
         "   bx      lr                              \n");
 }
 
-}  // extern "C"
-
-namespace rtos::port::cm33 {
-
-void Cm33Port::start_first_thread(void* sp, std::uintptr_t limit) noexcept {
+[[noreturn]] void rtos_port_start_first_thread(void* sp, std::uintptr_t limit) noexcept {
     rtos_port_start_ctx[0] = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(sp));
     rtos_port_start_ctx[1] = static_cast<std::uint32_t>(limit);
     __asm volatile(
@@ -119,4 +117,4 @@ void Cm33Port::start_first_thread(void* sp, std::uintptr_t limit) noexcept {
     }  // not reached
 }
 
-}  // namespace rtos::port::cm33
+}  // extern "C"

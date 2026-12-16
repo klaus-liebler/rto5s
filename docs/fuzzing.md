@@ -9,13 +9,15 @@ the project's one compiler, GCC 16, and runs in a container:
 | `linux-asan` | `g++` | all host tests under ASan + UBSan (reports, every library of the build: rto5s, wolfSSL); the AFL++ harnesses replay their corpus and the regressions (`fuzz_replay_*`) |
 | `linux-afl` | `afl-g++-fast` (AFL++ GCC plugin) | the AFL++ harnesses of [tests/fuzz](../tests/fuzz) with ASan + UBSan, edge coverage, persistent mode |
 
-Both keep their own test CA in the build tree (`RTOS_CERT_DIR`): the rtoosCA is not available in
+Both keep their own test CA in the build tree (`RTOS_CERT_DIR`): the rtoosCA2 is not available in
 the container, and they must never re-issue the certificates in `certs/`.
 
 ## The container
 
 [tools/fuzz/Dockerfile](../tools/fuzz/Dockerfile): `gcc:16.2.0` (Debian, GCC with plugin headers),
-CMake, Ninja, and AFL++ built from a pinned tag against GCC 16's plugin API.
+CMake, Ninja, and AFL++ built from a pinned tag against GCC 16's plugin API; scapy, ipv6toolkit,
+THC-IPv6, iproute2 and tcpdump for the IPv6 runs against `apps/net_tap` on a TAP device
+(`emulation/conformance/ipv6/run_tap.sh`, docs/ipv6.md).
 
 ```
 docker build -t rto5s-fuzz tools/fuzz
@@ -43,6 +45,7 @@ with `g++` a replay of files and directories. The input format is described at t
 | `ethercat` | `ethercat::Slave` over the simulated ESC: AL state machine, SII EEPROM, mailbox, CoE SDO + SDO information, PDO assignment, process data, watchdog | a hostile master's operations (any SyncManager configuration) |
 | `bacnet` | BVLC, NPDU and `bacnet::Device` (services, alarms, trend logs), BDT parsing | one B/IP datagram, or a bare APDU |
 | `plc` | `plc::Vm::load` (the verifier) and the interpreter, debugger included | a program image (length and CRC corrected by the harness) |
+| `ipv6` | the IPv6 input path of a dual-stack `Stack` after DAD (extension headers, ICMPv6, NDP, RA/SLAAC, MLD, fragments, Redirect, Packet Too Big) and the services behind it (TCP, UDP, mDNS, DHCPv6, DNS) | frames: control byte (to our link-local address, fix the checksum, clock step) + length + IPv6 packet |
 
 Seed corpus: [tests/fuzz/corpus](../tests/fuzz/corpus).
 [make_corpus.py](../tests/fuzz/make_corpus.py) writes all of it except `opcua` and `plc`:

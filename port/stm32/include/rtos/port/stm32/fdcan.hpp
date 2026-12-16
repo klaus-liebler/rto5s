@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/devices/can.hpp"
 #include "rtos/port/cortex_m/cycle_counter.hpp"
 #include "rtos/port/cortex_m/registers.hpp"
 #include "rtos/port/stm32/rcc.hpp"
@@ -73,20 +74,8 @@ struct CanBitTiming {
     return {};
 }
 
-struct CanFrame {
-    std::uint32_t id = 0;         ///< 11 bit, or 29 bit with extended
-    bool extended = false;
-    std::uint8_t length = 0;      ///< 0..8
-    std::array<std::uint8_t, 8> data{};
-};
-
-struct CanStatus {
-    std::uint8_t tx_errors = 0;   ///< TEC
-    std::uint8_t rx_errors = 0;   ///< REC
-    bool error_passive = false;
-    bool bus_off = false;
-    std::uint8_t last_error = 0;  ///< PSR.LEC: 0 none, 1 stuff, 2 form, 3 ack, 4 bit1, 5 bit0, 6 CRC, 7 no change
-};
+using devices::CanFrame;   // the chip-independent CAN types (rtos/devices/can.hpp)
+using devices::CanStatus;  // last_error: PSR.LEC
 
 /// The FDCAN1 of a chip.
 struct FdcanHw {

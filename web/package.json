@@ -1,0 +1,10 @@
+{
+  "name": "rto5s-web",
+  "private": true,
+  "license": "MIT",
+  "description": "npm workspaces of the rto5s web apps (apps/*) and their shared packages (packages/*); the builder (tools/builder/rto5s_builder) builds them",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ]
+}

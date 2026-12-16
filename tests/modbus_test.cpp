@@ -550,7 +550,7 @@ TEST_F(ModbusTcpTest, TracesEveryRequestWithItsFirstValue) {
         EXPECT_EQ(e[i].op.value, value) << i;
         EXPECT_EQ(e[i].op.status, status) << i;
         EXPECT_EQ(e[i].op.error, status != 0) << i;
-        EXPECT_EQ(e[i].op.peer, peer_ip.value) << i;
+        EXPECT_EQ(e[i].op.peer, rtos::net::IpAddress{peer_ip}) << i;
         EXPECT_EQ(e[i].op.interface, 0) << i;
     };
     is(0, 0x10, 5, 2, 0x1234, 0);

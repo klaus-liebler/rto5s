@@ -1,0 +1,16 @@
+{
+  "name": "@rto5s/vite-firmware-single-file",
+  "version": "1.0.0",
+  "main": "vite-plugin-single-file-firmware-asset.ts",
+  "type": "module",
+  "author": "Klaus Liebler",
+  "license": "MIT",
+  "description": "Vite plugin: inlines JS+CSS into a single index.html, strips whitespace (Lit-template-aware) and writes a Brotli-compressed asset for embedding into firmware. Moved from npm-packages/@klaus-liebler/vite-firmware-single-file into rto5s (2026-12-14).",
+  "dependencies": {
+    "html-minifier-terser": "^7.2.0",
+    "terser": "^5.49.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.7"
+  }
+}

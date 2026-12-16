@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "rtos/log/log.hpp"
+#include "rtos/log/stdio.hpp"
 
 namespace {
 
@@ -154,6 +155,90 @@ TEST(LogFormatTest, ConsoleLinePrefixAndIndentation) {
     r.continuation = false;
     n = lg::format_line(r, std::span(out).first(10), false);
     EXPECT_EQ(n, 9u) << "cut to the buffer";
+}
+
+// ---- stdout/stderr into the journal (rtos/log/stdio.hpp, the target's printf and _write) --------
+
+class StdioTest : public LogTest {
+protected:
+    using Wide = lg::Journal<8, 200>;
+    Wide wide;
+    void SetUp() override {
+        LogTest::SetUp();
+        lg::set_sink(wide.sink(&now_ms));
+    }
+    void TearDown() override {
+        lg::stdio::flush();
+        LogTest::TearDown();
+    }
+    std::vector<std::pair<std::string, lg::Record>> records() {
+        std::vector<std::pair<std::string, lg::Record>> out;
+        lg::Cursor c{};
+        lg::Record rec;
+        std::array<char, 200> text{};
+        std::uint32_t lost = 0;
+        while (wide.read(c, rec, text, lost)) {
+            out.emplace_back(std::string{rec.text}, rec);
+        }
+        return out;
+    }
+};
+
+TEST_F(StdioTest, PiecesJoinIntoOneRecordPerLine) {
+    lg::stdio::write(1, "adc ");
+    lg::stdio::write(1, "12");
+    EXPECT_TRUE(records().empty());  // no '\n' yet
+    lg::stdio::write(1, "34\nnext\n");
+    const auto r = records();
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0].first, "adc 1234");
+    EXPECT_EQ(r[1].first, "next");
+    EXPECT_EQ(r[0].second.level, lg::Level::Info);
+    EXPECT_STREQ(r[0].second.file, "stdout");
+}
+
+TEST_F(StdioTest, StderrIsAWarningAndDoesNotJoinAStdoutLine) {
+    lg::stdio::write(1, "half");
+    lg::stdio::write(2, "oops\n");
+    const auto r = records();
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0].first, "half");
+    EXPECT_EQ(r[1].first, "oops");
+    EXPECT_EQ(r[1].second.level, lg::Level::Warn);
+    EXPECT_STREQ(r[1].second.file, "stderr");
+}
+
+TEST_F(StdioTest, LongLineIsCutIntoRecords) {
+    const std::string line(lg::max_line + 10, 'x');
+    lg::stdio::write(1, line + "\n");
+    const auto r = records();
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0].first.size(), lg::max_line);
+    EXPECT_EQ(r[1].first.size(), 10u);
+}
+
+TEST_F(StdioTest, LevelFilterAndMissingSinkDropTheText) {
+    lg::set_level(lg::Level::Warn);
+    lg::stdio::write(1, "quiet\n");
+    EXPECT_TRUE(records().empty());
+    lg::set_sink({});
+    lg::stdio::write(2, "nowhere\n");  // no sink: dropped, no crash
+    lg::set_sink(wide.sink(&now_ms));
+    EXPECT_TRUE(records().empty());
+}
+
+TEST_F(StdioTest, SecondContextWritesDirectlyWhileTheBufferIsOwned) {
+    // a thread is preempted inside write() (owns the line buffer) and an ISR prints meanwhile
+    lg::stdio::write(1, "pending");
+    lg::stdio::detail::g_busy.test_and_set();
+    lg::stdio::write(1, "isr a\nisr b");
+    lg::stdio::detail::g_busy.clear();
+    lg::stdio::write(1, " line\n");
+    const auto r = records();
+    ASSERT_EQ(r.size(), 3u);
+    EXPECT_EQ(r[0].first, "isr a");
+    EXPECT_EQ(r[1].first, "isr b");
+    EXPECT_EQ(r[2].first, "pending line");
 }
 
 }  // namespace

@@ -40,7 +40,7 @@ struct StubStack {
     struct Tcp {
         StubStack* stack;
         TcpConnection connection{};
-        TcpConnection* connect(net::Ipv4Address, std::uint16_t, const net::TcpHandler&) noexcept {
+        TcpConnection* connect(const net::IpAddress&, std::uint16_t, const net::TcpHandler&) noexcept {
             connection.stack = stack;
             return &connection;
         }
@@ -54,7 +54,7 @@ struct StubStack {
 };
 
 struct NoDns {
-    bool resolve(std::string_view, void (*)(void*, std::string_view, std::optional<net::Ipv4Address>) noexcept, void*) noexcept { return false; }
+    bool resolve(std::string_view, void (*)(void*, std::string_view, std::optional<net::IpAddress>) noexcept, void*) noexcept { return false; }
 };
 
 constexpr std::array<net::MqttVariable, 2> variables{{

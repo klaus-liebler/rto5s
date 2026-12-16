@@ -285,6 +285,55 @@ TEST_F(KernelTest, NotifyWaitTimesOut) {
     EXPECT_FALSE(k.notify_wait_end(0).has_value());
 }
 
+// ---------------------------------------------------------------------------
+// Tickless idle: the idle hook, the next timeout, ticks announced after a sleep
+// ---------------------------------------------------------------------------
+
+TEST_F(KernelTest, IdleHookReplacesIdleWait) {
+    int calls = 0;
+    k.set_idle_hook([](void* c) noexcept { ++*static_cast<int*>(c); }, &calls);
+    k.idle_once();
+    k.idle_once();
+    EXPECT_EQ(calls, 2);
+}
+
+TEST_F(KernelTest, TicksUntilTimeoutIsTheEarliestDeadline) {
+    create(a, 5);
+    create(b, 6);
+    start();
+    EXPECT_FALSE(k.idle_may_sleep());  // a runs
+    k.sleep(30);
+    run_pendsv();
+    ASSERT_EQ(k.current(), &b.tcb);
+    (void)k.notify_wait_begin(0, 12);
+    run_pendsv();
+    ASSERT_EQ(k.current(), &k.idle_thread());
+    EXPECT_TRUE(k.idle_may_sleep());
+    EXPECT_EQ(k.ticks_until_timeout(1000), 12u);
+    EXPECT_EQ(k.ticks_until_timeout(5), 5u);
+    tick(2);
+    EXPECT_EQ(k.ticks_until_timeout(1000), 10u);
+    k.notify(b.tcb, 0, 1);  // b ready: the idle thread may not sleep
+    EXPECT_FALSE(k.idle_may_sleep());
+}
+
+TEST_F(KernelTest, AnnouncedTicksExpireTimeoutsOnTheWay) {
+    create(a, 5);
+    create(b, 6);
+    start();
+    k.sleep(30);
+    run_pendsv();
+    k.sleep(12);
+    run_pendsv();
+    ASSERT_EQ(k.current(), &k.idle_thread());
+    const auto t0 = k.now();
+    k.announce_ticks(20);  // past b's deadline (12), before a's (30)
+    EXPECT_EQ(k.now(), t0 + 20);
+    run_pendsv();
+    EXPECT_EQ(k.current(), &b.tcb);
+    EXPECT_EQ(k.ticks_until_timeout(1000), 10u);  // a: 30 - 20
+}
+
 TEST_F(KernelTest, NotifyAfterTimeoutBeforeResumeIsDelivered) {
     create(a, 5);
     create(b, 10);

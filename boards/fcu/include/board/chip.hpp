@@ -36,7 +36,7 @@ using Port = rtos::port::cm33::Cm33Port;
 using CycleCounter = rtos::port::cortex_m::CycleCounter;
 namespace nvic = rtos::port::cortex_m::nvic;
 /// NVIC priority bits (an IRQ priority p goes into nvic::ipr as p << (8 - irq_priority_bits)).
-inline constexpr unsigned irq_priority_bits = RTOS_CM33_PRIO_BITS;
+inline constexpr unsigned irq_priority_bits = rtos::config::port::nvic_priority_bits;
 inline constexpr std::string_view mcu_name = "STM32H563";
 /// AHB clock: the Ethernet's MDIO divider and 1 us tick (= SYSCLK on the H563).
 inline constexpr std::uint32_t hclk_hz = clocks.hclk_hz();

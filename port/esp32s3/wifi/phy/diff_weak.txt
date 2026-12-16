@@ -1,0 +1,6 @@
+# libphy's data that the differential test's objects (diff_ref.txt) define as well: weak there,
+# so that their functions work on rto5s's own instances (the PHY's state, the ROM table's
+# address, the init parameters' power tables).
+phy_param
+g_phyFuns
+chip7_phy_init_ctrl

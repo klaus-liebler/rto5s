@@ -60,6 +60,8 @@ target_compile_options(rtos_kernel INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fcontrac
                                              $<$<COMPILE_LANGUAGE:CXX>:-fcontract-evaluation-semantic=${RTOS_CONTRACT_SEMANTIC}>)
 target_link_options(rtos_kernel INTERFACE -fcontracts)
 
+include(cmake/rtos_generated.cmake)  # files from the builder (docs/build-pipeline.md)
+
 # ---- third party ------------------------------------------------------------
 include(cmake/wolfssl.cmake)
 if(RTOS_SSH)
@@ -81,13 +83,24 @@ set(RTOS_TOOLS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools)
 set(RTOS_OPCUA_CA_CERT "$ENV{RTOS_OPCUA_CA_CERT}" CACHE FILEPATH "OPC UA CA certificate (PEM, RSA)")
 set(RTOS_OPCUA_CA_KEY "$ENV{RTOS_OPCUA_CA_KEY}" CACHE FILEPATH "OPC UA CA private key (PEM); only read by openssl")
 
-# rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [OPCUA_URI <uri>])
+# rtos_certificates(<target> DIR <dir> [HOST <name.local>] [IP <a.b.c.d>] [IP6 <address>...] [OPCUA_URI <uri>] [BOARD])
 # Creates/refreshes the HTTPS (ECDSA P-256) and OPC UA (RSA-2048) certificates of a device in
 # <dir> (development only: the keys are not encrypted - keep <dir> out of version control)
 # and an INTERFACE target <target> whose users can #embed "server.der", "server.key.der",
 # "opcua.der", "opcua.key.der", "opcua_chain.der" (sent after the OPC UA certificate) and "ca.der".
+# BOARD: in a build tree with a board (RTOS_BOARD) the board's certificates instead, for
+# <hostname>.local, which the builder issued (GenerateBoardCertificate, generated/board/certs).
 function(rtos_certificates target)
-    cmake_parse_arguments(C "" "DIR;HOST;IP;OPCUA_URI" "" ${ARGN})
+    cmake_parse_arguments(C "BOARD" "DIR;HOST;IP;OPCUA_URI" "IP6" ${ARGN})
+    if(C_BOARD AND NOT RTOS_BOARD STREQUAL "")
+        set(board_certs ${CMAKE_BINARY_DIR}/generated/board/certs)
+        if(NOT EXISTS ${board_certs}/server.der)
+            message(FATAL_ERROR "${target}: no certificate of board ${RTOS_BOARD} - run: dotnet run --project tools/builder/rto5s_builder -- Generate --preset <preset> --binary-dir ${CMAKE_BINARY_DIR} --board ${RTOS_BOARD}")
+        endif()
+        add_library(${target} INTERFACE)
+        target_compile_options(${target} INTERFACE --embed-dir=${board_certs})
+        return()
+    endif()
     set(args)
     if(RTOS_CA_CERT AND EXISTS "${RTOS_CA_CERT}" AND EXISTS "${RTOS_CA_KEY}")
         list(APPEND args --ca-cert "${RTOS_CA_CERT}" --ca-key "${RTOS_CA_KEY}")
@@ -100,6 +113,9 @@ function(rtos_certificates target)
     if(C_IP)
         list(APPEND args --ip ${C_IP})
     endif()
+    foreach(a IN LISTS C_IP6)
+        list(APPEND args --ip6 ${a})
+    endforeach()
     if(C_OPCUA_URI)
         list(APPEND args --opcua-uri ${C_OPCUA_URI})
     endif()
@@ -114,6 +130,17 @@ function(rtos_certificates target)
     target_compile_options(${target} INTERFACE --embed-dir=${C_DIR})
 endfunction()
 
+# ---- application configuration (rtos/app_config.hpp, docs/configuration.md) ----------------
+# rtos_app_config(<target> <dir>): <dir>/rto5s_config.hpp is the configuration of the program
+# <target> (rtos_add_firmware(... CONFIG <dir>) calls it). Without it the defaults apply.
+function(rtos_app_config target dir)
+    cmake_path(ABSOLUTE_PATH dir BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE OUTPUT_VARIABLE dir)
+    if(NOT EXISTS ${dir}/rto5s_config.hpp)
+        message(FATAL_ERROR "rtos_app_config(${target}): ${dir}/rto5s_config.hpp does not exist")
+    endif()
+    target_include_directories(${target} PRIVATE ${dir})
+endfunction()
+
 add_library(rtos_tls STATIC src/net/tls.cpp src/net/tls_memory.cpp src/net/websocket.cpp src/auth/pbkdf2.cpp)
 target_link_libraries(rtos_tls PUBLIC rtos_kernel rtos_wolfssl)
 if(RTOS_SSH)
@@ -123,6 +150,19 @@ if(RTOS_SSH)
         set_source_files_properties(src/net/ssh.cpp PROPERTIES COMPILE_OPTIONS "${RTOS_WOLFSSH_HOST_FLAGS}")
     endif()
 endif()
+
+# ---- Wi-Fi upper MAC: WPA2 primitives on wolfCrypt (include/rtos/wifi, docs/esp32s3-wifi-open.md) ---
+add_library(rtos_wifi STATIC src/wifi/wpa_crypto.cpp src/wifi/ccmp.cpp)
+target_link_libraries(rtos_wifi PUBLIC rtos_kernel rtos_wolfssl)
+
+# ---- Audio: MP3 decoding on minimp3 (third_party/minimp3, CC0; include/rtos/audio) ------------
+add_library(rtos_audio STATIC src/audio/mp3.cpp)
+target_include_directories(rtos_audio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/minimp3)
+target_link_libraries(rtos_audio PUBLIC rtos_kernel)
+
+# ---- Updates: update files, firmware and package slots (include/rtos/update) --------------------
+add_library(rtos_update STATIC src/update/sha256.cpp)
+target_link_libraries(rtos_update PUBLIC rtos_kernel rtos_wolfssl)
 
 # ---- OPC UA (the FCU's opcua_native library; crypto: wolfCrypt RSA-2048) ----------
 add_library(rtos_opcua STATIC
@@ -161,6 +201,7 @@ if(CMAKE_CROSSCOMPILING)
     if(RTOS_CHIP STREQUAL "esp32s3")
         enable_language(ASM)
         add_subdirectory(port/xtensa_lx7)
+        add_subdirectory(port/dwc2)
         add_subdirectory(port/esp32s3)
         if(RTOS_BUILD_EXAMPLES)
             enable_testing()
@@ -191,6 +232,7 @@ if(CMAKE_CROSSCOMPILING)
     elseif(RTOS_CHIP STREQUAL "stm32h743")
         add_subdirectory(port/cortex_m4)  # the ARMv7-M context switch (Cortex-M4 and M7)
         add_subdirectory(port/cortex_m7)
+        add_subdirectory(port/dwc2)
         add_subdirectory(port/stm32h743)
         add_subdirectory(boards/fcu_rev3)
         if(RTOS_BUILD_EXAMPLES)
@@ -222,4 +264,25 @@ elseif(RTOS_BUILD_EXAMPLES)
     if(RTOS_FUZZ)
         add_subdirectory(tests/fuzz)
     endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_subdirectory(apps/net_tap)  # the IPv6 conformance target (docs/ipv6.md)
+    endif()
 endif()
+
+# rto5s's static and object libraries are compiled once per build tree, for every program in it:
+# their sources must not depend on a program's configuration. RTOS_LIBRARY_TU makes
+# rtos/app_config.hpp stop the build there.
+function(rtos_mark_library_sources dir)
+    get_property(targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(t IN LISTS targets)
+        get_target_property(type ${t} TYPE)
+        if(t MATCHES "^rtos_" AND (type STREQUAL "STATIC_LIBRARY" OR type STREQUAL "OBJECT_LIBRARY"))
+            target_compile_definitions(${t} PRIVATE RTOS_LIBRARY_TU)
+        endif()
+    endforeach()
+    get_property(subdirs DIRECTORY ${dir} PROPERTY SUBDIRECTORIES)
+    foreach(d IN LISTS subdirs)
+        rtos_mark_library_sources(${d})
+    endforeach()
+endfunction()
+rtos_mark_library_sources(${CMAKE_CURRENT_SOURCE_DIR})

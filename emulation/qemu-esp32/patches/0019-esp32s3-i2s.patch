@@ -1,0 +1,382 @@
+ESP32-S3: I2S transfers through the GDMA.
+
+Both I2S ports (0x6000F000, 0x6002D000): the transmitter as master takes its GDMA OUT list at
+TX_START and needs its bits' time at the BCK of TX_CLKM_CONF and TX_CONF1 (TX_DONE); a receiver
+sharing its clocks (SIG_LOOPBACK) gets RX_EOF_NUM bytes, the transmitted ones when its data input
+comes from the transmitter's pad, through its GDMA IN channel (RX_DONE).
+
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -54,6 +54,7 @@
+ #include "hw/misc/esp32s3_usb_otg.h"
+ #include "hw/misc/esp32s3_pcnt.h"
+ #include "hw/misc/esp32s3_mcpwm.h"
++#include "hw/misc/esp32s3_i2s.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -177,6 +178,7 @@
+     Esp32s3UsbOtgState usb_otg;
+     Esp32s3PcntState pcnt;
+     Esp32s3McpwmState mcpwm[2];
++    Esp32s3I2sState i2s[2];
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -468,6 +470,19 @@
+     return pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, ESP32S3_RMT_SIG0 + m, pad);
+ }
+ 
++/* I2Sn's receive data (gpio_sig_map.h I2S0I_SD_IN_IDX 25, I2S1I_SD_IN_IDX 30): from the pad that the
++ * port's transmit data (I2S0O_SD_OUT_IDX 25, I2S1O_SD_OUT_IDX 30) drives, or a constant level */
++static int esp32s3_i2s_rx_source(void *opaque, int port)
++{
++    Esp32s3SocState *s = opaque;
++    const int sig = port ? 30 : 25;
++    const int pad = esp32s3_gpio_signal_pad(&s->gpio, sig);
++    if (pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, sig, pad)) {
++        return -1;
++    }
++    return esp32s3_gpio_signal_in_level(&s->gpio, sig);
++}
++
+ /* GPSPI2's MISO (gpio_sig_map.h FSPIQ_IN_IDX 102): from the pad that MOSI (FSPID_OUT_IDX 103)
+  * drives, or a constant pad level */
+ static int esp32s3_gpspi2_miso(void *opaque)
+@@ -855,6 +870,8 @@
+     object_initialize_child(OBJECT(ss), "pcnt", &ss->pcnt, TYPE_ESP32S3_PCNT);
+     object_initialize_child(OBJECT(ss), "mcpwm0", &ss->mcpwm[0], TYPE_ESP32S3_MCPWM);
+     object_initialize_child(OBJECT(ss), "mcpwm1", &ss->mcpwm[1], TYPE_ESP32S3_MCPWM);
++    object_initialize_child(OBJECT(ss), "i2s0", &ss->i2s[0], TYPE_ESP32S3_I2S);
++    object_initialize_child(OBJECT(ss), "i2s1", &ss->i2s[1], TYPE_ESP32S3_I2S);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -1038,6 +1055,16 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->pcnt, ESP32S3_PCNT_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->pcnt), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_PCNT_INTR_SOURCE));
++        for (int p = 0; p < 2; ++p) {
++            ss->i2s[p].port = p;
++            ss->i2s[p].rx_source = esp32s3_i2s_rx_source;
++            ss->i2s[p].rx_opaque = ss;
++            ss->i2s[p].gdma = ESP_GDMA(&ss->gdma);
++            qdev_realize(DEVICE(&ss->i2s[p]), &ss->periph_bus, &error_fatal);
++            esp32s3_soc_add_periph_device(sys_mem, &ss->i2s[p], p ? ESP32S3_I2S1_BASE : ESP32S3_I2S0_BASE);
++            sysbus_connect_irq(SYS_BUS_DEVICE(&ss->i2s[p]), 0,
++                               qdev_get_gpio_in(intmatrix_dev, p ? ETS_I2S1_INTR_SOURCE : ETS_I2S0_INTR_SOURCE));
++        }
+         for (int g = 0; g < 2; ++g) {
+             qdev_realize(DEVICE(&ss->mcpwm[g]), &ss->periph_bus, &error_fatal);
+             esp32s3_soc_add_periph_device(sys_mem, &ss->mcpwm[g], g ? ESP32S3_MCPWM1_BASE : ESP32S3_MCPWM0_BASE);
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -171,6 +171,7 @@
+   'esp32s3_usb_otg.c',
+   'esp32s3_pcnt.c',
+   'esp32s3_mcpwm.c',
++  'esp32s3_i2s.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- /dev/null
++++ b/hw/misc/esp32s3_i2s.c
+@@ -0,0 +1,258 @@
++/*
++ * ESP32-S3 I2S: standard-format transfers through the GDMA
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * The registers of ESP-IDF v6.0 soc/esp32s3/register/soc/i2s_reg.h, kept as written; TX_CONF and
++ * RX_CONF's UPDATE [8] and the resets [1:0] read 0. Modelled: the transmitter as master with the
++ * GDMA: when TX_START [2] rises, the OUT channel connected to this port (GDMA peripheral 3 or 4)
++ * gives its whole descriptor list at once; the transfer takes its bits at BCK =
++ * 160 MHz / (TX_CLKM_DIV_NUM * (TX_BCK_DIV_NUM + 1)) in virtual time (the fraction of the MCLK
++ * divider ignored), then TX_DONE. A receiver started before it with SIG_LOOPBACK [27] (the shared
++ * clocks) takes RX_EOF_NUM bytes: the transmitted ones when its data input comes from the pad the
++ * transmit data drives (rx_source), else the pad's constant level; they go to the IN channel when
++ * their bits have passed, then RX_DONE. It gets nothing if the transmitter sends fewer (the clocks
++ * stop). Not modelled: slave mode, the receiver on its own clocks, PDM, TDM slot layouts (the
++ * bytes pass unchanged), mono, the FIFOs without DMA, the interrupts' line beyond INT_RAW & INT_ENA.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "exec/address-spaces.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_i2s.h"
++
++#define R(a)            (s->regs[(a) / 4])
++#define A_INT_RAW       0x0C
++#define A_INT_ST        0x10
++#define A_INT_ENA       0x14
++#define A_INT_CLR       0x18
++#define A_RX_CONF       0x20
++#define A_TX_CONF       0x24
++#define A_TX_CONF1      0x2C
++#define A_TX_CLKM_CONF  0x34
++#define A_RX_EOF_NUM    0x64
++#define A_DATE          0x80
++
++#define CONF_START      BIT(2)
++#define CONF_UPDATE     BIT(8)
++#define SIG_LOOPBACK    BIT(27)
++#define INT_RX_DONE     BIT(0)
++#define INT_TX_DONE     BIT(1)
++
++static void esp32s3_i2s_irq(Esp32s3I2sState *s)
++{
++    qemu_set_irq(s->irq, (R(A_INT_RAW) & R(A_INT_ENA)) != 0);
++}
++
++static uint64_t esp32s3_i2s_bck_hz(Esp32s3I2sState *s)
++{
++    const uint32_t n = R(A_TX_CLKM_CONF) & 0xFF;
++    const uint32_t bck = ((R(A_TX_CONF1) >> 7) & 0x3F) + 1;
++    return 160000000ULL / ((n ? n : 256) * bck);
++}
++
++/* The bytes of a GDMA OUT list: the descriptors' lengths up to SUC_EOF or the end */
++static uint32_t esp32s3_i2s_list_bytes(uint32_t addr)
++{
++    uint32_t total = 0;
++    for (int i = 0; i < 256 && addr != 0; ++i) {
++        uint32_t d[3];
++        if (address_space_read(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, d, sizeof(d)) != MEMTX_OK) {
++            break;
++        }
++        const uint32_t dw0 = le32_to_cpu(d[0]);
++        total += (dw0 >> 12) & 0xFFF;
++        if (dw0 & BIT(30)) {
++            break;
++        }
++        addr = le32_to_cpu(d[2]);
++    }
++    return total;
++}
++
++static void esp32s3_i2s_start_tx(Esp32s3I2sState *s)
++{
++    const GdmaPeripheral periph = s->port ? GDMA_I2S1 : GDMA_I2S0;
++    uint32_t chan = 0;
++    if (s->gdma == NULL || !esp_gdma_get_channel_periph(s->gdma, periph, ESP_GDMA_OUT_IDX, &chan)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_i2s: TX_START without a GDMA OUT channel for I2S%d\n", s->port);
++        return;
++    }
++    const uint32_t link = (uint32_t)esp_gdma_read_chan_register(s->gdma, ESP_GDMA_OUT_IDX, chan, GDMA_LINK_REG);
++    const uint32_t n = esp32s3_i2s_list_bytes(((ESP_GDMA_RAM_ADDR >> 20) << 20) | (link & 0xFFFFF));
++    if (n == 0) {
++        return;
++    }
++    g_autofree uint8_t *data = g_malloc0(n);
++    esp_gdma_read_channel(s->gdma, chan, data, n);
++    const uint64_t hz = esp32s3_i2s_bck_hz(s);
++    const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    timer_mod(&s->tx_timer, now + (int64_t)muldiv64((uint64_t)n * 8, 1000000000, hz));
++
++    if ((R(A_RX_CONF) & CONF_START) && (R(A_TX_CONF) & SIG_LOOPBACK)) {
++        const uint32_t want = R(A_RX_EOF_NUM) & 0xFFF;
++        if (want == 0 || want > n) {
++            return;     /* the clocks stop before the receiver has its bytes */
++        }
++        const int src = s->rx_source ? s->rx_source(s->rx_opaque, s->port) : 0;
++        g_free(s->rx_data);
++        s->rx_data = g_malloc(want);
++        if (src < 0) {
++            memcpy(s->rx_data, data, want);
++        } else {
++            memset(s->rx_data, src ? 0xFF : 0, want);
++        }
++        s->rx_len = want;
++        timer_mod(&s->rx_timer, now + (int64_t)muldiv64((uint64_t)want * 8, 1000000000, hz));
++    }
++}
++
++static void esp32s3_i2s_tx_done(void *opaque)
++{
++    Esp32s3I2sState *s = opaque;
++    R(A_INT_RAW) |= INT_TX_DONE;
++    esp32s3_i2s_irq(s);
++}
++
++static void esp32s3_i2s_rx_done(void *opaque)
++{
++    Esp32s3I2sState *s = opaque;
++    uint32_t chan = 0;
++    if (s->rx_data == NULL || !(R(A_RX_CONF) & CONF_START)) {
++        return;
++    }
++    if (s->gdma == NULL ||
++        !esp_gdma_get_channel_periph(s->gdma, s->port ? GDMA_I2S1 : GDMA_I2S0, ESP_GDMA_IN_IDX, &chan) ||
++        !esp_gdma_write_channel(s->gdma, chan, s->rx_data, s->rx_len)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_i2s: received data without a GDMA IN channel for I2S%d\n", s->port);
++    }
++    g_free(s->rx_data);
++    s->rx_data = NULL;
++    R(A_INT_RAW) |= INT_RX_DONE;
++    esp32s3_i2s_irq(s);
++}
++
++static uint64_t esp32s3_i2s_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3I2sState *s = ESP32S3_I2S(opaque);
++    switch (addr) {
++    case A_INT_ST:  return R(A_INT_RAW) & R(A_INT_ENA);
++    case A_INT_CLR: return 0;
++    case A_DATE:    return 0x2101220;
++    default:        return addr < sizeof(s->regs) ? R(addr) : 0;
++    }
++}
++
++static void esp32s3_i2s_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3I2sState *s = ESP32S3_I2S(opaque);
++    if (addr >= sizeof(s->regs)) {
++        return;
++    }
++    uint32_t v = (uint32_t)value;
++    switch (addr) {
++    case A_INT_CLR:
++        R(A_INT_RAW) &= ~v;
++        esp32s3_i2s_irq(s);
++        return;
++    case A_INT_RAW:
++    case A_INT_ST:
++        return;
++    case A_TX_CONF: {
++        const bool rise = (v & CONF_START) && !(R(A_TX_CONF) & CONF_START);
++        R(A_TX_CONF) = v & ~(CONF_UPDATE | 3u);
++        if (!(v & CONF_START)) {
++            timer_del(&s->tx_timer);
++        }
++        if (rise) {
++            esp32s3_i2s_start_tx(s);
++        }
++        return;
++    }
++    case A_RX_CONF:
++        R(A_RX_CONF) = v & ~(CONF_UPDATE | 3u);
++        if (!(v & CONF_START)) {
++            timer_del(&s->rx_timer);
++            g_free(s->rx_data);
++            s->rx_data = NULL;
++        }
++        return;
++    case A_INT_ENA:
++        R(addr) = v;
++        esp32s3_i2s_irq(s);
++        return;
++    default:
++        R(addr) = v;
++        return;
++    }
++}
++
++static const MemoryRegionOps esp32s3_i2s_ops = {
++    .read = esp32s3_i2s_read,
++    .write = esp32s3_i2s_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_i2s_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3I2sState *s = ESP32S3_I2S(obj);
++    timer_del(&s->tx_timer);
++    timer_del(&s->rx_timer);
++    g_free(s->rx_data);
++    s->rx_data = NULL;
++    memset(s->regs, 0, sizeof(s->regs));
++    R(A_RX_CONF) = 0x9E00;          /* reset values: LEFT_ALIGN, PCM_BYPASS, PCM_CONF 1, MONO_FST_VLD */
++    R(A_TX_CONF) = 0xB200;          /* LEFT_ALIGN, STOP_EN, PCM_BYPASS, MONO_FST_VLD */
++    R(0x28) = 0x2F7BE300;           /* RX_CONF1 */
++    R(A_TX_CONF1) = 0x6F7BE300;     /* TX_CONF1 */
++    R(0x30) = 2;                    /* RX_CLKM_CONF: DIV_NUM 2 */
++    R(A_TX_CLKM_CONF) = 2;
++    R(0x38) = 0x200;                /* CLKM_DIV_CONF: Y 1 */
++    R(0x3C) = 0x200;
++    R(0x50) = 0xFFFF;               /* TDM_CTRL: channels enabled */
++    R(0x54) = 0xFFFF;
++    R(A_RX_EOF_NUM) = 0x40;
++}
++
++static void esp32s3_i2s_init(Object *obj)
++{
++    Esp32s3I2sState *s = ESP32S3_I2S(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_i2s_ops, s, TYPE_ESP32S3_I2S, 0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    timer_init_ns(&s->tx_timer, QEMU_CLOCK_VIRTUAL, esp32s3_i2s_tx_done, s);
++    timer_init_ns(&s->rx_timer, QEMU_CLOCK_VIRTUAL, esp32s3_i2s_rx_done, s);
++    esp32s3_i2s_reset_hold(obj, RESET_TYPE_COLD);
++}
++
++static void esp32s3_i2s_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_i2s_reset_hold;
++}
++
++static const TypeInfo esp32s3_i2s_info = {
++    .name = TYPE_ESP32S3_I2S,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3I2sState),
++    .instance_init = esp32s3_i2s_init,
++    .class_init = esp32s3_i2s_class_init,
++};
++
++static void esp32s3_i2s_register_types(void)
++{
++    type_register_static(&esp32s3_i2s_info);
++}
++
++type_init(esp32s3_i2s_register_types)
+--- /dev/null
++++ b/include/hw/misc/esp32s3_i2s.h
+@@ -0,0 +1,37 @@
++/*
++ * ESP32-S3 I2S: standard-format transfers through the GDMA
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/dma/esp_gdma.h"
++
++#define TYPE_ESP32S3_I2S "misc.esp32s3.i2s"
++#define ESP32S3_I2S(obj) OBJECT_CHECK(Esp32s3I2sState, (obj), TYPE_ESP32S3_I2S)
++
++#define ESP32S3_I2S0_BASE   0x6000F000
++#define ESP32S3_I2S1_BASE   0x6002D000
++
++/* What the receiver's data input carries: -1 if it comes from the pad that this port's transmit
++ * data drives (a loopback), else the constant level of its pad (0 or 1) */
++typedef int (*Esp32s3I2sRxSource)(void *opaque, int port);
++
++typedef struct Esp32s3I2sState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    QEMUTimer tx_timer, rx_timer;
++    uint32_t regs[0x84 / 4];
++    int port;                   /* 0 or 1 */
++    uint8_t *rx_data;           /* the received bytes, written to the GDMA when rx_timer fires */
++    uint32_t rx_len;
++    Esp32s3I2sRxSource rx_source;
++    void *rx_opaque;
++    ESPGdmaState *gdma;
++} Esp32s3I2sState;

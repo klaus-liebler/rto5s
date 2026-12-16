@@ -78,6 +78,24 @@ TEST(Http, BodiesThatCouldSmuggleARequestAreRefused) {
     EXPECT_EQ(feed(small, "POST / HTTP/1.1\r\nContent-Length: 999999\r\n\r\n"), HttpRequestParser<128>::State::TooLarge);
 }
 
+TEST(Http, LargeBodyLeavesAValidHeadForStreaming) {
+    using S = HttpRequestParser<128>::State;
+    HttpRequestParser<128> p;
+    EXPECT_EQ(feed(p, "POST /upload/fw HTTP/1.1\r\nContent-Length: 123456789\r\n\r\nabc"), S::TooLarge);
+    ASSERT_TRUE(p.streamable());
+    EXPECT_EQ(p.target(), "/upload/fw");
+    EXPECT_EQ(p.content_length(), 123456789u);
+    EXPECT_EQ(p.buffered_body(), "abc");
+    p.next();  // the body was read past the parser: nothing of it stays
+    EXPECT_EQ(p.state(), S::Incomplete);
+    EXPECT_TRUE(p.empty());
+    HttpRequestParser<64> head_too_large;
+    EXPECT_EQ(feed(head_too_large, "GET / HTTP/1.1\r\nX-Long: " + std::string(100, 'a')), HttpRequestParser<64>::State::TooLarge);
+    EXPECT_FALSE(head_too_large.streamable());
+    HttpRequestParser<> ten_digits;
+    EXPECT_EQ(feed(ten_digits, "POST / HTTP/1.1\r\nContent-Length: 1234567890\r\n\r\n"), HttpRequestParser<>::State::Error);
+}
+
 TEST(Http, PipelinedRequestIsKeptForNext) {
     HttpRequestParser<> p;
     using S = HttpRequestParser<>::State;

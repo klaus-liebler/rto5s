@@ -162,7 +162,7 @@ private:
             if (owner->trace_ && conn != nullptr) {
                 trace::Operation op = operation;
                 op.interface = conn->arrival_interface();
-                op.peer = conn->remote_address().value;
+                op.peer = conn->remote_address();
                 owner->trace_(op);
             }
         }

@@ -2,7 +2,8 @@
 # of the build tree's chip, board/chip.hpp) and its end-to-end test in Renode over the TAP
 # adapter. RTOS_NET_TEST_ARGS: the board's Renode script and MCU for net_test.py (empty: the
 # revision 1/2 defaults).
-rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
+rtos_add_firmware(fcu_net SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs
+    CONFIG config)  # config/rto5s_config.hpp: kernel and network stack settings
 
 # ---- network configuration of fcu_net (generated constexpr header) ----------------
 set(RTOS_NET_SNTP_HOST "pool.ntp.org" CACHE STRING "SNTP server name (when DHCP names no NTP server)")
@@ -55,31 +56,25 @@ target_include_directories(fcu_net PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # fcu_net_wsecho: fcu_net whose WebSocket sends every message back unchanged, the server
 # under test of the Autobahn|Testsuite (docs/conformance.md)
-rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs)
+rtos_add_firmware(fcu_net_wsecho SOURCES main.cpp LIBRARIES rtos_board_fcu rtos_tls rtos_opcua rtos_bacnet rtos_certs
+    CONFIG config)
 target_compile_definitions(fcu_net_wsecho PRIVATE FCU_NET_WS_ECHO)
 target_include_directories(fcu_net_wsecho PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
-# ---- web assets for fcu_net: brotli-compressed app + 100 KB throughput test blob ----
-find_program(RTOS_BROTLI brotli PATHS ${RTOS_GCC_ROOT}/bin NO_DEFAULT_PATH REQUIRED)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(RTOS_WEB_OUT ${CMAKE_BINARY_DIR}/web)
-add_custom_command(
-    OUTPUT ${RTOS_WEB_OUT}/index.html.br
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${RTOS_WEB_OUT}
-    COMMAND ${RTOS_BROTLI} --force --quality=11 --output=${RTOS_WEB_OUT}/index.html.br ${PROJECT_SOURCE_DIR}/web/index.html
-    DEPENDS ${PROJECT_SOURCE_DIR}/web/index.html
-    COMMENT "brotli web/index.html")
-add_custom_command(
-    OUTPUT ${RTOS_WEB_OUT}/blob.bin
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${RTOS_WEB_OUT}
-    COMMAND ${Python3_EXECUTABLE} -I -c "import random; random.seed(1); open(r'${RTOS_WEB_OUT}/blob.bin','wb').write(random.randbytes(102400))"
-    COMMENT "100 KB test blob")
-add_custom_target(rtos_web_assets DEPENDS ${RTOS_WEB_OUT}/index.html.br ${RTOS_WEB_OUT}/blob.bin)
+# The registers of both (Modbus, OPC UA, BACnet, MQTT): the builder generates them from the schema
+# in registers/ (tools/builder/rto5s_builder, Steps.RegisterMaps)
 foreach(target fcu_net fcu_net_wsecho)
-    add_dependencies(${target} rtos_web_assets)
-    target_compile_options(${target} PRIVATE --embed-dir=${RTOS_WEB_OUT})
+    rtos_generated(${target} apps/net/registers)
 endforeach()
 
+# ---- web assets for fcu_net: the builder builds the web app (web/apps/fcu_net -> index.html.br)
+# and the 100 KB throughput test blob (blob.bin) into generated/web/apps/fcu_net ----
+set(RTOS_WEB_OUT ${CMAKE_BINARY_DIR}/generated/web/apps/fcu_net)
+foreach(target fcu_net fcu_net_wsecho)
+    rtos_generated(${target} web/apps/fcu_net EMBED)
+endforeach()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 if(EXISTS "${RTOS_RENODE}")
     # End-to-end network test of fcu_net over the TAP adapter (ping, mDNS, SNTP, HTTPS,
     # WebSocket). Skipped (exit code 77) if emulation/renode/setup-tap.ps1 never ran.

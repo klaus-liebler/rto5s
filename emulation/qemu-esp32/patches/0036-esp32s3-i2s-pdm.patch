@@ -1,0 +1,52 @@
+esp32s3: I2S PDM transmit and receive
+
+A transmitter with TX_PDM_EN sends 16-bit stereo PCM frames at 128 PDM clocks each (up-sampling
+fp/fs 2); a receiver started with RX_PDM_EN whose data input comes from the pad the transmit data
+drives gets the PCM samples back unchanged, on its own clock. The converters' filters, gain and
+delay are not modelled.
+
+--- a/hw/misc/esp32s3_i2s.c
++++ b/hw/misc/esp32s3_i2s.c
+@@ -15,7 +15,11 @@
+  * stop). Slave (rto5s): a transmitter in SLAVE_MOD [3] makes no clocks and sends nothing; a
+  * receiver started in slave mode on the other port whose BCK and data come from the pads this
+  * master drives (the SoC's slave_of) takes RX_EOF_NUM bytes of the master's data like the
+- * loopback receiver, from the first frame on. Not modelled: the receiver on its own clocks, PDM,
++ * loopback receiver, from the first frame on. PDM (rto5s): a transmitter with TX_PDM_EN [20]
++ * sends 16-bit stereo PCM frames at 128 PDM clocks each (the up-sampling fp/fs 2: BCK as above is
++ * the PDM clock); a receiver started with RX_PDM_EN [20] whose data input comes from the pad the
++ * transmit data drives gets the PCM samples back unchanged (the converters' filters, gain and
++ * delay are not modelled), on its own clock. Not modelled: the receiver on its own clocks, PDM,
+  * TDM slot layouts (the bytes pass unchanged: both ends use the same layout), mono, the FIFOs
+  * without DMA, the interrupts' line beyond INT_RAW & INT_ENA.
+  *
+@@ -48,6 +52,7 @@
+ 
+ #define CONF_START      BIT(2)
+ #define CONF_SLAVE      BIT(3)
++#define CONF_PDM_EN     BIT(20)
+ #define CONF_UPDATE     BIT(8)
+ #define SIG_LOOPBACK    BIT(27)
+ #define INT_RX_DONE     BIT(0)
+@@ -101,6 +106,21 @@
+     esp_gdma_read_channel(s->gdma, chan, data, n);
+     const uint64_t hz = esp32s3_i2s_bck_hz(s);
+     const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    if (R(A_TX_CONF) & CONF_PDM_EN) {
++        /* PCM to PDM: a 4-byte stereo frame takes 128 PDM clocks */
++        timer_mod(&s->tx_timer, now + (int64_t)muldiv64((uint64_t)n * 32, 1000000000, hz));
++        if ((R(A_RX_CONF) & CONF_START) && (R(A_RX_CONF) & CONF_PDM_EN) && s->rx_source &&
++            s->rx_source(s->rx_opaque, s->port) < 0) {
++            const uint32_t want = R(A_RX_EOF_NUM) & 0xFFF;
++            if (want != 0 && want <= n) {
++                g_free(s->rx_data);
++                s->rx_data = g_memdup2(data, want);
++                s->rx_len = want;
++                timer_mod(&s->rx_timer, now + (int64_t)muldiv64((uint64_t)want * 32, 1000000000, hz));
++            }
++        }
++        return;
++    }
+     timer_mod(&s->tx_timer, now + (int64_t)muldiv64((uint64_t)n * 8, 1000000000, hz));
+ 
+     Esp32s3I2sState *peer = s->other;

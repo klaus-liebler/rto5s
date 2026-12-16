@@ -8,6 +8,8 @@
 #include <array>
 #include <cstdint>
 
+#include "rtos/port/esp32s3/efuse.hpp"
+
 namespace rtos::port::esp32s3::wifi {
 
 /// The station MAC address from eFuse (esp_efuse_mac_get_default: the 48-bit field, most
@@ -15,9 +17,7 @@ namespace rtos::port::esp32s3::wifi {
 /// addresses: station, soft-AP = +1, Bluetooth = +2, Ethernet = +3 on the last byte).
 [[nodiscard]] constexpr std::array<std::uint8_t, 6> mac_from_efuse(std::uint32_t word0, std::uint32_t word1,
                                                                    unsigned type) noexcept {
-    std::array<std::uint8_t, 6> mac{
-        static_cast<std::uint8_t>(word1 >> 8), static_cast<std::uint8_t>(word1), static_cast<std::uint8_t>(word0 >> 24),
-        static_cast<std::uint8_t>(word0 >> 16), static_cast<std::uint8_t>(word0 >> 8), static_cast<std::uint8_t>(word0)};
+    std::array<std::uint8_t, 6> mac = efuse::mac_from_words(word0, word1);
     mac[5] = static_cast<std::uint8_t>(mac[5] + type);
     return mac;
 }

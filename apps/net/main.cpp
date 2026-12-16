@@ -62,6 +62,7 @@
 #include "fcu_net_config.hpp"
 #include "rtos/auth/pbkdf2.hpp"
 #include "rtos/net/dhcp.hpp"
+#include "rtos/net/dhcpv6.hpp"
 #include "rtos/net/dns_resolver.hpp"
 #include "rtos/log/log.hpp"
 #include "rtos/bacnet/device.hpp"
@@ -83,19 +84,18 @@
 #include "rtos/opcua/ns0_base.hpp"
 #include "rtos/opcua/ns0_full.hpp"
 #include "rtos/opcua/registers.hpp"
+#include "register_map.hpp"         // generated from registers/*.cs by the builder (tools/builder/rto5s_builder)
+#include "register_map_bacnet.hpp"
+#include "register_map_opcua.hpp"
 #include "board/chip.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/time.hpp"
 
 namespace {
 
-struct KernelConfig : rtos::DefaultConfig {
-    static constexpr std::size_t max_threads = 4;
-    static constexpr std::size_t notify_slots = 2;
-};
-
+// The kernel's and the network stack's settings: config/rto5s_config.hpp.
 using Port = board::Port;
-using Kernel = rtos::Kernel<Port, KernelConfig>;
+using Kernel = rtos::Kernel<Port>;
 
 }  // namespace
 
@@ -147,22 +147,8 @@ std::span<const std::byte> as_span(const unsigned char (&a)[N]) {
 using Pool = net::PacketPool<36>;
 constexpr std::size_t eth_rx_descriptors = 8;
 using Ethernet = board::Ethernet<Pool, eth_rx_descriptors>;
-struct NetConfig : net::DefaultStackConfig {
-    static constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, spare
-    // Browsers open several connections per page (spare sockets, keep-alive, the
-    // WebSocket); closing ones linger in TIME_WAIT. Plus Modbus and OPC UA clients.
-    // On the FCU (hwtest load test with OPC UA Basic256Sha256 before it, 13.12.2026) 12 were
-    // too few: the stack gave the slots of half-open connections to newer SYNs and reset 3
-    // of the 5 downloads; with 16 the peak was 15 (tcp: peak in the 10 s report).
-    static constexpr std::size_t tcp_connections = 20;
-    static constexpr std::size_t tcp_listeners = 4;  // HTTPS, Modbus TCP, OPC UA, SSH
-    // At most 2 downloads (bulk connections) send at a time, holding at most 2 x 5
-    // transmit buffers: with the RX ring (8) and the receive reserve (8) that leaves
-    // 10 of the 36 buffers for the replies of interactive connections, however many
-    // downloads run.
-    static constexpr std::size_t tcp_bulk_connections = 2;
-};
-using Stack = net::Stack<Pool, NetConfig>;
+using NetConfig = net::DefaultStackConfig;  // config/rto5s_config.hpp
+using Stack = net::Stack<Pool>;
 // Buffer budget (stack.hpp): the receive ring keeps its buffers, the reserve is for
 // receiving only, and every connection must still get at least one segment out.
 static_assert(Pool::capacity() >= eth_rx_descriptors + NetConfig::rx_reserve + NetConfig::tcp_connections,
@@ -308,12 +294,14 @@ net::LogTerminal<Stack, Journal, 2> log_terminal{stack, ssh_context, journal};
 // The register bank is shared with application threads: every access takes the
 // kernel lock (one BASEPRI section per request block, register_bank.hpp).
 void on_registers_written(void*, std::uint16_t start, std::uint16_t count) noexcept;
-using Registers = rtos::modbus::RegisterBank<8, 8, Kernel::Lock>;
+// The addresses come from the schema (registers/*.cs, register_map.hpp).
+using Registers = rtos::modbus::RegisterBank<register_map::holding_count, register_map::input_count, Kernel::Lock>;
 Registers registers{rtos::modbus::WriteHook{nullptr, &on_registers_written}};
 net::ModbusTcpServer<Stack, 2> modbus{stack, registers};
-constexpr std::uint16_t reg_led = 0;
-constexpr std::uint16_t reg_uptime = 0, reg_ws_clients = 2, reg_https_requests = 3, reg_modbus_requests = 4,
-                        reg_opcua_messages = 5;
+constexpr std::uint16_t reg_led = register_map::holding::led;
+constexpr std::uint16_t reg_uptime = register_map::input::uptime;
+static_assert(register_map::input::web_socket_clients == reg_uptime + 2 &&
+              register_map::input::opc_ua_messages == reg_uptime + 5);  // update_input_registers: one block
 
 // ---- MQTT -----------------------------------------------------------------------------
 constexpr std::array<net::MqttVariable, 2> mqtt_variables{{
@@ -325,51 +313,12 @@ net::MqttRegisters<Stack, mqtt_variables.size()> mqtt{stack, dns, registers, mqt
                                                       []() noexcept { return sntp.unix_ms(kernel.now()); }};
 
 // ---- OPC UA ---------------------------------------------------------------------------
-// Objects/FCU: variables backed by the Modbus registers above (rtos/opcua/registers.hpp).
+// Objects/FCU/Example: variables backed by the Modbus registers above (rtos/opcua/registers.hpp),
+// generated from the schema (register_map_opcua.hpp).
 namespace ua = rtos::opcua;
 using rtos::modbus::Table;
-constexpr ua::registers::Register ua_led{Table::Holding, reg_led}, ua_uptime{Table::Input, reg_uptime},
-    ua_ws_clients{Table::Input, reg_ws_clients}, ua_https_requests{Table::Input, reg_https_requests},
-    ua_modbus_requests{Table::Input, reg_modbus_requests}, ua_opcua_messages{Table::Input, reg_opcua_messages};
-constexpr ua::NodeId ua_fcu(1, 1000);
-
-constexpr ua::Node ua_variable(std::uint32_t id, const char* name, std::uint32_t type, const ua::registers::Register& r,
-                               bool writable = false) {
-    return ua::Node{
-        .nodeId = ua::NodeId(1, id),
-        .nodeClass = ua::NodeClass::Variable,
-        .browseName = ua::QualifiedName(1, name),
-        .displayName = ua::LocalizedText("en-US", name),
-        .dataType = ua::NodeId(0, type),
-        .accessLevel = static_cast<ua::Byte>(ua::ns0::ACCESS_LEVEL_CURRENT_READ |
-                                             (writable ? ua::ns0::ACCESS_LEVEL_CURRENT_WRITE : 0)),
-        .readCallback = type == ua::ns0::DataType_UInt32 ? &ua::registers::ReadUInt32 : &ua::registers::ReadUInt16,
-        .writeCallback = writable ? &ua::registers::WriteUInt16 : nullptr,
-        .userContext = ua::registers::Context(r)};
-}
-
-constexpr std::array ua_app_nodes = {
-    ua::Node{.nodeId = ua_fcu, .nodeClass = ua::NodeClass::Object, .browseName = ua::QualifiedName(1, "FCU"),
-             .displayName = ua::LocalizedText("en-US", "FCU")},
-    ua_variable(5000, "Led", ua::ns0::DataType_UInt16, ua_led, true),
-    ua_variable(5001, "Uptime", ua::ns0::DataType_UInt32, ua_uptime),
-    ua_variable(5002, "WebSocketClients", ua::ns0::DataType_UInt16, ua_ws_clients),
-    ua_variable(5003, "HttpsRequests", ua::ns0::DataType_UInt16, ua_https_requests),
-    ua_variable(5004, "ModbusRequests", ua::ns0::DataType_UInt16, ua_modbus_requests),
-    ua_variable(5005, "OpcUaMessages", ua::ns0::DataType_UInt16, ua_opcua_messages),
-};
-
-constexpr auto ua_app_references = [] {
-    std::array<ua::ReferenceEntry, 3 + 2 * (ua_app_nodes.size() - 1)> r{};
-    r[0] = {ua::NodeId(0, ua::ns0::ObjectsFolder), ua::NodeId(0, ua::ns0::Organizes), true, ua_fcu};
-    r[1] = {ua_fcu, ua::NodeId(0, ua::ns0::Organizes), false, ua::NodeId(0, ua::ns0::ObjectsFolder)};
-    r[2] = {ua_fcu, ua::NodeId(0, ua::ns0::HasTypeDefinition), true, ua::NodeId(0, ua::ns0::FolderType)};
-    for (std::size_t i = 1; i < ua_app_nodes.size(); ++i) {
-        r[1 + 2 * i] = {ua_fcu, ua::NodeId(0, ua::ns0::HasComponent), true, ua_app_nodes[i].nodeId};
-        r[2 + 2 * i] = {ua_app_nodes[i].nodeId, ua::NodeId(0, ua::ns0::HasComponent), false, ua_fcu};
-    }
-    return r;
-}();
+constexpr const auto& ua_app_nodes = register_map::opcua::nodes;
+constexpr const auto& ua_app_references = register_map::opcua::references;
 // The full namespace 0 of the specification in flash (ns0_full.hpp: 5477 nodes, compact tables,
 // no RAM); the live Server variables and the FCU's own nodes come first.
 constexpr auto ua_nodes = ua::JoinNodes(ua::kNs0LiveNodes, ua_app_nodes);
@@ -386,15 +335,10 @@ constexpr ua::AddressSpace ua_space(ua_nodes, ua_references, &ua::kNs0Full);
 net::OpcUaServer<Stack, 2> opcua{stack, ua_space, "opc.tcp://fcu.local:4840"};
 
 // ---- BACnet/IP ------------------------------------------------------------------------------
-// The LED as a commandable Binary Output and the uptime as an Analog Input, on the same registers.
+// The LED as a commandable Binary Output and the uptime as an Analog Input, on the same registers
+// ([BacnetObject] in registers/*.cs).
 namespace bn = rtos::bacnet;
-constexpr std::array<bn::PointDef, 2> bacnet_points{{
-    {.type = bn::ObjectType::BinaryOutput, .instance = 1, .name = "Led", .description = "the info LED",
-     .value = {Table::Holding, reg_led}, .inactive_text = "off", .active_text = "on"},
-    {.type = bn::ObjectType::AnalogInput, .instance = 1, .name = "Uptime", .description = "seconds since the start",
-     .value = {Table::Input, reg_uptime, 2, false}, .units = bn::Units::Seconds, .min_value = 0,
-     .max_value = 4.294967e9f, .cov_increment = 5},
-}};
+constexpr const auto& bacnet_points = register_map::bacnet::points;  // from the schema
 static_assert(bn::points_valid(bacnet_points));
 bn::DeviceStorage<bacnet_points.size(), 0, 0, 0, 4, 2> bacnet_storage;
 bn::Device bacnet{{.instance = 7, .name = "fcu", .description = "rtoos network example", .model_name = "fcu_net"},
@@ -459,6 +403,14 @@ void print_ip(net::Ipv4Address a) {
     }
 }
 
+void print_ip(const net::IpAddress& a) {
+    if (a.is_v4()) {
+        print_ip(a.v4());
+    } else {
+        board::print(net::to_text(a).view());
+    }
+}
+
 void print_mac(const net::MacAddress& m) {
     constexpr const char* hex = "0123456789abcdef";
     for (std::size_t i = 0; i < 6; ++i) {
@@ -502,7 +454,7 @@ void print_utc(std::uint64_t unix_ms) {
 
 // ---- addressing: DHCP, DNS, SNTP server ---------------------------------------------
 
-void on_sntp_host(void*, std::string_view name, std::optional<net::Ipv4Address> address) noexcept {
+void on_sntp_host(void*, std::string_view name, std::optional<net::IpAddress> address) noexcept {
     board::print("dns: ");
     board::print(name);
     if (!address) {
@@ -546,6 +498,23 @@ void on_dhcp_bound(void*, const net::DhcpLease& lease, bool renewed) noexcept {
 
 void on_dhcp_lost(void*) noexcept { board::print("dhcp: lease lost\n"); }
 
+/// Stateless DHCPv6 (router advertisement with the O flag): DNS and SNTP servers over IPv6,
+/// used where DHCPv4 gave none.
+void on_dhcpv6(void*, net::InterfaceId, const net::Dhcpv6Info& info) noexcept {
+    board::print("dhcpv6: dns ");
+    print_ip(net::IpAddress{info.dns[0]});
+    board::print(", sntp ");
+    print_ip(net::IpAddress{info.sntp[0]});
+    board::print("\n");
+    if (dns.servers() == 0) {
+        const std::array<net::IpAddress, 2> servers{info.dns[0], info.dns[1]};
+        dns.set_servers(servers);
+    }
+    if (sntp.server().is_unspecified() && !info.sntp[0].is_unspecified()) {
+        sntp.set_server(info.sntp[0], sntp_port);
+    }
+}
+
 void on_dhcp_declined(void*, net::Ipv4Address address) noexcept {
     board::print("dhcp: ");
     print_ip(address);
@@ -560,6 +529,7 @@ void on_mdns_renamed(void*, std::string_view name) noexcept {
 
 const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_dhcp_bound, &on_dhcp_lost, &on_dhcp_declined};
 net::DhcpClient<Stack> dhcp{stack, eth_if, "fcu", dhcp_handler};
+net::Dhcpv6Client<Stack> dhcpv6{stack};
 
 // ---- application ---------------------------------------------------------------------
 
@@ -848,6 +818,21 @@ bool rng_fill(std::span<std::byte> out) noexcept {
     return true;
 }
 
+// IPv6 addresses on the console (emulation/net_test.py reaches the device by its link-local one).
+const net::NetEventHandler ipv6_events{
+    .ipv6_address = [](void*, net::InterfaceId, const net::Ipv6Address& address, net::ip6::AddressEvent event) noexcept {
+        const auto text = net::to_text(address);
+        const char* what = event == net::ip6::AddressEvent::Added     ? "added"
+                           : event == net::ip6::AddressEvent::Removed ? "removed"
+                                                                      : "duplicate";
+        RTOS_LOG_INFO("ipv6: %.*s %s", static_cast<int>(text.size), text.chars.data(), what);
+        board::print("ipv6: ");
+        board::print(text.view());
+        board::print(" ");
+        board::print(what);
+        board::print("\n");
+    }};
+
 void net_main(void*) {
     board::init_ethernet();
     if (!ethernet.init(board::hclk_hz)) {
@@ -858,6 +843,7 @@ void net_main(void*) {
     const net::InterfaceId attached = stack.attach(ethernet);
     contract_assert(attached == eth_if);
     stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
+    stack.subscribe(ipv6_events);
 
     constexpr unsigned eth_irq = Ethernet::irq_number;
     board::nvic::ipr(eth_irq) = 6u << (8 - board::irq_priority_bits);
@@ -907,6 +893,7 @@ void net_main(void*) {
 
     mdns.start(net::InterfaceSet::all(), &on_mdns_renamed);
     dhcp.start();
+    dhcpv6.start(&on_dhcpv6, nullptr);
     sntp.start();
     server.set_api(api_handler);
     server.start(443);  // all interfaces (a list: net::InterfaceSet::of({...}))
@@ -920,6 +907,7 @@ void net_main(void*) {
     // more add().
     runtime.add(app_tasks, "app");
     runtime.add(dhcp, "dhcp");
+    runtime.add(dhcpv6, "dhcpv6");
     runtime.add(dns, "dns");
     runtime.add(mdns, "mdns");
     runtime.add(sntp, "sntp");

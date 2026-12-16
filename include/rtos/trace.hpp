@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "rtos/net/address.hpp"
+
 namespace rtos::trace {
 
 enum class ValueKind : std::uint8_t { None, Unsigned, Signed, Real, Boolean };
@@ -34,7 +36,7 @@ struct Operation {
     ValueKind kind = ValueKind::None;
     std::uint8_t interface = 0xFF;  ///< InterfaceId of the network protocols
     std::uint16_t count = 0;
-    std::uint32_t peer = 0;         ///< IPv4 address
+    net::IpAddress peer{};          ///< the remote end of a network protocol
     std::uint32_t object = 0;
     std::uint32_t item = 0;
     std::uint32_t value = 0;        ///< the first value, its bits as `kind` says

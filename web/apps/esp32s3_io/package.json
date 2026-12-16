@@ -1,0 +1,14 @@
+{
+  "name": "@rto5s/app-esp32s3-io",
+  "private": true,
+  "license": "MIT",
+  "description": "The page of the ESP32-S3 I/O demo (RGB LED, Wi-Fi set-up, system, update): built by the builder (BuildWebApps) into <build tree>/generated/web/apps/esp32s3_io/index.html.br",
+  "type": "module",
+  "dependencies": {
+    "@rto5s/webmanager-parts": "*"
+  },
+  "devDependencies": {
+    "@rto5s/vite-firmware-single-file": "*",
+    "vite": "^6.0.0"
+  }
+}

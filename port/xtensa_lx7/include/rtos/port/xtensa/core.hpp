@@ -49,7 +49,14 @@ RTOS_XTENSA_SR(exccause)
 RTOS_XTENSA_SR(epc1)
 RTOS_XTENSA_SR(excvaddr)
 RTOS_XTENSA_SR(prid)
+RTOS_XTENSA_SR(misc0)  // the port's: this core's interrupt stack top (interrupts.S)
+RTOS_XTENSA_SR(misc1)  // the port's: where the first frame on it goes
 #undef RTOS_XTENSA_SR
+
+/// The cores of the ESP32-S3 (PRO CPU 0, APP CPU 1) and which one runs this code: PRID bit 13
+/// (0xCDCD / 0xABAB, ESP-IDF xt_utils_get_core_id).
+inline constexpr unsigned num_cores = 2;
+[[nodiscard]] inline unsigned core_id() noexcept { return (read_prid() >> 13) & 1u; }
 
 /// INTERRUPT is read-only; software interrupts are raised through INTSET and acknowledged (edge
 /// and software interrupts) through INTCLEAR.

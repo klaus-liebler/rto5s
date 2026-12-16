@@ -1,0 +1,767 @@
+ESP32-S3: USB OTG (DWC2) device model with a scripted USB host.
+
+hw/misc/esp32s3_usb_otg.c at 0x60080000 (interrupt source ETS_USB_INTR_SOURCE): the Synopsys
+DWC2 core in device mode, slave mode, as rto5s' port/dwc2 driver uses it - the model of
+emulation/renode/STM32_OTG_FS.cs for the STM32H743. A host starts 10 ms after the firmware
+connects and enumerates the device (descriptors, SET_ADDRESS, SET_CONFIGURATION), then echoes
+79 bytes through its CDC data interface; "USB RESULT: PASS|FAIL ..." goes to stderr. Not
+modelled: the PHY and USB_WRAP, host mode, DMA, SOF, suspend/resume.
+
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -168,6 +168,7 @@
+   'esp32s3_rng.c',
+   'esp32s3_ledc.c',
+   'esp32s3_rmt.c',
++  'esp32s3_usb_otg.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -51,6 +51,7 @@
+ #include "hw/misc/esp32s3_ledc.h"
+ #include "hw/ssi/esp32s3_gpspi.h"
+ #include "hw/misc/esp32s3_rmt.h"
++#include "hw/misc/esp32s3_usb_otg.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -148,6 +149,7 @@
+     Esp32s3LedcState ledc;
+     Esp32s3GpspiState gpspi2;
+     Esp32s3RmtState rmt;
++    Esp32s3UsbOtgState usb_otg;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -759,6 +761,7 @@
+     object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32S3_LEDC);
+     object_initialize_child(OBJECT(ss), "gpspi2", &ss->gpspi2, TYPE_ESP32S3_GPSPI);
+     object_initialize_child(OBJECT(ss), "rmt", &ss->rmt, TYPE_ESP32S3_RMT);
++    object_initialize_child(OBJECT(ss), "usb_otg", &ss->usb_otg, TYPE_ESP32S3_USB_OTG);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -931,6 +934,10 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->rmt, ESP32S3_RMT_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->rmt), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_RMT_INTR_SOURCE));
++        qdev_realize(DEVICE(&ss->usb_otg), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->usb_otg, ESP32S3_USB_OTG_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->usb_otg), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_USB_INTR_SOURCE));
+ 
+     }
+ 
+--- /dev/null
++++ b/include/hw/misc/esp32s3_usb_otg.h
+@@ -0,0 +1,57 @@
++/*
++ * ESP32-S3 USB OTG (Synopsys DWC2) in device mode with a scripted USB host
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "qemu/timer.h"
++
++#define TYPE_ESP32S3_USB_OTG "misc.esp32s3.usb_otg"
++#define ESP32S3_USB_OTG(obj) OBJECT_CHECK(Esp32s3UsbOtgState, (obj), TYPE_ESP32S3_USB_OTG)
++
++#define ESP32S3_USB_OTG_BASE    0x60080000
++#define ESP32S3_USB_OTG_EPS     7           /* endpoint numbers 0..6 (TinyUSB dwc2_esp32.h ep_count) */
++#define ESP32S3_USB_OTG_RXQ     16          /* RX status queue entries */
++#define ESP32S3_USB_OTG_TXW     64          /* TX FIFO words per IN endpoint the model keeps */
++
++typedef struct Esp32s3UsbOtgRxEntry {
++    uint32_t word;                  /* GRXSTSP: EPNUM, BCNT, PKTSTS */
++    uint32_t data[16];              /* up to 64 bytes */
++    unsigned words;
++} Esp32s3UsbOtgRxEntry;
++
++typedef struct Esp32s3UsbOtgHost {
++    int start_in;                   /* ticks until the script starts; < 0: not started */
++    int step;                       /* the script's step */
++    int phase;                      /* within a control transfer: SETUP, data, status */
++    int tries;                      /* NAKs of the current token */
++    uint8_t setup[8];
++    uint8_t in[512];                /* a control IN data stage, a bulk IN */
++    unsigned in_len;
++    unsigned out_at;                /* bulk OUT: bytes sent */
++    uint16_t vid, pid, total;
++    int out_ep, in_ep;
++    bool done;
++} Esp32s3UsbOtgHost;
++
++typedef struct Esp32s3UsbOtgState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[0x1000 / 4];
++    Esp32s3UsbOtgRxEntry rx[ESP32S3_USB_OTG_RXQ];
++    unsigned rx_head, rx_count;
++    uint32_t rx_data[16];           /* the data of the popped entry */
++    unsigned rx_data_at, rx_data_len;
++    uint32_t tx[ESP32S3_USB_OTG_EPS][ESP32S3_USB_OTG_TXW];
++    unsigned tx_count[ESP32S3_USB_OTG_EPS];
++    bool in_nak[ESP32S3_USB_OTG_EPS], out_nak[ESP32S3_USB_OTG_EPS];
++    QEMUTimer tick;                 /* the host: one token per millisecond */
++    Esp32s3UsbOtgHost host;
++} Esp32s3UsbOtgState;
+--- /dev/null
++++ b/hw/misc/esp32s3_usb_otg.c
+@@ -0,0 +1,648 @@
++/*
++ * ESP32-S3 USB OTG (Synopsys DWC2) in device mode with a scripted USB host
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * The core in device mode, full speed, slave mode, as rto5s' dwc2/usb_device.hpp uses it - the
++ * same model as emulation/renode/STM32_OTG_FS.cs for the STM32H743, with the register semantics
++ * of the DWC2 (ST's stm32h743xx.h / RM0433, the same offsets as ESP-IDF's usb_dwc_struct.h):
++ *   GINTSTS write-1-to-clear, RXFLVL while the RX status queue holds an entry, OEPINT/IEPINT from
++ *   the endpoint interrupts, CMOD = 0 once GUSBCFG.FDMOD is set; GRSTCTL.AHBIDL reads 1, CSRST
++ *   and the flushes clear themselves; GRXSTSP pops (popping "transfer done" sets DOEPINTn.XFRC
++ *   and disables the endpoint, "SETUP done" sets DOEPINT0.STUP); DxEPCTLn CNAK/SNAK/SD0PID/EPDIS
++ *   are actions, EPENA is set-only; DxEPINTn write-1-to-clear; RX FIFO reads at 0x1000, TX FIFO n
++ *   writes at 0x1000 (n + 1); GSNPSID reads 0x4F54400A (the board's core); the interrupt line
++ *   is GINTSTS & GINTMSK with GAHBCFG.GINT.
++ * The host starts 10 ms after the firmware connects (DCTL.SDIS cleared with GINTMSK set) and
++ * sends one token per millisecond of virtual time, retrying NAKed ones (at most 2000 times): bus
++ * reset; GET_DESCRIPTOR device; SET_ADDRESS 5 (DCFG.DAD must be 5 before the status stage
++ * completes); GET_DESCRIPTOR configuration (9 bytes, then all); SET_CONFIGURATION 1; then on the
++ * first CDC data interface (class 0x0A) with two bulk endpoints it sends "rto5s usb echo
++ * 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ" (79 bytes: two packets) and
++ * reads it back. The result, "USB RESULT: PASS <details>" or "USB RESULT: FAIL <step>", goes to
++ * stderr (emulation/run.py --result "USB RESULT").
++ * Not modelled: the PHY and USB_WRAP (writes are taken, reads 0), host mode, DMA, isochronous
++ * and interrupt timing, SOF, suspend/resume.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_usb_otg.h"
++
++#define GAHBCFG     0x008
++#define GUSBCFG     0x00C
++#define GRSTCTL     0x010
++#define GINTSTS     0x014
++#define GINTMSK     0x018
++#define GRXSTSP     0x020
++#define GSNPSID     0x040
++#define DCFG        0x800
++#define DCTL        0x804
++#define DAINT       0x818
++#define DAINTMSK    0x81C
++#define DIEPCTL(n)  (0x900 + 0x20 * (n))
++#define DIEPINT(n)  (0x908 + 0x20 * (n))
++#define DIEPTSIZ(n) (0x910 + 0x20 * (n))
++#define DOEPCTL(n)  (0xB00 + 0x20 * (n))
++#define DOEPINT(n)  (0xB08 + 0x20 * (n))
++#define DOEPTSIZ(n) (0xB10 + 0x20 * (n))
++
++#define CMOD        BIT(0)
++#define RXFLVL      BIT(4)
++#define USBRST      BIT(12)
++#define ENUMDNE     BIT(13)
++#define IEPINT      BIT(18)
++#define OEPINT      BIT(19)
++#define STALL       BIT(21)
++#define CNAK        BIT(26)
++#define SNAK        BIT(27)
++#define SD0PID      BIT(28)
++#define EPDIS       BIT(30)
++#define EPENA       BIT(31)
++
++#define RETRIES     2000
++#define EPS         ESP32S3_USB_OTG_EPS
++
++#define R(o)        (s->regs[(o) / 4])
++
++static const char echo_text[] = "rto5s usb echo 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ";
++
++typedef enum { HS_ACK, HS_NAK, HS_STALL } Handshake;
++
++static uint32_t daint(Esp32s3UsbOtgState *s)
++{
++    uint32_t v = 0;
++    for (int n = 0; n < EPS; ++n) {
++        if (R(DIEPINT(n))) {
++            v |= 1u << n;
++        }
++        if (R(DOEPINT(n))) {
++            v |= 1u << (16 + n);
++        }
++    }
++    return v;
++}
++
++static uint32_t gintsts(Esp32s3UsbOtgState *s)
++{
++    uint32_t v = R(GINTSTS) & ~(RXFLVL | OEPINT | IEPINT | CMOD);
++    if (s->rx_count) {
++        v |= RXFLVL;
++    }
++    const uint32_t d = daint(s) & R(DAINTMSK);
++    if (d & 0xFFFF0000u) {
++        v |= OEPINT;
++    }
++    if (d & 0x0000FFFFu) {
++        v |= IEPINT;
++    }
++    if (!(R(GUSBCFG) & BIT(30))) {
++        v |= CMOD;
++    }
++    return v;
++}
++
++static void update_irq(Esp32s3UsbOtgState *s)
++{
++    const bool pending = (gintsts(s) & ~CMOD & R(GINTMSK)) != 0;
++    qemu_set_irq(s->irq, pending && (R(GAHBCFG) & 1));
++}
++
++static void rx_push(Esp32s3UsbOtgState *s, uint32_t word, const uint8_t *data, unsigned len)
++{
++    if (s->rx_count == ESP32S3_USB_OTG_RXQ) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_usb_otg: RX status queue full\n");
++        return;
++    }
++    Esp32s3UsbOtgRxEntry *e = &s->rx[(s->rx_head + s->rx_count++) % ESP32S3_USB_OTG_RXQ];
++    e->word = word;
++    e->words = (len + 3) / 4;
++    memset(e->data, 0, sizeof(e->data));
++    for (unsigned i = 0; i < len && i < 64; ++i) {
++        e->data[i / 4] |= (uint32_t)data[i] << (8 * (i % 4));
++    }
++}
++
++static uint32_t rx_pop_status(Esp32s3UsbOtgState *s)
++{
++    if (!s->rx_count) {
++        qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_usb_otg: GRXSTSP popped while empty\n");
++        return 0;
++    }
++    Esp32s3UsbOtgRxEntry *e = &s->rx[s->rx_head];
++    s->rx_head = (s->rx_head + 1) % ESP32S3_USB_OTG_RXQ;
++    --s->rx_count;
++    memcpy(s->rx_data, e->data, sizeof(s->rx_data));
++    s->rx_data_at = 0;
++    s->rx_data_len = e->words;
++    const unsigned n = e->word & 0xF;
++    const uint32_t pktsts = (e->word >> 17) & 0xF;
++    if (pktsts == 3 && n < EPS) {
++        R(DOEPCTL(n)) &= ~EPENA;
++        s->out_nak[n] = true;
++        R(DOEPINT(n)) |= 1;
++    } else if (pktsts == 4) {
++        R(DOEPINT(0)) |= BIT(3);
++    }
++    update_irq(s);
++    return e->word;
++}
++
++/* ---- the host's tokens ---------------------------------------------------------------------- */
++
++static Handshake tok_setup(Esp32s3UsbOtgState *s, const uint8_t *packet)
++{
++    R(DIEPCTL(0)) &= ~STALL;
++    R(DOEPCTL(0)) &= ~STALL;
++    const uint32_t t = R(DOEPTSIZ(0));
++    const uint32_t stup = t >> 29;
++    R(DOEPTSIZ(0)) = (t & ~(3u << 29)) | ((stup > 0 ? stup - 1 : 0) << 29);
++    rx_push(s, (6u << 17) | (8u << 4), packet, 8);
++    rx_push(s, 4u << 17, NULL, 0);
++    update_irq(s);
++    return HS_ACK;
++}
++
++static Handshake tok_out(Esp32s3UsbOtgState *s, int ep, const uint8_t *data, unsigned len, const char **fail)
++{
++    const uint32_t ctl = R(DOEPCTL(ep));
++    if (ctl & STALL) {
++        return HS_STALL;
++    }
++    if (!(ctl & EPENA) || s->out_nak[ep]) {
++        return HS_NAK;
++    }
++    const uint32_t t = R(DOEPTSIZ(ep));
++    const uint32_t pkt = (t >> 19) & 0x3FF;
++    const uint32_t size = t & 0x7FFFF;
++    if (pkt == 0 || len > size) {
++        *fail = "OUT: endpoint armed for fewer packets or bytes";
++        return HS_STALL;
++    }
++    R(DOEPTSIZ(ep)) = (t & ~((0x3FFu << 19) | 0x7FFFFu)) | ((pkt - 1) << 19) | (size - len);
++    rx_push(s, (2u << 17) | (len << 4) | (uint32_t)ep, data, len);
++    rx_push(s, (3u << 17) | (uint32_t)ep, NULL, 0);
++    update_irq(s);
++    return HS_ACK;
++}
++
++static Handshake tok_in(Esp32s3UsbOtgState *s, int ep, uint8_t *packet, unsigned *len, const char **fail)
++{
++    const uint32_t ctl = R(DIEPCTL(ep));
++    if (ctl & STALL) {
++        return HS_STALL;
++    }
++    if (!(ctl & EPENA) || s->in_nak[ep]) {
++        return HS_NAK;
++    }
++    const uint32_t t = R(DIEPTSIZ(ep));
++    const unsigned n = t & 0x7FFFF;
++    if (((t >> 19) & 0x3FF) != 1) {
++        *fail = "IN: PKTCNT not 1";
++        return HS_STALL;
++    }
++    if (n > 64 || s->tx_count[ep] != (n + 3) / 4) {
++        *fail = "IN: TX FIFO does not hold the packet";
++        return HS_STALL;
++    }
++    for (unsigned i = 0; i < n; ++i) {
++        packet[i] = s->tx[ep][i / 4] >> (8 * (i % 4));
++    }
++    *len = n;
++    s->tx_count[ep] = 0;
++    R(DIEPCTL(ep)) &= ~EPENA;
++    s->in_nak[ep] = true;
++    R(DIEPINT(ep)) |= 1;
++    update_irq(s);
++    return HS_ACK;
++}
++
++/* ---- the host's script: one token per tick -------------------------------------------------- */
++
++static void finish(Esp32s3UsbOtgState *s, const char *outcome, const char *detail)
++{
++    fprintf(stderr, "\nUSB RESULT: %s%s\n", outcome, detail ? detail : "");
++    fflush(stderr);
++    s->host.done = true;
++    timer_del(&s->tick);
++}
++
++/* A control transfer, one token per call: 0 running, 1 done, -1 failed (*fail says why) */
++static int control(Esp32s3UsbOtgState *s, const char **fail)
++{
++    Esp32s3UsbOtgHost *h = &s->host;
++    const bool d2h = h->setup[0] & 0x80;
++    const unsigned length = h->setup[6] | h->setup[7] << 8;
++    Handshake hs;
++    switch (h->phase) {
++    case 0:
++        tok_setup(s, h->setup);
++        h->in_len = 0;
++        h->tries = 0;
++        h->phase = d2h ? 1 : 2;
++        return 0;
++    case 1: {
++        uint8_t p[64];
++        unsigned n = 0;
++        hs = tok_in(s, 0, p, &n, fail);
++        if (*fail) {
++            return -1;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                *fail = "IN data stage NAKed";
++                return -1;
++            }
++            return 0;
++        }
++        if (hs == HS_STALL) {
++            *fail = "stalled";
++            return -1;
++        }
++        memcpy(h->in + h->in_len, p, MIN(n, sizeof(h->in) - h->in_len));
++        h->in_len = MIN(h->in_len + n, sizeof(h->in));
++        h->tries = 0;
++        if (n < 64 || h->in_len >= length) {
++            h->phase = 2;
++        }
++        return 0;
++    }
++    default:
++        if (d2h) {
++            hs = tok_out(s, 0, NULL, 0, fail);
++        } else {
++            uint8_t p[64];
++            unsigned n = 0;
++            hs = tok_in(s, 0, p, &n, fail);
++            if (hs == HS_ACK && n != 0) {
++                *fail = "status packet not empty";
++                return -1;
++            }
++        }
++        if (*fail) {
++            return -1;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                *fail = "status stage NAKed";
++                return -1;
++            }
++            return 0;
++        }
++        if (hs == HS_STALL) {
++            *fail = "stalled";
++            return -1;
++        }
++        h->phase = 0;
++        return 1;
++    }
++}
++
++static void set_setup(Esp32s3UsbOtgHost *h, uint8_t t, uint8_t r, uint16_t v, uint16_t len)
++{
++    const uint8_t p[8] = { t, r, v & 0xFF, v >> 8, 0, 0, len & 0xFF, len >> 8 };
++    memcpy(h->setup, p, 8);
++    h->phase = 0;
++}
++
++static void host_tick(void *opaque)
++{
++    Esp32s3UsbOtgState *s = opaque;
++    Esp32s3UsbOtgHost *h = &s->host;
++    const char *fail = NULL;
++    char detail[160];
++    timer_mod(&s->tick, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 1000000);
++    if (h->start_in > 0) {
++        if (--h->start_in == 0) {
++            h->step = 0;
++        }
++        return;
++    }
++    int r;
++    switch (h->step) {
++    case 0:     /* bus reset, enumeration done; two idle ticks */
++        R(GINTSTS) |= USBRST | ENUMDNE;
++        update_irq(s);
++        h->step = 1;
++        return;
++    case 1:
++        h->step = 2;
++        set_setup(h, 0x80, 6, 0x0100, 64);
++        return;
++    case 2:     /* GET_DESCRIPTOR device */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0) {
++            snprintf(detail, sizeof(detail), "GET_DESCRIPTOR device: %s", fail);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        if (h->in_len != 18 || h->in[1] != 1) {
++            finish(s, "FAIL ", "device descriptor");
++            return;
++        }
++        h->vid = h->in[8] | h->in[9] << 8;
++        h->pid = h->in[10] | h->in[11] << 8;
++        set_setup(h, 0x00, 5, 5, 0);
++        h->step = 3;
++        return;
++    case 3:     /* SET_ADDRESS 5 */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0) {
++            snprintf(detail, sizeof(detail), "SET_ADDRESS: %s", fail);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        if (((R(DCFG) >> 4) & 0x7F) != 5) {
++            finish(s, "FAIL ", "SET_ADDRESS: DCFG.DAD not 5");
++            return;
++        }
++        set_setup(h, 0x80, 6, 0x0200, 9);
++        h->step = 4;
++        return;
++    case 4:     /* GET_DESCRIPTOR configuration, the header */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0 || h->in_len != 9) {
++            finish(s, "FAIL ", "GET_DESCRIPTOR configuration header");
++            return;
++        }
++        h->total = h->in[2] | h->in[3] << 8;
++        if (h->total > sizeof(h->in)) {
++            finish(s, "FAIL ", "configuration descriptor too long for the host");
++            return;
++        }
++        set_setup(h, 0x80, 6, 0x0200, h->total);
++        h->step = 5;
++        return;
++    case 5: {   /* GET_DESCRIPTOR configuration, all; find the CDC data interface */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0 || h->in_len != h->total) {
++            finish(s, "FAIL ", "GET_DESCRIPTOR configuration");
++            return;
++        }
++        const uint8_t *cd = h->in;
++        bool data_if = false;
++        h->out_ep = h->in_ep = -1;
++        for (unsigned i = 0; i + 1 < h->in_len && cd[i] != 0; i += cd[i]) {
++            if (cd[i + 1] == 4) {
++                if (h->out_ep >= 0 && h->in_ep >= 0) {
++                    break;
++                }
++                data_if = cd[i + 5] == 0x0A && cd[i + 3] == 0 && cd[i + 4] == 2;
++                h->out_ep = h->in_ep = -1;
++            } else if (cd[i + 1] == 5 && data_if && (cd[i + 3] & 3) == 2) {
++                if (cd[i + 2] & 0x80) {
++                    h->in_ep = cd[i + 2] & 0xF;
++                } else {
++                    h->out_ep = cd[i + 2] & 0xF;
++                }
++            }
++        }
++        if (h->out_ep < 0 || h->in_ep < 0 || h->out_ep >= EPS || h->in_ep >= EPS) {
++            finish(s, "FAIL ", "no CDC data interface with two bulk endpoints");
++            return;
++        }
++        set_setup(h, 0x00, 9, 1, 0);
++        h->step = 6;
++        return;
++    }
++    case 6:     /* SET_CONFIGURATION 1 */
++        if ((r = control(s, &fail)) == 0) {
++            return;
++        }
++        if (r < 0) {
++            snprintf(detail, sizeof(detail), "SET_CONFIGURATION: %s", fail);
++            finish(s, "FAIL ", detail);
++            return;
++        }
++        h->out_at = 0;
++        h->in_len = 0;
++        h->tries = 0;
++        h->step = 7;
++        return;
++    case 7: {   /* bulk OUT the text, 64 bytes per packet */
++        const unsigned total = sizeof(echo_text) - 1;
++        const unsigned n = MIN(64u, total - h->out_at);
++        const Handshake hs = tok_out(s, h->out_ep, (const uint8_t *)echo_text + h->out_at, n, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "bulk OUT stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                finish(s, "FAIL ", "bulk OUT NAKed");
++            }
++            return;
++        }
++        h->tries = 0;
++        h->out_at += n;
++        if (h->out_at == total) {
++            h->step = 8;
++        }
++        return;
++    }
++    case 8: {   /* bulk IN the echo */
++        const unsigned total = sizeof(echo_text) - 1;
++        uint8_t p[64];
++        unsigned n = 0;
++        const Handshake hs = tok_in(s, h->in_ep, p, &n, &fail);
++        if (fail || hs == HS_STALL) {
++            finish(s, "FAIL ", fail ? fail : "bulk IN stalled");
++            return;
++        }
++        if (hs == HS_NAK) {
++            if (++h->tries > RETRIES) {
++                snprintf(detail, sizeof(detail), "bulk IN: %u of %u bytes", h->in_len, total);
++                finish(s, "FAIL ", detail);
++            }
++            return;
++        }
++        h->tries = 0;
++        memcpy(h->in + h->in_len, p, MIN(n, sizeof(h->in) - h->in_len));
++        h->in_len = MIN(h->in_len + n, sizeof(h->in));
++        if (h->in_len < total) {
++            return;
++        }
++        if (h->in_len != total || memcmp(h->in, echo_text, total) != 0) {
++            finish(s, "FAIL ", "echo differs");
++            return;
++        }
++        snprintf(detail, sizeof(detail), "(VID %04X PID %04X, %u bytes echoed over ep%d/%d)", h->vid, h->pid, total,
++                 h->out_ep, h->in_ep);
++        finish(s, "PASS ", detail);
++        return;
++    }
++    default:
++        timer_del(&s->tick);
++        return;
++    }
++}
++
++/* ---- registers ------------------------------------------------------------------------------- */
++
++static uint64_t esp32s3_usb_otg_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3UsbOtgState *s = ESP32S3_USB_OTG(opaque);
++    if (addr >= 0x1000) {
++        if (addr < 0x2000) {
++            if (s->rx_data_at >= s->rx_data_len) {
++                qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_usb_otg: RX FIFO read beyond the packet\n");
++                return 0;
++            }
++            return s->rx_data[s->rx_data_at++];
++        }
++        return 0;
++    }
++    switch (addr) {
++    case GINTSTS:   return gintsts(s);
++    case GRSTCTL:   return R(GRSTCTL) | BIT(31);
++    case DAINT:     return daint(s);
++    case GRXSTSP:   return rx_pop_status(s);
++    case GSNPSID:   return 0x4F54400A;
++    default:        return R(addr);
++    }
++}
++
++static bool is_ctl(hwaddr o, bool *in, int *n)
++{
++    if (o >= 0x900 && o < 0x900 + 0x20 * EPS && (o - 0x900) % 0x20 == 0) {
++        *in = true;
++        *n = (o - 0x900) / 0x20;
++        return true;
++    }
++    if (o >= 0xB00 && o < 0xB00 + 0x20 * EPS && (o - 0xB00) % 0x20 == 0) {
++        *in = false;
++        *n = (o - 0xB00) / 0x20;
++        return true;
++    }
++    return false;
++}
++
++static void esp32s3_usb_otg_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3UsbOtgState *s = ESP32S3_USB_OTG(opaque);
++    const uint32_t v = (uint32_t)value;
++    bool in;
++    int n;
++    if (addr >= 0x1000) {
++        const unsigned ep = addr / 0x1000 - 1;
++        if (ep < EPS) {
++            if (s->tx_count[ep] < ESP32S3_USB_OTG_TXW) {
++                s->tx[ep][s->tx_count[ep]++] = v;
++            } else {
++                qemu_log_mask(LOG_GUEST_ERROR, "esp32s3_usb_otg: TX FIFO %u full\n", ep);
++            }
++        }
++        return;
++    }
++    if (addr == GINTSTS || (addr >= 0x900 && addr < 0xD00 && (addr - 0x900) % 0x20 == 8)) {
++        R(addr) &= ~v;
++    } else if (addr == GRSTCTL) {
++        if (v & BIT(5)) {
++            const unsigned f = (v >> 6) & 0x1F;
++            for (unsigned i = 0; i < EPS; ++i) {
++                if (f == 0x10 || f == i) {
++                    s->tx_count[i] = 0;
++                }
++            }
++        }
++        if (v & BIT(4)) {
++            s->rx_count = 0;
++        }
++        R(GRSTCTL) = v & ~(BIT(0) | BIT(4) | BIT(5));
++    } else if (is_ctl(addr, &in, &n)) {
++        const uint32_t old = R(addr);
++        uint32_t nv = (v & ~(CNAK | SNAK | SD0PID | EPDIS | EPENA)) | (old & EPENA) | (v & EPENA);
++        if (v & CNAK) {
++            (in ? s->in_nak : s->out_nak)[n] = false;
++        }
++        if (v & SNAK) {
++            (in ? s->in_nak : s->out_nak)[n] = true;
++        }
++        if ((v & EPDIS) && (old & EPENA)) {
++            nv &= ~EPENA;
++            R(in ? DIEPINT(n) : DOEPINT(n)) |= 2;
++        }
++        R(addr) = nv;
++    } else if (addr < sizeof(s->regs)) {
++        R(addr) = v;
++        if (addr == DCTL && !(v & 2) && s->host.start_in < 0 && !s->host.done && R(GINTMSK) != 0) {
++            s->host.start_in = 10;
++            timer_mod(&s->tick, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 1000000);
++        }
++    }
++    update_irq(s);
++}
++
++static const MemoryRegionOps esp32s3_usb_otg_ops = {
++    .read = esp32s3_usb_otg_read,
++    .write = esp32s3_usb_otg_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_usb_otg_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3UsbOtgState *s = ESP32S3_USB_OTG(obj);
++    timer_del(&s->tick);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->rx_head = s->rx_count = 0;
++    s->rx_data_at = s->rx_data_len = 0;
++    memset(s->tx_count, 0, sizeof(s->tx_count));
++    for (int i = 0; i < EPS; ++i) {
++        s->in_nak[i] = s->out_nak[i] = true;
++    }
++    memset(&s->host, 0, sizeof(s->host));
++    s->host.start_in = -1;
++}
++
++static void esp32s3_usb_otg_init(Object *obj)
++{
++    Esp32s3UsbOtgState *s = ESP32S3_USB_OTG(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_usb_otg_ops, s, TYPE_ESP32S3_USB_OTG, 0x40000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    timer_init_ns(&s->tick, QEMU_CLOCK_VIRTUAL, host_tick, s);
++    for (int i = 0; i < EPS; ++i) {
++        s->in_nak[i] = s->out_nak[i] = true;
++    }
++    s->host.start_in = -1;      /* the bus reset of the SoC does not reach every device */
++}
++
++static void esp32s3_usb_otg_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_usb_otg_reset_hold;
++}
++
++static const TypeInfo esp32s3_usb_otg_info = {
++    .name = TYPE_ESP32S3_USB_OTG,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3UsbOtgState),
++    .instance_init = esp32s3_usb_otg_init,
++    .class_init = esp32s3_usb_otg_class_init,
++};
++
++static void esp32s3_usb_otg_register_types(void)
++{
++    type_register_static(&esp32s3_usb_otg_info);
++}
++
++type_init(esp32s3_usb_otg_register_types)

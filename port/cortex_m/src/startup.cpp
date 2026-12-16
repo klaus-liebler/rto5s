@@ -12,9 +12,14 @@
 // No heap at run time: newlib-nano's printf family references malloc (the log journal's
 // vsnprintf never needs it for integers and strings), so _sbrk exists - and always refuses.
 // A malloc() anywhere therefore returns nullptr instead of growing into the stacks.
+//
+// stdout and stderr (printf, puts, fprintf(stderr, ...)) go to the log journal as records
+// (rtos/log/stdio_retarget.hpp): with a sink installed, existing code prints without changes.
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+
+#include "rtos/log/stdio_retarget.hpp"
 
 extern "C" {
 extern std::uint32_t _sidata, _sdata, _edata, _sbss, _ebss;

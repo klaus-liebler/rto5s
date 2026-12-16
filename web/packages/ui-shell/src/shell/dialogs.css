@@ -1,0 +1,143 @@
+/* SPDX-License-Identifier: MIT */
+/* Modal dialogs (shell/dialogs.ts), for every app. */
+/* ==========================================================================
+   Modal dialogs (shell/dialogs.ts), for all apps.
+   ========================================================================== */
+dialog.ui-dialog {
+	border: 1px solid var(--ui-color-border);
+	border-radius: var(--ui-radius-lg);
+	padding: 0;
+	min-width: min(420px, 92vw);
+	max-width: min(560px, 94vw);
+	box-shadow: 0 18px 50px rgba(15, 23, 42, 0.35);
+	font-family: "Segoe UI", Roboto, Arial, sans-serif;
+	color: var(--ui-color-text-primary);
+	background: var(--ui-color-bg-surface);
+}
+dialog.ui-dialog::backdrop {
+	background: rgba(15, 23, 42, 0.45);
+}
+.ui-dialog form {
+	padding: 18px 20px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.ui-dialog h2 {
+	margin: 0;
+	font-size: 17px;
+}
+.ui-dialog p {
+	margin: 0;
+	font-size: var(--ui-font-size-md);
+	line-height: 1.45;
+	color: var(--ui-color-text-secondary);
+}
+.ui-dialog-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 13px;
+	color: var(--ui-color-text-muted);
+}
+.ui-dialog-field input {
+	height: 34px;
+	padding: 0 10px;
+	font-size: var(--ui-font-size-md);
+	border: 1px solid var(--ui-color-border-input);
+	border-radius: var(--ui-radius-md);
+}
+.ui-dialog-problem {
+	min-height: 16px;
+	font-size: 12px;
+	color: #b91c1c;
+}
+.ui-dialog-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 4px;
+}
+.ui-dialog-buttons button {
+	height: auto;
+	min-height: 34px;
+	padding: 6px 14px;
+}
+.ui-dialog-buttons button.ui-dialog-primary {
+	background: #2563eb;
+	border-color: #2563eb;
+	color: #fff;
+	font-weight: 600;
+}
+.ui-dialog-buttons button.ui-dialog-danger {
+	background: #dc2626;
+	border-color: #dc2626;
+	color: #fff;
+	font-weight: 600;
+}
+.ui-dialog-buttons button:disabled {
+	opacity: 0.45;
+}
+.ui-dialog-buttons button.ui-dialog-left {
+	margin-right: auto;
+}
+
+/* listDialog: a list of items to pick one */
+dialog.ui-dialog.ui-dialog-wide {
+	min-width: min(520px, 94vw);
+	max-width: min(680px, 96vw);
+}
+.ui-dialog-list {
+	display: flex;
+	flex-direction: column;
+	max-height: min(60vh, 460px);
+	overflow-y: auto;
+	border: 1px solid var(--ui-color-border);
+	border-radius: var(--ui-radius-md);
+	padding: 4px;
+}
+.ui-dialog-list-group {
+	padding: 8px 8px 4px;
+	font-size: 12px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--ui-color-text-muted);
+}
+.ui-dialog-list-item {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 32px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--ui-radius-md);
+	background: transparent;
+	text-align: left;
+	font-size: var(--ui-font-size-md);
+	color: var(--ui-color-text-primary);
+	cursor: pointer;
+}
+.ui-dialog-list-item:hover {
+	background: rgba(37, 99, 235, 0.08);
+}
+.ui-dialog-list-item[aria-selected="true"] {
+	background: #2563eb;
+	color: #fff;
+}
+.ui-dialog-list-detail {
+	color: var(--ui-color-text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ui-dialog-list-item[aria-selected="true"] .ui-dialog-list-detail {
+	color: rgba(255, 255, 255, 0.85);
+}
+.ui-dialog-list-empty {
+	padding: 12px;
+	text-align: center;
+}
+
+html[data-theme="dark"] dialog.ui-dialog { filter: invert(0.93) hue-rotate(180deg); }
+html[data-theme="dark"] dialog.ui-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }

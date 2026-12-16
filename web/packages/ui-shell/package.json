@@ -1,0 +1,24 @@
+{
+  "name": "@rto5s/ui-shell",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Application window (title bar, workspace switcher, ribbon, status bar, dialogs, icons) and design system (tokens, base, components, charts) of the web applications of Factory-in-a-Box, sensact, labathome and the rto5s device web apps. Moved from npm-packages/@klaus-liebler/ui-shell into rto5s (2026-12-15).",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "lit": "^3.3.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.7",
+    "happy-dom": "^18.0.1",
+    "lit": "^3.3.2"
+  }
+}

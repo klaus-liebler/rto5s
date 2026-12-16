@@ -2,7 +2,7 @@
 
 `rtos/terminal/terminal.hpp` runs text commands: a line in, lines of text out. It knows no transport. The FCU carries it over a WebSocket (browser terminal); a UART or SSH session could carry it the same way.
 
-The commands are not written by hand in C++. They are described in C# schema files, and the builder library `FirmwareBuilder.Common` (`TerminalCatalog`, in `dotnet_libs/firmware_builder_common`) generates two files from them:
+The commands are not written by hand in C++. They are described in C# schema files, and the builder library `FirmwareBuilder.Common` (`TerminalCatalog`, in `tools/builder/firmware_builder_common`) generates two files from them:
 
 | file | for | content |
 |---|---|---|

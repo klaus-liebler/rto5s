@@ -9,7 +9,8 @@
 Starts a DHCP server (192.168.77.1:67, lease 192.168.77.2 for 20 s), a DNS server
 (:53, pool.ntp.org -> 192.168.77.1) and an SNTP server (:12300) on the host side,
 boots the firmware in Renode connected to the TAP adapter "rtoos-tap", and checks:
-  the DHCP lease and its renewal, the DNS lookup of the SNTP server, ping, mDNS
+  the DHCP lease and its renewal, the DNS lookup of the SNTP server, ping, IPv6 (link-local
+  address after DAD, ping -6 and HTTPS over it), mDNS
   (fcu.local), SNTP, HTTPS (TLS 1.3, certificate + host name against the CA in
   certs/ca.crt), the brotli web app byte-exact, 404/406, the 100 KB blob with
   throughput over a keep-alive connection, the WebSocket upgrade, status messages,
@@ -116,6 +117,19 @@ class Console:
         except (OSError, ValueError):
             pass  # emulator terminated / console closed
 
+    def match(self, pattern: str, timeout: float) -> re.Match | None:
+        """The first console line matching the regular expression `pattern`."""
+        deadline = time.monotonic() + timeout
+        with self.cv:
+            while True:
+                for line in self.lines:
+                    if m := re.search(pattern, line):
+                        return m
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self.cv.wait(left)
+
     def wait_for(self, text: str, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
         with self.cv:
@@ -135,6 +149,13 @@ def tap_present() -> bool:
         return True
     except OSError:
         return False
+
+
+def tap_index() -> int:
+    """Interface index of the TAP adapter: the zone of link-local addresses on it."""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-NetAdapter -Name rtoos-tap).ifIndex"],
+                       capture_output=True, text=True)
+    return int(r.stdout.strip())
 
 
 # The board's Renode script with the TAP network and the MCU the banner names: FCU revisions 1/2
@@ -459,6 +480,27 @@ def tls_connect(ca: Path) -> ssl.SSLSocket:
     return ctx.wrap_socket(raw, server_hostname="fcu.local")
 
 
+def dns_records(m: bytes) -> list[tuple[int, bytes]]:
+    """(type, rdata) of every resource record of a DNS message (answers, authority, additional)."""
+    def skip(pos: int) -> int:
+        while m[pos] != 0:
+            if m[pos] & 0xC0 == 0xC0:
+                return pos + 2
+            pos += 1 + m[pos]
+        return pos + 1
+    _, _, qd, an, ns, ar = struct.unpack(">HHHHHH", m[:12])
+    pos = 12
+    for _ in range(qd):
+        pos = skip(pos) + 4
+    out = []
+    for _ in range(an + ns + ar):
+        pos = skip(pos)
+        rtype, _, _, length = struct.unpack(">HHIH", m[pos:pos + 10])
+        out.append((rtype, m[pos + 10:pos + 10 + length]))
+        pos += 10 + length
+    return out
+
+
 def http_request(sock: ssl.SSLSocket, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
     h = {"Host": "fcu.local", "Accept-Encoding": "gzip, deflate, br"}
     h.update(headers or {})
@@ -620,6 +662,28 @@ def main() -> int:
                            encoding="cp850")
         check("ping with 1472 bytes (full Ethernet frames)", "TTL=" in r.stdout)
 
+        # IPv6 (docs/ipv6.md) with the PC's own stack as the peer: the link-local address the
+        # firmware made (RFC 7217) and announced after DAD, ping (NDP both ways), HTTPS over TCP/IPv6.
+        ll = console.match(r"ipv6: (fe80::[0-9a-f:]+) added", 10)
+        check("IPv6 link-local address after DAD", ll is not None)
+        if ll is not None:
+            index = tap_index()
+            target = f"{ll.group(1)}%{index}"
+            r = subprocess.run(["ping", "-6", "-n", "2", target], capture_output=True, text=True, encoding="cp850")
+            check(f"ping -6 {target}", re.search(r"(Zeit|time)[=<]", r.stdout) is not None, r.stdout.strip()[-80:])
+            try:
+                raw = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+                raw.settimeout(20)
+                raw.connect((ll.group(1), 443, 0, index))
+                ctx = ssl.create_default_context(cafile=str(ca))
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+                ctx.verify_flags |= ssl.VERIFY_X509_STRICT
+                with ctx.wrap_socket(raw, server_hostname="fcu.local") as t6:
+                    status, _, _ = http_request(t6, "/")
+                check("HTTPS over IPv6 (link-local)", status == 200, f"status {status}")
+            except OSError as e:
+                check("HTTPS over IPv6 (link-local)", False, str(e))
+
         q = struct.pack(">HHHHHH", 0x4242, 0, 1, 0, 0, 0) + b"\x03fcu\x05local\x00" + struct.pack(">HH", 1, 1)
         m = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         m.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(HOST_IP))
@@ -630,11 +694,29 @@ def main() -> int:
             m.sendto(q, ("224.0.0.251", 5353))
             try:
                 data, _ = m.recvfrom(512)
-                answer = socket.inet_ntoa(data[-4:])
+                answer = next((socket.inet_ntoa(d) for t, d in dns_records(data) if t == 1), None)
                 break
             except socket.timeout:
                 pass
         check("mDNS fcu.local", answer == DEVICE_IP, f"answer {answer}")
+        if ll:
+            q6 = struct.pack(">HHHHHH", 0x4343, 0, 1, 0, 0, 0) + b"\x03fcu\x05local\x00" + struct.pack(">HH", 28, 1)
+            m6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            m6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, index)
+            m6.bind(("::", 0))
+            m6.settimeout(2)
+            answer6 = None
+            for _ in range(3):
+                m6.sendto(q6, ("ff02::fb", 5353, 0, index))
+                try:
+                    data, _ = m6.recvfrom(512)
+                    answer6 = [socket.inet_ntop(socket.AF_INET6, d) for t, d in dns_records(data) if t == 28]
+                    break
+                except socket.timeout:
+                    pass
+            m6.close()
+            check("mDNS fcu.local AAAA over IPv6 (ff02::fb)", answer6 is not None and ll.group(1) in answer6,
+                  f"answer {answer6}")
         check("SNTP synchronized", console.wait_for("sntp synchronized", 15))
 
         # HTTPS: web app, keep-alive, blob
@@ -798,8 +880,9 @@ def main() -> int:
             ua_reader = opcua_connect(certs)
             # Browse (TranslateBrowsePathsToNodeIds, asyncua's get_child, is not implemented)
             fcu = next(n for n in ua_reader.nodes.objects.get_children() if n.read_browse_name().Name == "FCU")
-            names = sorted(n.read_browse_name().Name for n in fcu.get_children())
-            check("OPC UA None: browse Objects/FCU", "Led" in names and "Uptime" in names, ", ".join(names))
+            # one folder per region of the register schema (apps/net/registers), the variables in it
+            names = sorted(v.read_browse_name().Name for region in fcu.get_children() for v in region.get_children())
+            check("OPC UA None: browse Objects/FCU/<region>", "Led" in names and "Uptime" in names, ", ".join(names))
             uptime = ua_reader.get_node(OPCUA_UPTIME).read_value()
             check("OPC UA None: read Uptime (Modbus input registers 0..1)", uptime > 0, f"uptime {uptime} s")
             try:

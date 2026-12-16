@@ -9,7 +9,7 @@
 // Differences to the Cortex-M4 that matter here:
 // * No FPU: CONTROL.FPCA does not exist (start_first_thread clears it: writing 0 to the
 //   reserved bit is harmless), no CPACR to set (cortex_m startup skips it without __ARM_FP).
-// * NVIC: the STM32F1 implements 4 priority bits like the G4 (RTOS_CM4_PRIO_BITS = 4).
+// * NVIC: the STM32F1 implements 4 priority bits like the G4 (rto5s_config::port::nvic_priority_bits, default 4).
 //
 //   using Port = rtos::port::cm3::Cm3Port;
 //   RTOS_CM3_BIND_KERNEL(kernel)

@@ -1551,7 +1551,7 @@ TEST_F(OpcUaTest, TracesServicesWithTheirFirstNode) {
     const auto e = log.take();
     ASSERT_EQ(e.size(), 3u);
     EXPECT_EQ(e[0].op.code, ua::ns0::ReadRequest);
-    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.peer, rtos::net::IpAddress{peer_ip});
     EXPECT_EQ(e[0].op.object, kLed.numeric);
     EXPECT_EQ(e[0].op.item, std::uint32_t{kLed.namespaceIndex} << 16 | 13);
     EXPECT_EQ(e[0].op.count, 1);

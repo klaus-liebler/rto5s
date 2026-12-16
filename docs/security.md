@@ -18,15 +18,15 @@ The firmware embeds them with `#embed` from a directory given by `--embed-dir`. 
 [tools/make_ca.py](../tools/make_ca.py) creates the two CAs once:
 
 ```
-python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory>           # rtoosCA
-python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory> --rsa     # rtoosOpcUaCA
+python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory>           # rtoosCA3
+python tools/make_ca.py C:\opt\msys64\ucrt64\bin\openssl.exe <directory> --rsa     # rtoosOpcUaCA2
 ```
 
 Their profile:
 
 - **Key:** rtoosCA has ECDSA P-256 with SHA-256, the curve that the device and TLS use anyway, so the TLS chain needs no RSA. It signs the HTTPS certificates and the OPC UA client certificates. rtoosOpcUaCA has RSA-2048 with sha256WithRSAEncryption and signs only the OPC UA application certificates: the OPC Foundation's .NET stack rejects an RSA certificate with an ECDSA signature for Basic256Sha256 (BadCertificatePolicyCheckFailed), and `pathlen:0` leaves no room for an RSA intermediate under rtoosCA. An OPC UA client trusts both: rtoosOpcUaCA for the server, rtoosCA for its own certificate.
 - **Extensions per RFC 5280:** `basicConstraints` critical with `CA:TRUE, pathlen:0`, `keyUsage` critical (keyCertSign, cRLSign), and a Subject Key Identifier. Strict verifiers such as OpenSSL `-x509_strict` and Python 3.13+ accept it.
-- **Name constraints (critical):** the CA signs only names under `.local` and private IPv4 networks (10/8, 172.16/12, 192.168/16). Even with the key, nobody can forge a certificate for a public name.
+- **Name constraints (critical):** the CA signs only names under `.local` and `.fritz.box` (a board's name from a FRITZ!Box's DHCP, since rtoosCA3/rtoosOpcUaCA2, 2026-12-15) and private networks (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fd00::/8, fe80::/10). Even with the key, nobody can forge a certificate for a public name.
 
 The CA key never leaves its location: openssl reads it in place, and only `ca.crt`/`ca.der` are copied into the certificate directory.
 

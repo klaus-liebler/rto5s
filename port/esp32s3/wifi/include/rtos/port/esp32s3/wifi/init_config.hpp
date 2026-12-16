@@ -72,6 +72,10 @@ int esp_wifi_deinit_internal();
 /// the libraries; after esp_wifi_init_internal, as esp_wifi_init does.
 int esp_supplicant_init();
 
+/// The libraries' own log filter (wifi_log_level_t: 0 none .. 5 verbose); esp_wifi_init sets it
+/// from CONFIG_LOG_MAXIMUM_LEVEL, the adapter's log_write filters again with Config::log_level.
+int esp_wifi_internal_set_log_level(int level);
+
 // The libraries' public API (esp_wifi.h) as far as rto5s uses it.
 int esp_wifi_set_mode(int mode);  // wifi_mode_t
 int esp_wifi_start();

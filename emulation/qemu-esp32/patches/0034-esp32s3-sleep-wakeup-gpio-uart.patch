@@ -1,0 +1,305 @@
+esp32s3: light sleep wake-up by GPIO level and UART RX edges, sleep rejection
+
+RTC_CNTL: the GPIO (RTC_GPIO_TRIG_EN) and UART0/1 (RTC_UART0/1_TRIG_EN) wake-up sources in
+WAKEUP_ENA. While the PRO CPU sleeps they are looked at every 100 us of virtual time; one that is
+active wakes it with its bit in SLP_WAKEUP_CAUSE. A source active when SLEEP_EN is set and enabled
+in SLEEP_REJECT_ENA of SLP_REJECT_CONF (0x68) rejects the sleep: SLP_REJECT in INT_RAW, the source
+in SLP_REJECT_CAUSE (0x128). GPIO: a pad with GPIO_PINn_WAKEUP_ENABLE at the level its INT_TYPE
+names (4 low, 5 high). UART: UART_SLEEP_CONF.ACTIVE_THRESHOLD (0x38) stored, the RX line's rising
+edges counted per received 8N1 frame; ACTIVE_THRESHOLD + 3 of them wake. The count starts over
+when a sleep ends.
+
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -31,8 +31,13 @@
+  * (RTC_TIMER_TRIG_EN, bit 3), whose alarm is SLP_TIMER0/1 (0x04/0x08, MAIN_TIMER_ALARM_EN [16] of
+  * SLP_TIMER1) in RTC_SLOW ticks of the RTC time (TIME_UPDATE). At the alarm the CPU runs again,
+  * SLP_WAKEUP [0] is set in INT_RAW and the timer bit in SLP_WAKEUP_CAUSE (0x130); an alarm already
+- * past wakes at once. Not modelled: the other wake-up sources, sleep rejection (never), deep sleep,
+- * what powering down domains would lose (light sleep keeps everything here).
++ * past wakes at once. The GPIO and UART sources (RTC_GPIO_TRIG_EN 2, RTC_UART0/1_TRIG_EN 6/7: a
++ * pad at its wake-up level, ACTIVE_THRESHOLD + 3 RX rising edges; the SoC answers) are looked at
++ * every 100 us of virtual time while asleep and wake the CPU with their bit as the cause. One
++ * already active when SLEEP_EN is set and enabled in SLEEP_REJECT_ENA [29:12] of SLP_REJECT_CONF
++ * (0x68) rejects the sleep: SLP_REJECT [1] in INT_RAW, the source in SLP_REJECT_CAUSE (0x128), the
++ * CPU runs on. Not modelled: the other wake-up sources, what powering down domains would lose
++ * (light sleep keeps everything here).
+  *
+  * Touch sensor (rto5s): a software start (TOUCH_START_EN [15] of TOUCH_CTRL2 rising) measures the
+  * channels of TOUCH_SCAN_PAD_MAP [24:10] of TOUCH_SCAN_CTRL at once: a pad that the GPIO matrix
+@@ -83,11 +88,48 @@
+                     NANOSECONDS_PER_SECOND);
+ }
+ 
++#define WAKE_POLL_NS 100000
++
++static void esp32s3_rtc_end_sleep(Esp32s3RtcCntlState *s, uint32_t cause)
++{
++    timer_del(&s->sleep_timer);
++    timer_del(&s->wake_poll_timer);
++    s->slp_reject_conf = 0;
++    s->reject_cause = 0;
++    timer_del(&s->wake_poll_timer);
++    if (s->wake_clear) {
++        s->wake_clear(s->wake_opaque);
++    }
++    s->light_sleep = false;
++    s->wakeup_cause = cause;
++}
++
++static uint32_t esp32s3_rtc_wake_active(Esp32s3RtcCntlState *s, uint32_t triggers)
++{
++    triggers &= BIT(2) | BIT(6) | BIT(7);
++    return triggers && s->wake_sources ? s->wake_sources(s->wake_opaque, triggers) : 0;
++}
++
++static void esp32s3_rtc_wake_poll(void *opaque)
++{
++    Esp32s3RtcCntlState *s = opaque;
++    const uint32_t active = esp32s3_rtc_wake_active(s, s->wakeup_state >> 15);
++    if (!s->light_sleep) {
++        return;
++    }
++    if (active) {
++        esp32s3_rtc_end_sleep(s, active);
++        s->touch_int_raw |= SLP_WAKEUP_INT;
++        esp32s3_rtc_update_cpu_stall(s);
++        return;
++    }
++    timer_mod(&s->wake_poll_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + WAKE_POLL_NS);
++}
++
+ static void esp32s3_rtc_wake(void *opaque)
+ {
+     Esp32s3RtcCntlState *s = opaque;
+-    s->light_sleep = false;
+-    s->wakeup_cause = RTC_TIMER_TRIG_EN;
++    esp32s3_rtc_end_sleep(s, RTC_TIMER_TRIG_EN);
+     s->touch_int_raw |= SLP_WAKEUP_INT;
+     if (s->deep_sleep) {
+         /* the digital part was off: it starts from reset, the cause says why (rtc_sleep.c: "in
+@@ -104,6 +146,15 @@
+ static void esp32s3_rtc_sleep(Esp32s3RtcCntlState *s)
+ {
+     const uint32_t ena = s->wakeup_state >> 15;
++    const uint32_t rejecting = esp32s3_rtc_wake_active(s, ena & (s->slp_reject_conf >> 12));
++    if (rejecting && !(s->dig_pwc & BIT(31))) {
++        s->reject_cause = rejecting;
++        s->touch_int_raw |= SLP_REJECT_INT;
++        if (s->wake_clear) {
++            s->wake_clear(s->wake_opaque);
++        }
++        return;
++    }
+     s->light_sleep = true;
+     s->deep_sleep = (s->dig_pwc & BIT(31)) != 0;
+     esp32s3_rtc_update_cpu_stall(s);
+@@ -114,6 +165,9 @@
+         timer_mod(&s->sleep_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                                    (int64_t)muldiv64(ticks, NANOSECONDS_PER_SECOND, s->rtc_slowclk_freq));
+     }
++    if (!s->deep_sleep && (ena & (BIT(2) | BIT(6) | BIT(7)))) {
++        esp32s3_rtc_wake_poll(s);   /* a source active already wakes at once, else every 100 us */
++    }
+ }
+ 
+ /* ---- ULP-RISC-V (rto5s) --------------------------------------------------------------------------
+@@ -345,6 +399,12 @@
+     if (addr == 0x130) {        /* RTC_CNTL_SLP_WAKEUP_CAUSE (inside the touch block's range) */
+         return s->wakeup_cause;
+     }
++    if (addr == 0x128) {        /* RTC_CNTL_SLP_REJECT_CAUSE (inside the touch block's range) */
++        return s->reject_cause;
++    }
++    if (addr == 0x68) {         /* RTC_CNTL_SLP_REJECT_CONF */
++        return s->slp_reject_conf;
++    }
+     if (addr == 0x134) {        /* RTC_CNTL_ULP_CP_TIMER_1, inside the touch block's range */
+         return s->ulp_cp_timer_1;
+     }
+@@ -437,6 +497,13 @@
+         s->ulp_cp_timer_1 = (uint32_t)value;
+         return;
+     }
++    if (addr == 0x68) {         /* RTC_CNTL_SLP_REJECT_CONF */
++        s->slp_reject_conf = (uint32_t)value;
++        return;
++    }
++    if (addr == 0x128) {        /* SLP_REJECT_CAUSE: read only */
++        return;
++    }
+     if (addr >= ESP32S3_RTC_CNTL_TOUCH_FIRST && addr < ESP32S3_RTC_CNTL_TOUCH_FIRST + 4 * ESP32S3_RTC_CNTL_TOUCH_COUNT) {
+         const bool start = addr == 0x10C && (value & BIT(15)) && !(TOUCH_REG(addr) & BIT(15));
+         TOUCH_REG(addr) = (uint32_t)value;
+@@ -677,6 +744,7 @@
+ 
+     timer_init_ns(&s->wdt_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wdt_expired, s);
+     timer_init_ns(&s->sleep_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake, s);
++    timer_init_ns(&s->wake_poll_timer, QEMU_CLOCK_VIRTUAL, esp32s3_rtc_wake_poll, s);
+     timer_init_ns(&s->ulp_timer, QEMU_CLOCK_VIRTUAL, esp32s3_ulp_timer_expired, s);
+     s->rtc_slowclk = ESP32_SLOW_CLK_RC;
+     s->rtc_fastclk = ESP32_FAST_CLK_8M;
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -110,6 +110,15 @@
+     bool deep_sleep;            /* asleep with the digital part powered down: both cores stalled */
+     bool deep_sleep_wake;       /* the reset that ends a deep sleep: the RTC keeps its state */
+     QEMUTimer sleep_timer;
++    /* rto5s: the GPIO and UART wake-up sources. The SoC answers which of `triggers` (WAKEUP_ENA
++     * bits: GPIO 2, UART0 6, UART1 7) are active now; `clear` after a sleep ended. SLP_REJECT_CONF
++     * and SLP_REJECT_CAUSE; the poll timer that looks at the sources while the CPU sleeps */
++    uint32_t (*wake_sources)(void *opaque, uint32_t triggers);
++    void (*wake_clear)(void *opaque);
++    void *wake_opaque;
++    uint32_t slp_reject_conf;
++    uint32_t reject_cause;
++    QEMUTimer wake_poll_timer;
+     /* ULP-RISC-V (rto5s): ULP_CP_TIMER, ULP_CP_CTRL, COCPU_CTRL, ULP_CP_TIMER_1 and the ULP timer;
+      * the coprocessor itself is an RV32IM interpreter that runs a wake-up to its halt at once */
+     uint32_t ulp_cp_timer;
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -203,6 +203,18 @@
+     return s->status & ena;
+ }
+ 
++bool esp32s3_gpio_wake_active(const ESP32S3GPIOState *s)
++{
++    for (unsigned n = 0; n < ESP32S3_GPIO_PADS; ++n) {
++        const uint32_t pin = s->pin[n];
++        const unsigned type = (pin >> 7) & 7;
++        if ((pin & BIT(10)) && (type == 4 || type == 5) && esp32s3_gpio_pad_level(s, n) == (type == 5)) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ void esp32s3_gpio_outputs_changed(ESP32S3GPIOState *s)
+ {
+     esp32s3_gpio_update(s);
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -62,6 +62,9 @@
+ /* The level the matrix gives input signal `sig` now (from a pad through SIG_IN_SEL, a constant,
+  * inverted with IN_INV_SEL); without SIG_IN_SEL (the IO_MUX path, not modelled) low */
+ bool esp32s3_gpio_signal_in_level(const ESP32S3GPIOState *s, unsigned sig);
++/* rto5s: a pad with GPIO_PINn_WAKEUP_ENABLE [10] is at the level its INT_TYPE [9:7] names (4 low,
++ * 5 high): the light sleep's GPIO wake-up source (RTC_GPIO_TRIG_EN) is active */
++bool esp32s3_gpio_wake_active(const ESP32S3GPIOState *s);
+ /* A peripheral's output signals changed (an LCD_CAM bus cycle): the pads and inputs follow at once */
+ void esp32s3_gpio_outputs_changed(ESP32S3GPIOState *s);
+ 
+--- a/hw/char/esp32s3_uart.c
++++ b/hw/char/esp32s3_uart.c
+@@ -35,6 +35,10 @@
+         r = s->conf1;
+         break;
+ 
++    case 0x38:  /* UART_SLEEP_CONF (rto5s) */
++        r = s->sleep_conf;
++        break;
++
+     default:
+         r = class->parent_uart_read(opaque, addr, size);
+         break;
+@@ -43,8 +47,23 @@
+     return r;
+ }
+ 
++bool esp32s3_uart_wake_active(const ESP32S3UARTState *s)
++{
++    return s->rx_edges >= (s->sleep_conf & 0x3FF) + 3;
++}
++
++void esp32s3_uart_wake_clear(ESP32S3UARTState *s)
++{
++    s->rx_edges = 0;
++}
++
+ void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte)
+ {
++    /* the frame's rising edges: start bit 0, data LSB first, stop bit 1 (8N1) */
++    const unsigned frame = 0x200u | (unsigned)byte << 1;
++    for (int i = 0; i < 9; ++i) {
++        s->rx_edges += !((frame >> i) & 1) && ((frame >> (i + 1)) & 1);
++    }
+     if (s->rx_divert && s->rx_divert(s->rx_divert_opaque, s, byte)) {
+         return;
+     }
+@@ -104,6 +123,10 @@
+             }
+             break;
+ 
++        case 0x38:  /* UART_SLEEP_CONF (rto5s): ACTIVE_THRESHOLD [9:0] */
++            s->sleep_conf = (uint32_t)value & 0x3FF;
++            break;
++
+         case A_ESP32S3_UART_MEM_CONF:
+             s->parent.rx_tout_thres = FIELD_EX32(value, ESP32S3_UART_MEM_CONF, RX_TOUT_THRHD);
+             break;
+--- a/include/hw/char/esp32s3_uart.h
++++ b/include/hw/char/esp32s3_uart.h
+@@ -32,10 +32,18 @@
+     /* rto5s: a received byte taken before the RX FIFO (UHCI moving it to GDMA): true if taken */
+     bool (*rx_divert)(void *opaque, ESP32S3UARTState *uart, uint8_t byte);
+     void *rx_divert_opaque;
++    /* rto5s: UART_SLEEP_CONF (0x38) and the RX line's rising edges since the last light sleep
++     * ended: ACTIVE_THRESHOLD + 3 of them are the UART's light sleep wake-up source */
++    uint32_t sleep_conf;
++    uint32_t rx_edges;
+ };
+ 
+ /* A byte arrives at the receiver (from the loopback or through the GPIO matrix) */
+ void esp32s3_uart_rx_byte(ESP32S3UARTState *s, uint8_t byte);
++/* rto5s: the RX line had ACTIVE_THRESHOLD + 3 rising edges (the UART's light sleep wake-up) */
++bool esp32s3_uart_wake_active(const ESP32S3UARTState *s);
++/* A light sleep ended: the edge count starts over */
++void esp32s3_uart_wake_clear(ESP32S3UARTState *s);
+ /* A byte to send, as if written to UART_FIFO (loopback, GPIO matrix or character device) */
+ void esp32s3_uart_tx_byte(ESP32S3UARTState *s, uint8_t byte);
+ 
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -598,6 +598,31 @@
+     return true;
+ }
+ 
++/* rto5s: the light sleep's GPIO and UART wake-up sources for RTC_CNTL (WAKEUP_ENA bits: GPIO 2,
++ * UART0 6, UART1 7) */
++static uint32_t esp32s3_wake_sources(void *opaque, uint32_t triggers)
++{
++    Esp32s3SocState *s = opaque;
++    uint32_t active = 0;
++    if ((triggers & BIT(2)) && esp32s3_gpio_wake_active(&s->gpio)) {
++        active |= BIT(2);
++    }
++    for (int i = 0; i < 2; ++i) {
++        if ((triggers & BIT(6 + i)) && esp32s3_uart_wake_active(&s->uart[i])) {
++            active |= BIT(6 + i);
++        }
++    }
++    return active;
++}
++
++static void esp32s3_wake_clear(void *opaque)
++{
++    Esp32s3SocState *s = opaque;
++    for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
++        esp32s3_uart_wake_clear(&s->uart[i]);
++    }
++}
++
+ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
+ {
+     Esp32s3SocState *s = ESP32S3_SOC(dev);
+@@ -654,6 +679,9 @@
+ 
+     s->rtc_cntl.touch_pad_driven = esp32s3_touch_pad_driven;
+     s->rtc_cntl.touch_opaque = s;
++    s->rtc_cntl.wake_sources = esp32s3_wake_sources;
++    s->rtc_cntl.wake_clear = esp32s3_wake_clear;
++    s->rtc_cntl.wake_opaque = s;
+     qdev_realize(DEVICE(&s->rtc_cntl), &s->rtc_bus, &error_fatal);
+     esp32s3_soc_add_periph_device(sys_mem, &s->rtc_cntl, DR_REG_RTCCNTL_BASE);
+ 

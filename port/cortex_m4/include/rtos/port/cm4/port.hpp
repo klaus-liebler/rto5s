@@ -18,21 +18,18 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/app_config.hpp"
 #include "rtos/kernel/port.hpp"
 #include "rtos/port/cortex_m/core.hpp"
 #include "rtos/port/cortex_m/cycle_counter.hpp"
 #include "rtos/port/cortex_m/registers.hpp"
 
-#ifndef RTOS_CM4_PRIO_BITS
-#define RTOS_CM4_PRIO_BITS 4  // STM32G4: 16 NVIC priority levels
-#endif
-#ifndef RTOS_CM4_KERNEL_PRIORITY
-#define RTOS_CM4_KERNEL_PRIORITY 5  // ISRs with priority 0..4 are never masked
-#endif
 
 extern "C" {
 /// Initial PSP of the first thread, consumed by SVC_Handler.
 extern std::uint32_t rtos_port_start_sp;
+/// Starts the first thread (port.cpp); never returns.
+[[noreturn]] void rtos_port_start_first_thread(void* sp) noexcept;
 }
 
 namespace rtos::port::cm4 {
@@ -42,7 +39,7 @@ using namespace cortex_m;
 
 /// No lazy FP stacking: Arm erratum 776924 (ES0431 2.1.2, VDIV/VSQRT and very short ISRs), see
 /// cortex_m/core.hpp.
-using Core = cortex_m::CoreServices<RTOS_CM4_PRIO_BITS, RTOS_CM4_KERNEL_PRIORITY, /*LazyFpStacking*/ false>;
+using Core = cortex_m::CoreServices<config::port::nvic_priority_bits, config::port::kernel_interrupt_priority, /*LazyFpStacking*/ false>;
 inline constexpr std::uint32_t kernel_basepri = Core::kernel_basepri;
 inline constexpr std::uint32_t lowest_priority = Core::lowest_priority;
 
@@ -52,7 +49,7 @@ struct Cm4Port : Core {
     static constexpr std::size_t min_stack_bytes = 256;
 
     /// `limit` is unused: ARMv7-M has no stack limit register.
-    static void start_first_thread(void* sp, std::uintptr_t limit) noexcept;
+    static void start_first_thread(void* sp, std::uintptr_t /*limit*/) noexcept { rtos_port_start_first_thread(sp); }
 };
 
 static_assert(rtos::CpuPort<Cm4Port>);

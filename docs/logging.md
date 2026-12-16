@@ -61,6 +61,35 @@ A network reader (e.g. a WebSocket log mirror) is a service in the network threa
 
 Readers: the console (a low-priority thread) and the SSH log terminal ([Networking](networking.md#ssh-log-terminal)), which shows the journal to every connected `ssh` client.
 
+## printf, puts and stderr
+
+On the target, `printf`, `vprintf`, `puts`, `putchar` and everything else that writes to stdout
+or stderr (`fprintf(stderr, ...)`, `fputs`, `fwrite`) end up in the journal, so existing code
+prints without changes ([stdio.hpp](../include/rtos/log/stdio.hpp), hooked in by each port's
+start-up through [stdio_retarget.hpp](../include/rtos/log/stdio_retarget.hpp)):
+
+```cpp
+printf("adc %d\n", raw);          // INF stdout  adc 1234
+fprintf(stderr, "no ack\n");      // WRN stderr  no ack
+```
+
+- Text is collected into lines: `printf("a"); printf("b\n")` is one record `ab`. A line longer
+  than 160 characters is cut into several records.
+- stdout records have the level Info, stderr records Warn; the file name is `stdout`/`stderr`.
+  The level filter applies, and without a sink the text is dropped.
+- No lock: one context owns the line buffer at a time. A thread or kernel-aware ISR that prints
+  while another one is in the middle of a line does not wait; its lines go out as records of
+  their own. Zero-latency ISRs must not print (as for `RTOS_LOG_*`).
+- `printf` formats on the caller's stack like `RTOS_LOG_*` and never touches the C library's
+  FILE buffers. `fprintf(stdout/stderr, ...)` does go through them: it links the library's FILE
+  layer (about 9 KB) and writes character by character, because the buffer allocation fails
+  without a heap. Prefer `printf`/`RTOS_LOG_*`.
+- newlib-nano prints no floating point (`%f`); print integers with a unit (`%ld mV`) or use
+  `ui::Text` with `Fixed`.
+- Host builds keep the C library's printf (the console of the PC).
+
+The self-test checks it on every chip ("printf/fprintf(stderr) into the log journal").
+
 ## Tests
 
 [log_test.cpp](../tests/log_test.cpp): formatting and record data, level filter, cut texts, lost records of a slow reader, independent cursors, blocks, the listener, the console format.

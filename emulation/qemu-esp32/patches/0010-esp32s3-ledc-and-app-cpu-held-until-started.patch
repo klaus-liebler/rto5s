@@ -1,0 +1,615 @@
+ESP32-S3: LEDC model; the APP CPU held until the firmware starts it.
+
+LEDC (hw/misc/esp32s3_ledc.c, at 0x60019000): the four low-speed timers count in virtual time from
+the clock LEDC_CONF selects (divider in 1/256, resolution, pause, reset, PARA_UP), the eight
+channels' hpoint/duty take effect at the start of the next period, and their output signals
+(LEDC_LS_SIG_OUT0..7) drive pads through the GPIO matrix, which now asks the SoC for the level of
+a peripheral output signal and samples it when GPIO_IN is read. Not modelled: the duty fade, the
+overflow counter, the interrupts.
+
+APP CPU: SYSTEM_CORE_1_CONTROL_0 (RUNSTALL, CLKGATE_EN, RESETING; reset value: in reset, clock
+off) holds core 1 as on the chip; releasing RESETING restarts it at its reset vector. Before, core
+1 ran the ROM from power-on, and under -icount its instructions took ~88 % of the virtual time:
+the PRO CPU ran in bursts of ~65 us per millisecond (a PWM sampled from the firmware showed the
+same duty for 25 % and 75 %).
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -40,6 +40,11 @@
+     uint32_t iomux_pin_ctrl;
+ 
+     qemu_irq pad_out[ESP32S3_GPIO_PADS];
++
++    /* The level of peripheral output signal `sig` (FUNCn_OUT_SEL = sig) now, set by the SoC for
++     * the peripherals that model one (LEDC); others are low */
++    bool (*signal_level)(void *opaque, unsigned sig);
++    void *signal_opaque;
+ } ESP32S3GPIOState;
+ 
+ /* The pad that drives output signal `sig` (FUNCn_OUT_SEL = sig, IO_MUX function GPIO, output
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -11,7 +11,9 @@
+  * function), pull-up/pull-down and the input enable (FUN_IE: without it the matrix reads 0),
+  * external drive through the "pad-in" lines, and the pad interrupts (GPIO_PINn: INT_TYPE
+  * rising/falling/any/low/high level, INT_ENA bit 0 = this CPU) on the source GPIO_INTR.
+- * Not modelled: peripheral signals through the matrix (FUNCn_IN_SEL_CFG is stored only),
++ * Peripheral output signals drive a pad where the SoC gives their level (signal_level: LEDC),
++ * sampled when GPIO_IN is read; others are low.
++ * Not modelled: peripheral input signals through the matrix (FUNCn_IN_SEL_CFG is stored only),
+  * drive strength, the glitch filter, sleep modes. Registers keep 0 after reset except
+  * FUNCn_OUT_SEL_CFG (256, as in gpio_reg.h); IO_MUX's per-pad reset values are not reproduced.
+  *
+@@ -86,7 +88,9 @@
+ {
+     if (esp32s3_gpio_pad_drives(s, n)) {
+         const uint32_t cfg = s->func_out[n];
+-        bool level = (cfg & GPIO_FUNC_OUT_SEL_M) == GPIO_FUNC_OUT_SIMPLE ? (s->out >> n & 1) : false;
++        const unsigned sig = cfg & GPIO_FUNC_OUT_SEL_M;
++        bool level = sig == GPIO_FUNC_OUT_SIMPLE ? (s->out >> n & 1)
++                     : s->signal_level ? s->signal_level(s->signal_opaque, sig) : false;
+         return (cfg & GPIO_FUNC_OUT_INV) ? !level : level;
+     }
+     if (s->ext_driven >> n & 1) {
+@@ -173,8 +177,8 @@
+     case A_GPIO_ENABLE:     return (uint32_t)s->enable;
+     case A_GPIO_ENABLE1:    return (uint32_t)(s->enable >> 32);
+     case A_GPIO_STRAP_S3:   return parent->strap_mode;
+-    case A_GPIO_IN:         return (uint32_t)s->in;
+-    case A_GPIO_IN1:        return (uint32_t)(s->in >> 32);
++    case A_GPIO_IN:         esp32s3_gpio_update(s); return (uint32_t)s->in;
++    case A_GPIO_IN1:        esp32s3_gpio_update(s); return (uint32_t)(s->in >> 32);
+     case A_GPIO_STATUS:     return (uint32_t)s->status;
+     case A_GPIO_STATUS1:    return (uint32_t)(s->status >> 32);
+     case A_GPIO_PCPU_INT:   return (uint32_t)esp32s3_gpio_cpu_int(s);
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -166,6 +166,7 @@
+   'esp32c3_jtag.c',
+   'esp32s3_rtc_cntl.c',
+   'esp32s3_rng.c',
++  'esp32s3_ledc.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -48,6 +48,7 @@
+ #include "hw/misc/esp32s3_cache.h"
+ #include "hw/char/esp32s3_uart.h"
+ #include "hw/misc/esp32s3_rng.h"
++#include "hw/misc/esp32s3_ledc.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -142,6 +143,8 @@
+     ESP32S3UARTState uart[ESP32S3_UART_COUNT];
+     ESP32S3GPIOState gpio;
+     Esp32s3RngState rng;
++    Esp32s3LedcState ledc;
++    bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+     Esp32s3RtcCntlState rtc_cntl;
+@@ -247,8 +250,42 @@
+     s->requested_reset = 0;
+ }
+ 
++/* A core runs unless the RTC controller stalls it (RTC_CNTL_SW_CPU_STALL) or, the APP CPU, its
++ * SYSTEM_CORE_1_CONTROL_0 holds it (clock off, in reset, RUNSTALL: the state after reset): the
++ * APP CPU must not execute the ROM on its own (under -icount its instructions take the PRO CPU's
++ * virtual time) */
+ static void esp32s3_cpu_stall(void* opaque, int n, int level)
+ {
++    Esp32s3SocState *s = ESP32S3_SOC(opaque);
++    if (n >= MACHINE(qdev_get_machine())->smp.cpus) {
++        return;
++    }
++    bool stall = s->rtc_cntl.cpu_stall_state[n];
++    if (n == 1) {
++        stall = stall || s->core1_held;
++    }
++    if (stall != s->cpu[n].env.runstall) {
++        xtensa_runstall(&s->cpu[n].env, stall);
++    }
++}
++
++/* SYSTEM_CORE_1_CONTROL_0.RESETING released: the APP CPU starts from its reset vector (only it,
++ * unlike a system reset request) */
++static void esp32s3_core1_reset(void* opaque, int n, int level)
++{
++    Esp32s3SocState *s = ESP32S3_SOC(opaque);
++    if (level && ESP32S3_CPU_COUNT > 1 && MACHINE(qdev_get_machine())->smp.cpus > 1) {
++        xtensa_select_static_vectors(&s->cpu[1].env, s->rtc_cntl.stat_vector_sel[1]);
++        remove_cpu_watchpoints(&s->cpu[1]);
++        cpu_reset(CPU(&s->cpu[1]));
++    }
++}
++
++static void esp32s3_core1_stall(void* opaque, int n, int level)
++{
++    Esp32s3SocState *s = ESP32S3_SOC(opaque);
++    s->core1_held = level;
++    esp32s3_cpu_stall(opaque, 1, level);
+ }
+ 
+ static void esp32s3_clk_update(void* opaque, int n, int level)
+@@ -355,6 +392,16 @@
+ }
+ 
+ 
++/* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7 */
++static bool esp32s3_signal_level(void *opaque, unsigned sig)
++{
++    Esp32s3SocState *s = opaque;
++    if (sig >= ESP32S3_LEDC_SIG_OUT0 && sig < ESP32S3_LEDC_SIG_OUT0 + ESP32S3_LEDC_CHANNELS) {
++        return esp32s3_ledc_signal_level(&s->ledc, sig - ESP32S3_LEDC_SIG_OUT0);
++    }
++    return false;
++}
++
+ /* UART TX through the GPIO matrix (gpio_sig_map.h: U<n>TXD_OUT_IDX = U<n>RXD_IN_IDX = 12 + 3n): the
+  * byte goes, at once and without the bit timing, to every receiver whose RX signal the matrix
+  * takes from the pad that carries the TX signal. Not modelled: the pad levels of a peripheral
+@@ -593,6 +640,8 @@
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_dig_reset,  ESP32S3_RTC_DIG_RESET_GPIO, 1);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_reset,  ESP32S3_RTC_CPU_RESET_GPIO, ESP32S3_CPU_COUNT);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_stall,  ESP32S3_RTC_CPU_STALL_GPIO, ESP32S3_CPU_COUNT);
++    qdev_init_gpio_in_named(DEVICE(s), esp32s3_core1_stall, ESP32S3_CLOCK_CORE1_STALL_GPIO, 1);
++    qdev_init_gpio_in_named(DEVICE(s), esp32s3_core1_reset, ESP32S3_CLOCK_CORE1_RESET_GPIO, 1);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_clk_update, ESP32S3_RTC_CLK_UPDATE_GPIO, 1);
+ 
+     object_initialize_child(obj, "twai", &s->twai, TYPE_ESP32S3_TWAI);
+@@ -686,6 +735,7 @@
+     object_initialize_child(OBJECT(ss), "jtag", &ss->jtag, TYPE_ESP32C3_JTAG);
+     object_initialize_child(OBJECT(ss), "gpio", &ss->gpio, TYPE_ESP32S3_GPIO);
+     object_initialize_child(OBJECT(ss), "rng", &ss->rng, TYPE_ESP32S3_RNG);
++    object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32S3_LEDC);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -767,6 +817,15 @@
+     /* System clock realization */
+     {
+         sysbus_realize(SYS_BUS_DEVICE(&ss->clock), &error_fatal);
++        qdev_connect_gpio_out_named(DEVICE(&ss->clock), ESP32S3_CLOCK_CORE1_STALL_GPIO, 0,
++                                    qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_CLOCK_CORE1_STALL_GPIO, 0));
++        qdev_connect_gpio_out_named(DEVICE(&ss->clock), ESP32S3_CLOCK_CORE1_RESET_GPIO, 0,
++                                    qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_CLOCK_CORE1_RESET_GPIO, 0));
++        /* after power-on the APP CPU is held (the clock device's reset value) */
++        ss->core1_held = true;
++        if (machine->smp.cpus > 1) {
++            xtensa_runstall(&ss->cpu[1].env, true);
++        }
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->clock), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_SYSTEM_BASE, mr, 0);
+         /* Connect the IRQ lines to the interrupt matrix */
+@@ -819,6 +878,8 @@
+ 
+     /* GPIO realization */
+     {
++        ss->gpio.signal_level = esp32s3_signal_level;
++        ss->gpio.signal_opaque = ss;
+         sysbus_realize(SYS_BUS_DEVICE(&ss->gpio), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+@@ -832,6 +893,8 @@
+     {
+         qdev_realize(DEVICE(&ss->rng), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->rng, ESP32S3_RNG_BASE);
++        qdev_realize(DEVICE(&ss->ledc), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->ledc, ESP32S3_LEDC_BASE);
+ 
+     }
+ 
+--- a/hw/xtensa/esp32s3_clk.c
++++ b/hw/xtensa/esp32s3_clk.c
+@@ -90,12 +90,28 @@
+     return s->sys_ext_dev_enc_dec_ctrl;
+ }
+ 
++/* system_reg.h: SYSTEM_CORE_1_CONTROL_0_REG's fields (esp32s3_clk_defs.h names the register only) */
++FIELD(SYSTEM_CORE_1_CONTROL_0_REG, RUNSTALL, 0, 1)
++FIELD(SYSTEM_CORE_1_CONTROL_0_REG, CLKGATE_EN, 1, 1)
++FIELD(SYSTEM_CORE_1_CONTROL_0_REG, RESETING, 2, 1)
++
++static void esp32s3_clock_update_core1(ESP32S3ClockState *s)
++{
++    const bool run = FIELD_EX32(s->core1_ctrl, SYSTEM_CORE_1_CONTROL_0_REG, CLKGATE_EN) &&
++                     !FIELD_EX32(s->core1_ctrl, SYSTEM_CORE_1_CONTROL_0_REG, RUNSTALL) &&
++                     !FIELD_EX32(s->core1_ctrl, SYSTEM_CORE_1_CONTROL_0_REG, RESETING);
++    qemu_set_irq(s->core1_stall, !run);
++}
++
+ static uint64_t esp32s3_clock_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     ESP32S3ClockState *s = ESP32S3_CLOCK(opaque);
+     uint64_t r = 0;
+ 
+     switch(addr) {
++        case A_SYSTEM_CORE_1_CONTROL_0_REG:
++            r = s->core1_ctrl;
++            break;
+         case A_SYSTEM_CORE_1_CONTROL_1_REG:
+                 r = s->app_cpu_addr;
+             break;
+@@ -129,6 +145,15 @@
+     ESP32S3ClockState *s = ESP32S3_CLOCK(opaque);
+ 
+     switch(addr) {
++        case A_SYSTEM_CORE_1_CONTROL_0_REG: {
++            const bool was_reset = FIELD_EX32(s->core1_ctrl, SYSTEM_CORE_1_CONTROL_0_REG, RESETING);
++            s->core1_ctrl = (uint32_t)value & 7;
++            if (was_reset && !FIELD_EX32(s->core1_ctrl, SYSTEM_CORE_1_CONTROL_0_REG, RESETING)) {
++                qemu_irq_pulse(s->core1_reset);
++            }
++            esp32s3_clock_update_core1(s);
++            break;
++        }
+         case A_SYSTEM_CORE_1_CONTROL_1_REG:
+                 s->app_cpu_addr = (uint32_t)value;
+             break;
+@@ -180,6 +205,9 @@
+ 
+     esp32s3_clock_update_cpu(s);
+ 
++    s->core1_ctrl = R_SYSTEM_CORE_1_CONTROL_0_REG_RESETING_MASK;
++    esp32s3_clock_update_core1(s);
++
+     /* Initialize the IRQs */
+     s->levels = 0;
+     for (int i = 0 ; i < ESP32S3_SYSTEM_CPU_INTR_COUNT; i++) {
+@@ -210,6 +238,8 @@
+     for (uint64_t i = 0; i < ESP32S3_SYSTEM_CPU_INTR_COUNT; i++) {
+         sysbus_init_irq(sbd, &s->irqs[i]);
+     }
++    qdev_init_gpio_out_named(DEVICE(obj), &s->core1_stall, ESP32S3_CLOCK_CORE1_STALL_GPIO, 1);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->core1_reset, ESP32S3_CLOCK_CORE1_RESET_GPIO, 1);
+ }
+ 
+ static void esp32s3_clock_class_init(ObjectClass *klass, void *data)
+--- a/include/hw/xtensa/esp32s3_clk.h
++++ b/include/hw/xtensa/esp32s3_clk.h
+@@ -21,6 +21,8 @@
+ 
+ 
+ #define ESP32S3_SYSTEM_CPU_INTR_COUNT   4
++#define ESP32S3_CLOCK_CORE1_STALL_GPIO  "core1-stall"
++#define ESP32S3_CLOCK_CORE1_RESET_GPIO  "core1-reset"
+ 
+ /**
+  * Value for SYSTEM_SOC_CLK_SEL
+@@ -64,6 +66,11 @@
+     uint32_t levels;
+     
+     uint32_t app_cpu_addr;
++    /* SYSTEM_CORE_1_CONTROL_0: the APP CPU runs only with its clock on, out of reset and not
++     * stalled (reset value: held in reset, clock off) */
++    uint32_t core1_ctrl;
++    qemu_irq core1_stall;       /* "core1-stall": level */
++    qemu_irq core1_reset;       /* "core1-reset": pulse when RESETING goes 1 -> 0 */
+     
+     uint32_t sys_ext_dev_enc_dec_ctrl;
+ } ESP32S3ClockState;
+--- /dev/null
++++ b/include/hw/misc/esp32s3_ledc.h
+@@ -0,0 +1,52 @@
++/*
++ * ESP32-S3 LEDC (PWM): timers counting in virtual time, channel levels for the GPIO matrix
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/hw.h"
++
++#define TYPE_ESP32S3_LEDC "misc.esp32s3.ledc"
++#define ESP32S3_LEDC(obj) OBJECT_CHECK(Esp32s3LedcState, (obj), TYPE_ESP32S3_LEDC)
++
++#define ESP32S3_LEDC_BASE       0x60019000
++#define ESP32S3_LEDC_TIMERS     4
++#define ESP32S3_LEDC_CHANNELS   8
++#define ESP32S3_LEDC_SIG_OUT0   73      /* gpio_sig_map.h LEDC_LS_SIG_OUT0_IDX .. OUT7 = 80 */
++
++typedef struct Esp32s3LedcTimer {
++    uint32_t conf;          /* LSTIMERn_CONF as last written (without the self-clearing bits) */
++    uint32_t div;           /* in effect: divider in 1/256, resolution bits */
++    uint32_t bits;
++    bool paused;
++    int64_t start_ns;       /* virtual time at which the counter was 0 (running) */
++    uint64_t paused_ticks;  /* the count while paused */
++} Esp32s3LedcTimer;
++
++typedef struct Esp32s3LedcChannel {
++    uint32_t conf0, hpoint, duty, conf1;
++    /* in effect after the period in which the update was latched (CONF0.PARA_UP) */
++    uint32_t act_hpoint, act_duty;      /* duty without the 4 fraction bits */
++    uint32_t pend_hpoint, pend_duty;
++    bool pending;
++    uint64_t pend_period;               /* the period index of the timer at the latch */
++    bool out_en, act_out_en;
++} Esp32s3LedcChannel;
++
++typedef struct Esp32s3LedcState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    uint32_t conf;          /* LEDC_CONF */
++    uint32_t int_ena;
++    Esp32s3LedcTimer timer[ESP32S3_LEDC_TIMERS];
++    Esp32s3LedcChannel channel[ESP32S3_LEDC_CHANNELS];
++} Esp32s3LedcState;
++
++/* The level of output signal LEDC_LS_SIG_OUT<channel> now */
++bool esp32s3_ledc_signal_level(Esp32s3LedcState *s, unsigned channel);
+--- /dev/null
++++ b/hw/misc/esp32s3_ledc.c
+@@ -0,0 +1,265 @@
++/*
++ * ESP32-S3 LEDC (PWM)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * The registers as ESP-IDF v6.0 describes them (components/soc/esp32s3/register/soc/ledc_reg.h;
++ * esp_hal_ledc/esp32s3/include/hal/ledc_ll.h). Modelled: the four low-speed timers (LSTIMERn_CONF:
++ * resolution [3:0], divider in 1/256 [21:4], pause, reset (held while set), PARA_UP latches divider and resolution)
++ * counting in virtual time from the LEDC clock that LEDC_CONF.APB_CLK_SEL selects (APB 80 MHz, RC_FAST
++ * 17.5 MHz, XTAL 40 MHz), LSTIMERn_VALUE; the eight channels (timer select, output enable, idle
++ * level, hpoint, duty): CONF0.PARA_UP latches hpoint/duty/output enable, which take effect at the
++ * start of the timer's next period (DUTY_R reads the duty in effect). A channel's output signal is
++ * high while the counter is in [hpoint, hpoint + duty) and goes to the GPIO matrix
++ * (esp32s3_ledc_signal_level), which samples it when the firmware reads GPIO_IN.
++ * Not modelled: the duty fade (CONF1 steps), the overflow counter, the interrupts (INT_RAW reads
++ * 0), a pad edge interrupt on a PWM edge (the matrix samples only on a read).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_ledc.h"
++
++#define A_CH_CONF0      0x00
++#define A_CH_HPOINT     0x04
++#define A_CH_DUTY       0x08
++#define A_CH_CONF1      0x0C
++#define A_CH_DUTY_R     0x10
++#define CH_STRIDE       0x14
++#define A_TIMER_CONF    0xA0
++#define A_TIMER_VALUE   0xA4
++#define TIMER_STRIDE    0x08
++#define A_INT_RAW       0xC0
++#define A_INT_ST        0xC4
++#define A_INT_ENA       0xC8
++#define A_INT_CLR       0xCC
++#define A_CONF          0xD0
++#define A_DATE          0xFC
++
++#define CH_TIMER_SEL_M  0x3
++#define CH_SIG_OUT_EN   BIT(2)
++#define CH_IDLE_LV      BIT(3)
++#define CH_PARA_UP      BIT(4)
++#define CH_OVF_CNT_RST  BIT(16)
++
++#define TIM_RES_M       0xF
++#define TIM_DIV_S       4
++#define TIM_DIV_M       0x3FFFF
++#define TIM_PAUSE       BIT(22)
++#define TIM_RST         BIT(23)
++#define TIM_PARA_UP     BIT(25)
++
++static uint64_t esp32s3_ledc_clock_hz(const Esp32s3LedcState *s)
++{
++    switch (s->conf & 3) {
++    case 1: return 80000000;    /* APB */
++    case 2: return 17500000;    /* RC_FAST */
++    case 3: return 40000000;    /* XTAL */
++    default: return 0;
++    }
++}
++
++/* Timer ticks since the counter was 0 */
++static uint64_t esp32s3_ledc_ticks(const Esp32s3LedcState *s, const Esp32s3LedcTimer *t)
++{
++    const uint64_t hz = esp32s3_ledc_clock_hz(s);
++    if (t->paused || t->div < 256 || hz == 0) {
++        return t->paused_ticks;
++    }
++    const int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - t->start_ns;
++    /* ticks = ns * hz * 256 / (div * 1e9), in 128 bits (muldiv64 takes 32-bit factors) */
++    return t->paused_ticks + (uint64_t)((unsigned __int128)ns * hz * 256 / ((unsigned __int128)t->div * 1000000000ULL));
++}
++
++static void esp32s3_ledc_restart(Esp32s3LedcState *s, Esp32s3LedcTimer *t, uint64_t ticks)
++{
++    t->paused_ticks = ticks;
++    t->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++}
++
++/* A latched channel update takes effect once its timer has started a new period */
++static void esp32s3_ledc_channel_sync(Esp32s3LedcState *s, Esp32s3LedcChannel *c)
++{
++    if (!c->pending) {
++        return;
++    }
++    const Esp32s3LedcTimer *t = &s->timer[c->conf0 & CH_TIMER_SEL_M];
++    const uint64_t period = esp32s3_ledc_ticks(s, t) >> t->bits;
++    if (period > c->pend_period || t->paused) {
++        c->act_hpoint = c->pend_hpoint;
++        c->act_duty = c->pend_duty;
++        c->act_out_en = c->out_en;
++        c->pending = false;
++    }
++}
++
++bool esp32s3_ledc_signal_level(Esp32s3LedcState *s, unsigned channel)
++{
++    Esp32s3LedcChannel *c = &s->channel[channel];
++    esp32s3_ledc_channel_sync(s, c);
++    if (!c->act_out_en) {
++        return c->conf0 & CH_IDLE_LV;
++    }
++    const Esp32s3LedcTimer *t = &s->timer[c->conf0 & CH_TIMER_SEL_M];
++    const uint64_t period = 1ULL << t->bits;
++    const uint64_t cnt = esp32s3_ledc_ticks(s, t) & (period - 1);
++    const uint64_t from = c->act_hpoint, to = from + c->act_duty;
++    return (cnt >= from && cnt < to) || (to > period && cnt < to - period);
++}
++
++static uint64_t esp32s3_ledc_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3LedcState *s = ESP32S3_LEDC(opaque);
++    if (addr < A_TIMER_CONF) {
++        Esp32s3LedcChannel *c = &s->channel[addr / CH_STRIDE];
++        esp32s3_ledc_channel_sync(s, c);
++        switch (addr % CH_STRIDE) {
++        case A_CH_CONF0:    return c->conf0 & ~CH_PARA_UP;
++        case A_CH_HPOINT:   return c->hpoint;
++        case A_CH_DUTY:     return c->duty;
++        case A_CH_CONF1:    return c->conf1 & ~BIT(31);
++        case A_CH_DUTY_R:   return c->act_duty << 4;
++        }
++    }
++    if (addr < A_INT_RAW) {
++        Esp32s3LedcTimer *t = &s->timer[(addr - A_TIMER_CONF) / TIMER_STRIDE];
++        if ((addr - A_TIMER_CONF) % TIMER_STRIDE == 0) {
++            return t->conf;
++        }
++        return esp32s3_ledc_ticks(s, t) & ((1ULL << t->bits) - 1);
++    }
++    switch (addr) {
++    case A_INT_ENA: return s->int_ena;
++    case A_CONF:    return s->conf;
++    case A_DATE:    return 0x19072601;
++    default:        return 0;
++    }
++}
++
++static void esp32s3_ledc_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3LedcState *s = ESP32S3_LEDC(opaque);
++    const uint32_t v = (uint32_t)value;
++    if (addr < A_TIMER_CONF) {
++        Esp32s3LedcChannel *c = &s->channel[addr / CH_STRIDE];
++        esp32s3_ledc_channel_sync(s, c);
++        switch (addr % CH_STRIDE) {
++        case A_CH_CONF0:
++            c->conf0 = v & ~(CH_PARA_UP | CH_OVF_CNT_RST);
++            if (v & CH_PARA_UP) {
++                const Esp32s3LedcTimer *t = &s->timer[v & CH_TIMER_SEL_M];
++                c->pend_hpoint = c->hpoint;
++                c->pend_duty = c->duty >> 4;
++                c->out_en = v & CH_SIG_OUT_EN;
++                c->pend_period = esp32s3_ledc_ticks(s, t) >> t->bits;
++                c->pending = true;
++                if (!c->act_out_en) {
++                    /* a channel that was off starts at once (its first period has begun) */
++                    c->act_hpoint = c->pend_hpoint;
++                    c->act_duty = c->pend_duty;
++                    c->act_out_en = c->out_en;
++                    c->pending = false;
++                }
++            }
++            break;
++        case A_CH_HPOINT:   c->hpoint = v & 0x3FFF; break;
++        case A_CH_DUTY:     c->duty = v & 0x7FFFF; break;
++        case A_CH_CONF1:    c->conf1 = v; break;
++        default: break;
++        }
++        return;
++    }
++    if (addr < A_INT_RAW) {
++        Esp32s3LedcTimer *t = &s->timer[(addr - A_TIMER_CONF) / TIMER_STRIDE];
++        if ((addr - A_TIMER_CONF) % TIMER_STRIDE != 0) {
++            return;
++        }
++        uint64_t ticks = esp32s3_ledc_ticks(s, t);
++        t->conf = v & ~TIM_PARA_UP;
++        if (v & TIM_PARA_UP) {
++            /* the counter's position within the period is kept across a new divider */
++            const uint32_t bits = v & TIM_RES_M;
++            t->div = (v >> TIM_DIV_S) & TIM_DIV_M;
++            t->bits = bits;
++        }
++        if (v & TIM_RST) {
++            ticks = 0;
++        }
++        t->paused = v & (TIM_PAUSE | TIM_RST);  /* held in reset: the counter stays 0 */
++        esp32s3_ledc_restart(s, t, ticks);
++        return;
++    }
++    switch (addr) {
++    case A_INT_ENA: s->int_ena = v; break;
++    case A_CONF: {
++        /* a new LEDC clock: every timer keeps its count */
++        uint64_t ticks[ESP32S3_LEDC_TIMERS];
++        for (int i = 0; i < ESP32S3_LEDC_TIMERS; ++i) {
++            ticks[i] = esp32s3_ledc_ticks(s, &s->timer[i]);
++        }
++        s->conf = v & (BIT(31) | 3);
++        for (int i = 0; i < ESP32S3_LEDC_TIMERS; ++i) {
++            esp32s3_ledc_restart(s, &s->timer[i], ticks[i]);
++        }
++        break;
++    }
++    default: break;
++    }
++}
++
++static const MemoryRegionOps esp32s3_ledc_ops = {
++    .read = esp32s3_ledc_read,
++    .write = esp32s3_ledc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_ledc_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3LedcState *s = ESP32S3_LEDC(obj);
++    s->conf = 0;
++    s->int_ena = 0;
++    memset(s->timer, 0, sizeof(s->timer));
++    memset(s->channel, 0, sizeof(s->channel));
++    for (int i = 0; i < ESP32S3_LEDC_TIMERS; ++i) {
++        s->timer[i].conf = TIM_RST;     /* reset value: held in reset */
++        s->timer[i].paused = true;
++    }
++}
++
++static void esp32s3_ledc_init(Object *obj)
++{
++    Esp32s3LedcState *s = ESP32S3_LEDC(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_ledc_ops, s, TYPE_ESP32S3_LEDC, 0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++}
++
++static void esp32s3_ledc_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_ledc_reset_hold;
++}
++
++static const TypeInfo esp32s3_ledc_info = {
++    .name = TYPE_ESP32S3_LEDC,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3LedcState),
++    .instance_init = esp32s3_ledc_init,
++    .class_init = esp32s3_ledc_class_init,
++};
++
++static void esp32s3_ledc_register_types(void)
++{
++    type_register_static(&esp32s3_ledc_info);
++}
++
++type_init(esp32s3_ledc_register_types)

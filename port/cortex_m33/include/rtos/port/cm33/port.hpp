@@ -16,26 +16,23 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/app_config.hpp"
 #include "rtos/kernel/port.hpp"
 #include "rtos/port/cm33/cycle_counter.hpp"
 #include "rtos/port/cm33/registers.hpp"
 #include "rtos/port/cortex_m/core.hpp"
 
-#ifndef RTOS_CM33_PRIO_BITS
-#define RTOS_CM33_PRIO_BITS 4  // STM32H5: 16 NVIC priority levels
-#endif
-#ifndef RTOS_CM33_KERNEL_PRIORITY
-#define RTOS_CM33_KERNEL_PRIORITY 5  // ISRs with priority 0..4 are never masked
-#endif
 
 extern "C" {
 /// {initial PSP, PSPLIM} of the first thread, consumed by SVC_Handler.
 extern std::uint32_t rtos_port_start_ctx[2];
+/// Starts the first thread (port.cpp); never returns.
+[[noreturn]] void rtos_port_start_first_thread(void* sp, std::uintptr_t limit) noexcept;
 }
 
 namespace rtos::port::cm33 {
 
-using Core = cortex_m::CoreServices<RTOS_CM33_PRIO_BITS, RTOS_CM33_KERNEL_PRIORITY>;
+using Core = cortex_m::CoreServices<config::port::nvic_priority_bits, config::port::kernel_interrupt_priority>;
 inline constexpr std::uint32_t kernel_basepri = Core::kernel_basepri;
 inline constexpr std::uint32_t lowest_priority = Core::lowest_priority;
 
@@ -44,7 +41,7 @@ struct Cm33Port : Core {
     /// + s16-s31 64 B = 204 B worst case per switch, plus margin for the entry call.
     static constexpr std::size_t min_stack_bytes = 256;
 
-    static void start_first_thread(void* sp, std::uintptr_t limit) noexcept;
+    static void start_first_thread(void* sp, std::uintptr_t limit) noexcept { rtos_port_start_first_thread(sp, limit); }
 };
 
 static_assert(rtos::CpuPort<Cm33Port>);

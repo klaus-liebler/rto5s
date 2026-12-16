@@ -1,0 +1,103 @@
+esp32s3: RTC_CNTL deep sleep
+
+SLEEP_EN with DIG_PWC.DG_WRAP_PD_EN set (rtc_sleep_init with deep_slp) stalls both cores;
+the RTC timer alarm then resets the system with reset cause DEEPSLEEP_RESET (5), as the
+chip does when the digital part powers up again. The RTC timer and the wake-up cause
+survive that reset (the RTC domain stays powered); RTC memories are RAM regions and keep
+their contents across QEMU's system reset anyway. DIG_PWC is stored.
+
+--- a/hw/misc/esp32s3_rtc_cntl.c
++++ b/hw/misc/esp32s3_rtc_cntl.c
+@@ -88,6 +88,15 @@
+     s->light_sleep = false;
+     s->wakeup_cause = RTC_TIMER_TRIG_EN;
+     s->touch_int_raw |= SLP_WAKEUP_INT;
++    if (s->deep_sleep) {
++        /* the digital part was off: it starts from reset, the cause says why (rtc_sleep.c: "in
++         * deep sleep mode, we never get here") */
++        s->deep_sleep = false;
++        s->deep_sleep_wake = true;
++        s->reset_cause[0] = ESP32_DEEPSLEEP_RESET;
++        s->reset_cause[1] = ESP32_DEEPSLEEP_RESET;
++        qemu_irq_pulse(s->dig_reset_req);
++    }
+     esp32s3_rtc_update_cpu_stall(s);
+ }
+ 
+@@ -95,6 +104,7 @@
+ {
+     const uint32_t ena = s->wakeup_state >> 15;
+     s->light_sleep = true;
++    s->deep_sleep = (s->dig_pwc & BIT(31)) != 0;
+     esp32s3_rtc_update_cpu_stall(s);
+     if ((ena & RTC_TIMER_TRIG_EN) && (s->slp_timer[1] & BIT(16))) {
+         const uint64_t alarm = (uint64_t)(s->slp_timer[1] & 0xFFFF) << 32 | s->slp_timer[0];
+@@ -160,6 +170,9 @@
+     if (addr == 0x3C) {
+         return s->wakeup_state;
+     }
++    if (addr == 0x90) {         /* RTC_CNTL_DIG_PWC */
++        return s->dig_pwc;
++    }
+     if (addr >= 0x98 && addr <= 0xA8) {
+         return s->wdt_config[(addr - 0x98) / 4];
+     }
+@@ -238,6 +251,10 @@
+         s->wakeup_state = (uint32_t)value;
+         return;
+     }
++    if (addr == 0x90) {
++        s->dig_pwc = (uint32_t)value;
++        return;
++    }
+     if (addr == 0x18) {         /* RTC_CNTL_STATE0: SLEEP_EN [31] */
+         if ((value & BIT(31)) && !s->light_sleep) {
+             esp32s3_rtc_sleep(s);
+@@ -342,7 +359,7 @@
+     const uint32_t stall_magic_val = 0x86;
+ 
+     s->cpu_stall_state[0] = procpu_stall == stall_magic_val || s->light_sleep;
+-    s->cpu_stall_state[1] = appcpu_stall == stall_magic_val;
++    s->cpu_stall_state[1] = appcpu_stall == stall_magic_val || s->deep_sleep;
+ 
+     qemu_set_irq(s->cpu_stall_req[0], s->cpu_stall_state[0]);
+     qemu_set_irq(s->cpu_stall_req[1], s->cpu_stall_state[1]);
+@@ -367,6 +384,15 @@
+ {
+     Esp32s3RtcCntlState *s = ESP32S3_RTC_CNTL(obj);
+ 
++    /* the reset at the end of a deep sleep: the RTC domain was powered, its timer and wake-up
++     * cause stay */
++    const bool keep = s->deep_sleep_wake;
++    const int64_t time_base_ns = s->time_base_ns;
++    const uint32_t wakeup_cause = s->wakeup_cause;
++    s->deep_sleep_wake = false;
++    s->deep_sleep = false;
++    s->dig_pwc = 0x00545010;            /* DIG_PWC reset value (rtc_cntl_reg.h) */
++
+     s->time_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     memset(s->touch_regs, 0, sizeof(s->touch_regs));
+     TOUCH_REG(0x108) = 0x10000100;      /* TOUCH_CTRL1: MEAS_NUM 0x1000, SLEEP_CYCLES 0x100 */
+@@ -389,6 +415,10 @@
+     s->wakeup_state = 0xC << 15;        /* WAKEUP_ENA reset value 0b1100 (rtc_cntl_reg.h) */
+     s->wakeup_cause = 0;
+     s->light_sleep = false;
++    if (keep) {
++        s->time_base_ns = time_base_ns;
++        s->wakeup_cause = wakeup_cause;
++    }
+     s->touch_meas_done = false;
+     memset(s->touch_data, 0, sizeof(s->touch_data));
+ }
+--- a/include/hw/misc/esp32s3_rtc_cntl.h
++++ b/include/hw/misc/esp32s3_rtc_cntl.h
+@@ -106,6 +106,9 @@
+     uint32_t wakeup_state;
+     uint32_t wakeup_cause;
+     bool light_sleep;
++    uint32_t dig_pwc;           /* RTC_CNTL_DIG_PWC: DG_WRAP_PD_EN [31] makes SLEEP_EN a deep sleep */
++    bool deep_sleep;            /* asleep with the digital part powered down: both cores stalled */
++    bool deep_sleep_wake;       /* the reset that ends a deep sleep: the RTC keeps its state */
+     QEMUTimer sleep_timer;
+ } Esp32s3RtcCntlState;
+ 

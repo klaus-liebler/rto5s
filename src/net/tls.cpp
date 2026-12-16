@@ -62,7 +62,8 @@ bool TlsServerContext::initialize_library(EntropySource entropy, SecondsSource s
 const TlsStats& TlsServerContext::stats() noexcept { return g_stats; }
 
 TlsInitResult TlsServerContext::init(std::span<std::byte> memory, const TlsCredentials& credentials,
-                                     int max_sessions, const TlsPoolLayout& layout) noexcept {
+                                     int max_sessions, const TlsPoolLayout& layout,
+                                     TlsKeyExchange key_exchange) noexcept {
     WOLFSSL_CTX* ctx = nullptr;
     if (layout.sizes.empty()) {
         last_error_ = wolfSSL_CTX_load_static_memory(&ctx, wolfTLSv1_3_server_method_ex,
@@ -96,9 +97,10 @@ TlsInitResult TlsServerContext::init(std::span<std::byte> memory, const TlsCrede
     if (wolfSSL_GetGlobalHeapHint() == nullptr) {
         wolfSSL_SetGlobalHeapHint(wolfSSL_CTX_GetHeap(ctx, nullptr));
     }
-    // X25519 first (browsers send a key share for it), P-256 as fallback.
+    // X25519 first (browsers send a key share for it), P-256 as fallback; or P-256 only
     int groups[] = {WOLFSSL_ECC_X25519, WOLFSSL_ECC_SECP256R1};
-    if ((last_error_ = wolfSSL_CTX_set_groups(ctx, groups, 2)) != WOLFSSL_SUCCESS) {
+    const bool p256_only = key_exchange == TlsKeyExchange::P256Only;
+    if ((last_error_ = wolfSSL_CTX_set_groups(ctx, groups + (p256_only ? 1 : 0), p256_only ? 1 : 2)) != WOLFSSL_SUCCESS) {
         return TlsInitResult::Groups;
     }
     if ((last_error_ = wolfSSL_CTX_set_cipher_list(ctx, "TLS13-CHACHA20-POLY1305-SHA256:TLS13-AES128-GCM-SHA256")) != WOLFSSL_SUCCESS) {

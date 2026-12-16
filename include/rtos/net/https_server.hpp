@@ -34,6 +34,18 @@
 // upgrades get 401, after the Origin check. Cross-origin POSTs are refused like the upgrade
 // (Origin must match Host when present): no login CSRF from another site.
 //
+// Uploads (optional, set_upload()): a POST under the upload prefix ("/upload/") whose body is
+// larger than the request buffer (a firmware image, an update file) streams to the application's
+// UploadHandler: begin() decides on the head (authorization, size), data() gets the body in pieces
+// as it arrives, end() answers. Background work: one step reads at most upload_quantum_bytes (the
+// handler may write flash in data()); a refusal answers at once and closes the connection (the
+// rest of the body is never read). Other requests with such a body get 413.
+//
+// Plain HTTP: start() also listens on port 80 and answers every request there with a
+// redirect to https:// on the same host and path (HttpRedirectServer, http_redirect.hpp):
+// always on, so the stack needs a listener and a connection for it next to the HTTPS
+// sessions (Cfg::tcp_listeners, tcp_connections).
+//
 // No heap: sessions are a fixed table; wolfSSL allocates from the TLS context's
 // static pool.
 #pragma once
@@ -51,6 +63,7 @@
 #include "rtos/time.hpp"
 #include "rtos/net/activity.hpp"
 #include "rtos/net/http.hpp"
+#include "rtos/net/http_redirect.hpp"
 #include "rtos/net/tcp.hpp"
 #include "rtos/net/tcp_server.hpp"
 #include "rtos/net/tls.hpp"
@@ -79,6 +92,7 @@ struct HttpsServerConfig {
     std::size_t inline_response_max = 1024;        ///< larger bodies are background work
     std::size_t bulk_quantum_bytes = 2048;         ///< body bytes (one record) per step
     std::uint8_t max_handshakes = 2;               ///< concurrent TLS handshakes
+    std::size_t upload_quantum_bytes = 4096;       ///< upload body bytes per step
 };
 
 template <class Stack, std::size_t MaxSessions = 4, std::size_t MaxMessage = 512, std::size_t TxQueue = 4>
@@ -105,7 +119,7 @@ public:
         std::string_view query;  ///< after '?', may be empty
         std::string_view body;
         const Request* http = nullptr;  ///< headers (Cookie, ...)
-        Ipv4Address peer{};
+        IpAddress peer{};
         InterfaceId interface = any_interface;  ///< where the connection came in
         [[nodiscard]] std::optional<std::string_view> header(std::string_view name) const noexcept {
             return http != nullptr ? http->header(name) : std::nullopt;
@@ -152,11 +166,26 @@ public:
         bool (*authorize_upgrade)(void* context, const ApiRequest& request) noexcept = nullptr;
     };
 
+    /// Streamed request bodies (uploads). The ApiRequest of begin() has an empty body.
+    struct UploadHandler {
+        void* context = nullptr;
+        std::string_view prefix = "/upload/";
+        /// The head of a POST under `prefix` with `length` body bytes: true takes the body; false
+        /// refuses it with `response` (401, 413 ...).
+        bool (*begin)(void* context, const ApiRequest& request, std::uint64_t length, ApiResponse& response) noexcept = nullptr;
+        /// The next body bytes, in order. False: stop (fill `response`; the connection closes).
+        bool (*data)(void* context, SessionId id, std::span<const std::byte> bytes, ApiResponse& response) noexcept = nullptr;
+        /// The whole body is in: the answer.
+        void (*end)(void* context, SessionId id, ApiResponse& response) noexcept = nullptr;
+        /// The connection closed or timed out during the body.
+        void (*cancel)(void* context, SessionId id) noexcept = nullptr;
+    };
+
     HttpsServer(Stack& stack, TlsServerContext& tls, std::span<const HttpResource> resources,
                 std::string_view websocket_path, const WebSocketHandler& websocket,
                 const HttpsServerConfig& config = {}) noexcept
         : tcp_(stack), stack_(stack), tls_(tls), resources_(resources), ws_path_(websocket_path), ws_(websocket),
-          config_(config) {
+          config_(config), redirect_(stack) {
         for (std::size_t i = 0; i < MaxSessions; ++i) {
             tcp_.session(static_cast<SessionId>(i)).bind(this, static_cast<SessionId>(i));
         }
@@ -165,19 +194,33 @@ public:
     HttpsServer(const HttpsServer&) = delete;
     HttpsServer& operator=(const HttpsServer&) = delete;
 
-    /// Serve HTTPS on `port` on the interfaces in `on` (default: all).
+    /// Port of the redirect from plain HTTP (always on).
+    static constexpr std::uint16_t http_port = 80;
+
+    /// Serve HTTPS on `port` on the interfaces in `on` (default: all), and the redirect to it on
+    /// http_port. False when either listener could not be set up.
     bool start(std::uint16_t port = 443, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+        redirect_.redirect_to(port);
+        return tcp_.listen(port, on) && redirect_.start(http_port, on);
     }
 
     // ---- NetService ------------------------------------------------------------
-    void service() noexcept { tcp_.service(); }
-    [[nodiscard]] std::uint32_t next_deadline() const noexcept { return tcp_.next_deadline(); }
+    void service() noexcept {
+        tcp_.service();
+        redirect_.service();
+    }
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        return earliest(tcp_.next_deadline(), redirect_.next_deadline());
+    }
+    /// The redirect from plain HTTP (its statistics).
+    [[nodiscard]] const HttpRedirectServer<Stack, 1>& http_redirect() const noexcept { return redirect_; }
     [[nodiscard]] bool background_pending() const noexcept { return tcp_.background_pending(); }
     void background_step() noexcept { tcp_.background_step(); }
 
     /// Route requests under handler.prefix to `handler` (before start()).
     void set_api(const ApiHandler& handler) noexcept { api_ = handler; }
+    /// Stream request bodies under handler.prefix to `handler` (before start()).
+    void set_upload(const UploadHandler& handler) noexcept { upload_ = handler; }
 
     // ---- WebSocket ---------------------------------------------------------------
 
@@ -245,7 +288,7 @@ public:
     }
 
 private:
-    enum class Phase : std::uint8_t { Free, Handshake, Request, Api, Response, WebSocket };
+    enum class Phase : std::uint8_t { Free, Handshake, Request, Api, Upload, Response, WebSocket };
 
     /// A handshake turn became free: let the sessions waiting for one try again.
     /// Every handshake turn is taken and session `except` wants one: the oldest handshake past
@@ -331,6 +374,10 @@ private:
                         ping_sent_ms_ = now;
                         queue_control(ws_opcode::ping, {});
                         break;
+                    case Phase::Upload:  // the client stopped sending the body
+                        ++owner_->timeouts_;
+                        conn_->abort();  // -> closed(): cancel
+                        return;
                     case Phase::Api:
                     case Phase::Response:
                     case Phase::Free: break;
@@ -345,6 +392,7 @@ private:
                     case Phase::Handshake: handshake(); break;
                     case Phase::Request: read_request(); break;
                     case Phase::Api: break;  // background()
+                    case Phase::Upload: break;  // background()
                     case Phase::Response: send_response(); break;
                     case Phase::WebSocket: websocket(now); break;
                     case Phase::Free: return;
@@ -366,6 +414,9 @@ private:
             if (phase_ == Phase::Api && owner_->api_.cancel != nullptr) {
                 owner_->api_.cancel(owner_->api_.context, id_);
             }
+            if (phase_ == Phase::Upload && owner_->upload_.cancel != nullptr) {
+                owner_->upload_.cancel(owner_->upload_.context, id_);
+            }
             end_handshake_turn();
             tls_.reset();
             conn_ = nullptr;
@@ -375,10 +426,11 @@ private:
 
         // ---- BackgroundSession -------------------------------------------------------
         [[nodiscard]] bool background() const noexcept {
-            return !finishing_ && (phase_ == Phase::Handshake || phase_ == Phase::Api || (phase_ == Phase::Response && bulk_));
+            return !finishing_ && (phase_ == Phase::Handshake || phase_ == Phase::Api || phase_ == Phase::Upload ||
+                                   (phase_ == Phase::Response && bulk_));
         }
 
-        bool step(Connection&, std::uint32_t) noexcept {
+        bool step(Connection&, std::uint32_t now) noexcept {
             bool more = false;
             switch (phase_) {
                 case Phase::Handshake:
@@ -394,6 +446,7 @@ private:
                         more = true;  // another unit of the expensive work
                     }
                     break;
+                case Phase::Upload: more = receive_upload(now); break;
                 case Phase::Response: more = send_response(owner_->config_.bulk_quantum_bytes); break;
                 default: break;
             }
@@ -427,6 +480,7 @@ private:
             switch (phase_) {
                 case Phase::Handshake: return last_event_ms_ + cfg.handshake_timeout_ms;
                 case Phase::Request: return finishing_ ? 0 : last_event_ms_ + cfg.keep_alive_timeout_ms;
+                case Phase::Upload: return last_event_ms_ + cfg.keep_alive_timeout_ms;  // body bytes keep it
                 case Phase::WebSocket:
                     return ping_outstanding_ ? ping_sent_ms_ + cfg.ws_pong_timeout_ms
                                              : last_rx_ms_ + cfg.ws_ping_interval_ms;
@@ -556,6 +610,13 @@ private:
                 }
                 state = request().commit(n);
             }
+            if (request().streamable()) {
+                ++owner_->requests_;
+                activity().message(conn_->remote_address(), owner_->stack_.now_ms());
+                ++activity().sent;
+                route_upload();
+                return;
+            }
             if (state != State::Complete) {
                 ++activity().errors;
                 respond_error("400 Bad Request");
@@ -633,6 +694,88 @@ private:
                 return;
             }
             respond_error("404 Not Found");
+        }
+
+        /// A request whose body does not fit the buffer: an upload, or 413.
+        void route_upload() noexcept {
+            const auto& r = request();
+            keep_alive_ = r.keep_alive();
+            std::string_view path = r.target();
+            path = path.substr(0, path.find('?'));
+            const UploadHandler& up = owner_->upload_;
+            if (up.begin == nullptr || r.method() != "POST" || !path.starts_with(up.prefix)) {
+                respond_error("413 Content Too Large");
+                return;
+            }
+            if (!same_origin()) {
+                respond_error("403 Forbidden");
+                return;
+            }
+            api_response_.clear();
+            ApiRequest req = api_request(path);
+            req.body = {};
+            if (!up.begin(up.context, req, r.content_length(), api_response_)) {
+                keep_alive_ = false;  // the body stays unread
+                respond_api();
+                return;
+            }
+            upload_left_ = r.content_length();
+            upload_buffered_ = false;
+            phase_ = Phase::Upload;  // background(): receive_upload() steps
+        }
+
+        /// One step of an upload: at most upload_quantum_bytes body bytes to the handler. True if
+        /// more are waiting.
+        bool receive_upload(std::uint32_t now) noexcept {
+            const UploadHandler& up = owner_->upload_;
+            std::size_t budget = owner_->config_.upload_quantum_bytes;
+            if (!upload_buffered_) {  // what came with the head
+                upload_buffered_ = true;
+                const std::string_view first = request().buffered_body();
+                if (!first.empty() && !upload_deliver(std::as_bytes(std::span(first.data(), first.size())))) {
+                    return false;
+                }
+                budget -= std::min(budget, first.size());
+            }
+            [[indeterminate]] std::array<std::byte, 1024> chunk;
+            while (upload_left_ != 0 && budget != 0) {
+                const std::size_t want = static_cast<std::size_t>(
+                    std::min<std::uint64_t>({chunk.size(), budget, upload_left_}));
+                const std::size_t n = tls_.read(std::span(chunk.data(), want));
+                if (n == 0) {
+                    if (tls_.status() != TlsStatus::Open) {
+                        conn_->abort();  // -> closed(): cancel
+                    }
+                    return false;  // the next segment marks the session ready again
+                }
+                last_event_ms_ = now;
+                if (!upload_deliver(std::span(chunk.data(), n))) {
+                    return false;
+                }
+                budget -= n;
+            }
+            if (upload_left_ != 0) {
+                return true;
+            }
+            api_response_.clear();
+            if (up.end != nullptr) {
+                up.end(up.context, id_, api_response_);
+            }
+            respond_api();  // interactive again: TcpServer pumps the response out
+            return false;
+        }
+
+        /// False: the handler refused (its answer is queued, the connection closes after it).
+        bool upload_deliver(std::span<const std::byte> bytes) noexcept {
+            bytes = bytes.first(static_cast<std::size_t>(std::min<std::uint64_t>(bytes.size(), upload_left_)));
+            upload_left_ -= bytes.size();
+            const UploadHandler& up = owner_->upload_;
+            if (up.data != nullptr && !up.data(up.context, id_, bytes, api_response_)) {
+                keep_alive_ = false;
+                respond_api();
+                return false;
+            }
+            return true;
         }
 
         void upgrade() noexcept {
@@ -915,11 +1058,11 @@ private:
             for (const char c : status.substr(0, 3)) {
                 code = code * 10 + static_cast<std::uint32_t>(c - '0');
             }
-            const bool parsed = request().state() == HttpRequestParser<1536>::State::Complete;
+            const bool parsed = request().state() == HttpRequestParser<1536>::State::Complete || request().streamable();
             const std::string_view target = parsed ? request().target() : std::string_view{};
             owner_->trace_({.error = code >= 400,
                             .interface = conn_->arrival_interface(),
-                            .peer = conn_->remote_address().value,
+                            .peer = conn_->remote_address(),
                             .status = code,
                             .text = target.substr(0, target.find('?')),
                             .detail = parsed ? request().method() : std::string_view{}});
@@ -1001,6 +1144,8 @@ private:
         // response
         std::array<char, 512> header_{};  // room for an API response's Set-Cookie
         ApiResponse api_response_{};       // the API answer: body and cookie until sent
+        std::uint64_t upload_left_ = 0;    // body bytes of an upload still to come
+        bool upload_buffered_ = false;     // the body bytes that came with the head are delivered
         std::size_t header_size_ = 0;
         std::size_t header_sent_ = 0;
         std::span<const std::byte> body_{};
@@ -1030,7 +1175,9 @@ private:
     std::string_view ws_path_;
     WebSocketHandler ws_;
     HttpsServerConfig config_;
+    HttpRedirectServer<Stack, 1> redirect_;
     ApiHandler api_{};
+    UploadHandler upload_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
     trace::Sink trace_{};
     std::uint32_t requests_ = 0;

@@ -1,0 +1,549 @@
+ESP32-S3: RMT model.
+
+hw/misc/esp32s3_rmt.c at 0x60016000 (RAM at +0x800, 48 words per channel), replacing the
+unimplemented device: transmit channels 0..3 send their RAM's symbols at the channel tick in
+virtual time and set TX_END; their level goes to the GPIO matrix. Receive channels 4..7 record a
+transmission that reaches their input through the matrix (level runs in their own ticks, ended by
+the idle threshold with a duration of 0) and set RX_END and MEM_WADDR_EX. Not modelled: carrier,
+filter, wrap/thresholds, loop mode, DMA, input from pads no RMT channel drives.
+
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -167,6 +167,7 @@
+   'esp32s3_rtc_cntl.c',
+   'esp32s3_rng.c',
+   'esp32s3_ledc.c',
++  'esp32s3_rmt.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -50,6 +50,7 @@
+ #include "hw/misc/esp32s3_rng.h"
+ #include "hw/misc/esp32s3_ledc.h"
+ #include "hw/ssi/esp32s3_gpspi.h"
++#include "hw/misc/esp32s3_rmt.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -146,6 +147,7 @@
+     Esp32s3RngState rng;
+     Esp32s3LedcState ledc;
+     Esp32s3GpspiState gpspi2;
++    Esp32s3RmtState rmt;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -394,16 +396,29 @@
+ }
+ 
+ 
+-/* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7 */
++/* Peripheral output signals whose level a model gives to the GPIO matrix: LEDC_LS_SIG_OUT0..7,
++ * RMT_SIG_OUT0..3 */
+ static bool esp32s3_signal_level(void *opaque, unsigned sig)
+ {
+     Esp32s3SocState *s = opaque;
+     if (sig >= ESP32S3_LEDC_SIG_OUT0 && sig < ESP32S3_LEDC_SIG_OUT0 + ESP32S3_LEDC_CHANNELS) {
+         return esp32s3_ledc_signal_level(&s->ledc, sig - ESP32S3_LEDC_SIG_OUT0);
+     }
++    if (sig >= ESP32S3_RMT_SIG0 && sig < ESP32S3_RMT_SIG0 + 4) {
++        return esp32s3_rmt_signal_level(&s->rmt, sig - ESP32S3_RMT_SIG0);
++    }
+     return false;
+ }
+ 
++/* RMT receive channel m's input (RMT_SIG_IN<m>) from the pad that transmit channel n
++ * (RMT_SIG_OUT<n>) drives */
++static bool esp32s3_rmt_route(void *opaque, unsigned m, unsigned n)
++{
++    Esp32s3SocState *s = opaque;
++    const int pad = esp32s3_gpio_signal_pad(&s->gpio, ESP32S3_RMT_SIG0 + n);
++    return pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, ESP32S3_RMT_SIG0 + m, pad);
++}
++
+ /* GPSPI2's MISO (gpio_sig_map.h FSPIQ_IN_IDX 102): from the pad that MOSI (FSPID_OUT_IDX 103)
+  * drives, or a constant pad level */
+ static int esp32s3_gpspi2_miso(void *opaque)
+@@ -700,14 +715,6 @@
+ 
+ // -----------------------------------------------
+ 
+-static void esp32s3_soc_add_unimp_device(MemoryRegion *dest, const char* name, hwaddr dport_base_addr, size_t size)
+-{
+-    create_unimplemented_device(name, dport_base_addr, size);
+-    char * name_apb = g_strdup_printf("%s-apb", name);
+-    create_unimplemented_device(name_apb, dport_base_addr + APB_REG_BASE, size);
+-    g_free(name_apb);
+-}
+-
+ static void esp32s3_machine_init(MachineState *machine)
+ {
+     DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
+@@ -751,6 +758,7 @@
+     object_initialize_child(OBJECT(ss), "rng", &ss->rng, TYPE_ESP32S3_RNG);
+     object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32S3_LEDC);
+     object_initialize_child(OBJECT(ss), "gpspi2", &ss->gpspi2, TYPE_ESP32S3_GPSPI);
++    object_initialize_child(OBJECT(ss), "rmt", &ss->rmt, TYPE_ESP32S3_RMT);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -917,6 +925,12 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->gpspi2, ESP32S3_GPSPI2_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->gpspi2), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_SPI2_INTR_SOURCE));
++        ss->rmt.route = esp32s3_rmt_route;
++        ss->rmt.route_opaque = ss;
++        qdev_realize(DEVICE(&ss->rmt), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->rmt, ESP32S3_RMT_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->rmt), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_RMT_INTR_SOURCE));
+ 
+     }
+ 
+@@ -1008,7 +1022,6 @@
+         memory_region_add_subregion_overlap(sys_mem, esp32s3_memmap[ESP32S3_MEMREGION_FRAMEBUF].base, &ss->rgb.vram, 0);
+     }
+ 
+-    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+ 
+     /* Need MMU initialized prior to ELF loading,
+      * so that ELF gets loaded into virtual addresses
+--- /dev/null
++++ b/include/hw/misc/esp32s3_rmt.h
+@@ -0,0 +1,62 @@
++/*
++ * ESP32-S3 RMT (remote control transceiver)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "qemu/timer.h"
++
++#define TYPE_ESP32S3_RMT "misc.esp32s3.rmt"
++#define ESP32S3_RMT(obj) OBJECT_CHECK(Esp32s3RmtState, (obj), TYPE_ESP32S3_RMT)
++
++#define ESP32S3_RMT_BASE        0x60016000
++#define ESP32S3_RMT_CHANNELS    8           /* 0..3 transmit, 4..7 receive */
++#define ESP32S3_RMT_BLOCK_WORDS 48          /* soc_caps.h SOC_RMT_MEM_WORDS_PER_CHANNEL */
++#define ESP32S3_RMT_SIG0        81          /* gpio_sig_map.h RMT_SIG_OUT0_IDX = RMT_SIG_IN0_IDX */
++#define ESP32S3_RMT_SEGMENTS    (ESP32S3_RMT_CHANNELS * ESP32S3_RMT_BLOCK_WORDS * 2)
++
++typedef struct Esp32s3RmtSegment {
++    bool level;
++    int64_t ns;
++} Esp32s3RmtSegment;
++
++typedef struct Esp32s3RmtState Esp32s3RmtState;
++
++/* Whether receive signal RMT_SIG_IN<rx> comes from the pad that transmit signal RMT_SIG_OUT<tx> drives */
++typedef bool (*Esp32s3RmtRoute)(void *opaque, unsigned rx, unsigned tx);
++
++typedef struct Esp32s3RmtTx {
++    bool busy;
++    int64_t start_ns;
++    unsigned count;
++    Esp32s3RmtSegment seg[ESP32S3_RMT_SEGMENTS];
++    QEMUTimer end;
++} Esp32s3RmtTx;
++
++typedef struct Esp32s3RmtRx {
++    unsigned words;                 /* recorded, written to the block at RX_END */
++    uint32_t data[ESP32S3_RMT_BLOCK_WORDS * 4];
++    QEMUTimer end;
++    bool pending;
++} Esp32s3RmtRx;
++
++struct Esp32s3RmtState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[0x100 / 4];
++    uint32_t mem[ESP32S3_RMT_CHANNELS * ESP32S3_RMT_BLOCK_WORDS];
++    Esp32s3RmtTx tx[4];
++    Esp32s3RmtRx rx[4];
++    Esp32s3RmtRoute route;
++    void *route_opaque;
++};
++
++/* The level of RMT_SIG_OUT<channel> now (the GPIO matrix samples it) */
++bool esp32s3_rmt_signal_level(Esp32s3RmtState *s, unsigned channel);
+--- /dev/null
++++ b/hw/misc/esp32s3_rmt.c
+@@ -0,0 +1,369 @@
++/*
++ * ESP32-S3 RMT (remote control transceiver)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * The registers as ESP-IDF v6.0 describes them (components/soc/esp32s3/register/soc/rmt_reg.h;
++ * esp_hal_rmt/esp32s3/include/hal/rmt_ll.h; RMTMEM at +0x800, 48 words per channel). Modelled:
++ * - transmit channels 0..3: CHnCONF0.TX_START sends the symbols of the channel's RAM (MEM_SIZE
++ *   blocks, no wrap) up to the first duration 0, each part level/duration at the channel's tick
++ *   (group clock APB 80 MHz / (SCLK_DIV_NUM + 1), XTAL 40 MHz or RC_FAST 17.5 MHz, divided by
++ *   DIV_CNT, 0 = 256) in virtual time; then the idle level (IDLE_OUT_EN/LV) and CHn_TX_END.
++ *   TX_STOP ends it at once. The output level goes to the GPIO matrix (esp32s3_rmt_signal_level).
++ * - receive channels 4..7: while RX_EN and the RMT owns the RAM, a transmission that reaches the
++ *   receiver's input (the SoC answers whether RMT_SIG_IN<m> comes from the pad RMT_SIG_OUT<n>
++ *   drives) is recorded as the hardware does: from its first edge, level runs in the receiver's
++ *   ticks, packed two per word, until a level lasts IDLE_THRES ticks (its duration recorded as 0);
++ *   then CHm_RX_END and MEM_WADDR_EX. MEM_WR_RST resets the write address.
++ * - INT_RAW/ST/ENA/CLR and the interrupt line.
++ * Not modelled: carrier modulation and demodulation, the RX filter (every recorded pulse is
++ * longer), continuous/loop mode, wrap with TX_LIM/RX_LIM thresholds, DMA, sync, FIFO access,
++ * receiving a pad that no RMT channel drives.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_rmt.h"
++
++#define A_TX_CONF0(n)   (0x20 + 4 * (n))
++#define A_RX_CONF0(m)   (0x30 + 8 * (m))
++#define A_RX_CONF1(m)   (0x34 + 8 * (m))
++#define A_TX_STATUS(n)  (0x50 + 4 * (n))
++#define A_RX_STATUS(m)  (0x60 + 4 * (m))
++#define A_INT_RAW       0x70
++#define A_INT_ST        0x74
++#define A_INT_ENA       0x78
++#define A_INT_CLR       0x7C
++#define A_SYS_CONF      0xC0
++#define A_DATE          0xCC
++#define A_MEM           0x800
++
++#define TX_START        BIT(0)
++#define TX_WT           (BIT(0) | BIT(1) | BIT(2) | BIT(23) | BIT(24))   /* TX_START, MEM_RD_RST, APB_MEM_RST, AFIFO_RST, CONF_UPDATE */
++#define TX_IDLE_LV      BIT(5)
++#define TX_IDLE_EN      BIT(6)
++#define TX_STOP         BIT(7)
++#define RX_EN           BIT(0)
++#define RX_MEM_WR_RST   BIT(1)
++#define RX_WT           (BIT(1) | BIT(2) | BIT(14) | BIT(15))   /* MEM_WR_RST, APB_MEM_RST, AFIFO_RST, CONF_UPDATE */
++#define RX_MEM_OWNER    BIT(3)
++
++#define R(a)            (s->regs[(a) / 4])
++
++static void esp32s3_rmt_irq(Esp32s3RmtState *s)
++{
++    qemu_set_irq(s->irq, (R(A_INT_RAW) & R(A_INT_ENA)) != 0);
++}
++
++/* One tick of a channel with divider field `div` (0 = 256), in ns (fractional) */
++static double esp32s3_rmt_tick_ns(Esp32s3RmtState *s, uint32_t div)
++{
++    const uint32_t sys = R(A_SYS_CONF);
++    double src;
++    switch ((sys >> 24) & 3) {
++    case 2:  src = 17.5e6; break;
++    case 3:  src = 40e6; break;
++    default: src = 80e6; break;
++    }
++    const double sclk = src / (((sys >> 4) & 0xFF) + 1);
++    return 1e9 * (div == 0 ? 256 : div) / sclk;
++}
++
++static bool esp32s3_rmt_idle_level(Esp32s3RmtState *s, unsigned n)
++{
++    const uint32_t c = R(A_TX_CONF0(n));
++    return (c & TX_IDLE_EN) && (c & TX_IDLE_LV);
++}
++
++bool esp32s3_rmt_signal_level(Esp32s3RmtState *s, unsigned n)
++{
++    if (n >= 4) {
++        return false;
++    }
++    const Esp32s3RmtTx *t = &s->tx[n];
++    if (t->busy) {
++        int64_t at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - t->start_ns;
++        for (unsigned i = 0; i < t->count; ++i) {
++            if (at < t->seg[i].ns) {
++                return t->seg[i].level;
++            }
++            at -= t->seg[i].ns;
++        }
++    }
++    return esp32s3_rmt_idle_level(s, n);
++}
++
++/* What receive channel m records of transmit channel n's segments (see the header comment) */
++static void esp32s3_rmt_record(Esp32s3RmtState *s, unsigned m, unsigned n, int64_t now)
++{
++    Esp32s3RmtRx *r = &s->rx[m];
++    const Esp32s3RmtTx *t = &s->tx[n];
++    const uint32_t conf0 = R(A_RX_CONF0(m));
++    const double tick = esp32s3_rmt_tick_ns(s, conf0 & 0xFF);
++    const uint32_t idle = (conf0 >> 8) & 0x7FFF;
++    const uint32_t capacity = MIN((conf0 >> 24) & 0xF, 4 - m) * ESP32S3_RMT_BLOCK_WORDS * 2;
++    bool level = esp32s3_rmt_idle_level(s, n);  /* the line before the first edge */
++    int64_t at = 0, run_start = -1;
++    uint32_t parts = 0;
++    uint16_t half[ESP32S3_RMT_BLOCK_WORDS * 8];
++    int64_t end_ns = -1;
++
++    /* level runs: merge equal neighbours; the run that started at the last edge continues as idle */
++    for (unsigned i = 0; i <= t->count && end_ns < 0; ++i) {
++        const bool l = i < t->count ? t->seg[i].level : esp32s3_rmt_idle_level(s, n);
++        const int64_t d = i < t->count ? t->seg[i].ns : INT64_MAX / 4;
++        if (l != level) {
++            if (run_start >= 0) {
++                const uint32_t ticks = (uint32_t)MIN((at - run_start) / tick + 0.5, 0x7FFF);
++                if (parts < capacity) {
++                    half[parts++] = ticks | (level ? 0x8000 : 0);
++                }
++            }
++            run_start = at;
++            level = l;
++        }
++        if (run_start >= 0 && (at + d - run_start) / tick >= idle) {
++            /* this run reaches the idle threshold: recorded as duration 0, the end */
++            if (parts < capacity) {
++                half[parts++] = level ? 0x8000 : 0;
++            }
++            end_ns = run_start + (int64_t)(idle * tick);
++        }
++        at += d;
++    }
++    if (end_ns < 0) {
++        return;     /* no edge at all: nothing recorded, no end */
++    }
++    if (parts & 1) {
++        half[parts++] = 0;
++    }
++    r->words = parts / 2;
++    for (unsigned i = 0; i < r->words; ++i) {
++        r->data[i] = half[2 * i] | (uint32_t)half[2 * i + 1] << 16;
++    }
++    r->pending = true;
++    timer_mod(&r->end, now + end_ns);
++}
++
++static void esp32s3_rmt_tx_start(Esp32s3RmtState *s, unsigned n)
++{
++    Esp32s3RmtTx *t = &s->tx[n];
++    const uint32_t conf = R(A_TX_CONF0(n));
++    const double tick = esp32s3_rmt_tick_ns(s, (conf >> 8) & 0xFF);
++    const unsigned blocks = MAX(1, (conf >> 16) & 0xF);
++    const unsigned words = MIN(blocks * ESP32S3_RMT_BLOCK_WORDS,
++                               (ESP32S3_RMT_CHANNELS - n) * ESP32S3_RMT_BLOCK_WORDS);
++    t->count = 0;
++    int64_t total = 0;
++    for (unsigned w = 0; w < words; ++w) {
++        const uint32_t v = s->mem[n * ESP32S3_RMT_BLOCK_WORDS + w];
++        const uint16_t part[2] = { v & 0xFFFF, v >> 16 };
++        bool end = false;
++        for (int p = 0; p < 2; ++p) {
++            const uint32_t d = part[p] & 0x7FFF;
++            if (d == 0) {
++                end = true;
++                break;
++            }
++            const int64_t ns = (int64_t)(d * tick + 0.5);
++            t->seg[t->count++] = (Esp32s3RmtSegment){ .level = part[p] >> 15, .ns = ns };
++            total += ns;
++        }
++        if (end) {
++            break;
++        }
++    }
++    const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    t->start_ns = now;
++    t->busy = true;
++    for (unsigned m = 0; m < 4; ++m) {
++        const uint32_t c1 = R(A_RX_CONF1(m));
++        if ((c1 & RX_EN) && (c1 & RX_MEM_OWNER) && s->route && s->route(s->route_opaque, m, n)) {
++            esp32s3_rmt_record(s, m, n, now);
++        }
++    }
++    timer_mod(&t->end, now + total);
++}
++
++static void esp32s3_rmt_tx_end(Esp32s3RmtState *s, unsigned n)
++{
++    s->tx[n].busy = false;
++    R(A_INT_RAW) |= BIT(n);
++    esp32s3_rmt_irq(s);
++}
++
++static void esp32s3_rmt_rx_end(Esp32s3RmtState *s, unsigned m)
++{
++    Esp32s3RmtRx *r = &s->rx[m];
++    if (!r->pending) {
++        return;
++    }
++    r->pending = false;
++    const unsigned ch = 4 + m;
++    const unsigned limit = (ESP32S3_RMT_CHANNELS - ch) * ESP32S3_RMT_BLOCK_WORDS;
++    const unsigned words = MIN(r->words, limit);
++    memcpy(&s->mem[ch * ESP32S3_RMT_BLOCK_WORDS], r->data, words * 4);
++    const uint32_t waddr = ch * ESP32S3_RMT_BLOCK_WORDS + words;
++    R(A_RX_STATUS(m)) = (R(A_RX_STATUS(m)) & ~0x3FFu) | waddr;
++    R(A_INT_RAW) |= BIT(16 + m);
++    esp32s3_rmt_irq(s);
++}
++
++#define RMT_TIMER_CB(kind, i)                                               \
++    static void esp32s3_rmt_##kind##_cb##i(void *opaque)                    \
++    {                                                                       \
++        esp32s3_rmt_##kind##_end(opaque, i);                                \
++    }
++RMT_TIMER_CB(tx, 0) RMT_TIMER_CB(tx, 1) RMT_TIMER_CB(tx, 2) RMT_TIMER_CB(tx, 3)
++RMT_TIMER_CB(rx, 0) RMT_TIMER_CB(rx, 1) RMT_TIMER_CB(rx, 2) RMT_TIMER_CB(rx, 3)
++
++static uint64_t esp32s3_rmt_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3RmtState *s = ESP32S3_RMT(opaque);
++    if (addr >= A_MEM) {
++        const hwaddr w = (addr - A_MEM) / 4;
++        return w < ARRAY_SIZE(s->mem) ? s->mem[w] : 0;
++    }
++    switch (addr) {
++    case A_INT_ST:  return R(A_INT_RAW) & R(A_INT_ENA);
++    case A_INT_CLR: return 0;
++    default:        return addr < sizeof(s->regs) ? s->regs[addr / 4] : 0;
++    }
++}
++
++static void esp32s3_rmt_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3RmtState *s = ESP32S3_RMT(opaque);
++    const uint32_t v = (uint32_t)value;
++    if (addr >= A_MEM) {
++        const hwaddr w = (addr - A_MEM) / 4;
++        if (w < ARRAY_SIZE(s->mem)) {
++            s->mem[w] = v;
++        }
++        return;
++    }
++    if (addr >= A_TX_CONF0(0) && addr <= A_TX_CONF0(3)) {
++        const unsigned n = (addr - A_TX_CONF0(0)) / 4;
++        R(addr) = v & ~(TX_WT | TX_STOP);
++        if (v & TX_STOP) {
++            timer_del(&s->tx[n].end);
++            s->tx[n].busy = false;
++        } else if (v & TX_START) {
++            esp32s3_rmt_tx_start(s, n);
++        }
++        return;
++    }
++    if (addr >= A_RX_CONF0(0) && addr < A_TX_STATUS(0)) {
++        const unsigned m = (addr - A_RX_CONF0(0)) / 8;
++        if ((addr - A_RX_CONF0(0)) % 8 == 0) {
++            R(addr) = v;
++            return;
++        }
++        R(addr) = v & ~RX_WT;
++        if (v & RX_MEM_WR_RST) {
++            const uint32_t base = (4 + m) * ESP32S3_RMT_BLOCK_WORDS;
++            R(A_RX_STATUS(m)) = (R(A_RX_STATUS(m)) & ~0x3FFu) | base;
++        }
++        if (!(v & RX_EN)) {
++            /* receiving off: a reception in progress is dropped */
++            timer_del(&s->rx[m].end);
++            s->rx[m].pending = false;
++        }
++        return;
++    }
++    switch (addr) {
++    case A_INT_ENA:
++        R(A_INT_ENA) = v;
++        esp32s3_rmt_irq(s);
++        break;
++    case A_INT_CLR:
++        R(A_INT_RAW) &= ~v;
++        esp32s3_rmt_irq(s);
++        break;
++    case A_INT_RAW:
++    case A_INT_ST:
++    case A_TX_STATUS(0) ... A_TX_STATUS(3):
++    case A_RX_STATUS(0) ... A_RX_STATUS(3):
++        break;
++    default:
++        if (addr < sizeof(s->regs)) {
++            s->regs[addr / 4] = v;
++        }
++        break;
++    }
++}
++
++static const MemoryRegionOps esp32s3_rmt_ops = {
++    .read = esp32s3_rmt_read,
++    .write = esp32s3_rmt_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_rmt_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3RmtState *s = ESP32S3_RMT(obj);
++    for (int i = 0; i < 4; ++i) {
++        timer_del(&s->tx[i].end);
++        timer_del(&s->rx[i].end);
++        s->tx[i].busy = false;
++        s->rx[i].pending = false;
++    }
++    memset(s->regs, 0, sizeof(s->regs));
++    for (unsigned n = 0; n < 4; ++n) {
++        R(A_TX_CONF0(n)) = 0x00710200;  /* DIV_CNT 2, MEM_SIZE 1, CARRIER_EFF_EN, CARRIER_EN, CARRIER_OUT_LV */
++    }
++    for (unsigned m = 0; m < 4; ++m) {
++        const uint32_t base = (4 + m) * ESP32S3_RMT_BLOCK_WORDS;
++        R(A_RX_CONF0(m)) = 0x317FFF02;  /* DIV_CNT 2, IDLE_THRES 32767, MEM_SIZE 1, CARRIER_EN, CARRIER_OUT_LV */
++        R(A_RX_CONF1(m)) = 0x1E8;       /* MEM_OWNER (RMT), RX_FILTER_THRES 15 */
++        R(A_RX_STATUS(m)) = base | base << 11;
++    }
++    R(A_SYS_CONF) = 0x05000010;         /* SCLK_DIV_NUM 1, SCLK_SEL APB, SCLK_ACTIVE */
++    R(A_DATE) = 34607489;
++}
++
++static void esp32s3_rmt_init(Object *obj)
++{
++    Esp32s3RmtState *s = ESP32S3_RMT(obj);
++    static QEMUTimerCB *const tx_cb[4] = { esp32s3_rmt_tx_cb0, esp32s3_rmt_tx_cb1, esp32s3_rmt_tx_cb2, esp32s3_rmt_tx_cb3 };
++    static QEMUTimerCB *const rx_cb[4] = { esp32s3_rmt_rx_cb0, esp32s3_rmt_rx_cb1, esp32s3_rmt_rx_cb2, esp32s3_rmt_rx_cb3 };
++    memory_region_init_io(&s->iomem, obj, &esp32s3_rmt_ops, s, TYPE_ESP32S3_RMT, 0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    for (int i = 0; i < 4; ++i) {
++        timer_init_ns(&s->tx[i].end, QEMU_CLOCK_VIRTUAL, tx_cb[i], s);
++        timer_init_ns(&s->rx[i].end, QEMU_CLOCK_VIRTUAL, rx_cb[i], s);
++    }
++}
++
++static void esp32s3_rmt_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_rmt_reset_hold;
++}
++
++static const TypeInfo esp32s3_rmt_info = {
++    .name = TYPE_ESP32S3_RMT,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3RmtState),
++    .instance_init = esp32s3_rmt_init,
++    .class_init = esp32s3_rmt_class_init,
++};
++
++static void esp32s3_rmt_register_types(void)
++{
++    type_register_static(&esp32s3_rmt_info);
++}
++
++type_init(esp32s3_rmt_register_types)

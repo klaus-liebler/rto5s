@@ -1,0 +1,390 @@
+ESP32-S3: PCNT model.
+
+hw/misc/esp32s3_pcnt.c at 0x60017000 (interrupt source ETS_PCNT_INTR_SOURCE): four units of two
+channels; edges of the pulse inputs count up or down as the control inputs' levels say, limits
+reset the counter, enabled events (thresholds, limits, zero) latch STATUS and set the unit's
+interrupt bit; CTRL resets and pauses. The GPIO model calls a new hook (inputs_changed) when the
+matrix's pad inputs change, so edges the CPU or the outside makes on pads are counted. Not
+modelled: the glitch filter, edges of peripheral outputs between GPIO updates.
+
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -169,6 +169,7 @@
+   'esp32s3_ledc.c',
+   'esp32s3_rmt.c',
+   'esp32s3_usb_otg.c',
++  'esp32s3_pcnt.c',
+   'esp32s3_pms.c',
+   'esp_hmac.c',
+   'esp32s3_hmac.c'
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -52,6 +52,7 @@
+ #include "hw/ssi/esp32s3_gpspi.h"
+ #include "hw/misc/esp32s3_rmt.h"
+ #include "hw/misc/esp32s3_usb_otg.h"
++#include "hw/misc/esp32s3_pcnt.h"
+ 
+ #include "hw/nvram/esp32s3_efuse.h"
+ #include "hw/xtensa/esp32s3_clk.h"
+@@ -150,6 +151,7 @@
+     Esp32s3GpspiState gpspi2;
+     Esp32s3RmtState rmt;
+     Esp32s3UsbOtgState usb_otg;
++    Esp32s3PcntState pcnt;
+     bool core1_held;            /* SYSTEM_CORE_1_CONTROL_0 holds the APP CPU */
+     Esp32S3TWAIState twai;
+ 
+@@ -412,6 +414,20 @@
+     return false;
+ }
+ 
++/* The matrix's pad inputs changed: the edge counters */
++static void esp32s3_inputs_changed(void *opaque)
++{
++    Esp32s3SocState *s = opaque;
++    esp32s3_pcnt_inputs_changed(&s->pcnt);
++}
++
++/* An input signal's level through the matrix (PCNT) */
++static bool esp32s3_signal_in(void *opaque, unsigned sig)
++{
++    Esp32s3SocState *s = opaque;
++    return esp32s3_gpio_signal_in_level(&s->gpio, sig);
++}
++
+ /* RMT receive channel m's input (RMT_SIG_IN<m>) from the pad that transmit channel n
+  * (RMT_SIG_OUT<n>) drives */
+ static bool esp32s3_rmt_route(void *opaque, unsigned m, unsigned n)
+@@ -762,6 +778,7 @@
+     object_initialize_child(OBJECT(ss), "gpspi2", &ss->gpspi2, TYPE_ESP32S3_GPSPI);
+     object_initialize_child(OBJECT(ss), "rmt", &ss->rmt, TYPE_ESP32S3_RMT);
+     object_initialize_child(OBJECT(ss), "usb_otg", &ss->usb_otg, TYPE_ESP32S3_USB_OTG);
++    object_initialize_child(OBJECT(ss), "pcnt", &ss->pcnt, TYPE_ESP32S3_PCNT);
+ 
+     object_initialize_child(OBJECT(ss), "clock", &ss->clock, TYPE_ESP32S3_CLOCK);
+     /* CCOUNT runs at CPU_CLK: the cores follow the clock tree the firmware configures */
+@@ -906,6 +923,7 @@
+     {
+         ss->gpio.signal_level = esp32s3_signal_level;
+         ss->gpio.signal_opaque = ss;
++        ss->gpio.inputs_changed = esp32s3_inputs_changed;
+         sysbus_realize(SYS_BUS_DEVICE(&ss->gpio), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+@@ -938,6 +956,12 @@
+         esp32s3_soc_add_periph_device(sys_mem, &ss->usb_otg, ESP32S3_USB_OTG_BASE);
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->usb_otg), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_USB_INTR_SOURCE));
++        ss->pcnt.signal_in = esp32s3_signal_in;
++        ss->pcnt.signal_opaque = ss;
++        qdev_realize(DEVICE(&ss->pcnt), &ss->periph_bus, &error_fatal);
++        esp32s3_soc_add_periph_device(sys_mem, &ss->pcnt, ESP32S3_PCNT_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->pcnt), 0,
++                           qdev_get_gpio_in(intmatrix_dev, ETS_PCNT_INTR_SOURCE));
+ 
+     }
+ 
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -160,8 +160,12 @@
+             cpu_ena |= 1ULL << n;
+         }
+     }
++    const bool changed = in != s->in;
+     s->in = in;
+     qemu_set_irq(s->parent.irq, (s->status & cpu_ena) != 0);
++    if (changed && s->inputs_changed) {
++        s->inputs_changed(s->signal_opaque);
++    }
+ }
+ 
+ static uint64_t esp32s3_gpio_cpu_int(const ESP32S3GPIOState *s)
+--- a/include/hw/gpio/esp32s3_gpio.h
++++ b/include/hw/gpio/esp32s3_gpio.h
+@@ -45,6 +45,9 @@
+      * the peripherals that model one (LEDC); others are low */
+     bool (*signal_level)(void *opaque, unsigned sig);
+     void *signal_opaque;
++    /* Called when the pad inputs the matrix sees (GPIO_IN) change, set by the SoC for the
++     * peripherals that count edges (PCNT) */
++    void (*inputs_changed)(void *opaque);
+ } ESP32S3GPIOState;
+ 
+ /* The pad that drives output signal `sig` (FUNCn_OUT_SEL = sig, IO_MUX function GPIO, output
+--- /dev/null
++++ b/include/hw/misc/esp32s3_pcnt.h
+@@ -0,0 +1,37 @@
++/*
++ * ESP32-S3 pulse counter (PCNT)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++
++#define TYPE_ESP32S3_PCNT "misc.esp32s3.pcnt"
++#define ESP32S3_PCNT(obj) OBJECT_CHECK(Esp32s3PcntState, (obj), TYPE_ESP32S3_PCNT)
++
++#define ESP32S3_PCNT_BASE   0x60017000
++#define ESP32S3_PCNT_UNITS  4
++#define ESP32S3_PCNT_SIG0   33      /* gpio_sig_map.h PCNT_SIG_CH0_IN0_IDX; unit u, channel c: 33 + 4u + c,
++                                     * the control input 2 more */
++
++typedef struct Esp32s3PcntState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t conf[ESP32S3_PCNT_UNITS][3];
++    int16_t cnt[ESP32S3_PCNT_UNITS];
++    uint32_t status[ESP32S3_PCNT_UNITS];
++    uint32_t int_raw, int_ena, ctrl;
++    bool pulse[ESP32S3_PCNT_UNITS][2];      /* the pulse inputs' last levels */
++    /* the level the GPIO matrix gives input signal `sig` (set by the SoC) */
++    bool (*signal_in)(void *opaque, unsigned sig);
++    void *signal_opaque;
++} Esp32s3PcntState;
++
++/* The GPIO matrix's inputs may have changed: count the edges */
++void esp32s3_pcnt_inputs_changed(Esp32s3PcntState *s);
+--- /dev/null
++++ b/hw/misc/esp32s3_pcnt.c
+@@ -0,0 +1,233 @@
++/*
++ * ESP32-S3 pulse counter (PCNT)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * Four units at 0x60017000 (ESP-IDF v6.0 soc/esp32s3/register/soc/pcnt_reg.h, pcnt_struct.h):
++ * UNITn CONF0 (filter, event enables 11..15, channel modes), CONF1 (thresholds 0/1), CONF2
++ * (high/low limit), CNT (16 bits, signed), INT_RAW/ST/ENA/CLR (a bit per unit), STATUS (the last
++ * event: ZERO_MODE, THRES1/THRES0/L_LIM/H_LIM/ZERO latches), CTRL (PULSE_CNT_RST and CNT_PAUSE per
++ * unit, CLK_EN), DATE. A channel counts the edges of its pulse input (rising: POS_MODE, falling:
++ * NEG_MODE: 1 up, 2 down) as its control input's level says (HCTRL/LCTRL: 0 keep, 1 inverse, 2
++ * hold); the counter goes back to 0 at the high or low limit; an enabled event latches STATUS and
++ * sets the unit's interrupt bit. The inputs come through the GPIO matrix: the SoC calls
++ * esp32s3_pcnt_inputs_changed() whenever the matrix's pad inputs change, so edges the CPU makes
++ * on pads (or that come from outside) are counted at once. Not modelled: the glitch filter, edges
++ * of peripheral outputs that change between GPIO updates (LEDC/RMT running on their own).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/irq.h"
++#include "hw/sysbus.h"
++#include "hw/misc/esp32s3_pcnt.h"
++
++#define U            ESP32S3_PCNT_UNITS
++#define A_CNT0       0x30
++#define A_INT_RAW    0x40
++#define A_INT_ST     0x44
++#define A_INT_ENA    0x48
++#define A_INT_CLR    0x4C
++#define A_STATUS0    0x50
++#define A_CTRL       0x60
++#define A_DATE       0xFC
++
++#define ST_THRES1    BIT(2)
++#define ST_THRES0    BIT(3)
++#define ST_L_LIM     BIT(4)
++#define ST_H_LIM     BIT(5)
++#define ST_ZERO      BIT(6)
++
++static void update_irq(Esp32s3PcntState *s)
++{
++    qemu_set_irq(s->irq, (s->int_raw & s->int_ena) != 0);
++}
++
++static bool level(Esp32s3PcntState *s, unsigned sig)
++{
++    return s->signal_in ? s->signal_in(s->signal_opaque, sig) : false;
++}
++
++static void event(Esp32s3PcntState *s, unsigned u, uint32_t enable_bit, uint32_t latch)
++{
++    if (s->conf[u][0] & enable_bit) {
++        s->status[u] = (s->status[u] & 3) | latch;
++        s->int_raw |= 1u << u;
++    }
++}
++
++/* one step of unit u: +1 or -1 */
++static void step(Esp32s3PcntState *s, unsigned u, int dir)
++{
++    const int16_t old = s->cnt[u];
++    const int16_t h_lim = (int16_t)(s->conf[u][2] & 0xFFFF);
++    const int16_t l_lim = (int16_t)(s->conf[u][2] >> 16);
++    const int16_t thres0 = (int16_t)(s->conf[u][1] & 0xFFFF);
++    const int16_t thres1 = (int16_t)(s->conf[u][1] >> 16);
++    int16_t now = old + dir;
++    s->status[u] = (s->status[u] & ~3u) | (now > 0 ? 2u : now < 0 ? 3u : 0u);    /* ZERO_MODE, coarse */
++    if (now == thres0) {
++        event(s, u, BIT(14), ST_THRES0);
++    }
++    if (now == thres1) {
++        event(s, u, BIT(15), ST_THRES1);
++    }
++    if (now == 0) {
++        event(s, u, BIT(11), ST_ZERO);
++    }
++    if (dir > 0 && now == h_lim) {
++        event(s, u, BIT(12), ST_H_LIM);
++        now = 0;
++    } else if (dir < 0 && now == l_lim) {
++        event(s, u, BIT(13), ST_L_LIM);
++        now = 0;
++    }
++    s->cnt[u] = now;
++}
++
++void esp32s3_pcnt_inputs_changed(Esp32s3PcntState *s)
++{
++    bool changed = false;
++    for (unsigned u = 0; u < U; ++u) {
++        const bool running = !(s->ctrl & (BIT(2 * u) | BIT(2 * u + 1)));
++        for (unsigned c = 0; c < 2; ++c) {
++            const unsigned sig = ESP32S3_PCNT_SIG0 + 4 * u + c;
++            const bool now = level(s, sig);
++            const bool was = s->pulse[u][c];
++            s->pulse[u][c] = now;
++            if (now == was || !running) {
++                continue;
++            }
++            const uint32_t modes = s->conf[u][0] >> (16 + 8 * c);
++            int dir = 0;
++            switch (now ? (modes >> 2) & 3 : modes & 3) {
++            case 1: dir = 1; break;
++            case 2: dir = -1; break;
++            default: break;
++            }
++            const unsigned ctrl_mode = level(s, sig + 2) ? (modes >> 4) & 3 : (modes >> 6) & 3;
++            if (ctrl_mode == 1) {
++                dir = -dir;
++            } else if (ctrl_mode == 2) {
++                dir = 0;
++            }
++            if (dir) {
++                step(s, u, dir);
++                changed = true;
++            }
++        }
++    }
++    if (changed) {
++        update_irq(s);
++    }
++}
++
++static uint64_t esp32s3_pcnt_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32s3PcntState *s = ESP32S3_PCNT(opaque);
++    if (addr < 0x30) {
++        return s->conf[addr / 12][(addr % 12) / 4];
++    }
++    if (addr >= A_CNT0 && addr < A_CNT0 + 4 * U) {
++        return (uint16_t)s->cnt[(addr - A_CNT0) / 4];
++    }
++    if (addr >= A_STATUS0 && addr < A_STATUS0 + 4 * U) {
++        return s->status[(addr - A_STATUS0) / 4];
++    }
++    switch (addr) {
++    case A_INT_RAW: return s->int_raw;
++    case A_INT_ST:  return s->int_raw & s->int_ena;
++    case A_INT_ENA: return s->int_ena;
++    case A_CTRL:    return s->ctrl;
++    case A_DATE:    return 0x19072601;
++    default:        return 0;
++    }
++}
++
++static void esp32s3_pcnt_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
++{
++    Esp32s3PcntState *s = ESP32S3_PCNT(opaque);
++    const uint32_t v = value;
++    if (addr < 0x30) {
++        s->conf[addr / 12][(addr % 12) / 4] = v;
++        return;
++    }
++    switch (addr) {
++    case A_INT_ENA: s->int_ena = v & 0xF; break;
++    case A_INT_CLR: s->int_raw &= ~v; break;
++    case A_CTRL:
++        s->ctrl = v & 0x100FF;
++        for (unsigned u = 0; u < U; ++u) {
++            if (s->ctrl & BIT(2 * u)) {
++                s->cnt[u] = 0;
++            }
++        }
++        /* a paused or reset unit still follows its inputs, so starting it counts no old edge */
++        for (unsigned u = 0; u < U; ++u) {
++            for (unsigned c = 0; c < 2; ++c) {
++                s->pulse[u][c] = level(s, ESP32S3_PCNT_SIG0 + 4 * u + c);
++            }
++        }
++        break;
++    default:
++        return;
++    }
++    update_irq(s);
++}
++
++static const MemoryRegionOps esp32s3_pcnt_ops = {
++    .read = esp32s3_pcnt_read,
++    .write = esp32s3_pcnt_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void esp32s3_pcnt_reset_hold(Object *obj, ResetType type)
++{
++    Esp32s3PcntState *s = ESP32S3_PCNT(obj);
++    for (unsigned u = 0; u < U; ++u) {
++        s->conf[u][0] = 0x3C10;     /* FILTER_THRES 16, FILTER_EN, THR_ZERO/H_LIM/L_LIM_EN */
++        s->conf[u][1] = s->conf[u][2] = 0;
++        s->cnt[u] = 0;
++        s->status[u] = 0;
++    }
++    s->int_raw = s->int_ena = 0;
++    s->ctrl = 0x55;                 /* PULSE_CNT_RST of every unit */
++}
++
++static void esp32s3_pcnt_init(Object *obj)
++{
++    Esp32s3PcntState *s = ESP32S3_PCNT(obj);
++    memory_region_init_io(&s->iomem, obj, &esp32s3_pcnt_ops, s, TYPE_ESP32S3_PCNT, 0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    esp32s3_pcnt_reset_hold(obj, RESET_TYPE_COLD);
++}
++
++static void esp32s3_pcnt_class_init(ObjectClass *klass, void *data)
++{
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    rc->phases.hold = esp32s3_pcnt_reset_hold;
++}
++
++static const TypeInfo esp32s3_pcnt_info = {
++    .name = TYPE_ESP32S3_PCNT,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32s3PcntState),
++    .instance_init = esp32s3_pcnt_init,
++    .class_init = esp32s3_pcnt_class_init,
++};
++
++static void esp32s3_pcnt_register_types(void)
++{
++    type_register_static(&esp32s3_pcnt_info);
++}
++
++type_init(esp32s3_pcnt_register_types)

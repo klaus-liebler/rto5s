@@ -233,10 +233,24 @@ struct ArpFrame {
     Ipv4Address sender, target;
 };
 
-class ClaimTest : public NetTest {
+template <AddressCheck Check>
+struct CheckConfig : DefaultStackConfig {
+    static constexpr AddressCheck address_check = Check;
+};
+using Rfc5227Stack = Stack<TestPool, CheckConfig<AddressCheck::rfc5227>>;
+
+/// The claim on a stack with the address check S (RFC 5227's full timing by default).
+template <class S = Rfc5227Stack>
+class ClaimTestOf : public NetTestOf<S> {
 protected:
+    using NetTestOf<S>::stack;
+    using NetTestOf<S>::poll;
+    using NetTestOf<S>::sent;
+    using NetTestOf<S>::deliver;
+    using NetTestOf<S>::arp;
+    using NetTestOf<S>::eth;
     void SetUp() override {
-        NetTest::SetUp();
+        NetTestOf<S>::SetUp();
         ASSERT_TRUE(stack.subscribe(events));
     }
 
@@ -264,14 +278,57 @@ protected:
     }
 
     static void on_address(void* self, InterfaceId, const Ipv4Config& c) noexcept {
-        static_cast<ClaimTest*>(self)->addresses.push_back(c.address);
+        static_cast<ClaimTestOf*>(self)->addresses.push_back(c.address);
     }
     static void on_conflict(void* self, InterfaceId, Ipv4Address a) noexcept {
-        static_cast<ClaimTest*>(self)->conflicts.push_back(a);
+        static_cast<ClaimTestOf*>(self)->conflicts.push_back(a);
     }
     NetEventHandler events{this, nullptr, &on_address, &on_conflict};
     std::vector<Ipv4Address> addresses, conflicts;
 };
+using ClaimTest = ClaimTestOf<>;
+using QuickClaimTest = ClaimTestOf<TestStack>;  // the default: quick
+using UncheckedClaimTest = ClaimTestOf<Stack<TestPool, CheckConfig<AddressCheck::none>>>;
+
+// Gratuitous ARP (rto5s_config::net::gratuitous_arp_interval_ms): an address taken without probing
+// and a configured address whose link comes back are announced once; periodically only if configured.
+TEST_F(QuickClaimTest, SetConfigAndLinkUpAnnounceTheAddress) {
+    stack.set_config(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    auto a = arp_sent();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].op, 1);
+    EXPECT_EQ(a[0].sender, claimed_ip);
+    EXPECT_EQ(a[0].target, claimed_ip);
+    stack.set_config(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), Ipv4Address::from(192, 168, 77, 1)});
+    EXPECT_TRUE(arp_sent().empty());  // same address: nothing to announce
+    this->driver.link = false;
+    poll();
+    EXPECT_TRUE(arp_sent().empty());
+    this->driver.link = true;
+    poll();
+    a = arp_sent();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].sender, claimed_ip);
+    EXPECT_TRUE(run(600'000).empty());  // no periodic announcement by default (lwIP)
+}
+
+template <std::uint32_t Interval>
+struct GarpConfig : DefaultStackConfig {
+    static constexpr std::uint32_t gratuitous_arp_interval_ms = Interval;
+};
+using PeriodicGarpTest = ClaimTestOf<Stack<TestPool, GarpConfig<60'000>>>;
+
+TEST_F(PeriodicGarpTest, AddressIsAnnouncedPeriodically) {
+    stack.set_config(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    ASSERT_EQ(arp_sent().size(), 1u);
+    EXPECT_EQ(stack.next_deadline() - this->now, 60'000u | 1u);
+    const auto frames = run(181'000);
+    ASSERT_EQ(frames.size(), 3u);  // every 60 s (ESP-IDF's LWIP_GARP_TMR_INTERVAL)
+    for (const auto& f : frames) {
+        EXPECT_EQ(f.sender, claimed_ip);
+        EXPECT_EQ(f.target, claimed_ip);
+    }
+}
 
 TEST_F(ClaimTest, ProbesThenAnnouncesAndUsesTheAddress) {
     stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
@@ -323,6 +380,40 @@ TEST_F(ClaimTest, DefendsOnceThenGivesTheAddressUp) {
     EXPECT_FALSE(stack.configured(eth));
 }
 
+TEST_F(QuickClaimTest, TwoProbesThenTheAddressWithinASecond) {
+    static_assert(TestStack::address_check == AddressCheck::quick);  // the default (ESP-IDF's lwIP: quick ARP check)
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    EXPECT_FALSE(stack.configured(eth));
+    const auto first = run(500);
+    ASSERT_EQ(first.size(), 3u);  // two probes, then the first announcement
+    EXPECT_EQ(first[0].sender, Ipv4Address::any());
+    EXPECT_EQ(first[1].sender, Ipv4Address::any());
+    EXPECT_EQ(first[2].sender, claimed_ip);
+    EXPECT_EQ(stack.local_address(eth), claimed_ip);
+    EXPECT_EQ(run(3000).size(), 1u);  // the second announcement
+    EXPECT_TRUE(conflicts.empty());
+}
+
+TEST_F(QuickClaimTest, ReplyToAProbeIsAConflict) {
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    (void)run(100);
+    deliver(arp(2, other_mac, claimed_ip, Ipv4Address::any()));
+    ASSERT_EQ(conflicts.size(), 1u);
+    EXPECT_TRUE(run(3000).empty());
+    EXPECT_FALSE(stack.configured(eth));
+}
+
+TEST_F(UncheckedClaimTest, AddressAtOnceAnnouncedAndDefended) {
+    stack.claim_address(eth, {claimed_ip, Ipv4Address::from(255, 255, 255, 0), {}});
+    const auto first = run(100);
+    ASSERT_EQ(first.size(), 1u);  // no probe: the announcement
+    EXPECT_EQ(first[0].sender, claimed_ip);
+    EXPECT_EQ(stack.local_address(eth), claimed_ip);
+    deliver(arp(1, other_mac, claimed_ip, peer_ip));  // someone else uses it: defended
+    EXPECT_TRUE(conflicts.empty());
+    EXPECT_TRUE(stack.configured(eth));
+}
+
 TEST_F(ClaimTest, DefendsAgainAfterTheInterval) {
     deliver(arp(1, other_mac, device_ip, peer_ip));
     (void)sent();
@@ -346,6 +437,11 @@ protected:
         usb.address = MacAddress::from(0x02, 0, 0, 0, 0, 0x07);
         return stack.attach(usb, {usb_ip, Ipv4Address::from(255, 255, 255, 0), {}});
     }();
+
+    void SetUp() override {
+        NetTest::SetUp();
+        (void)usb_sent();  // the gratuitous ARP at its link-up
+    }
 
     std::vector<Frame> usb_sent() {
         std::vector<Frame> out;
@@ -622,6 +718,54 @@ TEST_F(TcpTest, InitialRtoIsOneSecondWithoutSample) {
     const auto f = sent();
     ASSERT_EQ(f.size(), 1u);
     EXPECT_EQ(f[0].flags(), tcp_flag::syn | tcp_flag::ack);  // SYN-ACK retransmitted
+}
+
+TEST_F(TcpTest, KeepaliveIsOffByDefault) {
+    connect();
+    EXPECT_FALSE(server.connection->keepalive());  // lwIP: LWIP_TCP_KEEPALIVE 0
+    poll(TestStack::TcpLayer::keepalive_idle_ms + 1);
+    EXPECT_TRUE(sent().empty());
+}
+
+TEST_F(TcpTest, KeepaliveProbesAnIdlePeerAndClosesAfterTheLastProbe) {
+    using T = TestStack::TcpLayer;
+    connect();
+    server.connection->set_keepalive(true);
+    poll(T::keepalive_idle_ms - 1);
+    EXPECT_TRUE(sent().empty());
+    prime_arp();  // the peer's ARP entry expired in the two hours
+    poll(1);  // idle time over: first probe, an ACK for an acknowledged byte
+    auto probe = sent();
+    ASSERT_EQ(probe.size(), 1u);
+    EXPECT_EQ(probe[0].flags(), tcp_flag::ack);
+    EXPECT_EQ(probe[0].seq(), iss);  // SND.NXT - 1
+    EXPECT_EQ(probe[0].tcp_payload(), "");
+    for (int n = 2; n <= T::keepalive_probes; ++n) {
+        poll(T::keepalive_interval_ms);
+        EXPECT_EQ(sent().size(), 1u) << "probe " << n;
+    }
+    EXPECT_EQ(server.closed, 0);
+    poll(T::keepalive_interval_ms);  // no answer to the last probe: the peer is gone
+    EXPECT_EQ(server.closed, 1);
+    EXPECT_EQ(server.reason, rtos::net::TcpCloseReason::Timeout);
+}
+
+TEST_F(TcpTest, KeepaliveAnswerRestartsTheIdleTime) {
+    using T = TestStack::TcpLayer;
+    connect();
+    server.connection->set_keepalive(true);
+    poll(T::keepalive_idle_ms - 1);
+    prime_arp();  // the peer's ARP entry expired in the two hours
+    poll(1);
+    ASSERT_EQ(sent().size(), 1u);
+    poll(1000);
+    deliver(tcp(peer_port, port, peer_seq, iss + 1, tcp_flag::ack));  // the peer answers the probe
+    poll(T::keepalive_idle_ms - 1);
+    EXPECT_TRUE(sent().empty());  // idle again from the answer, not the next interval
+    prime_arp();
+    poll(1);
+    EXPECT_EQ(sent().size(), 1u);
+    EXPECT_EQ(server.closed, 0);
 }
 
 TEST_F(TcpTest, RetransmissionWaitsForTxDma) {

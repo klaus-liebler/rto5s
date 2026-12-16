@@ -128,8 +128,9 @@ protected:
     }
 
     /// Run client and server until the handshake completes (or a round limit).
-    bool handshake() {
-        server.open(server_ctx, transport);
+    bool handshake() { return handshake_with(server_ctx); }
+    bool handshake_with(TlsServerContext& ctx) {
+        server.open(ctx, transport);
         for (int round = 0; round < 50; ++round) {
             const int c = wolfSSL_connect(client);
             server.advance();
@@ -298,6 +299,33 @@ TEST_F(TlsTest, GarbageFailsHandshake) {
     }
     server.advance();
     EXPECT_EQ(server.status(), TlsStatus::Failed);
+}
+
+// The ESP32-S3 accepts only P-256 (wolfSSL's X25519 on Xtensa: 225 ms per operation). A client that
+// offers both groups but sends only an X25519 key share, as browsers do, gets a HelloRetryRequest
+// and completes with P-256; a client without P-256 has no common group.
+TEST_F(TlsTest, P256OnlyServerRetriesAnX25519KeyShare) {
+    alignas(16) static std::array<std::byte, 160 * 1024> memory{};
+    TlsServerContext p256;
+    ASSERT_EQ(p256.init(memory, {bytes(server_cert, sizeof server_cert), bytes(server_key, sizeof server_key)}, 2, {},
+                        TlsKeyExchange::P256Only),
+              TlsInitResult::Ok)
+        << p256.last_error();
+    int groups[] = {WOLFSSL_ECC_X25519, WOLFSSL_ECC_SECP256R1};
+    ASSERT_EQ(wolfSSL_set_groups(client, groups, 2), WOLFSSL_SUCCESS);
+    ASSERT_EQ(wolfSSL_UseKeyShare(client, WOLFSSL_ECC_X25519), WOLFSSL_SUCCESS);
+    ASSERT_TRUE(handshake_with(p256));
+    EXPECT_STREQ(wolfSSL_get_curve_name(client), "SECP256R1");
+    server.reset();
+
+    wolfSSL_free(client);
+    client = wolfSSL_new(client_ctx);
+    wolfSSL_SetIOReadCtx(client, &pipe);
+    wolfSSL_SetIOWriteCtx(client, &pipe);
+    pipe = Pipe{};
+    int x25519_only[] = {WOLFSSL_ECC_X25519};
+    ASSERT_EQ(wolfSSL_set_groups(client, x25519_only, 1), WOLFSSL_SUCCESS);
+    EXPECT_FALSE(handshake_with(p256));
 }
 
 class TlsCipherTest : public TlsTest, public ::testing::WithParamInterface<const char*> {};

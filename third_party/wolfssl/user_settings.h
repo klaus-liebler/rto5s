@@ -86,6 +86,12 @@ extern int rtos_tls_seed(unsigned char* output, unsigned int size);
 #define HAVE_ONE_TIME_AUTH
 #define WOLFSSL_ASN_TEMPLATE
 #define WOLFSSL_BASE64_ENCODE        /* WebSocket handshake */
+/* Wi-Fi (rtos/wifi/wpa_crypto.hpp, ccmp.hpp): the WPA2 4-way handshake unwraps the group key
+ * with AES Key Wrap (RFC 3394, IEEE 802.11-2020 12.7.2); SHA-1 and HMAC are there already */
+#define HAVE_AES_KEYWRAP
+#define WOLFSSL_AES_DIRECT
+/* ... and CCMP (IEEE 802.11-2020 12.5.3) encrypts data frames with AES-CCM */
+#define HAVE_AESCCM
 /* RSA-2048 only for OPC UA (SecurityPolicy Basic256Sha256: OAEP-SHA1, PKCS#1 v1.5 SHA-256;
  * the only exception to the ECDSA-only rule, see CLAUDE.md). TLS stays ECDSA P-256: the
  * HTTPS server presents its P-256 certificate and requests no client certificate. */
@@ -110,6 +116,14 @@ extern int rtos_tls_seed(unsigned char* output, unsigned int size);
 #define WOLFSSL_SP_NO_3072
 #define WOLFSSL_SP_NO_MALLOC
 #define SP_INT_BITS 2048
+
+#if defined(__XTENSA__)
+    /* ESP32-S3: SHA and AES-GCM on the chip's units through a crypto callback device
+     * (rtos/port/esp32s3/wolfcrypt_accel.hpp). FIND routes every object to it, whatever devId
+     * it was made with; without the device registered everything stays software. */
+    #define WOLF_CRYPTO_CB
+    #define WOLF_CRYPTO_CB_FIND
+#endif
 
 #if defined(__arm__)
     /* Cortex-M33 (ARMv8-M Mainline, Thumb-2, DSP) */

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Stand-alone font generation for projects without a C# builder of their own (rto5s):
+       display-fonts &lt;display_fonts.json&gt; &lt;C++ output dir&gt; [preview dir]; see Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>display-fonts</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FirmwareBuilder.DisplayFonts\FirmwareBuilder.DisplayFonts.csproj" />
+  </ItemGroup>
+</Project>

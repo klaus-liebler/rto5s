@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/devices/can.hpp"
+#include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/ina226.hpp"
 #include "rtos/port/stm32g4/adc.hpp"
 #include "rtos/port/stm32g4/adc_dual.hpp"
@@ -50,11 +52,15 @@ constexpr std::array pins{
 g4::BufferedUart<g4::UsartId::Usart2, {.kernel_hz = clocks.pclk1_hz(), .baud = 1'000'000, .half_duplex = true}> servo;
 using Console = g4::Usart<g4::UsartId::Usart1>;
 using I2c2 = g4::I2cMaster<g4::I2cId::I2c2, {.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bus_hz = 400'000}>;
+using EepromTarget = rtos::devices::EepromTarget<128, 1>;
+using I2cTargetCheck = g4::I2cTarget<g4::I2cId::I2c1, {.kernel_hz = clocks.pclk1_hz(), .address = 0x50, .bus_hz = 400'000}, EepromTarget>;
+static_assert(rtos::devices::I2cTargetDriver<I2cTargetCheck, EepromTarget>);
 using Spi2 = g4::SpiMaster<g4::SpiId::Spi2, {.kernel_hz = clocks.pclk1_hz(), .max_bus_hz = 1'000'000, .cpu_hz = cpu_hz}>;
 using Pwm = g4::Timer<g4::TimerId::Tim3, {.kernel_hz = clocks.timer1_hz(), .update_hz = 20'000, .min_steps = 1000}>;
 using Leds = g4::Timer<g4::TimerId::Tim16, {.kernel_hz = clocks.timer2_hz(), .update_hz = 800'000}>;
 using Supply = g4::Adc<g4::AdcId::Adc2, {.kernel_hz = clocks.sysclk_hz(), .cpu_hz = cpu_hz, .channel = 12}>;
 using Can = g4::Fdcan<{.kernel_hz = clocks.pclk1_hz(), .cpu_hz = cpu_hz, .bitrate = 500'000}>;
+static_assert(rtos::devices::CanController<Can>);
 using LedDma = g4::DmaChannel<{.channel = 3, .request = g4::DmaRequest::Tim16Ch1,
                                .direction = g4::DmaDirection::MemoryToPeripheral, .memory_bytes = 2,
                                .peripheral_bytes = 2}>;
@@ -95,6 +101,13 @@ void drivers_check() noexcept {
     (void)servo.read(b);
     servo.on_irq();
 
+    {
+        static EepromTarget eeprom;
+        I2cTargetCheck::init(eeprom);
+        I2cTargetCheck::on_interrupt();
+        I2cTargetCheck::on_error_irq();
+        I2cTargetCheck::disable();
+    }
     I2c2::init();
     (void)I2c2::read_register(0x40, 0x02, b);
     I2c2::recover();

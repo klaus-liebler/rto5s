@@ -23,8 +23,16 @@
 //     ErrorIRQ = (BERR | ARLO | OVR) & ERRIE
 //   * devices: Renode II2CPeripheral at 7-bit addresses; a write phase is handed over at its
 //     end (Write), a read phase asks for its bytes (Read), STOP ends the transaction
-// Not modelled: slave mode, 10-bit addresses, RELOAD, SMBus/PEC, timeouts, DMA requests, bus
-// errors (no second master).
+//   * target (slave) mode between two instances of this model: ConnectTarget links a target to
+//     a controller's bus (fcu.resc: i2c4 ConnectTarget i2c1). The controller addresses it by its
+//     OAR1 (OA1EN, 7 bit) and the target behaves as RM0481 "I2C slave mode" with NOSTRETCH = 0:
+//     ADDR (DIR, ADDCODE) holds the clock until ADDRCF; receiving, a byte waits for RXDR to be
+//     read (RXNE); transmitting, a byte waits for TXDR to be written, TXIS asks for the next one
+//     as soon as a byte moves to the shift register (at the controller's final NACK one byte is
+//     left in TXDR, TXE = 0); NACKF at the controller's NACK, STOPF at the STOP. Every wait is
+//     clock stretching: the controller's byte goes on one SCL period later.
+// Not modelled: 10-bit addresses, OAR2, general call, SBC, NOSTRETCH = 1, RELOAD, SMBus/PEC,
+// timeouts, DMA requests, bus errors (no second master).
 using System;
 using System.Collections.Generic;
 using Antmicro.Renode.Core;
@@ -59,13 +67,14 @@ namespace Antmicro.Renode.Peripherals.I2C
         public override void Reset()
         {
             bitClock.Enabled = false;
-            cr1 = cr2 = timingr = 0;
+            cr1 = cr2 = timingr = oar1 = 0;
             isr = Txe;
             rxdr = 0;
             state = State.Idle;
             writeBuffer.Clear();
             readBuffer.Clear();
             device = null;
+            target = null;
             BusBytes = 0;
             UpdateIrqs();
         }
@@ -76,6 +85,7 @@ namespace Antmicro.Renode.Peripherals.I2C
             {
                 case 0x00: return cr1;
                 case 0x04: return cr2;
+                case 0x08: return oar1;
                 case 0x10: return timingr;
                 case 0x18: return isr;
                 case 0x24:
@@ -92,7 +102,7 @@ namespace Antmicro.Renode.Peripherals.I2C
                     }
                     return b;
                 }
-                case 0x08: case 0x0C: case 0x14: case 0x20: case 0x28:
+                case 0x0C: case 0x14: case 0x20: case 0x28:
                     return 0;
                 default:
                     this.Log(LogLevel.Warning, "read from unmodelled offset 0x{0:X}", offset);
@@ -118,6 +128,8 @@ namespace Antmicro.Renode.Peripherals.I2C
                         writeBuffer.Clear();
                         device?.FinishTransmission();
                         device = null;
+                        target?.TargetStop();
+                        target = null;
                     }
                     if((value & (TxDmaEn | RxDmaEn)) != 0) this.Log(LogLevel.Warning, "DMA requests not modelled");
                     UpdateIrqs();
@@ -125,6 +137,10 @@ namespace Antmicro.Renode.Peripherals.I2C
                 }
                 case 0x04: WriteCr2(value); break;
                 case 0x10: timingr = value; break;
+                case 0x08:
+                    oar1 = value & 0x87FF;
+                    if((value & (1u << 10)) != 0) this.Log(LogLevel.Warning, "10-bit own address not modelled");
+                    break;
                 case 0x18:
                     if((value & Txe) != 0 && state == State.Idle)
                     {
@@ -132,6 +148,10 @@ namespace Antmicro.Renode.Peripherals.I2C
                     }
                     break;
                 case 0x1C:
+                    if((value & Addr) != 0 && (isr & (Addr | Dir | Txe)) == (Addr | Dir | Txe))
+                    {
+                        isr |= Txis;  // target transmitter: the first byte is asked for when ADDR is cleared
+                    }
                     isr &= ~(value & IcrMask);
                     UpdateIrqs();
                     break;
@@ -144,8 +164,8 @@ namespace Antmicro.Renode.Peripherals.I2C
                         Schedule(State.WriteByte, 9);
                     }
                     break;
-                case 0x08: case 0x0C: case 0x14:
-                    break;  // own addresses, timeout: slave/SMBus not modelled
+                case 0x0C: case 0x14:
+                    break;  // second own address, timeout: not modelled
                 default:
                     this.Log(LogLevel.Warning, "write 0x{0:X} to unmodelled offset 0x{1:X}", value, offset);
                     break;
@@ -154,7 +174,57 @@ namespace Antmicro.Renode.Peripherals.I2C
 
         // ---- master state machine ------------------------------------------------------------
 
-        private enum State { Idle, Address, WriteWaitTxdr, WriteByte, ReadByte, ReadWaitRxdr, Stop, Paused }
+        private enum State { Idle, Address, AddressHeld, WriteWaitTxdr, WriteByte, ReadByte, ReadWaitRxdr, Stop, Paused }
+
+        // ---- target mode -----------------------------------------------------------------------
+
+        /// Puts `t` (an instance of this model) on this controller's bus as a target.
+        public void ConnectTarget(STM32H5_I2C t)
+        {
+            if(t == this) throw new ArgumentException("an I2C cannot be its own target");
+            targets.Add(t);
+        }
+
+        private bool Acknowledges(int a) => (cr1 & Pe) != 0 && (oar1 & Oa1En) != 0 && ((oar1 >> 1) & 0x7F) == a;
+
+        /// The controller sent our address: ADDR (holds the clock until ADDRCF).
+        private void TargetAddressed(bool read)
+        {
+            isr = (isr & ~(Dir | (0x7Fu << 17))) | Addr | Busy | (read ? Dir : 0) | (((oar1 >> 1) & 0x7F) << 17);
+            UpdateIrqs();
+        }
+
+        private bool TargetHoldsAddress => (isr & Addr) != 0;
+
+        /// A byte from the controller; false: RXDR still full (clock stretched).
+        private bool TargetReceive(byte b)
+        {
+            if((isr & Rxne) != 0 || (isr & Addr) != 0) return false;
+            rxdr = b;
+            isr |= Rxne;
+            UpdateIrqs();
+            return true;
+        }
+
+        /// The next byte for the controller; false: TXDR empty (clock stretched). `ack`: the
+        /// controller acknowledges it (more to come), else NACKF.
+        private bool TargetTransmit(bool ack, out byte b)
+        {
+            b = 0xFF;
+            if((isr & Txe) != 0 || (isr & Addr) != 0) return false;
+            b = txdr;
+            isr |= Txe | Txis;  // the next byte is asked for even after the last one (left in TXDR)
+            if(!ack) isr |= Nackf;
+            UpdateIrqs();
+            return true;
+        }
+
+        private void TargetStop()
+        {
+            isr |= Stopf;
+            isr &= ~(Busy | Txis);
+            UpdateIrqs();
+        }
 
         private void WriteCr2(uint value)
         {
@@ -204,6 +274,14 @@ namespace Antmicro.Renode.Peripherals.I2C
                 case State.Address:
                     cr2 &= ~Start;
                     ++BusBytes;
+                    target = targets.Find(t => t.Acknowledges(address));
+                    if(target != null)
+                    {
+                        device = null;
+                        target.TargetAddressed(reading);
+                        Schedule(State.AddressHeld, 1);
+                        break;
+                    }
                     if(!TryGetByAddress(address, out device))
                     {
                         device = null;
@@ -222,14 +300,41 @@ namespace Antmicro.Renode.Peripherals.I2C
                         NextWriteByteOrEnd();
                     }
                     break;
+                case State.AddressHeld:
+                    if(target.TargetHoldsAddress)
+                    {
+                        Schedule(State.AddressHeld, 1);  // stretched
+                        break;
+                    }
+                    if(reading) NextReadByteOrEnd(); else NextWriteByteOrEnd();
+                    break;
                 case State.WriteByte:
+                    if(target != null && !target.TargetReceive(txdr))
+                    {
+                        Schedule(State.WriteByte, 1);  // stretched
+                        break;
+                    }
                     ++BusBytes;
-                    writeBuffer.Add(txdr);
+                    if(target == null) writeBuffer.Add(txdr);
                     isr |= Txe;
                     ++done;
                     NextWriteByteOrEnd();
                     break;
                 case State.ReadByte:
+                    if(target != null)
+                    {
+                        if(!target.TargetTransmit(done + 1 < nbytes, out var tb))
+                        {
+                            Schedule(State.ReadByte, 1);  // stretched
+                            break;
+                        }
+                        ++BusBytes;
+                        rxdr = tb;
+                        ++done;
+                        isr |= Rxne;
+                        state = State.ReadWaitRxdr;
+                        break;
+                    }
                     ++BusBytes;
                     rxdr = done < readBuffer.Count ? readBuffer[done] : (byte)0xFF;
                     ++done;
@@ -240,6 +345,8 @@ namespace Antmicro.Renode.Peripherals.I2C
                     FlushWrite();
                     device?.FinishTransmission();
                     device = null;
+                    target?.TargetStop();
+                    target = null;
                     isr |= Stopf;
                     isr &= ~Busy;
                     cr2 &= ~Stop;
@@ -295,6 +402,7 @@ namespace Antmicro.Renode.Peripherals.I2C
         private void UpdateIrqs()
         {
             var ev = ((isr & Txis) != 0 && (cr1 & (1u << 1)) != 0) || ((isr & Rxne) != 0 && (cr1 & (1u << 2)) != 0) ||
+                     ((isr & Addr) != 0 && (cr1 & (1u << 3)) != 0) ||
                      ((isr & Nackf) != 0 && (cr1 & (1u << 4)) != 0) || ((isr & Stopf) != 0 && (cr1 & (1u << 5)) != 0) ||
                      ((isr & Tc) != 0 && (cr1 & (1u << 6)) != 0);
             var er = (isr & ((1u << 8) | (1u << 9) | (1u << 10))) != 0 && (cr1 & (1u << 7)) != 0;
@@ -305,19 +413,22 @@ namespace Antmicro.Renode.Peripherals.I2C
         private const uint Pe = 1u << 0, TxDmaEn = 1u << 14, RxDmaEn = 1u << 15;
         private const uint RdWrn = 1u << 10, Add10 = 1u << 11, Start = 1u << 13, Stop = 1u << 14, Reload = 1u << 24,
                            Autoend = 1u << 25;
-        private const uint Txe = 1u << 0, Txis = 1u << 1, Rxne = 1u << 2, Nackf = 1u << 4, Stopf = 1u << 5, Tc = 1u << 6,
-                           Busy = 1u << 15;
+        private const uint Txe = 1u << 0, Txis = 1u << 1, Rxne = 1u << 2, Addr = 1u << 3, Nackf = 1u << 4, Stopf = 1u << 5,
+                           Tc = 1u << 6, Busy = 1u << 15, Dir = 1u << 16;
+        private const uint Oa1En = 1u << 15;
         private const uint IcrMask = (1u << 3) | (1u << 4) | (1u << 5) | (1u << 8) | (1u << 9) | (1u << 10) |
                                      (1u << 11) | (1u << 12) | (1u << 13);
 
         private readonly LimitTimer bitClock;
         private readonly List<byte> writeBuffer = new List<byte>();
         private readonly List<byte> readBuffer = new List<byte>();
-        private uint cr1, cr2, timingr, isr;
+        private uint cr1, cr2, timingr, isr, oar1;
         private byte txdr, rxdr;
         private State state;
         private int nbytes, done, address;
         private bool reading;
         private II2CPeripheral device;
+        private STM32H5_I2C target;  // the addressed target of this controller's transfer
+        private readonly List<STM32H5_I2C> targets = new List<STM32H5_I2C>();
     }
 }

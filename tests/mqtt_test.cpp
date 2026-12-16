@@ -328,7 +328,7 @@ TEST_F(MqttClientTest, TracesTopicsAndTheConnection) {
     const auto e = log.take();
     ASSERT_EQ(e.size(), 4u);
     EXPECT_EQ(e[0].op.code, static_cast<int>(mqtt::PacketType::Connack));
-    EXPECT_EQ(e[0].op.peer, peer_ip.value);
+    EXPECT_EQ(e[0].op.peer, rtos::net::IpAddress{peer_ip});
     EXPECT_EQ(e[1].op.code, static_cast<int>(mqtt::PacketType::Publish) | rtos::trace::mqtt_out);
     EXPECT_EQ(e[1].text, "a/b");
     EXPECT_EQ(e[1].detail, "12");

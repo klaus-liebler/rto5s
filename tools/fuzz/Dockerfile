@@ -3,7 +3,9 @@
 # Linux build environment for the sanitizer and fuzzing presets (linux-asan, linux-afl; see
 # docs/fuzzing.md): GCC 16 (the project's one compiler) with AddressSanitizer, which MinGW lacks,
 # and AFL++ built against GCC 16's plugin API (afl-g++-fast: edge coverage, persistent mode); dosfstools
-# and mtools for the FAT compatibility test (tools/fat_compat.py).
+# and mtools for the FAT compatibility test (tools/fat_compat.py); scapy, ipv6toolkit, THC-IPv6,
+# iproute2 and tcpdump for the IPv6 conformance and robustness runs against apps/net_tap on a TAP
+# device (docs/ipv6.md: docker run --cap-add NET_ADMIN --device /dev/net/tun).
 #
 #   docker build -t rto5s-fuzz rto5s/tools/fuzz
 FROM gcc:16.2.0
@@ -11,6 +13,7 @@ FROM gcc:16.2.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake ninja-build python3 openssl git ca-certificates \
     dosfstools mtools \
+    python3-scapy ipv6toolkit thc-ipv6 iproute2 tcpdump \
  && rm -rf /var/lib/apt/lists/*
 
 # AFL++: afl-fuzz, its tools and the GCC plugin (no LLVM in this image). SIMPLE_FILES: findings
