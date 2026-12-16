@@ -34,6 +34,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -117,6 +118,9 @@ struct Tmc2209Homing {
     std::uint32_t timeout_ms = 10'000;
     std::uint32_t back_off_ms = 800;    ///< first travel away from the end stop
     std::uint32_t dead_time_ms = 300;   ///< after the start: no stall detection yet
+    /// false: a measurement - the stall detection reads SG_RESULT until the timeout without stopping
+    /// at a stall (DIAG pulses of a stall are ignored, a driver error still stops it).
+    bool stop_on_stall = true;
 };
 
 template <class Uart, class Clock>
@@ -195,53 +199,14 @@ public:
     /// `stall_signal`: the DIAG output rose since the last call (edge interrupt); before the
     /// stall detection phase (back off, dead time) it is ignored.
     HomingResult tick_homing(std::uint32_t now_ms, bool stall_signal = false) noexcept {
-        const std::uint32_t in_phase = now_ms - phase_start_;
-        switch (phase_) {
-            case Phase::Idle: return HomingResult::Error;
-            case Phase::BackOff:
-                if (in_phase >= homing_.back_off_ms) {
-                    (void)velocity(0);
-                    next(Phase::Settle, now_ms);
-                }
-                return HomingResult::InProgress;
-            case Phase::Settle:
-                if (in_phase >= 50) {
-                    if (!velocity(homing_.speed)) {
-                        return finish(HomingResult::Error);
-                    }
-                    next(Phase::DeadTime, now_ms);
-                }
-                return HomingResult::InProgress;
-            case Phase::DeadTime:
-                if (in_phase >= homing_.dead_time_ms) {
-                    sg_trace_ = {};
-                    next(Phase::StallDetect, now_ms);
-                }
-                return HomingResult::InProgress;
-            case Phase::StallDetect: {
-                if (stall_signal) {
-                    (void)velocity(0);  // stop first, then find out why DIAG rose
-                    const auto status = read(tmc2209::drv_status);
-                    const auto gstat = read(tmc2209::gstat);
-                    if (const auto sg = read(tmc2209::sg_result)) trace_sg(*sg & 0x3FF);
-                    stall_by_signal_ = true;
-                    diag_cause_ = {.drv_status = status, .gstat = gstat};
-                    const bool stall = status && (*status & tmc2209::drv_status_errors) == 0 && gstat &&
-                                       (*gstat & tmc2209::gstat_errors) == 0;
-                    return finish(stall ? HomingResult::Done : HomingResult::Error);
-                }
-                const auto sg = read(tmc2209::sg_result);
-                if (sg) trace_sg(*sg & 0x3FF);
-                if (sg && (*sg & 0x3FF) <= 2u * homing_.stall_threshold) {
-                    stall_by_signal_ = false;
-                    return finish(HomingResult::Done);
-                }
-                return in_phase >= homing_.timeout_ms ? finish(HomingResult::Timeout) : HomingResult::InProgress;
-            }
-        }
-        return HomingResult::Error;
+        return tick(now_ms, stall_signal, nullptr);
     }
-    [[nodiscard]] bool homing() const noexcept { return phase_ != Phase::Idle; }
+    /// The same with the flag the DIAG interrupt sets (taken here). A DIAG edge that comes while
+    /// the SG_RESULT read over UART runs (about 3 ms) is taken after the read too: a stall both
+    /// see counts as one by DIAG (stall_by_signal()), not by UART.
+    HomingResult tick_homing(std::uint32_t now_ms, std::atomic<bool>& stall_flag) noexcept {
+        return tick(now_ms, stall_flag.exchange(false), &stall_flag);
+    }    [[nodiscard]] bool homing() const noexcept { return phase_ != Phase::Idle; }
     /// Abort a homing at once: the motor stops (VACTUAL 0), GCONF as before.
     void abort_homing() noexcept {
         if (phase_ != Phase::Idle) (void)finish(HomingResult::Error);
@@ -318,8 +283,66 @@ private:
         }
         return buf;
     }
-    HomingResult finish(HomingResult r) noexcept {
+    HomingResult tick(std::uint32_t now_ms, bool stall_signal, std::atomic<bool>* late_signal) noexcept {
+        const std::uint32_t in_phase = now_ms - phase_start_;
+        switch (phase_) {
+            case Phase::Idle: return HomingResult::Error;
+            case Phase::BackOff:
+                if (in_phase >= homing_.back_off_ms) {
+                    (void)velocity(0);
+                    next(Phase::Settle, now_ms);
+                }
+                return HomingResult::InProgress;
+            case Phase::Settle:
+                if (in_phase >= 50) {
+                    if (!velocity(homing_.speed)) {
+                        return finish(HomingResult::Error);
+                    }
+                    next(Phase::DeadTime, now_ms);
+                }
+                return HomingResult::InProgress;
+            case Phase::DeadTime:
+                if (in_phase >= homing_.dead_time_ms) {
+                    sg_trace_ = {};
+                    next(Phase::StallDetect, now_ms);
+                }
+                return HomingResult::InProgress;
+            case Phase::StallDetect: {
+                if (stall_signal) {
+                    if (homing_.stop_on_stall) return stop_by_signal();
+                    // a measurement: a stall pulse goes on, a driver error stops it
+                    if (driver_error()) return finish(HomingResult::Error);
+                }
+                const auto sg = read(tmc2209::sg_result);
+                if (sg) trace_sg(*sg & 0x3FF);
+                if (homing_.stop_on_stall && sg && (*sg & 0x3FF) <= 2u * homing_.stall_threshold) {
+                    (void)velocity(0);
+                    // DIAG rose during the read (or the stop): the same stall, seen on DIAG as well
+                    if (late_signal != nullptr && late_signal->exchange(false)) return stop_by_signal();
+                    stall_by_signal_ = false;
+                    return finish(HomingResult::Done);
+                }
+                return in_phase >= homing_.timeout_ms ? finish(HomingResult::Timeout) : HomingResult::InProgress;
+            }
+        }
+        return HomingResult::Error;
+    }
+    /// DIAG rose: stop first, then find out why (a stall, or a driver error).
+    HomingResult stop_by_signal() noexcept {
         (void)velocity(0);
+        const bool error = driver_error();
+        if (const auto sg = read(tmc2209::sg_result)) trace_sg(*sg & 0x3FF);
+        stall_by_signal_ = true;
+        return finish(error ? HomingResult::Error : HomingResult::Done);
+    }
+    /// DRV_STATUS and GSTAT read into diag_cause_; true: a driver error (or no answer).
+    bool driver_error() noexcept {
+        const auto status = read(tmc2209::drv_status);
+        const auto gstat = read(tmc2209::gstat);
+        diag_cause_ = {.drv_status = status, .gstat = gstat};
+        return !(status && (*status & tmc2209::drv_status_errors) == 0 && gstat && (*gstat & tmc2209::gstat_errors) == 0);
+    }
+    HomingResult finish(HomingResult r) noexcept {        (void)velocity(0);
         if ((gconf_ & tmc2209::gconf_en_spreadcycle) != 0) (void)write(tmc2209::gconf, gconf_);  // SpreadCycle again
         phase_ = Phase::Idle;
         return r;

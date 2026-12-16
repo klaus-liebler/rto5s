@@ -7,7 +7,9 @@
 
 #include <array>
 #include <cstdint>
+#include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -245,6 +247,7 @@ TEST(Tmc2209, DatagramsAndCrc) {
 struct TmcLine {
     std::deque<std::byte> rx;
     std::map<std::uint8_t, std::uint32_t> regs;
+    std::function<void(std::uint8_t)> on_read;  ///< called for every read request (register)
     std::size_t write(std::span<const std::byte> d) {
         rx.insert(rx.end(), d.begin(), d.end());
         std::vector<std::uint8_t> b;
@@ -257,6 +260,7 @@ struct TmcLine {
                 regs[b[2] & 0x7F] = v;
             }
         } else if (b.size() == 4) {
+            if (on_read) on_read(b[2]);
             std::array<std::uint8_t, 8> r{0x05, 0xFF, b[2]};
             const std::uint32_t v = regs[b[2]];
             r[3] = static_cast<std::uint8_t>(v >> 24);
@@ -376,6 +380,68 @@ TEST(Tmc2209, SensorlessHomingStopsAtTheDiagSignal) {
     for (r = R::InProgress; now < again + 1300 && r == R::InProgress; now += 10) {
         r = driver.tick_homing(now);
     }
+    ASSERT_EQ(r, R::InProgress);
+    EXPECT_EQ(driver.tick_homing(now, true), R::Error);
+}
+
+// A stall that both see: SG_RESULT read over UART is at the threshold, and the DIAG edge comes while
+// that read runs (the interrupt sets the flag after tick_homing() took it). The firmware labelled such
+// a stop "UART" and warned that the DIAG wire might be missing, though DIAG had risen.
+TEST(Tmc2209, DiagDuringTheUartReadCountsAsDiag) {
+    TmcLine line;
+    line.regs[tmc2209::ioin] = 0x21000000;
+    Tmc2209<TmcLine, TestClock> driver{line, 0};
+    ASSERT_TRUE(driver.init(Tmc2209Microsteps::M16));
+    using R = Tmc2209<TmcLine, TestClock>::HomingResult;
+    std::atomic<bool> diag{false};
+    line.regs[tmc2209::sg_result] = 400;
+    std::uint32_t now = 0;
+    ASSERT_TRUE(driver.start_homing({.speed = -200, .stall_threshold = 100}, now));
+    R r = R::InProgress;
+    for (; now < 1300 && r == R::InProgress; now += 10) r = driver.tick_homing(now, diag);
+    ASSERT_EQ(r, R::InProgress);
+    line.regs[tmc2209::sg_result] = 150;
+    bool edge = true;  // one edge, while SG_RESULT is read
+    line.on_read = [&](std::uint8_t reg) {
+        if (reg == tmc2209::sg_result && edge) diag = std::exchange(edge, false);
+    };
+    EXPECT_EQ(driver.tick_homing(now, diag), R::Done);
+    EXPECT_TRUE(driver.stall_by_signal()) << "DIAG rose: a stop by DIAG";
+    EXPECT_FALSE(diag.load()) << "taken";
+    EXPECT_EQ(line.regs[tmc2209::vactual], 0u);
+    // no DIAG at all: over UART
+    line.on_read = nullptr;
+    line.regs[tmc2209::sg_result] = 400;
+    ASSERT_TRUE(driver.start_homing({.speed = -200, .stall_threshold = 100}, now));
+    const std::uint32_t start = now;
+    for (r = R::InProgress; now < start + 1300 && r == R::InProgress; now += 10) r = driver.tick_homing(now, diag);
+    line.regs[tmc2209::sg_result] = 150;
+    EXPECT_EQ(driver.tick_homing(now, diag), R::Done);
+    EXPECT_FALSE(driver.stall_by_signal());
+}
+
+// A measurement (stop_on_stall false) runs through a stall until the timeout and reads SG_RESULT all the
+// way; a driver error on DIAG still stops it.
+TEST(Tmc2209, MeasurementRunsToTheTimeout) {
+    TmcLine line;
+    line.regs[tmc2209::ioin] = 0x21000000;
+    Tmc2209<TmcLine, TestClock> driver{line, 0};
+    ASSERT_TRUE(driver.init(Tmc2209Microsteps::M16));
+    using R = Tmc2209<TmcLine, TestClock>::HomingResult;
+    line.regs[tmc2209::sg_result] = 50;  // a stall all the time
+    std::uint32_t now = 0;
+    ASSERT_TRUE(driver.start_homing({.speed = -200, .stall_threshold = 100, .timeout_ms = 2000, .stop_on_stall = false}, now));
+    R r = R::InProgress;
+    for (; now < 10'000 && r == R::InProgress; now += 10) r = driver.tick_homing(now, now % 100 == 0);
+    EXPECT_EQ(r, R::Timeout);
+    EXPECT_GE(now, 1150u + 2000u) << "not before the timeout";
+    EXPECT_GT(driver.sg_trace().count, 150u);
+    EXPECT_EQ(driver.sg_trace().max, 50u);
+    EXPECT_EQ(line.regs[tmc2209::vactual], 0u);
+    line.regs[tmc2209::drv_status] = 1u << 1;  // overtemperature
+    ASSERT_TRUE(driver.start_homing({.speed = -200, .stall_threshold = 100, .timeout_ms = 2000, .stop_on_stall = false}, now));
+    const std::uint32_t start = now;
+    for (r = R::InProgress; now < start + 1300 && r == R::InProgress; now += 10) r = driver.tick_homing(now);
     ASSERT_EQ(r, R::InProgress);
     EXPECT_EQ(driver.tick_homing(now, true), R::Error);
 }
