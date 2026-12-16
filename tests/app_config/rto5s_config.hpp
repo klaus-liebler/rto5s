@@ -21,3 +21,8 @@ inline constexpr std::uint32_t tcp_keepalive_idle_ms = 60'000;
 inline constexpr bool ipv6 = true;
 inline constexpr std::uint8_t ipv6_dad_transmits = 0;
 }  // namespace rto5s_config::net
+
+namespace rto5s_config::wifi {
+inline constexpr auto power_save = rtos::wifi::PowerSave::max_modem;
+inline constexpr std::uint8_t listen_interval = 5;
+}  // namespace rto5s_config::wifi

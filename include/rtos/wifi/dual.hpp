@@ -22,6 +22,9 @@
 // - scan_start(ssid): probe requests (naming `ssid`, if given) on channels 1..channels,
 //   `scan_dwell_ms` each, without blocking;
 //   then back to the working channel. The access point beacons on, off its channel for that time.
+// - Power save (link.hpp, power_save.hpp): with a radio that can sleep (PowerRadio) the station
+//   switches the receiver off between beacons - only while the access point is closed and no scan
+//   runs; both switch it on again.
 #pragma once
 
 #include <algorithm>
@@ -31,6 +34,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 #include "rtos/net/packet.hpp"
 #include "rtos/wifi/access_point.hpp"
@@ -56,6 +60,7 @@ struct DualConfig {
     std::uint8_t channels = 13;     ///< 2.4 GHz, Europe
     std::uint32_t scan_dwell_ms = 150;  ///< per channel: a beacon interval (102 ms) and the answers
     std::uint8_t scan_probes = 2;       ///< probe requests per channel
+    PowerSaveConfig power_save{};       ///< the station's (rto5s_config::wifi by default)
 };
 
 template <DualRadio Radio, net::PacketAllocator Pool, DualConfig Config = DualConfig{}>
@@ -65,7 +70,7 @@ class Dual {
 
 public:
     static constexpr std::size_t max_frame = 1600;
-    using Sta = Link<View, Pool, Config.rx_queue>;
+    using Sta = Link<View, Pool, Config.rx_queue, Config.power_save>;
     using Ap = AccessPoint<View, Pool, Config.max_stations, Config.rx_queue>;
 
     struct Stats {
@@ -103,6 +108,7 @@ public:
         std::ranges::fill(ap_pass_, '\0');
         std::ranges::copy(ssid, ap_ssid_.begin());
         std::ranges::copy(passphrase, ap_pass_.begin());
+        receiver_on();
         if (sta_.state() == Sta::State::idle || sta_.state() == Sta::State::failed) {
             tune(channel);
         }
@@ -133,6 +139,7 @@ public:
         if (scanning_ || ssid.size() > max_ssid) {
             return scanning_;
         }
+        receiver_on();
         std::ranges::fill(scan_ssid_, '\0');
         std::ranges::copy(ssid, scan_ssid_.begin());
         scan_ssid_length_ = static_cast<std::uint8_t>(ssid.size());
@@ -185,14 +192,47 @@ private:
             dual_.drain();
             Queue& q = dual_.queue(role_);
             std::size_t n = 0;
+            const std::uint32_t now_us = dual_.clock_() * 1000u;
             while (q.count != 0) {
                 const Slot& s = q.slots[q.head];
                 q.head = (q.head + 1) % Config.queue_frames;
                 --q.count;
-                f(std::span<const std::uint8_t>(s.bytes.data(), s.length));
+                const std::span<const std::uint8_t> frame(s.bytes.data(), s.length);
+                if constexpr (std::is_invocable_v<F, std::span<const std::uint8_t>, std::uint32_t>) {
+                    f(frame, now_us - s.rx_us);  // its age
+                } else {
+                    f(frame);
+                }
                 ++n;
             }
             return n;
+        }
+
+        // power save of the station (PowerRadio), when the radio can
+        bool set_receiver(bool on) noexcept
+            requires PowerRadio<Radio>
+        {
+            if (on) {
+                dual_.receiver_on();
+                return true;
+            }
+            return dual_.receiver_off();
+        }
+        bool tx_idle() noexcept
+            requires PowerRadio<Radio>
+        {
+            return dual_.radio_.tx_idle();
+        }
+        bool tx_acked() noexcept
+            requires PowerRadio<Radio>
+        {
+            return dual_.radio_.tx_acked();
+        }
+        /// Not while the access point is open or a scan runs: they need the receiver.
+        bool power_save_allowed() noexcept
+            requires PowerRadio<Radio>
+        {
+            return !dual_.ap_.running() && !dual_.scanning_;
         }
 
     private:
@@ -203,6 +243,7 @@ private:
     struct Slot {
         std::array<std::uint8_t, max_frame> bytes;
         std::uint16_t length = 0;
+        std::uint32_t rx_us = 0;  ///< when it was received: clock (ms) x 1000 less its age
     };
     struct Queue {
         std::array<Slot, Config.queue_frames> slots;
@@ -214,7 +255,25 @@ private:
     [[nodiscard]] std::string_view ap_ssid() const noexcept { return ap_ssid_.data(); }
     [[nodiscard]] std::string_view ap_pass() const noexcept { return ap_pass_.data(); }
 
+    void receiver_on() noexcept {
+        if constexpr (PowerRadio<Radio>) {
+            if (receiver_off_) {
+                (void)radio_.set_receiver(true);
+                receiver_off_ = false;
+            }
+        }
+    }
+    bool receiver_off() noexcept {
+        if constexpr (PowerRadio<Radio>) {
+            if (!receiver_off_ && !ap_.running() && !scanning_) {
+                receiver_off_ = radio_.set_receiver(false);
+            }
+        }
+        return receiver_off_;
+    }
+
     void tune(std::uint8_t ch) noexcept {
+        receiver_on();
         if (ch != 0 && ch != channel_ && radio_.set_channel(ch)) {
             channel_ = ch;
         }
@@ -240,10 +299,11 @@ private:
     }
 
     void drain() noexcept {
-        radio_.receive([this](std::span<const std::uint8_t> f, std::int8_t rssi) { sort(f, rssi); });
+        radio_.receive(
+            [this](std::span<const std::uint8_t> f, std::int8_t rssi, std::uint32_t age_us = 0) { sort(f, rssi, age_us); });
     }
 
-    void sort(std::span<const std::uint8_t> f, std::int8_t rssi) noexcept {
+    void sort(std::span<const std::uint8_t> f, std::int8_t rssi, std::uint32_t age_us) noexcept {
         if (f.size() < 16 || (f[0] & 0x0C) == 0x04) {  // too short, or a control frame
             return;
         }
@@ -255,23 +315,23 @@ private:
         if (management && (f[0] == subtype::beacon || f[0] == subtype::probe_response)) {
             (void)table_.add(f, rssi, channel_);
             if (at(16, bssid_)) {
-                push(Role::station, f);
+                push(Role::station, f, age_us);
             }
             return;
         }
         if (management && f[0] == subtype::probe_request) {
-            push(Role::access_point, f);
+            push(Role::access_point, f, age_us);
             return;
         }
         if (at(4, ap_mac_)) {
-            push(Role::access_point, f);
+            push(Role::access_point, f, age_us);
         } else if (at(4, sta_mac_)) {
-            push(Role::station, f);
+            push(Role::station, f, age_us);
         } else if ((f[4] & 1) != 0) {  // group address
             if (management ? at(16, bssid_) : (f[1] & 0x02) != 0 && at(10, bssid_)) {
-                push(Role::station, f);  // from the station's network
+                push(Role::station, f, age_us);  // from the station's network
             } else if (at(16, ap_mac_)) {
-                push(Role::access_point, f);
+                push(Role::access_point, f, age_us);
             } else {
                 ++stats_.foreign;
             }
@@ -280,7 +340,7 @@ private:
         }
     }
 
-    void push(Role r, std::span<const std::uint8_t> f) noexcept {
+    void push(Role r, std::span<const std::uint8_t> f, std::uint32_t age_us) noexcept {
         if (f.size() > max_frame) {
             ++stats_.too_large;
             return;
@@ -296,6 +356,7 @@ private:
         Slot& s = q.slots[(q.head + q.count) % Config.queue_frames];
         std::ranges::copy(f, s.bytes.begin());
         s.length = static_cast<std::uint16_t>(f.size());
+        s.rx_us = clock_() * 1000u - age_us;
         ++q.count;
         ++(r == Role::station ? stats_.to_station : stats_.to_access_point);
     }
@@ -320,6 +381,7 @@ private:
     std::uint8_t scan_ssid_length_ = 0;
     std::uint8_t scan_channel_ = 0;
     bool scanning_ = false;
+    bool receiver_off_ = false;  ///< the station's power save switched it off
     std::uint32_t next_scan_step_ = 0;
     std::uint16_t sequence_ = 0;
     Stats stats_{};

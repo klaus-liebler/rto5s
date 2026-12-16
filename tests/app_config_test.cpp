@@ -7,6 +7,7 @@
 
 #include "rtos/config.hpp"
 #include "rtos/net/stack.hpp"
+#include "rtos/wifi/power_save.hpp"
 
 namespace {
 
@@ -19,6 +20,15 @@ TEST(AppConfigDefaults, WithoutApplicationHeaderEveryValueIsTheDefault) {
     static_assert(rtos::config::port::kernel_interrupt_priority == d::port::kernel_interrupt_priority);
     static_assert(rtos::DefaultConfig::max_threads == d::kernel::max_threads);
     static_assert(rtos::net::DefaultStackConfig::arp_ttl_ms == d::net::arp_ttl_ms);
+    static_assert(rtos::wifi::PowerSaveConfig{}.mode == d::wifi::power_save);
+    SUCCEED();
+}
+
+// The Wi-Fi station's power save follows ESP-IDF's defaults (docs/configuration.md).
+TEST(AppConfigDefaults, WifiPowerSaveFollowsEspIdf) {
+    static_assert(d::wifi::power_save == rtos::wifi::PowerSave::min_modem);  // WIFI_PS_MIN_MODEM
+    static_assert(d::wifi::listen_interval == 3);                          // wifi_sta_config_t default
+    static_assert(rtos::wifi::PowerSaveConfig{}.announced_listen_interval() == 10);  // min_modem: as before
     SUCCEED();
 }
 

@@ -44,6 +44,7 @@ struct AirRadio {
     Air* air = nullptr;
     std::uint8_t channel = 1;
     std::deque<Bytes> inbox;
+    bool listening = true;  ///< false: the receiver is off, frames on the air pass it by
     bool transmit(std::span<const std::uint8_t> f);
     bool set_channel(std::uint8_t ch) {
         channel = ch;
@@ -77,7 +78,7 @@ struct Air {
 bool AirRadio::transmit(std::span<const std::uint8_t> f) {
     air->log.emplace_back(channel, Bytes(f.begin(), f.end()));
     for (AirRadio* r : air->radios) {
-        if (r != this && r->channel == channel) r->inbox.emplace_back(f.begin(), f.end());
+        if (r != this && r->channel == channel && r->listening) r->inbox.emplace_back(f.begin(), f.end());
     }
     return true;
 }
@@ -231,6 +232,69 @@ TEST_F(WifiDual, ForeignFramesAndOtherNetworksReachNeitherRole) {
     EXPECT_GT(device.stats().foreign, 0u);
     EXPECT_EQ(device.access_point().station_count(), 0u);
     EXPECT_EQ(device.stats().queue_full, 0u);
+}
+
+// ---- power save of the station: only while the access point is closed -------------------------
+/// The air radio with a receiver that can sleep (rtos::wifi::PowerRadio).
+struct SleepyAirRadio : AirRadio {
+    std::uint32_t switched_off = 0;
+    bool set_receiver(bool on) {
+        if (!on && listening) ++switched_off;
+        listening = on;
+        return true;
+    }
+    bool tx_idle() { return true; }
+    bool tx_acked() { return true; }
+};
+static_assert(w::DualRadio<SleepyAirRadio> && w::PowerRadio<SleepyAirRadio>);
+
+TEST(WifiDualPowerSave, StationSleepsOnlyWhileTheAccessPointIsClosed) {
+    now_ms = 1000;
+    Air air;
+    SleepyAirRadio device_radio;
+    AirRadio router_radio;
+    air.attach(device_radio, 6);
+    air.attach(router_radio, 6);
+    Pool sta_pool, ap_pool, router_pool;
+    constexpr w::DualConfig config{.power_save = {.mode = w::PowerSave::min_modem}};
+    w::Dual<SleepyAirRadio, Pool, config> device{device_radio, sta_pool, ap_pool, device_sta, device_ap, clock_ms, fill_random};
+    static_assert(decltype(device)::Sta::power_save);
+    Router router{router_radio, router_pool, router_mac, clock_ms, fill_random};
+    ASSERT_TRUE(router.start("home", "home-passphrase", 6));
+    const auto run = [&](std::uint32_t ms) {
+        for (std::uint32_t t = 0; t < ms; ++t) {
+            router.service();
+            device.service();
+            ++now_ms;
+        }
+    };
+    run(300);  // the router's beacons: the scan table
+    const auto home = std::ranges::find_if(device.scan_results(), [](const w::Bss& b) { return b.ssid_view() == "home"; });
+    ASSERT_NE(home, device.scan_results().end());
+    w::Pmk pmk{};
+    ASSERT_TRUE(w::pmk_from_passphrase("home-passphrase", "home", pmk));
+    ASSERT_TRUE(device.join(*home, pmk));
+    run(300);
+    ASSERT_TRUE(device.station().link_up());
+    run(3000);  // startup_awake_ms, then the receiver sleeps between the beacons
+    EXPECT_GT(device_radio.switched_off, 5u);
+    EXPECT_GT(device.station().power_stats().beacons, 5u);
+    EXPECT_EQ(device.station().ps_state() == decltype(device)::Sta::PsState::awake, false);
+
+    // the access point opens: the receiver stays on, the station tells the router PM 0
+    ASSERT_TRUE(device.ap_start("rto5s-setup", "setup-passphrase", 6));
+    EXPECT_TRUE(device_radio.listening);
+    const auto off = device_radio.switched_off;
+    run(1000);
+    EXPECT_EQ(device_radio.switched_off, off);
+    EXPECT_TRUE(device_radio.listening);
+    EXPECT_EQ(device.station().ps_state(), decltype(device)::Sta::PsState::awake);
+
+    // closed again: sleeping again
+    device.ap_stop();
+    run(1000);
+    EXPECT_GT(device_radio.switched_off, off);
+    EXPECT_TRUE(device.station().link_up());
 }
 
 // ---- DualWifiControl: the Wi-Fi manager's adapter, with IP over both roles ----------------------

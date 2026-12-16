@@ -163,6 +163,48 @@ until the new one passes the same tests.
 
 Later: SoftAP, power save (TBTT, modem sleep with the tickless idle of 66e3296), BLE.
 
+## Power save (modem sleep)
+
+Since 2026-12-16 the own upper MAC sleeps between beacons, as ESP-IDF's modem sleep does
+(`WIFI_PS_MIN_MODEM` / `WIFI_PS_MAX_MODEM`); chip independent in `include/rtos/wifi/link.hpp`
+and `power_save.hpp`, the radio side in `port/esp32s3/wifi/.../radio.hpp` (used by `esp32s3_io`
+and `esp32s3_webmanager`).
+
+- **Protocol** (IEEE Std 802.11-2020, 11.2.3): once the link is up and has been quiet for
+  `power_save_awake_ms` (100 ms; the first 2 s after link-up always awake), a Null frame with PM 1
+  goes to the AP; only when it is acknowledged does the receiver go off. It comes on
+  `power_save_wake_lead_ms` (3 ms) before the next beacon the station listens to, waits up to
+  `power_save_beacon_wait_ms` (10 ms) for it and reads the TIM: its own AID set - a PS-Poll per
+  buffered frame (More Data: one more), after 3 unanswered PS-Polls a Null frame with PM 0
+  instead (`power_save_ps_poll = false`: always that); the group bit of a DTIM - receive until a
+  group frame without More Data, at most 20 ms after the last; nothing - asleep again. Sending
+  wakes the station: data frames carry PM 0, the AP sends at once from then on, until the station
+  has been quiet for `power_save_awake_ms` again.
+- **Which beacons**: `min_modem` every DTIM; `max_modem` every `listen_interval` beacons (3,
+  announced in the association request), on DTIM beacons when the DTIM period divides it -
+  otherwise group frames of the DTIMs in between are lost (as in ESP-IDF).
+- **Beacon times** (`BeaconClock`): the TBTT on the station's clock is the beacon's reception
+  time (kernel milliseconds less its age from the RX header's timestamp, WDEV 0x000) less
+  timestamp mod beacon interval. Beacons are only ever late, so the clock takes an earlier one at
+  once and moves towards later ones by 1/16 (clock drift). A beacon more than a quarter interval
+  off, or with another DTIM count, starts it over. A missed beacon is waited for at the next
+  wake-up; after 4 in a row the receiver stays on until one comes.
+- **Radio** (`Adapter::radio_sleep` / `radio_wake`, ESP-IDF's `esp_phy_disable` / `esp_phy_enable`
+  for the Wi-Fi modem): PHY digital registers saved, `phy_close_rf`, the Wi-Fi/BT common modem
+  clocks gated (the MAC keeps its state, its microsecond clock stands); back: clocks,
+  `phy_wakeup_init`, the registers, the PLL tracking when its second is due, an RX list reload.
+  Unlike `esp_phy_disable` the temperature sensor stays powered (the application reads it). The
+  radio refuses to sleep while a frame is on the air; `Dual` refuses while its access point is
+  open or a scan runs (the station then stays awake with PM 0).
+- **Configuration**: `rto5s_config::wifi` (docs/configuration.md); default `min_modem`, as
+  ESP-IDF. A radio without `set_receiver` (QEMU firmware, the cycle test) compiles it out.
+- **Tests**: `tests/wifi_power_save_test.cpp` against a scripted AP that buffers as 11.2.3 asks
+  (PS-Poll, More Data, group frames behind the DTIM, late beacons, a silent AP and a restarted one,
+  max_modem, Null-frame retrieval, a refused sleep); `WifiDualPowerSave` in `wifi_dual_test.cpp`
+  (asleep only while the access point is closed). Found on the way: the own access point beaconed
+  every 102 ms instead of at the TBTTs of its TSF (102.4 ms) - a station in power save computes
+  the TBTTs from the timestamps and missed most of its beacons; it now beacons at the TBTTs.
+
 ## Phase 4 state
 
 - Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
@@ -381,6 +423,7 @@ Files derived from the libraries (Apache-2.0): none yet.
 - Size of `esp32s3_wifi_net` (the IP stack with the own MAC and WPA2): flash (text, rodata, data)
   339 KB -> 116 KB, RAM (data, bss) 211 KB -> 98 KB. What is left of Espressif: libphy (about
   33 KB) and the ROM's functions.
-- Not taken over: power save, the coexistence scheduler (no Bluetooth), the libraries' periodic
-  noise check (only with power save, `pm_tbtt_process`). Still on the libraries: `wifi_join`,
+- Not taken over: power save (own since 2026-12-16, "Power save (modem sleep)"), the coexistence
+  scheduler (no Bluetooth), the libraries' periodic noise check (only with power save,
+  `pm_tbtt_process`). Still on the libraries: `wifi_join`,
   `wifi_own_scan` (compares with the libraries' scan), the web device.

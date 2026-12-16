@@ -60,6 +60,7 @@
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
+#include "rtos/port/esp32s3/wifi/radio.hpp"
 #include "rtos/port/esp32s3/wolfcrypt_accel.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
@@ -174,21 +175,10 @@ constexpr std::array<web::Region, 7> regions{{
 // ---- Wi-Fi: the own data path as the radio of both roles --------------------------------------
 wifi::Datapath<Kernel, wifi::DatapathConfig{.rx_buffers = 12}> datapath;
 
-struct Radio {
-    bool transmit(std::span<const std::uint8_t> frame) {
-        for (unsigned waited = 0; waited < 20 && datapath.tx_busy(); ++waited) {
-            (void)datapath.wait(1);
-        }
-        return datapath.transmit(frame);
-    }
-    template <class F>
-    std::size_t receive(F&& f) {
-        return datapath.receive([&](const wifi::RxInfo& info, std::span<const std::uint8_t> frame) { f(frame, info.rssi_dbm); });
-    }
-    bool set_channel(std::uint8_t ch) { return datapath.set_channel(ch); }
-};
-static_assert(w::DualRadio<Radio>);
-Radio radio;
+// with the station's power save (rto5s_config::wifi::power_save, config/io_demo/rto5s_config.hpp)
+using Radio = wifi::Radio<decltype(datapath), Adapter>;
+static_assert(w::DualRadio<Radio> && w::PowerRadio<Radio>);
+Radio radio{datapath};
 
 std::uint32_t clock_ms() noexcept { return kernel.now(); }
 void random_fill(std::span<std::uint8_t> out) noexcept { Rng::fill(std::as_writable_bytes(out)); }
@@ -529,8 +519,55 @@ void net_main(void*) {
 
     bool ap = false;
     auto sta = web::StaState::idle;
+    std::uint32_t next_report = 60'000;
+    std::uint64_t asleep_before = 0;
+    std::uint32_t report_at = 0;
     for (;;) {
         const std::uint32_t wake = runtime.run_once(kernel.now());
+        if (static_cast<std::int32_t>(kernel.now() - next_report) >= 0) {
+            // power save once a minute: the receiver's share of time off, wake-ups, beacons
+            const std::uint32_t now = kernel.now();
+            const auto& link = roles->station();
+            const auto& p = link.power_stats();
+            const std::uint64_t asleep = link.asleep_ms();
+            con::write("[io] ps state ");
+            con::write_dec(static_cast<unsigned>(link.ps_state()));
+            con::write(", off ");
+            con::write_dec(static_cast<unsigned>((asleep - asleep_before) * 100 / (now - report_at)));
+            con::write("% of the last minute, sleeps ");
+            con::write_dec(p.sleeps);
+            con::write(", beacons ");
+            con::write_dec(p.beacons);
+            con::write(", missed ");
+            con::write_dec(p.missed);
+            con::write(", ps-polls ");
+            con::write_dec(p.ps_polls);
+            con::write("/");
+            con::write_dec(p.polled_frames);
+            con::write(", dtim groups ");
+            con::write_dec(p.group_waits);
+            con::write(", tx wakes ");
+            con::write_dec(p.tx_wakes);
+            con::write(", null failures ");
+            con::write_dec(p.null_failures);
+            con::write(", resyncs ");
+            con::write_dec(p.resyncs);
+            con::write("/");
+            con::write_dec(link.beacon_clock().resyncs());
+            con::write(", dtim period ");
+            con::write_dec(link.beacon_clock().dtim_period());
+            const auto& r = radio.stats();
+            con::write(", radio wake ");
+            con::write_dec(r.wakes != 0 ? static_cast<unsigned>(r.wake_us_total / r.wakes) : 0u);
+            con::write(" us (max ");
+            con::write_dec(r.wake_us_max);
+            con::write("), sleep max ");
+            con::write_dec(r.sleep_us_max);
+            con::write(" us\n");
+            asleep_before = asleep;
+            report_at = now;
+            next_report = now + 60'000;
+        }
         if (wifi_control->ap_active() != ap) {
             ap = wifi_control->ap_active();
             con::write(ap ? "[io] access point " : "[io] access point closed\n");

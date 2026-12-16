@@ -10,6 +10,7 @@
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/mdns.hpp"
 #include "rtos/net/stack.hpp"
+#include "rtos/wifi/power_save.hpp"
 
 namespace {
 
@@ -25,6 +26,8 @@ TEST(AppConfig, ApplicationValuesReplaceTheDefaults) {
     static_assert(rtos::config::kernel::max_threads == 6);
     static_assert(!rtos::config::kernel::run_statistics);
     static_assert(rtos::config::port::kernel_interrupt_priority == 3);
+    static_assert(rtos::config::wifi::power_save == rtos::wifi::PowerSave::max_modem);
+    static_assert(rtos::config::wifi::listen_interval == 5);
     SUCCEED();
 }
 
@@ -35,6 +38,7 @@ TEST(AppConfig, ValuesLeftOutKeepTheirDefaults) {
     static_assert(rtos::config::net::dhcp_retry_initial_ms == d::net::dhcp_retry_initial_ms);
     static_assert(rtos::config::kernel::notify_slots == d::kernel::notify_slots);
     static_assert(rtos::config::port::nvic_priority_bits == d::port::nvic_priority_bits);
+    static_assert(rtos::config::wifi::power_save_awake_ms == d::wifi::power_save_awake_ms);
     SUCCEED();
 }
 
@@ -45,6 +49,10 @@ TEST(AppConfig, DefaultConfigsCarryTheApplicationValues) {
     static_assert(!rtos::run_statistics_of<Partial>());
     static_assert(rtos::net::DefaultStackConfig::tcp_connections == 9);
     static_assert(rtos::net::DefaultStackConfig::address_check == rtos::net::AddressCheck::none);
+    // the Wi-Fi station's power save settings (rtos/wifi/power_save.hpp)
+    constexpr rtos::wifi::PowerSaveConfig ps{};
+    static_assert(ps.mode == rtos::wifi::PowerSave::max_modem && ps.listen_interval == 5);
+    static_assert(ps.announced_listen_interval() == 5);
     SUCCEED();
 }
 

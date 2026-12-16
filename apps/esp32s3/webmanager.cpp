@@ -51,6 +51,7 @@
 #include "rtos/port/esp32s3/wifi/adapter.hpp"
 #include "rtos/port/esp32s3/wifi/datapath.hpp"
 #include "rtos/port/esp32s3/wifi/mac_init.hpp"
+#include "rtos/port/esp32s3/wifi/radio.hpp"
 #include "rtos/port/esp32s3/wolfcrypt_accel.hpp"
 #include "rtos/port/xtensa/port.hpp"
 #include "rtos/rtos.hpp"
@@ -150,21 +151,10 @@ constexpr std::array<web::Region, 7> regions{{
 // ---- Wi-Fi: the own data path as the radio of both roles --------------------------------------
 wifi::Datapath<Kernel, wifi::DatapathConfig{.rx_buffers = 12}> datapath;
 
-struct Radio {
-    bool transmit(std::span<const std::uint8_t> frame) {
-        for (unsigned waited = 0; waited < 20 && datapath.tx_busy(); ++waited) {
-            (void)datapath.wait(1);
-        }
-        return datapath.transmit(frame);
-    }
-    template <class F>
-    std::size_t receive(F&& f) {
-        return datapath.receive([&](const wifi::RxInfo& info, std::span<const std::uint8_t> frame) { f(frame, info.rssi_dbm); });
-    }
-    bool set_channel(std::uint8_t ch) { return datapath.set_channel(ch); }
-};
-static_assert(w::DualRadio<Radio>);
-Radio radio;
+// with the station's power save (rto5s_config::wifi::power_save)
+using Radio = wifi::Radio<decltype(datapath), Adapter>;
+static_assert(w::DualRadio<Radio> && w::PowerRadio<Radio>);
+Radio radio{datapath};
 
 std::uint32_t clock_ms() noexcept { return kernel.now(); }
 void random_fill(std::span<std::uint8_t> out) noexcept { Rng::fill(std::as_writable_bytes(out)); }

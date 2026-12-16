@@ -184,7 +184,13 @@ public:
             if (radio_.transmit(std::span<const std::uint8_t>(tx_plain_.data(), n))) {
                 ++stats_.beacons;
             }
-            next_beacon_ = now + identity_.beacon_interval_tu * 1024u / 1000u;
+            // the next TBTT (11.1.3.2): a multiple of the beacon interval of the TSF (the clock in
+            // microseconds). A station in power save computes the TBTTs from the timestamps
+            // (timestamp mod interval = how late the beacon is); a fixed 102 ms step would put
+            // every beacon further off them: it missed most (tests/wifi_dual_test.cpp WifiDualPowerSave).
+            const std::uint64_t bi = identity_.beacon_interval_tu * 1024u;
+            const std::uint64_t next_tbtt = (std::uint64_t{now} * 1000 / bi + 1) * bi;
+            next_beacon_ = static_cast<std::uint32_t>((next_tbtt + 999) / 1000);
         }
         for (auto& s : stations_) {
             const auto st = s.auth.state();

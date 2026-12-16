@@ -38,6 +38,9 @@ public:
 
     Station(Radio& radio, const MacAddress& own) noexcept : radio_(radio), own_(own) {}
 
+    /// The listen interval the association request announces (beacons; default 10).
+    void set_listen_interval(std::uint16_t beacons) noexcept { listen_interval_ = beacons; }
+
     /// Starts joining `bss`. Only open and WPA2-PSK (CCMP) BSSs: false for others.
     bool join(const Bss& bss, std::uint32_t now_ms) noexcept {
         if (bss.security != Security::open && bss.security != Security::wpa2_psk &&
@@ -125,6 +128,15 @@ public:
         return build_data_to_ap(out, own_, bss_.bssid, destination, ethertype, payload, next_sequence());
     }
 
+    /// A Null frame to the BSS with power management bit `pm` (power save, link.hpp); 0 if not
+    /// associated.
+    std::size_t build_null(std::span<std::uint8_t> out, bool pm) noexcept {
+        if (state_ != State::associated || out.size() < header_bytes) {
+            return 0;
+        }
+        return build_null_data(out, own_, bss_.bssid, pm, next_sequence());
+    }
+
     /// Leaves the BSS (deauthentication, reason 3).
     void leave() noexcept {
         if (state_ == State::associated || state_ == State::associating) {
@@ -160,7 +172,7 @@ private:
             n = build_association_request(buffer_, own_, bss_.bssid, bss_.ssid_view(),
                                           rsn_ ? std::span<const std::uint8_t>(rsn_wpa2_psk_ccmp)
                                                : std::span<const std::uint8_t>{},
-                                          next_sequence());
+                                          next_sequence(), listen_interval_);
         }
         (void)radio_.transmit(std::span<const std::uint8_t>(buffer_.data(), n));
         sent_at_ = now_ms;
@@ -180,6 +192,7 @@ private:
     std::uint16_t status_ = 0;
     std::uint16_t aid_ = 0;
     std::uint16_t sequence_ = 0;
+    std::uint16_t listen_interval_ = 10;
     unsigned tries_ = 0;
     std::uint32_t sent_at_ = 0;
     std::array<std::uint8_t, 256> buffer_{};

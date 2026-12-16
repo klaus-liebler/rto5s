@@ -45,6 +45,13 @@ namespace rtos::net {
 /// How Stack::claim_address() checks an address before it uses it (stack.hpp).
 enum class AddressCheck : std::uint8_t { none, quick, rfc5227 };
 }  // namespace rtos::net
+namespace rtos::wifi {
+/// Power save of a Wi-Fi station (rtos/wifi/link.hpp, docs/networking.md "Wi-Fi power save"):
+/// none = the receiver is always on; min_modem = the radio sleeps between the AP's DTIM beacons;
+/// max_modem = it sleeps for up to listen_interval beacons (group frames of the DTIMs in between
+/// are missed when the DTIM period does not divide the listen interval).
+enum class PowerSave : std::uint8_t { none, min_modem, max_modem };
+}  // namespace rtos::wifi
 
 // ---- the application's values ---------------------------------------------------------------------
 #if __has_include(<rto5s_config.hpp>)
@@ -145,6 +152,26 @@ inline constexpr bool nd_trust_unsolicited = false;
 inline constexpr std::uint32_t mdns_ttl_s = 120;
 }  // namespace net
 
+namespace wifi {
+/// Station power save (ESP-IDF's default: WIFI_PS_MIN_MODEM). Only a radio that can switch its
+/// receiver off (concept rtos::wifi::PowerRadio) uses it, and only while no access point of the
+/// same radio is open.
+inline constexpr rtos::wifi::PowerSave power_save = rtos::wifi::PowerSave::min_modem;
+/// Beacons between two wake-ups in max_modem, announced to the AP in the association request
+/// (ESP-IDF: listen_interval 3).
+inline constexpr std::uint8_t listen_interval = 3;
+/// The station stays awake (PM 0 at the AP, frames come at once) this long after the last unicast
+/// frame it sent or received (Linux mac80211: dynamic_ps_timeout).
+inline constexpr std::uint32_t power_save_awake_ms = 100;
+/// The radio comes on this long before the expected beacon (target beacon transmission time).
+inline constexpr std::uint32_t power_save_wake_lead_ms = 3;
+/// How long it waits for the beacon after its expected time before it counts it as missed.
+inline constexpr std::uint32_t power_save_beacon_wait_ms = 10;
+/// Buffered unicast frames: true = PS-Poll for each (11.2.3.6), false = a Null frame with PM 0
+/// (the station is awake until power_save_awake_ms after the last frame).
+inline constexpr bool power_save_ps_poll = true;
+}  // namespace wifi
+
 }  // namespace rtos::config::defaults
 
 // The fallback: a name the application does not declare is looked up in the defaults.
@@ -157,6 +184,9 @@ using namespace rtos::config::defaults::port;
 }
 namespace net {
 using namespace rtos::config::defaults::net;
+}
+namespace wifi {
+using namespace rtos::config::defaults::wifi;
 }
 }  // namespace rto5s_config
 
@@ -230,5 +260,21 @@ static_assert(!tcp_keepalive || (tcp_keepalive_idle_ms > 0 && tcp_keepalive_inte
               "rto5s_config::net::tcp_keepalive_*: idle, interval and probes > 0");
 static_assert(dhcp_autoip_tries >= 1, "rto5s_config::net::dhcp_autoip_tries: at least 1");
 }  // namespace net
+
+namespace wifi {
+namespace c = rto5s_config::wifi;
+inline constexpr rtos::wifi::PowerSave power_save = c::power_save;
+inline constexpr std::uint8_t listen_interval = c::listen_interval;
+inline constexpr std::uint32_t power_save_awake_ms = c::power_save_awake_ms;
+inline constexpr std::uint32_t power_save_wake_lead_ms = c::power_save_wake_lead_ms;
+inline constexpr std::uint32_t power_save_beacon_wait_ms = c::power_save_beacon_wait_ms;
+inline constexpr bool power_save_ps_poll = c::power_save_ps_poll;
+static_assert(listen_interval >= 1, "rto5s_config::wifi::listen_interval: at least 1 beacon");
+static_assert(power_save_awake_ms >= 10, "rto5s_config::wifi::power_save_awake_ms: at least 10 ms");
+static_assert(power_save_wake_lead_ms >= 1 && power_save_wake_lead_ms <= 50,
+              "rto5s_config::wifi::power_save_wake_lead_ms: 1..50 ms");
+static_assert(power_save_beacon_wait_ms >= 2 && power_save_beacon_wait_ms <= 100,
+              "rto5s_config::wifi::power_save_beacon_wait_ms: 2..100 ms");
+}  // namespace wifi
 
 }  // namespace rtos::config

@@ -321,11 +321,13 @@ inline constexpr std::array<std::uint8_t, 22> rsn_wpa2_psk_ccmp{
 /// An association request (9.3.3.6) for `ssid` with the rates of build_probe_request and `rsn`
 /// (an RSN element, empty for an open BSS). Capability: ESS, short preamble, short slot time,
 /// Privacy with an RSN element;
-/// listen interval 10 beacons. Returns the length.
+/// `listen_interval` in beacons (9.4.1.6: how long the AP keeps frames for a dozing station).
+/// Returns the length.
 [[nodiscard]] constexpr std::size_t build_association_request(std::span<std::uint8_t> out, const MacAddress& station,
                                                               const MacAddress& bssid, std::string_view ssid,
                                                               std::span<const std::uint8_t> rsn,
-                                                              std::uint16_t sequence) noexcept {
+                                                              std::uint16_t sequence,
+                                                              std::uint16_t listen_interval = 10) noexcept {
     constexpr std::array<std::uint8_t, 8> rates{0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24};
     constexpr std::array<std::uint8_t, 4> more_rates{0x30, 0x48, 0x60, 0x6C};
     contract_assert(ssid.size() <= max_ssid);
@@ -339,8 +341,8 @@ inline constexpr std::array<std::uint8_t, 22> rsn_wpa2_psk_ccmp{
     const std::uint16_t capability = 0x0001 | 0x0020 | 0x0400 | (rsn.empty() ? 0 : 0x0010);
     put(capability & 0xFF);
     put(capability >> 8);
-    put(10);  // listen interval
-    put(0);
+    put(static_cast<std::uint8_t>(listen_interval));
+    put(static_cast<std::uint8_t>(listen_interval >> 8));
     put(element::ssid);
     put(static_cast<std::uint8_t>(ssid.size()));
     for (const char c : ssid) put(static_cast<std::uint8_t>(c));
@@ -438,6 +440,95 @@ struct DataFrame {
     out[n++] = static_cast<std::uint8_t>(ethertype);
     for (const std::uint8_t b : payload) out[n++] = b;
     return n;
+}
+
+// ---- power save (11.2.3: PS mode of a non-AP STA in an infrastructure BSS) ---------------------
+inline constexpr std::uint8_t fc_power_management = 0x10;  ///< frame control byte 1 bit 4 (9.2.4.1.7)
+inline constexpr std::uint8_t fc_more_data = 0x20;         ///< frame control byte 1 bit 5 (9.2.4.1.8)
+
+/// Whether frame `f` has the More Data bit: the AP holds more buffered frames for the receiver.
+[[nodiscard]] constexpr bool more_data(std::span<const std::uint8_t> f) noexcept {
+    return f.size() >= 2 && (f[1] & fc_more_data) != 0;
+}
+
+/// A Null frame (9.3.2.1, data subtype 4: no body) to the AP that tells it the station's power
+/// management mode (11.2.3.2): `power_save` true = the station dozes, the AP buffers its frames.
+/// 24 bytes.
+[[nodiscard]] constexpr std::size_t build_null_data(std::span<std::uint8_t> out, const MacAddress& station,
+                                                    const MacAddress& bssid, bool power_save,
+                                                    std::uint16_t sequence) noexcept {
+    contract_assert(out.size() >= header_bytes);
+    detail::put_header(out, 0x48, bssid, station, bssid, sequence);
+    out[1] = static_cast<std::uint8_t>(0x01 | (power_save ? fc_power_management : 0));  // ToDS
+    return header_bytes;
+}
+
+/// A PS-Poll (9.3.1.5, control subtype 10): the station asks the AP for one buffered frame. The
+/// Duration/ID field carries the AID with bits 15 and 14 set (9.2.4.2); address 1 the BSSID,
+/// address 2 the station. The Power Management bit is set (the station stays in PS mode). 16 bytes.
+[[nodiscard]] constexpr std::size_t build_ps_poll(std::span<std::uint8_t> out, const MacAddress& station,
+                                                  const MacAddress& bssid, std::uint16_t aid) noexcept {
+    contract_assert(out.size() >= 16);
+    const auto id = static_cast<std::uint16_t>((aid & 0x3FFF) | 0xC000);
+    out[0] = 0xA4;
+    out[1] = fc_power_management;
+    out[2] = static_cast<std::uint8_t>(id);
+    out[3] = static_cast<std::uint8_t>(id >> 8);
+    std::copy(bssid.begin(), bssid.end(), out.begin() + 4);
+    std::copy(station.begin(), station.end(), out.begin() + 10);
+    return 16;
+}
+
+/// The Traffic Indication Map element of a beacon (9.4.2.5): which stations and whether group
+/// addressed frames have buffered frames at the AP.
+struct Tim {
+    std::uint8_t dtim_count = 0;   ///< beacons until the next DTIM; 0: this beacon is one
+    std::uint8_t dtim_period = 1;  ///< beacons from DTIM to DTIM
+    bool group = false;            ///< bitmap control bit 0: group frames follow this DTIM beacon
+    std::uint8_t offset = 0;       ///< the bitmap's first octet, N1 (bitmap control bits 7..1 x 2)
+    std::array<std::uint8_t, 251> bitmap{};  ///< the partial virtual bitmap, octets N1..N2
+    std::uint8_t bitmap_length = 0;
+
+    /// Whether the bitmap has frames for association ID `aid` (bit aid of the virtual bitmap).
+    [[nodiscard]] constexpr bool has(std::uint16_t aid) const noexcept {
+        const std::size_t octet = aid / 8u;
+        if (aid == 0 || octet < offset || octet - offset >= bitmap_length) {
+            return false;
+        }
+        return (bitmap[octet - offset] >> (aid % 8u) & 1u) != 0;
+    }
+};
+
+/// What a station in PS mode reads from its AP's beacon (9.3.3.3): the TSF timestamp, the beacon
+/// interval and the TIM element.
+struct BeaconTiming {
+    std::uint64_t timestamp_us = 0;
+    std::uint16_t beacon_interval_tu = 0;
+    std::optional<Tim> tim;
+};
+
+/// A beacon's timing fields; nullopt for any other frame. The TIM element (id 5) is optional.
+[[nodiscard]] constexpr std::optional<BeaconTiming> parse_beacon_timing(std::span<const std::uint8_t> f) noexcept {
+    const auto h = parse_management(f);
+    if (!h || h->subtype != subtype::beacon || f.size() < header_bytes + 12) {
+        return std::nullopt;
+    }
+    BeaconTiming b{};
+    for (std::size_t i = 8; i-- > 0;) {
+        b.timestamp_us = b.timestamp_us << 8 | f[header_bytes + i];
+    }
+    b.beacon_interval_tu = load_le16(f, header_bytes + 8);
+    if (const auto e = Elements(f.subspan(header_bytes + 12)).find(5); e && e->size() >= 4) {
+        Tim t{};
+        t.dtim_count = (*e)[0];
+        t.dtim_period = (*e)[1] == 0 ? 1 : (*e)[1];
+        t.group = ((*e)[2] & 1) != 0;
+        t.offset = static_cast<std::uint8_t>((*e)[2] & 0xFE);
+        t.bitmap_length = static_cast<std::uint8_t>(std::min<std::size_t>(e->size() - 3, t.bitmap.size()));
+        std::copy_n(e->begin() + 3, t.bitmap_length, t.bitmap.begin());
+        b.tim = t;
+    }
+    return b;
 }
 
 /// A probe request (9.3.3.10) from `station` for `ssid` (empty: any), with the rates 1, 2, 5.5

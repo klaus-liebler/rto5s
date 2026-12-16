@@ -98,6 +98,8 @@ inline constexpr std::uint32_t dma_window = 0x3FC0'0000;  // MAC 0x088 reads bac
 inline constexpr std::size_t rx_header = mac_format::rx_header_bytes;
 inline constexpr std::size_t fcs = mac_format::fcs_bytes;
 inline constexpr std::size_t buffer_bytes = 1600;  // the libraries' RX buffer size (0x640)
+// WDEV 0x000: the MAC's microsecond counter, the clock of the RX header's timestamp (word 3)
+inline constexpr std::uintptr_t time_us = 0x6003'5000;
 }  // namespace mac_hw
 
 /// What the RX header says about a received frame (mac_format.hpp).
@@ -181,12 +183,14 @@ public:
 
     /// Queues one frame (802.11 header and body, without FCS) on TX queue 0 at rate R. False
     /// while the previous frame is still on the air or when the frame does not fit. A unicast
-    /// frame waits for its ACK and is sent again (Retry bit) up to max_tx_tries times.
+    /// frame waits for its ACK and is sent again (Retry bit) up to max_tx_tries times. Control
+    /// frames (a PS-Poll: 16 bytes) go out once, without waiting for an ACK.
     template <mac_format::Rate R = Cfg.rate>
     bool transmit(std::span<const std::uint8_t> frame) noexcept {
         static_assert(mac_format::is_valid(R), "a code of mac_format::Rate");
         namespace mf = mac_format;
-        if (tx_busy_.load(std::memory_order_acquire) || frame.size() < 24 || frame.size() > max_frame) {
+        const bool control = frame.size() >= 2 && (frame[0] & 0x0C) == 0x04;
+        if (tx_busy_.load(std::memory_order_acquire) || frame.size() < (control ? 10u : 24u) || frame.size() > max_frame) {
             return false;
         }
         for (std::size_t i = 0; i < frame.size(); ++i) {
@@ -197,6 +201,7 @@ public:
         tx_desc_ = {mf::tx_word0(frame.size()), address(tx_buffer_.data()), 0};
         tx_retry_ok_ = (frame[4] & 1) == 0 && (frame[0] & 0x0C) != 0x04;  // unicast, not control
         tx_tries_ = 1;
+        tx_acked_ = false;
         tx_busy_.store(true, std::memory_order_release);
         // Bits 23..20 stay 0: the libraries write 6 (legacy) or 2 (HT) there; bit 21 enables the
         // lifetime in MAC 0xD04, which the own driver does not set (with it the first frame never
@@ -278,6 +283,19 @@ public:
     [[nodiscard]] const void* rx_descriptor_address(std::size_t i) const noexcept { return &rx_desc_[i]; }
 
     [[nodiscard]] bool tx_busy() const noexcept { return tx_busy_.load(std::memory_order_acquire); }
+    /// Whether the last frame was acknowledged (or expected no ACK); valid once tx_busy() is false.
+    [[nodiscard]] bool tx_acked() const noexcept { return tx_acked_; }
+
+    /// The MAC's microsecond clock (WDEV 0x000): `now_us() - info.timestamp_us` is the age of a
+    /// received frame. It stands while the modem clocks are gated (Adapter::radio_sleep).
+    [[nodiscard]] static std::uint32_t now_us() noexcept { return read(mac_hw::time_us); }
+
+    /// After the modem clocks were gated (Adapter::radio_sleep/radio_wake): the RX list again, in
+    /// case a descriptor came back while the MAC had no clock.
+    void reload_rx() noexcept {
+        typename K::Lock lock;
+        write(mac_hw::rx_control, read(mac_hw::rx_control) | mac_hw::rx_reload);
+    }
 
     /// Hands every received frame to `on_frame(const RxInfo&, std::span<const std::uint8_t>)`
     /// (802.11 header and body, without FCS) and gives its buffer back to the MAC. Returns the
@@ -401,6 +419,7 @@ private:
                 write(mac_hw::tx_slot0, self->tx_queued_);
                 write(mac_hw::tx_slot0, self->tx_queued_ | mac_hw::tx_start);
             } else {
+                self->tx_acked_ = result == 0;
                 if (result == 0) {
                     self->tx_stats_.acknowledged = self->tx_stats_.acknowledged + 1;
                 } else if (result == mac_hw::tx_result_ack_timeout) {
@@ -429,6 +448,7 @@ private:
     std::atomic<bool> tx_busy_{false};
     std::uint32_t tx_queued_ = 0;  // slot value of the frame on the air
     bool tx_retry_ok_ = false;     // unicast: an ACK is expected, a timeout is retried
+    volatile bool tx_acked_ = false;  // the last frame's result (the interrupt writes it)
     volatile std::uint8_t tx_tries_ = 0;
     volatile TxStats tx_stats_{};
     RxStats rx_stats_{};  // only the owner thread (receive()) writes it

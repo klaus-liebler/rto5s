@@ -42,7 +42,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "audio": (r"(include/rtos|src)/audio/|third_party/minimp3/|tests/audio/", ["audio"], {}),  # MP3 on minimp3
     "update": (r"(include/rtos|src)/update/", ["update"], {}),  # update files, firmware and package slots
     "web": (r"include/rtos/web/|web/protocol/", ["web_manager", "wifi_dual"], {}),  # web manager, its plugins and driver adapters
-    "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link", "wifi_ap", "wifi_dual", "wifi_iq"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
+    "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link", "wifi_ap", "wifi_dual", "wifi_power_save", "wifi_iq"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
     "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|web/",  # web/: fcu_net's web app
             ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),

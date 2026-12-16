@@ -388,6 +388,51 @@ public:
     /// Whether the PHY started from the board profile's calibration data (no calibration).
     static bool phy_from_profile() noexcept { return phy_from_profile_; }
 
+    /// Modem sleep of the station's power save (rtos/wifi/link.hpp), as ESP-IDF's esp_phy_disable
+    /// for it: the PHY's digital registers saved, the RF closed (phy_close_rf), the Wi-Fi/BT
+    /// common modem clocks gated - the MAC keeps its state but neither receives nor counts. The
+    /// temperature sensor stays on (esp_phy_disable powers it down with phy_xpd_tsens; the
+    /// application may read it). The caller makes sure no frame is on the air. Returns the
+    /// microseconds it took.
+    static std::uint32_t radio_sleep() noexcept {
+        const std::uint64_t t0 = micros();
+        phy_lock_->lock();
+        phy_wifi_enable_set(0);
+        phy_on_ = false;
+        timer_disarm(&pll_timer_);
+        (void)phy_dig_reg_backup(true, phy_dig_regs_.data());  // phy_digital_regs_store
+        phy_close_rf();
+        if constexpr (gate_modem_clocks) {
+            clear_bits(hw::wifi_clk_en, hw::clk_wifi_bt_common);  // esp_phy_common_clock_disable
+        }
+        phy_lock_->unlock();
+        return static_cast<std::uint32_t>(micros() - t0);
+    }
+    /// The radio back from radio_sleep (esp_phy_enable after a modem sleep): clocks, the PHY's
+    /// wake-up (phy_wakeup_init), its digital registers, the PLL tracking when its period is due.
+    static std::uint32_t radio_wake() noexcept {
+        const std::uint64_t t0 = micros();
+        phy_lock_->lock();
+        set_bits(hw::wifi_clk_en, hw::clk_wifi_bt_common);
+        set_bits(hw::wifi_clk_en, hw::clk_phy | hw::clk_rng);
+        phy_wakeup_init();
+        (void)phy_dig_reg_backup(false, phy_dig_regs_.data());  // phy_digital_regs_load
+        phy_track_pll_start();
+        phy_on_ = true;
+        phy_track_pll(false);
+        phy_wifi_enable_set(1);
+        phy_lock_->unlock();
+        return static_cast<std::uint32_t>(micros() - t0);
+    }
+    /// Whether radio_sleep gates the modem clocks (Config::modem_sleep_gates_clocks, default true).
+    static constexpr bool gate_modem_clocks = [] {
+        if constexpr (requires { Cfg::modem_sleep_gates_clocks; }) {
+            return static_cast<bool>(Cfg::modem_sleep_gates_clocks);
+        } else {
+            return true;
+        }
+    }();
+
     static void start_radio() noexcept {
         // as the libraries: esp_wifi_init's PHY on (the full calibration) and off at its end,
         // esp_wifi_start's PHY on (phy_wakeup_init: the RX/AGC settings of the wake-up path,

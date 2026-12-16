@@ -140,6 +140,22 @@ last run (`DhcpClient::start(previous)`: INIT-REBOOT for the old address, like E
 Values that differ per device (address, certificate, password) come from the board profile, never
 from the configuration header.
 
+### `rto5s_config::wifi`
+
+The power save of a Wi-Fi station (`rtos::wifi::Link`; docs/esp32s3-wifi-open.md, "Power save").
+It applies only with a radio that can switch its receiver off (`rtos::wifi::PowerRadio`, on the
+ESP32-S3 `rtos::port::esp32s3::wifi::Radio`) and only while no access point runs on the same radio.
+The column names ESP-IDF's counterpart.
+
+| Value | Default | ESP-IDF | Meaning |
+|---|---|---|---|
+| `power_save` | `min_modem` | `esp_wifi_set_ps`: `WIFI_PS_MIN_MODEM` | `none`: receiver always on; `min_modem`: asleep between DTIM beacons; `max_modem`: asleep for up to `listen_interval` beacons |
+| `listen_interval` | 3 | `wifi_sta_config_t::listen_interval` 3 | `max_modem`: beacons per wake-up, announced to the AP (other modes announce 10) |
+| `power_save_awake_ms` | 100 | | awake (PM 0) after the last unicast frame sent or received |
+| `power_save_wake_lead_ms` | 3 | | receiver on this long before the expected beacon |
+| `power_save_beacon_wait_ms` | 10 | | wait for the beacon after its expected time, then count it as missed |
+| `power_save_ps_poll` | true | | buffered unicast frames: a PS-Poll per frame; false: a Null frame with PM 0 |
+
 ## What is not configured here
 
 - **The board and the chip:** `RTOS_CHIP`, the chip package (`RTOS_STM32H563_PACKAGE`, ...),
