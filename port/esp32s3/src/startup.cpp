@@ -19,6 +19,7 @@
 #include "rtos/log/stdio_retarget.hpp"
 #include "rtos/port/esp32s3/boot.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
+#include "rtos/port/esp32s3/power.hpp"
 #include "rtos/port/esp32s3/xip.hpp"
 #include "rtos/port/xtensa/core.hpp"
 #include "rtos/port/xtensa/port.hpp"
@@ -100,6 +101,9 @@ void Cache_Invalidate_DCache_All();
 [[noreturn, gnu::used]] void rtos_esp32s3_entry() noexcept {
     map_flash();
     esp32s3::watchdogs_off();
+    // ESP-IDF's start-up power settings (clock gating in waiti and of memories, no forced
+    // regulators, unused peripherals off): power.hpp
+    esp32s3::power::startup();
     board_early_init();
     xtensa::write_intenable(0);
     xtensa::write_vecbase(reinterpret_cast<std::uintptr_t>(rtos_vector_table));

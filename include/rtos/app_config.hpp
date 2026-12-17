@@ -170,6 +170,9 @@ inline constexpr std::uint32_t power_save_beacon_wait_ms = 10;
 /// Buffered unicast frames: true = PS-Poll for each (11.2.3.6), false = a Null frame with PM 0
 /// (the station is awake until power_save_awake_ms after the last frame).
 inline constexpr bool power_save_ps_poll = true;
+/// Asleep this long without sending, the station sends a Null frame (PM 1) at the next beacon it
+/// listens to, so that the AP does not drop it as idle (ESP-IDF: ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME).
+inline constexpr std::uint32_t power_save_keepalive_ms = 10000;
 }  // namespace wifi
 
 }  // namespace rtos::config::defaults
@@ -269,8 +272,10 @@ inline constexpr std::uint32_t power_save_awake_ms = c::power_save_awake_ms;
 inline constexpr std::uint32_t power_save_wake_lead_ms = c::power_save_wake_lead_ms;
 inline constexpr std::uint32_t power_save_beacon_wait_ms = c::power_save_beacon_wait_ms;
 inline constexpr bool power_save_ps_poll = c::power_save_ps_poll;
+inline constexpr std::uint32_t power_save_keepalive_ms = c::power_save_keepalive_ms;
 static_assert(listen_interval >= 1, "rto5s_config::wifi::listen_interval: at least 1 beacon");
 static_assert(power_save_awake_ms >= 10, "rto5s_config::wifi::power_save_awake_ms: at least 10 ms");
+static_assert(power_save_keepalive_ms >= 1000, "rto5s_config::wifi::power_save_keepalive_ms: at least 1000 ms");
 static_assert(power_save_wake_lead_ms >= 1 && power_save_wake_lead_ms <= 50,
               "rto5s_config::wifi::power_save_wake_lead_ms: 1..50 ms");
 static_assert(power_save_beacon_wait_ms >= 2 && power_save_beacon_wait_ms <= 100,

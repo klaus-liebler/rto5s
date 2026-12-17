@@ -37,6 +37,9 @@ struct PowerSaveConfig {
     std::uint8_t poll_tries = 3;          ///< PS-Polls without an answer, then a Null frame with PM 0
     std::uint8_t resync_after = 4;        ///< beacons missed in a row: the receiver stays on until one comes
     std::uint32_t startup_awake_ms = 2000;  ///< awake after the link came up (DHCP, ARP)
+    /// Asleep this long without sending: a Null frame with PM 1 at the next beacon keeps the
+    /// association alive (ESP-IDF: ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME, 10 s).
+    std::uint32_t keepalive_ms = rtos::config::wifi::power_save_keepalive_ms;
 
     /// The listen interval of the association request: the AP keeps frames that long.
     [[nodiscard]] constexpr std::uint16_t announced_listen_interval() const noexcept {

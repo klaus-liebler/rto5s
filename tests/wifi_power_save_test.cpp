@@ -124,6 +124,7 @@ struct SleepyRadio {
     bool transmit(std::span<const std::uint8_t> f) {
         EXPECT_TRUE(on) << "transmit with the receiver off";
         sent.emplace_back(f.begin(), f.end());
+        last.assign(f.begin(), f.end());
         return true;
     }
     template <class F>
@@ -148,7 +149,13 @@ struct SleepyRadio {
         return true;
     }
     bool tx_idle() { return true; }
-    bool tx_acked() { return true; }
+    /// The AP gets every frame; with lose_pm1_acks the station never sees the ACK of a Null frame
+    /// with PM 1 (the AP's ACK lost on the air).
+    bool lose_pm1_acks = false;
+    Bytes last;  ///< the last frame sent
+    bool tx_acked() {
+        return !(lose_pm1_acks && last.size() > 1 && last[0] == 0x48 && (last[1] & w::fc_power_management) != 0);
+    }
 };
 static_assert(w::PowerRadio<SleepyRadio> && w::ReceivingRadio<SleepyRadio>);
 
@@ -522,6 +529,51 @@ TEST(WifiPowerSave, RefusedSleepKeepsWorking) {
     b.ap.deliver_unicast(4);
     b.run(320);
     ASSERT_EQ(b.received.size(), 1u);
+}
+
+// The combination: a Null frame with PM 1 reaches the AP (it buffers from then on), its ACK is lost
+// (the station stays awake and does not read the TIM), and the station keeps sending Null frames
+// with PM 1 whose ACKs get lost as well. Without the fix the AP's frames for the station stayed
+// buffered for as long as that lasted (board, 2026-12-17: 310 unacknowledged Null frames in 20
+// minutes, OPC UA sessions dropped, HTTPS 3.7 s instead of 0.3 s).
+TEST(WifiPowerSave, LostAckOfNullFrameDoesNotStrandFrames) {
+    Bench<min_modem> b;
+    b.connect();
+    b.radio.lose_pm1_acks = true;
+    b.run(3000);
+    b.ap.deliver_unicast(7);
+    b.run(400);  // a DTIM beacon at the latest
+    ASSERT_EQ(b.received.size(), 1u);
+    EXPECT_EQ(b.received[0].back(), 7);
+    EXPECT_GT(b.link.power_stats().null_failures, 0u);
+    EXPECT_EQ(b.ap.lost, 0u);
+}
+
+// The AP's own state check: if it still holds frames for a station that believes itself awake,
+// the TIM tells the station so, and a Null frame with PM 0 gets them.
+TEST(WifiPowerSave, TimWhileAwakeWakesTheAp) {
+    Bench<min_modem> b;
+    b.connect();
+    b.run(3000);
+    ASSERT_FALSE(b.radio.on);
+    ASSERT_TRUE(b.send(1));  // awake, PM 0
+    b.run(5);
+    b.ap.ps = true;          // as if a later frame with PM 1 had reached the AP unnoticed
+    b.ap.deliver_unicast(5);
+    b.run(350);
+    ASSERT_EQ(b.received.size(), 1u);
+    EXPECT_GE(b.link.power_stats().pm_mismatches + b.link.power_stats().polled_frames, 1u);
+}
+
+TEST(WifiPowerSave, KeepAliveWhileAsleep) {
+    Bench<min_modem> b;
+    b.connect();
+    b.run(3000);
+    const std::size_t before = b.link.power_stats().keepalives;
+    b.run(25'000);
+    EXPECT_GE(b.link.power_stats().keepalives - before, 2u);  // every 10 s without sending
+    EXPECT_TRUE(b.ap.ps);
+    EXPECT_FALSE(b.radio.on);
 }
 
 }  // namespace

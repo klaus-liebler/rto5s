@@ -265,7 +265,7 @@ and `esp32s3_webmanager`).
   | group frames after a DTIM | until a group frame without More Data, at most 20 ms after the last | 15 ms (`ESP_WIFI_SLP_DEFAULT_WAIT_BROADCAST_DATA_TIME`), renewed by More Data |
   | wake-up before the beacon | 3 ms, beacon clock from the timestamps | not documented (inside the blob) |
   | beacon wait / loss | 10 ms; after 4 missed in a row the receiver stays on | not documented by default; with `ESP_WIFI_SLP_BEACON_LOST_OPT` 10 TU and 3 in a row |
-  | keep-alive | none (the AP's own idle timeout applies) | Null frame after 10 s without TX (`ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME`) |
+  | keep-alive | none at the time of this comparison; since then a Null frame with PM 1 after 10 s without TX (`power_save_keepalive_ms`) | Null frame after 10 s without TX (`ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME`) |
   | awake time per wake-up | about 21 ms per DTIM interval on average (7 % of 300 ms) | 11 ms (`waket/wake`) |
 
   **Why rto5s runs 8 °C warmer already without power save** - the digital power settings, read
@@ -292,6 +292,55 @@ and `esp32s3_webmanager`).
   sessions dropped four times and the HTTPS page took 3.7 s on average (0.3 s at noon) - a
   robustness question for the power-save state machine that this comparison found, not answered
   here.
+- **ESP-IDF's start-up power settings in rto5s, and the power-save fixes** (2026-12-17 evening).
+  `port/esp32s3/include/rtos/port/esp32s3/power.hpp` (`power::startup<StartupPower>()`, called by
+  `startup.cpp` after the watchdogs) does what `rtc_init` (clkctl/pwrctl with
+  `RTC_CONFIG_DEFAULT`) and the power-on branch of `esp_perip_clk_init` do: CPU clock gated in
+  `waiti`, ROM/SRAM/cache/SPI0-1 clocks and power not forced, regulator, XTAL/BBPLL and RTC
+  domains not forced, digital boost forced off, the unused peripherals unclocked and in reset,
+  BT clock and LP clock selection as ESP-IDF, the Wi-Fi/BT domain off until the Wi-Fi adapter
+  turns it on. Each part can be switched off in `StartupPower`. The drivers turn on their own
+  clocks and resets. The modem's baseband/front-end registers of `rtc_sleep_pu` are left to the
+  PHY. Read back on the board, the registers of the table above now have ESP-IDF's values
+  (`SYSTEM_CPU_PER_CONF` 0x06, `SYSCON_CLKGATE_FORCE_ON` 0, `SYSCON_MEM_POWER_UP` 0,
+  `SYSTEM_PERIP_CLK_EN0` 0x71006207, `SYSCON_WIFI_CLK_EN` 0xFFFFDFDF).
+
+  Power save (`include/rtos/wifi/link.hpp`, host tests `LostAckOfNullFrameDoesNotStrandFrames`,
+  `TimWhileAwakeWakesTheAp`, `KeepAliveWhileAsleep`): a Null frame with PM 1 whose ACK does not
+  come is followed by one with PM 0. The AP may have received it and then buffer for a station
+  that stays awake and does not read the TIM. A beacon whose TIM names the station while it is
+  awake does the same. After `power_save_keepalive_ms` (10 s, as ESP-IDF) without sending, the
+  station sends a Null frame with PM 1 after a beacon.
+
+  Re-measured on the same hotspot (20 minutes each, same load as above):
+
+  | | rto5s `none` | rto5s `min_modem` | before (rto5s `none` / `min_modem`) | ESP-IDF (`none` / `min_modem`) |
+  |---|---|---|---|---|
+  | chip temperature, mean of the last 5 min | 48.3 °C | 38.8 °C | 49.4 / 38.9 °C | 41.5 / 30.5 °C |
+  | radio off | 0 % | 81-83 % under the measurement load, 97 % without it | - / 93 % | - / 96.3 % |
+  | ping median / p90 / max, lost | 8 / 27 / 59 ms, 0 / 291 | 234 / 270 / 458 ms, 0 / 297 | 2 / 4 / 27 ms, 0 / 300 - 206 / 280 / 590 ms, 7 / 300 | 3 / 4 / 42 ms, 0 - 296 / 307 / 348 ms, 0 |
+  | beacons missed | - | 2 of 3376 | - / 19 | - |
+  | Null PM 1 unacknowledged | - | 62 | - / 310 | - |
+  | OPC UA reconnects | 0 | 1 | - / 4-5 | - |
+  | HTTPS answered, mean | 18 / 22, 1.4 s | 16 / 24, 2.7 s | 21 / 21, 0.09 s - 19 / 21, 3.7 s | not served |
+
+  What this shows:
+  * The start-up settings are not the cause of the 8 °C: with ESP-IDF's register values rto5s
+    runs 1 °C cooler without power save and the same with it. The CPU load is not the cause
+    either. A firmware that sums `CCOUNT` around `waiti` (CPU clock gating off for the
+    measurement) counted 0.1-0.4 % busy under the measurement load. About 1050 wake-ups from
+    `waiti` per second come from the 1 kHz `CCOMPARE0` tick and about 100 per second from the
+    network thread. The remaining difference must be in the radio's analog part or the PHY
+    settings (open).
+  * Lost ACKs of Null PM 1 frames are down from 310 to 62, OPC UA dropped once instead of four
+    or five times, and no ping was lost. The HTTPS failures are not a power-save effect: the
+    `none` run had them too. The hotspot conditions were worse than at noon: the PC's own WLAN
+    link was on 5 GHz channel 36 while the hotspot ran on channel 1, and the AX201 time-shares
+    its radio between the two. The jitter (ping p90 27 ms without power save) and the HTTPS
+    stalls after the TLS handshake (`curl`: handshake 0.4-0.65 s, then a 15 s gap) fit that. A
+    hotspot that Windows starts on battery stays throttled after mains power returns. Then
+    even the committed firmware missed 80 % of the beacons. Restart the hotspot on mains power
+    before measuring.
 
 ## Phase 4 state
 

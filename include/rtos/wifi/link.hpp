@@ -27,6 +27,10 @@
 //     station: data frames go out with PM 0, the AP sends at once from then on, until the station
 //     has been quiet for awake_ms again. A missed beacon is waited for again at the next wake-up;
 //     after resync_after in a row the receiver stays on until a beacon comes.
+//     A Null frame with PM 1 whose ACK does not come is followed by one with PM 0 (the AP may
+//     have it and buffer); a beacon whose TIM names the station while it is awake does the same.
+//     Asleep for keepalive_ms without sending, the station sends a Null frame with PM 1 after a
+//     beacon (the AP's idle timer).
 //
 // Independent of the chip and the clock: the radio, a millisecond clock and a random source are
 // parameters. Called from the network thread only (receive, transmit, service). No heap: the
@@ -224,6 +228,8 @@ public:
         std::uint32_t tx_wakes = 0;        ///< woken by a frame to send
         std::uint32_t null_failures = 0;   ///< Null frames with PM 1 not acknowledged
         std::uint32_t resyncs = 0;         ///< receiver kept on after resync_after missed beacons
+        std::uint32_t pm_mismatches = 0;   ///< awake, but the TIM showed the AP buffering for the station
+        std::uint32_t keepalives = 0;      ///< Null frames sent after keepalive_ms without sending
         std::uint64_t asleep_ms = 0;       ///< receiver off in total
     };
     [[nodiscard]] PsState ps_state() const noexcept { return ps_; }
@@ -505,6 +511,7 @@ private:
         if (ps_ == PsState::off) {
             ps_ = PsState::awake;
             awake_until_ = now + Ps.startup_awake_ms;
+            last_tx_ = now;
             listened_ = false;
             return;
         }
@@ -518,6 +525,7 @@ private:
             case PsState::awake:
                 if (beacons_.valid() && reached(now, awake_until_) && ps_allowed() && radio_.tx_idle() &&
                     ps_transmit_null(true)) {
+                    last_tx_ = now;
                     ps_ = PsState::entering;
                     ps_deadline_ = now + 50;
                 }
@@ -527,7 +535,13 @@ private:
                     if (radio_.tx_acked()) {
                         ps_doze(now);
                     } else {
+                        // Not acknowledged: perhaps only the ACK got lost and the AP buffers the
+                        // station's frames while the station stays awake and never reads the TIM
+                        // (board, 2026-12-17: 310 in 20 minutes, OPC UA sessions dropped, HTTPS
+                        // 3.7 s). A Null frame with PM 0 tells the AP the station is awake.
                         ++ps_stats_.null_failures;
+                        (void)ps_transmit_null(false);
+                        last_tx_ = now;
                         ps_ = PsState::awake;
                         awake_until_ = now + Ps.awake_ms;
                     }
@@ -602,6 +616,14 @@ private:
         const std::uint8_t count = b->tim ? b->tim->dtim_count : 0;
         const std::uint8_t period = b->tim ? b->tim->dtim_period : 1;
         beacons_.on_beacon(now * 1000u - age_us, b->timestamp_us, b->beacon_interval_tu, count, period);
+        if (ps_ == PsState::awake && b->tim && b->tim->has(station_.aid())) {
+            // The AP buffers for a station it thinks asleep (a Null frame with PM 1 arrived, its
+            // ACK did not): PM 0 again, it sends what it holds.
+            ++ps_stats_.pm_mismatches;
+            ps_wake_with_null(now);
+            last_tx_ = now;
+            return;
+        }
         if (ps_ != PsState::listening) {
             return;
         }
@@ -627,6 +649,14 @@ private:
             }
         }
         if (!group && !unicast) {
+            if (reached(now, last_tx_ + Ps.keepalive_ms) && radio_.tx_idle() && ps_transmit_null(true)) {
+                // nothing sent for keepalive_ms: the AP's idle timer
+                ++ps_stats_.keepalives;
+                last_tx_ = now;
+                ps_ = PsState::entering;  // dozes once the frame is out
+                ps_deadline_ = now + 50;
+                return;
+            }
             ps_doze(now);
         }
     }
@@ -670,6 +700,7 @@ private:
             ++ps_stats_.tx_wakes;
         }
         awake_until_ = now + Ps.awake_ms;
+        last_tx_ = now;
     }
 
     Radio& radio_;
@@ -696,6 +727,7 @@ private:
     std::array<std::uint8_t, max_frame + ccmp_overhead> tx_sealed_{};
     // power save
     PsState ps_ = PsState::off;
+    std::uint32_t last_tx_ = 0;  // the last frame the station sent (keep-alive)
     BeaconClock beacons_;
     PowerStats ps_stats_{};
     bool receiver_off_ = false;
