@@ -341,6 +341,39 @@ and `esp32s3_webmanager`).
     hotspot that Windows starts on battery stays throttled after mains power returns. Then
     even the committed firmware missed 80 % of the beacons. Restart the hotspot on mains power
     before measuring.
+- **PHY, RF and analog settings compared** (2026-12-17 evening, same hotspot, both firmwares
+  connected without power save; each read twice a minute apart, values that changed between the
+  two reads left out). Read: FE2 (0x60005000), FE (0x60006000), 0x6001C000-0x6001DFFF (NRX, BB),
+  SYSCON, RTC_CNTL, the analog I2C master (0x6000E000) and registers 0-15 of the analog I2C
+  blocks 0x60-0x6F through the ROM's `rom_i2c_readReg`. Of 883 non-zero words, 52 change on their
+  own and 112 differ stably:
+
+  | where | rto5s against ESP-IDF |
+  |---|---|
+  | NRX, BB | the same |
+  | FE TX gain tables (0x60006014-0x30, repeated every 0x200) | every rate's entry 2 steps higher (TX power, matters only while sending) |
+  | other FE words (0x6000607C, 0x600060CC, 0x60006120, ...) | a few RX/TX settings, not identified |
+  | RTC_CNTL | wait timers, `CLK_CONF` (8 MHz RC trim and divider), brown-out detector (on in ESP-IDF), watchdog, store registers |
+  | SYSCON | `WIFI_RST_EN` (ESP-IDF holds the BT blocks in reset), flash access ranges |
+  | analog `I2C_DIG_REG` (0x6D) reg 13 | `XPD_RTC_REG`, `XPD_DIG_REG` on (reset value); ESP-IDF's `rtc_init` turns them off |
+  | analog `I2C_ULP` (0x61) reg 5, 6 | ESP-IDF forces the bandgap O-code (`EXT_CODE` 0x64, `IR_FORCE_CODE`) and sets the brown-out threshold |
+  | analog block 0x6A reg 4-6, 0x62, 0x67, 0x6B | small differences, no ESP-IDF header names them |
+
+  Both run the PHY's periodic tracking (PLL capacitor, ULP code, TX power over temperature, once
+  a second; rto5s in `phy_track.cpp`). rto5s sends every frame at 1 Mbit/s DSSS (the data path's
+  default rate); ESP-IDF sends data at higher rates. Estimated from the page size, not measured:
+  under the measurement load that is less than 2 % of the time on air, a few mA.
+
+  Experiment (rto5s without power save, 30 minutes in one run, the changes made at run time):
+  0-10 min as is, plateau 49.0-49.5 °C; from 10 min `XPD_RTC_REG`/`XPD_DIG_REG` off and the
+  O-code as in ESP-IDF, 50.3-50.8 °C; from 20 min block 0x6A reg 4-6 as in ESP-IDF, 50.3-50.8 °C.
+  Neither lowers the temperature; the step at 10 min looks like the sensor's reference moving
+  with the O-code. So none of the settings that differ explains the 8 °C. The offset stays the
+  same whether the receiver is on all the time or off 83-96 % of it, which points to a constant
+  load or to the reading itself, not to the radio. Switching firmwares while the chip is warm
+  (rto5s 50.3 °C, 40 s later ESP-IDF 46.5 °C and falling to 43.5 °C) does not settle that
+  either. An external measurement is still needed: the supply current, or a thermocouple on
+  the module. The settings above are not taken into rto5s.
 
 ## Phase 4 state
 
