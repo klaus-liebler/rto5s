@@ -389,6 +389,17 @@ and `esp32s3_webmanager`).
   difference is ESP-IDF's forced O-code, and with it rto5s read about 1 °C more (experiment
   above). So the 8 °C are not a difference in the reading.
 
+  Nor are the RGB LED and its driver the cause. The test ran in one 30-minute run on the same
+  hotspot, rto5s without power save, each change made at run time:
+
+  | minutes | change | temperature |
+  |---|---|---|
+  | 0-10 | as is, LED dim green | 50.3 °C |
+  | 10-20 | LED black (WS2812 on GPIO48) | 50.8 °C |
+  | 20-30 | also the RMT's clock off and the RMT held in reset; GPIO48 an input without pull | 50.3-50.8 °C |
+
+  The firmware uses neither USB OTG nor PSRAM.
+
 ## Phase 4 state
 
 - Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
