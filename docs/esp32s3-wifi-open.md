@@ -209,6 +209,34 @@ and `esp32s3_webmanager`).
   receives nothing then, patch 0037), the simulated access point's beacons after every wake-up,
   a frame sent while asleep wakes the radio and completes. The association with power save
   needs an access point that answers; QEMU replays a pcap, so that part runs on the host only.
+- **Measured on the board** (2026-12-17, ESP32-S3 board `esp32s3_io`, open lid, room air): a
+  Windows 11 mobile hotspot as access point (2.4 GHz, channel 1, WPA2; it runs on the PC's Intel
+  AX201 - the ALFA AWUS036AXML's MediaTek driver 1.0.0.68 has no Wi-Fi Direct group owner, which
+  the hotspot needs). The hotspot announces DTIM period 3; Windows offers no setting for it, so
+  `min_modem` and `max_modem` (listen interval 3) listen to the same beacons here. Three runs of
+  20 minutes, one after the other, each: the chip temperature over OPC UA every 15 s, a ping
+  every 4 s (300, 1 s timeout), the HTTPS start page every minute. The variants were built from
+  the same sources with the configuration overridden in their own build trees.
+
+  | | `none` | `min_modem` (lead 3 ms) | `min_modem`, lead 4 ms |
+  |---|---|---|---|
+  | chip temperature, mean of the last 5 min | 45.7 °C | 41.0 °C | 39.9 °C |
+  | receiver off | 0 % | 84 % | 83 % |
+  | ping min / median / p90 / max | 2 / 3 / 5 / 48 ms | 2 / 213 / 261 / 544 ms | 2 / 262 / 288 / 486 ms |
+  | pings without answer within 1 s | 0 / 300 | 5 / 300 | 4 / 300 |
+  | HTTPS start page answered, mean time | 20 / 20, 94 ms | 20 / 20, 324 ms | 20 / 20, 277 ms |
+  | beacons / missed (20 min) | - | 3021 / 1 | 3042 / 7 |
+  | PS-Polls sent / frames fetched with them | - | 1246 / 1145 | 1227 / 1124 |
+  | radio wake-up mean (max) | - | 407 (533) µs | 401 (532) µs |
+
+  Power save takes about 5 °C off the chip temperature with the receiver off 84 % of the time.
+  The ping latency follows the DTIM: a frame for the station waits in the access point until the
+  next DTIM beacon (300 ms), hence the median of about 200 ms; a ping that arrives while the
+  station is awake (it sent within the last 100 ms) is answered in 2-3 ms, as without power save. Waking 4 ms instead of 3 ms
+  before the beacon brought no gain (more missed beacons, within the noise; the temperature
+  difference to the 3 ms run is within the room's drift between runs), so the default stays 3 ms.
+  For comparison, the firmware before power save on the home router (2026-12-16, other room
+  temperature and channel): 53.0 °C saturated, ping median 7 ms.
 
 ## Phase 4 state
 
