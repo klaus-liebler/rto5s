@@ -237,6 +237,61 @@ and `esp32s3_webmanager`).
   difference to the 3 ms run is within the room's drift between runs), so the default stays 3 ms.
   For comparison, the firmware before power save on the home router (2026-12-16, other room
   temperature and channel): 53.0 °C saturated, ping median 7 ms.
+- **Compared with ESP-IDF's modem sleep** (2026-12-17, same board, hotspot and DTIM 3, runs of
+  20 minutes in the order IDF none, rto5s none, IDF min_modem, rto5s min_modem). The ESP-IDF
+  side is a minimal ESP-IDF v6.0 station (`esp_wifi_set_ps`, listen interval 3, 240 MHz, no
+  DFS, no light sleep, 20 dBm as rto5s) that prints the chip temperature (`temperature_sensor`,
+  range -10..80 °C - the same conversion and range as rto5s' `TemperatureSensor`) and
+  `esp_wifi_statis_dump` over the console; it answers only pings, while rto5s also served the
+  OPC UA reads (every 15 s) and the HTTPS start page (every minute).
+
+  | | IDF `none` | rto5s `none` | IDF `min_modem` | rto5s `min_modem` |
+  |---|---|---|---|---|
+  | chip temperature, mean of the last 5 min | 41.5 °C | 49.4 °C | 30.5 °C | 38.9 °C |
+  | radio off | 0 % | 0 % | 96.3 % (`sleept/totalt`) | 93 % |
+  | ping min / median / p90 / max | 1 / 3 / 4 / 42 ms | 2 / 2 / 4 / 27 ms | 8 / 296 / 307 / 348 ms | 2 / 206 / 280 / 590 ms |
+  | pings without answer within 1 s | 0 / 300 | 0 / 300 | 0 / 300 | 7 / 300 |
+  | beacons expected / received | - | - | 3921 / 3933 | 2981 received, 19 missed |
+  | entering power save (Null PM 1) / leaving it (Null PM 0) | - | - | 341 / 324 | 3803 sleeps, 843 PS-Polls, 310 Null PM 1 unacknowledged |
+
+  What the two do differently (ESP-IDF from `wifi-performance-and-power-save.rst`, the `esp_wifi`
+  Kconfig and the counters above; the blob itself is not read):
+
+  | | rto5s | ESP-IDF v6.0 |
+  |---|---|---|
+  | buffered unicast frames | PS-Poll per frame (Null PM 0 after 3 unanswered) | Null PM 0, awake, Null PM 1 later (null0/null1 counters, no PS-Poll counter) |
+  | awake after own traffic | 100 ms after the last unicast frame | at least 50 ms (`ESP_WIFI_SLP_DEFAULT_MIN_ACTIVE_TIME`), renewed by traffic |
+  | answer to a ping in power save | at once while the station is awake from other traffic (min 2 ms), otherwise after the next DTIM (median 206 ms) | after the next DTIM (min 8 ms, median 296 ms; the ESP-IDF firmware had no other traffic) |
+  | group frames after a DTIM | until a group frame without More Data, at most 20 ms after the last | 15 ms (`ESP_WIFI_SLP_DEFAULT_WAIT_BROADCAST_DATA_TIME`), renewed by More Data |
+  | wake-up before the beacon | 3 ms, beacon clock from the timestamps | not documented (inside the blob) |
+  | beacon wait / loss | 10 ms; after 4 missed in a row the receiver stays on | not documented by default; with `ESP_WIFI_SLP_BEACON_LOST_OPT` 10 TU and 3 in a row |
+  | keep-alive | none (the AP's own idle timeout applies) | Null frame after 10 s without TX (`ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME`) |
+  | awake time per wake-up | about 21 ms per DTIM interval on average (7 % of 300 ms) | 11 ms (`waket/wake`) |
+
+  **Why rto5s runs 8 °C warmer already without power save** - the digital power settings, read
+  from both firmwares at run time on the board (same addresses, ESP-IDF v6.0 `system_reg.h`,
+  `syscon_reg.h`, `rtc_cntl_reg.h`): rto5s boots straight from the ROM and leaves the reset
+  values that ESP-IDF's `rtc_init` (`esp_hw_support/port/esp32s3/rtc_init.c`) and
+  `esp_perip_clk_init` (`esp_system/port/soc/esp32s3/clk.c`) change at start-up:
+
+  | register | ESP-IDF | rto5s | meaning |
+  |---|---|---|---|
+  | `SYSTEM_CPU_PER_CONF` | 0x06 | 0x0E | `CPU_WAIT_MODE_FORCE_ON` set in rto5s: the CPU clock keeps running in `waiti` |
+  | `SYSCON_CLKGATE_FORCE_ON` | 0 | 0x3FFF | ROM and SRAM clocks forced on (no automatic clock gating) |
+  | `SYSCON_MEM_POWER_UP` | 0 | 0x3FFF | ROM and SRAM forced powered |
+  | `RTC_CNTL_REG` | 0x103FC000 | 0xA0000000 | rto5s: regulator and digital boost (`DBOOST_FORCE_PU`) forced on; ESP-IDF: boost forced off |
+  | `SYSTEM_PERIP_CLK_EN0` / `_EN1` | 0x7100E007 / 0x400 | 0xF9C1E26F / 0x606 | unused peripherals clocked in rto5s |
+  | `SYSTEM_PERIP_RST_EN0` | 0x8EFF1FF8 | 0 | ESP-IDF holds the unused ones in reset |
+  | `SYSCON_WIFI_CLK_EN` | 0xFFFFDFDF | 0xFFFFFFFF | rto5s also clocks the BT part |
+  | `SYSTEM_CORE_1_CONTROL_0` | 0x2 (core 1 runs) | 0x4 (core 1 in reset) | not a cause: rto5s' second core is off |
+
+  CPU clock (240 MHz), APB (80 MHz), flash clock (`SPI_MEM_CLOCK` 0x80000000 on both) and the
+  maximum TX power are the same. The missing start-up gating costs in both modes; with power save
+  on, the chip also spends more time awake per DTIM (PS-Poll exchanges, 100 ms awake time). In the
+  repeated rto5s `min_modem` run 310 Null frames with PM 1 went unacknowledged (40 at noon), OPC UA
+  sessions dropped four times and the HTTPS page took 3.7 s on average (0.3 s at noon) - a
+  robustness question for the power-save state machine that this comparison found, not answered
+  here.
 
 ## Phase 4 state
 
