@@ -375,6 +375,20 @@ and `esp32s3_webmanager`).
   either. An external measurement is still needed: the supply current, or a thermocouple on
   the module. The settings above are not taken into rto5s.
 
+  The temperature reading itself is the same in both. rto5s' `TemperatureSensor` follows ESP-IDF
+  v6.0's `temperature_sensor` step by step:
+  * the formula: `0.4386 raw - 27.88 offset - 20.52`;
+  * the eFuse calibration: `TEMP_CALIB` in `RD_SYS_PART1_DATA4[12:4]`, sign bit 8, only with
+    `blk_version_major` (bits 1:0 of the same word) not 0;
+  * the range: -10..80 °C, DAC 15, offset 0;
+  * the power-up, clock, reset and read sequence.
+
+  Read back on the board in both firmwares, the range's DAC register (analog block 0x69,
+  register 6) holds 0x2F, the same range. ESP-IDF reads that register back before each
+  conversion; the Wi-Fi PHY, which also reads the sensor, leaves it as it is. The only
+  difference is ESP-IDF's forced O-code, and with it rto5s read about 1 °C more (experiment
+  above). So the 8 °C are not a difference in the reading.
+
 ## Phase 4 state
 
 - Inventory in `docs/esp32s3-wifi-hw/phy.md` ("libphy in the image"): 32 KB of code and 19 KB of
