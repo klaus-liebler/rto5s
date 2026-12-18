@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* The pages of the rto5s device web apps inside the application window of @rto5s/ui-shell
+/* The pages of the rto5s device web apps inside the application window of @klaus-liebler/ui-shell
    (shell.ts): its tokens and base styles, the pages' cards and forms scoped to .rto5s-page. */
 .rto5s-page { display: grid; gap: 12px; padding: 12px; max-width: 1100px; box-sizing: border-box;
               grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-content: start;

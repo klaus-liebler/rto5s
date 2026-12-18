@@ -3,12 +3,15 @@
 
 npm workspace: `apps/*` are the web apps the firmware embeds, `packages/*` what they share.
 
+The application window (title bar, workspace switcher with ribbon, status bar, dialogs, icons) and
+design system is `@klaus-liebler/ui-shell` from
+[npm-packages](https://github.com/klaus-liebler/npm-packages). `packages/webmanager-parts` links it
+with `file:`, so clone npm-packages next to rto5s:
+
+    git clone https://github.com/klaus-liebler/npm-packages ../npm-packages
+
 - `packages/vite-firmware-single-file`: Vite plugin, one `index.html` with JS and CSS inlined,
   minified (Lit templates included) and Brotli-compressed as `index.html.br`.
-- `packages/ui-shell` (`@rto5s/ui-shell`): the application window (title bar, workspace switcher
-  with ribbon, status bar, dialogs, icons) and design system, Lit; also used by factory_in_a_box,
-  sensact, labathome and matperfekt through a `file:` link (its README). Tests: `npm test` there
-  (`tools/test.py` runs them when it changed).
 - `packages/webmanager-parts`: a device web app in that window (WebSocket to the web manager,
   `include/rtos/web/manager.hpp`; every page a workspace with its ribbon commands) and the pages of
   its plugins: `wifiPage`, `systemPage` (with the update upload), `ledPage`. An app composes the

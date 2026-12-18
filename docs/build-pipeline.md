@@ -14,7 +14,7 @@ compiling becomes part of rto5s, so that every rto5s firmware gets it from one p
 | FCU builder (`[BuildStep]` methods, pipelines, labels, DFU, Renode board) | `factory_in_a_box/firmware_factory_control_unit/builder` | ~2k lines | git (factory_in_a_box) |
 | sensact builder (house model, station packages, ESP-IDF build/flash) | `sensact/sensact_firmware/builder` | ~1.4k lines | git (sensact) |
 | Vite plugin: inline JS/CSS, minify (Lit-aware), Brotli -> `index.html.br` | `npm-packages/@klaus-liebler/vite-firmware-single-file` (moved to `web/packages`, deleted there 2026-12-14) | 3 files | git (npm-packages), ISC |
-| Shell (`@klaus-liebler/ui-shell`) | `npm-packages` | | shared with sensact, labathome |
+| Shell (`@klaus-liebler/ui-shell`) | `npm-packages`, a sibling checkout (`file:` link from `web/packages/webmanager-parts`) | | shared with factory_in_a_box, sensact, labathome, MatPerfekt |
 | rto5s web | `web/index.html` (static test page), Brotli by `brotli.exe` in `apps/net/CMakeLists.txt`, `--embed-dir` | | |
 | Board archives | `OneDrive - HSOS\esp32_boards\<last6>_<mac12>\board_info.json` (sensact), `...\stm32_boards\<short>_<uid>\` (FCU) | | outside every repository |
 

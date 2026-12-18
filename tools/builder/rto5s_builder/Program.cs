@@ -105,6 +105,12 @@ namespace Rto5s.Builder
         [BuildStep]
         public static void BuildWebApps(Rto5sContext ctx)
         {
+            // the application window of the apps: file: link in web/packages/webmanager-parts/package.json
+            var uiShell = Path.GetFullPath(Path.Combine(ctx.RootDir, "..", "npm-packages", "@klaus-liebler", "ui-shell"));
+            if (!File.Exists(Path.Combine(uiShell, "package.json")))
+            {
+                throw new InvalidOperationException($"{uiShell} is missing: clone https://github.com/klaus-liebler/npm-packages next to rto5s");
+            }
             BuildStepRunner.Invoke(ctx, InstallWebPackages);
             BuildStepRunner.Invoke(ctx, GenerateWsProtocol);
             // the apps import the generated protocol as @protocol/ws-protocol (vite.config.ts)

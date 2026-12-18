@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 // The shell of a device web app: the WebSocket to the device's web manager (/ws, BestBinaryBuffers
 // frames from web/protocol/*.cs) with request/response correlation, and the application window of
-// @rto5s/ui-shell (title bar, workspace switcher with ribbon, status bar) around the pages an
+// @klaus-liebler/ui-shell (title bar, workspace switcher with ribbon, status bar) around the pages an
 // app composes. Every page is a workspace:
 //
 //   import { start, wifiPage, systemPage } from "@rto5s/webmanager-parts";
 //   start({ productName: "Web-Manager" }, [wifiPage, systemPage]);   // the first page is the home
 //
 // The app's index.html has <app-shell></app-shell> in its body and imports style.css.
-import "@rto5s/ui-shell/ui/base.css";
-import "@rto5s/ui-shell/ui/components.css";
-import "@rto5s/ui-shell/shell/app-shell.ts";
-import type { AppShell, ConnectionState } from "@rto5s/ui-shell/shell/app-shell.ts";
-import type { IconName } from "@rto5s/ui-shell/shell/icons.ts";
-import { setAppRibbon, type RibbonCommand } from "@rto5s/ui-shell/shell/ribbon.ts";
-import { useHashRouting } from "@rto5s/ui-shell/shell/router.ts";
-import { setAppStatus } from "@rto5s/ui-shell/shell/status-bar.ts";
+import "@klaus-liebler/ui-shell/ui/base.css";
+import "@klaus-liebler/ui-shell/ui/components.css";
+import "@klaus-liebler/ui-shell/shell/app-shell.ts";
+import type { AppShell, ConnectionState } from "@klaus-liebler/ui-shell/shell/app-shell.ts";
+import type { IconName } from "@klaus-liebler/ui-shell/shell/icons.ts";
+import { setAppRibbon, type RibbonCommand } from "@klaus-liebler/ui-shell/shell/ribbon.ts";
+import { useHashRouting } from "@klaus-liebler/ui-shell/shell/router.ts";
+import { setAppStatus } from "@klaus-liebler/ui-shell/shell/status-bar.ts";
 import { FLAG_ERROR, HEADER_SIZE, decodeError, readHeader } from "@protocol/ws-protocol";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -124,7 +124,7 @@ async function refresh(p: Page): Promise<void> {
 }
 
 /// A page as a workspace of the application window: created once, kept in the document, refreshed
-/// while it is shown (onShow/onHide of @rto5s/ui-shell/shell/workspace-app.ts).
+/// while it is shown (onShow/onHide of @klaus-liebler/ui-shell/shell/workspace-app.ts).
 class PageElement extends HTMLElement {
 	page!: Page;
 	onShow(): void {
