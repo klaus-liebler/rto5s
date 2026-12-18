@@ -32,6 +32,9 @@ IMAGES = [
     ("performance_comparisons/perfcmp_open62541_REDUCED.elf", "open62541 footprint", "O6 RESULT", 60),
     # the full namespace 0 as constexpr tables in flash: lookup and browse cycles
     ("performance_comparisons/perfcmp_ns0_full.elf", "rto5s full namespace 0", "NS0 RESULT", 60),
+    # the PLC VM (apps/plcbench; also in the build tree of preset nucleo-h743)
+    ("apps/stm32h743/h743_plcbench.elf", "rto5s plcbench (VM -Os)", "PLCBENCH RESULT", 60),
+    ("apps/stm32h743/h743_plcbench_o2.elf", "rto5s plcbench (VM -O2)", "PLCBENCH RESULT", 60),
 ]
 for test in ["basic_processing", "cooperative_scheduling", "preemptive_scheduling", "interrupt_processing",
              "interrupt_preemption_processing", "message_processing", "synchronization_processing", "memory_allocation"]:
@@ -59,7 +62,7 @@ $p.Close()
 [Console]::Out.Write($text)
 """
 
-KEEP = re.compile(r"NS0 |KBENCH|SIZE RESULT|O6 |Thread-Metric|Time Period Total|TM RESULT|ERROR")
+KEEP = re.compile(r"NS0 |PLCBENCH|KBENCH|SIZE RESULT|O6 |Thread-Metric|Time Period Total|TM RESULT|ERROR")
 
 
 def run_image(elf: Path, port: str, banner: str, tag: str, timeout: int) -> str:

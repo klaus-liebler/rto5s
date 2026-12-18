@@ -386,6 +386,41 @@ ISA version 1, hash `0xE6361F83`, 155 opcodes.
 | 24 | `ATAN_F64` | F64 | F64 | arc tangent |
 <!-- plc_isa:end -->
 
+## Performance
+
+[apps/plcbench](../apps/plcbench/main.cpp) measures how many bytecode instructions per second the VM
+executes: [program.st](../apps/plcbench/program.st), a typical automation program (a filling and capping
+station: interlocks, four supervised motors, a step sequence with timers, analog scaling, a PI controller,
+counters, an alarm list; the simulated plant is not measured) and one small program per group of
+instructions. Every run is checked against the TypeScript VM: the same number of instructions, the same
+data segment at the end.
+
+NUCLEO-H743ZI (Cortex-M7, 400 MHz, I- and D-cache on), GCC 16.2, 2026-12-18. `-Os` is how the library
+`rtos_plc` is built; `-O2` is the same `vm.cpp` with only that flag changed. Image and data are in the
+AXI SRAM, the interpreter in flash. Cycles are core cycles per bytecode instruction.
+
+| Program | Instructions per PLC cycle | PLC cycle `-Os` | Cycles | Million instr./s | Cycles `-O2` | Million instr./s `-O2` |
+|---|---:|---:|---:|---:|---:|---:|
+| **`MACHINE`** (typical program) | 2451 | 248 us (max 259) | 40.4 | **9.9** | 33.9 | **11.8** |
+| `B_BITS`: BOOL and WORD logic, shifts | 115 | 11.4 us | 39.5 | 10.1 | 35.0 | 11.4 |
+| `B_INTEGER`: DINT/INT arithmetic, comparisons | 85 | 8.8 us | 41.7 | 9.6 | 36.5 | 11.0 |
+| `B_REAL`: REAL arithmetic, comparisons, SQRT | 74 | 8.9 us | 48.4 | 8.3 | 42.9 | 9.3 |
+| `B_TIMERS`: TON, TOF, TP, CTU, edges, RS | 168 | 18.4 us | 43.7 | 9.2 | 37.8 | 10.6 |
+| `B_CALLS`: functions and function blocks | 110 | 12.7 us | 46.3 | 8.6 | 41.6 | 9.6 |
+| `B_CONTROL`: CASE, FOR, WHILE, array access | 849 | 85.2 us | 40.1 | 10.0 | 32.5 | 12.3 |
+
+An "instruction" is one of the VM's stack instructions, not a line of ST or an IL instruction:
+`a := b AND c;` is four of them (two loads, `AND_I32`, a store). The small programs include the start of
+the cycle (`run_cycle`), which weighs more the shorter the program is.
+
+```
+cmake --build --preset nucleo-h743 --target h743_plcbench h743_plcbench_o2
+python performance_comparisons/run_hw.py --build build/nucleo-h743 --port COM10 --only plcbench
+```
+
+After a change to `program.st` or the instruction set, `compile.mjs` (same directory) writes `program.img` and
+`expected.hpp` anew with the compiler of the firmware repository; it also prints each program's mix of instructions.
+
 ## Tests
 
 - **Host** ([plc_vm_test.cpp](../tests/plc_vm_test.cpp), 35 cases): the interpreter (integer

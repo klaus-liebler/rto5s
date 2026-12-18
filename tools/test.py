@@ -56,7 +56,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
                  {"host": "canopen_python|canopen_lely"}),  # the CANopen slave serves the same dictionary
     "canopen": (r"include/rtos/canopen/|tests/canopen_interop/|emulation/conformance/canopen/|tools/canopen/",
                 ["canopen"], {"host": "canopen_python|canopen_lely"}),  # independent masters (tests/canopen_interop)
-    "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/", ["plc*"], {"arm": "plcslots"}),
+    "plc": (r"include/rtos/plc/|src/plc/|tests/plc_corpus/|apps/plc(bench|slots)/", ["plc*"], {"arm": "plcslots"}),
     "storage": (r"include/rtos/storage/", ["flash_fs", "flash_disk", "sd_card", "nvs", "plc_slot*", "auth"], {"arm": "flashfs|sdcard|plcslots"}),
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
     "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers

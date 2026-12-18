@@ -26,6 +26,14 @@ target_include_directories(h743_fcu_display_demo PRIVATE ../display_demo/fcu_rev
 
 rtos_add_firmware(h743_plcslots SOURCES ../plcslots/main.cpp LIBRARIES rtos_board_fcu FLASH_DATA_START 0x081C0000)
 
+# PLC VM benchmark on a NUCLEO-H743ZI (docs/plc.md "Performance"): the VM as the library builds it
+# (-Os), and the same source with -O2 for comparison
+rtos_add_firmware(h743_plcbench SOURCES ../plcbench/main.cpp LIBRARIES rtos_plc rtos_board_fcu)
+rtos_add_firmware(h743_plcbench_o2 SOURCES ../plcbench/main.cpp ${PROJECT_SOURCE_DIR}/src/plc/vm.cpp LIBRARIES rtos_board_fcu)
+set_source_files_properties(${PROJECT_SOURCE_DIR}/src/plc/vm.cpp PROPERTIES COMPILE_OPTIONS -O2)
+target_compile_definitions(h743_plcbench PRIVATE PLCBENCH_VARIANT="-Os")
+target_compile_definitions(h743_plcbench_o2 PRIVATE PLCBENCH_VARIANT="-O2")
+
 # compile check of all chip drivers (instantiated with a 400 MHz clock tree, not linked)
 add_library(rtos_h743_drivers_check OBJECT drivers_check.cpp)
 target_link_libraries(rtos_h743_drivers_check PRIVATE rtos_stm32h743)
