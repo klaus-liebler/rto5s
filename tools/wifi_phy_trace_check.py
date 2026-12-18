@@ -10,7 +10,9 @@ rto5s's own PHY, port/esp32s3/wifi/src/phy_*.cpp) in QEMU with the radio registe
 writes with tools/wifi_trace_diff.py, and their libphy state (the application's "PHYPARAM" lines:
 a hash of each 32 bytes of phy_param after the start and after the scan). Passes when both
 selftests pass and traces and state are equal. QEMU writes the trace through to the moment the
-runner stops it after the result line; the traces are compared as far as the shorter goes.
+runner stops it after the result line; the traces are compared as far as the shorter goes. The
+MAC's accesses are compared as a set (wifi_trace_diff.py --mac-async: they move with the
+timing), everything else in order.
 """
 import os
 import subprocess
@@ -49,7 +51,7 @@ def main() -> int:
         return 1
     print(f"phy_param same ({len(ref_state)} blocks)")
     return subprocess.run([sys.executable, os.path.join(HERE, "wifi_trace_diff.py"), ref_trace, cand_trace,
-                           "--reads", "--until-shorter"]).returncode
+                           "--reads", "--until-shorter", "--mac-async"]).returncode
 
 
 if __name__ == "__main__":

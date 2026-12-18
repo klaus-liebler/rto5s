@@ -14,6 +14,11 @@
 // then sets its vectors, FPU and interrupt stack and calls `entry` on `stack`. start() returns
 // once core 1 runs. The kernel binding for two cores: RTOS_XTENSA_BIND_KERNELS (port.hpp).
 //
+// Until then core 1 is parked: park(), called by the start-up (power.hpp), lets it run into
+// `waiti 15` with every interrupt off. Core 1 in its reset state (held in reset, clock gate off)
+// keeps the CPU clock of core 0 running in `waiti`: the clock stops only when both cores wait.
+// Measured on the board at 240 MHz: docs/esp32s3-wifi-open.md.
+//
 // ESP-IDF v6.0: esp_system/port/cpu_start.c start_other_core / call_start_cpu1,
 // hal/esp32s3/include/hal/cpu_utility_ll.h (clock and reset), cache_ll.h cache_ll_l1_enable_bus
 // (core 1: ICACHE_SHUT_CORE1_BUS, DCACHE_SHUT_CORE0_BUS - the data bus names are swapped),
@@ -29,6 +34,7 @@ extern void (*volatile rtos_esp32s3_core1_entry)() noexcept;
 extern volatile std::uint32_t rtos_esp32s3_core1_stack_top;
 extern volatile std::uint32_t rtos_esp32s3_core1_up;
 void rtos_esp32s3_entry_core1();
+void rtos_esp32s3_park_core1();
 void ets_set_appcpu_boot_addr(std::uint32_t address);
 }
 
@@ -47,6 +53,25 @@ inline constexpr std::uint32_t icache_shut_core1_bus = 1u << 1, dcache_shut_core
 
 using Entry = void (*)() noexcept;
 
+namespace detail {
+/// Takes core 1 out of stall and through a reset with its clock on; the ROM then runs it at
+/// `address`. The old address is cleared first: the ROM would start a parked core there again.
+inline void restart(void (*address)()) noexcept {
+    const auto r = [](std::uintptr_t a) -> volatile std::uint32_t& { return *reinterpret_cast<volatile std::uint32_t*>(a); };
+    ets_set_appcpu_boot_addr(0);
+    r(reg::rtc_options0) = r(reg::rtc_options0) & ~reg::stall_appcpu_c0;
+    r(reg::rtc_sw_cpu_stall) = r(reg::rtc_sw_cpu_stall) & ~reg::stall_appcpu_c1;
+    r(reg::core_1_control_0) = r(reg::core_1_control_0) | reg::clkgate_en;
+    r(reg::core_1_control_0) = r(reg::core_1_control_0) & ~reg::runstall;
+    r(reg::core_1_control_0) = r(reg::core_1_control_0) | reg::reseting;
+    r(reg::core_1_control_0) = r(reg::core_1_control_0) & ~reg::reseting;
+    ets_set_appcpu_boot_addr(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(address)));
+}
+}  // namespace detail
+
+/// Parks core 1 in `waiti`, so that core 0's `waiti` stops the CPU clock. Once, at start-up.
+inline void park() noexcept { detail::restart(&rtos_esp32s3_park_core1); }
+
 /// Starts core 1 at `entry` on `stack` (any 16-byte aligned memory that stays reserved for it);
 /// returns once core 1 runs. Call once, from core 0.
 inline void start(Entry entry, std::span<std::byte> stack) noexcept {
@@ -57,15 +82,7 @@ inline void start(Entry entry, std::span<std::byte> stack) noexcept {
         static_cast<std::uint32_t>((reinterpret_cast<std::uintptr_t>(stack.data()) + stack.size()) & ~std::uintptr_t{15});
     r(reg::icache_ctrl1) = r(reg::icache_ctrl1) & ~reg::icache_shut_core1_bus;
     r(reg::dcache_ctrl1) = r(reg::dcache_ctrl1) & ~reg::dcache_shut_core1_bus;
-    r(reg::rtc_options0) = r(reg::rtc_options0) & ~reg::stall_appcpu_c0;
-    r(reg::rtc_sw_cpu_stall) = r(reg::rtc_sw_cpu_stall) & ~reg::stall_appcpu_c1;
-    if ((r(reg::core_1_control_0) & reg::clkgate_en) == 0) {
-        r(reg::core_1_control_0) = r(reg::core_1_control_0) | reg::clkgate_en;
-        r(reg::core_1_control_0) = r(reg::core_1_control_0) & ~reg::runstall;
-        r(reg::core_1_control_0) = r(reg::core_1_control_0) | reg::reseting;
-        r(reg::core_1_control_0) = r(reg::core_1_control_0) & ~reg::reseting;
-    }
-    ets_set_appcpu_boot_addr(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&rtos_esp32s3_entry_core1)));
+    detail::restart(&rtos_esp32s3_entry_core1);
     while (__atomic_load_n(&rtos_esp32s3_core1_up, __ATOMIC_ACQUIRE) == 0) {
     }
 }

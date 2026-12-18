@@ -399,6 +399,30 @@ and `esp32s3_webmanager`).
   | 20-30 | also the RMT's clock off and the RMT held in reset; GPIO48 an input without pull | 50.3-50.8 °C |
 
   The firmware uses neither USB OTG nor PSRAM.
+- **The cause of the 8 °C: core 1 in reset keeps the CPU clock running** (2026-12-18). Found with a
+  USB power meter (Alientek C2 Pro, read over Bluetooth LE) between the PC and the board's USB
+  serial port; currents at 5.09 V, for the whole board. With the chip held in reset the board
+  takes 10.6 mA. Both firmwares at 240 MHz on the same hotspot, connected, no open connections:
+
+  | | ESP-IDF v6.0 | rto5s before | rto5s, core 1 parked |
+  |---|---|---|---|
+  | without power save (RGB LED off) | 112.2 mA | 146.5 mA | 113.4 mA |
+  | modem sleep, mean (rto5s with the LED on, about 2 mA) | 51.8 mA | 89 mA (Klaus's network) | 53.8 mA |
+  | modem sleep, between the beacons (the same) | 50 mA | 85 mA | 52 mA |
+
+  rto5s ran on core 0 only and left core 1 as the ROM-direct boot leaves it: held in reset, clock
+  gate off. In that state the CPU clock does not stop in core 0's `waiti`, although the clock gate
+  (`SYSTEM_CPU_WAIT_MODE_FORCE_ON` = 0, power.hpp) is set up as in ESP-IDF. Seen by writing
+  registers on the running firmware: setting or clearing that bit changed nothing (144.7 and
+  144.8 mA); 160 instead of 240 MHz took 16 mA off an idle CPU; releasing core 1 from reset took
+  15.5 mA off at once, putting it back brought them back. Setting the other system and analog
+  registers that were tried to ESP-IDF's values changed less than 1 mA in total. That the gate
+  needs both cores waiting is the explanation that fits; the Technical Reference Manual was not
+  checked for it.
+
+  Now the start-up parks core 1 in `waiti 15` with its interrupts off (`app_cpu::park`,
+  `StartupPower::core1_parked`); `app_cpu::start` takes it from there through a reset. The chip
+  temperature has not been measured again with this change.
 
 ## Phase 4 state
 

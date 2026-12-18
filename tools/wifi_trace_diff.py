@@ -19,6 +19,13 @@ and exits 0, or prints the first difference with the lines around it and exits 1
 QEMU's runner stops after the application's result line, at a moment that depends on the host
 (the radio keeps working: timers, tracking). A last line without its line end (the trace was
 cut while it was written) is left out.
+
+--mac-async compares the MAC/WDEV block (0x60033000..0x60035FFF) without its order: both traces
+must hold the same set of accesses (register, value). All other accesses still compare one by one
+and in order. The MAC's accesses come from the own driver in both firmwares, partly from its
+interrupt handler, and received frames arrive at fixed times of the virtual clock: own code that
+runs a few instructions more or less moves such an interrupt, or one more turn of a polling loop,
+to another place between the thread's accesses without any difference in what is done.
 """
 import argparse
 import sys
@@ -75,9 +82,18 @@ def main() -> int:
     ap.add_argument("--reads", action="store_true", help="compare reads as well")
     ap.add_argument("--context", type=int, default=5)
     ap.add_argument("--until-shorter", action="store_true", help="compare as far as the shorter trace goes")
+    ap.add_argument("--mac-async", action="store_true", help="compare the MAC block as a set, not in order")
     args = ap.parse_args()
     a = accesses(args.reference, args.reads)
     b = accesses(args.candidate, args.reads)
+    if args.mac_async:
+        mac_a, mac_b = ({k for k, _ in t if is_mac(k[1])} for t in (a, b))
+        if mac_a != mac_b:
+            print("MAC accesses only in the reference:", sorted(mac_a - mac_b))
+            print("MAC accesses only in the candidate:", sorted(mac_b - mac_a))
+            return 1
+        print(f"MAC: same {len(mac_a)} distinct accesses")
+        a, b = ([e for e in t if not is_mac(e[0][1])] for t in (a, b))
     n = min(len(a), len(b))
     for i in range(n):
         if a[i][0] != b[i][0]:

@@ -6,7 +6,8 @@
 // the digital boost are forced on, every peripheral clock is on and none is in reset. ESP-IDF
 // changes that in rtc_init (clkctl_init, pwrctl_init with RTC_CONFIG_DEFAULT) and
 // esp_perip_clk_init; measured on the board (docs/esp32s3-wifi-open.md, "Compared with ESP-IDF's
-// modem sleep") the difference was 8 °C of chip temperature at the same load.
+// modem sleep"). Most of the difference to ESP-IDF (33 mA, 8 °C) was core 1: while it is in reset the
+// CPU clock does not stop in `waiti` whatever the gate says, so the start-up parks it (app_cpu.hpp).
 //
 // What a driver needs it turns on itself: every peripheral driver of this port sets its clock gate
 // and releases its reset (uart.hpp, spi.hpp, i2c.hpp, ... sha.hpp, aes.hpp, mpi.hpp, gdma.hpp), the
@@ -21,11 +22,14 @@
 
 #include <cstdint>
 
+#include "rtos/port/esp32s3/app_cpu.hpp"
+
 namespace rtos::port::esp32s3::power {
 
 /// What the start-up changes; the defaults are ESP-IDF's (RTC_CONFIG_DEFAULT, esp_perip_clk_init).
 struct StartupPower {
     bool cpu_waiti_clock_gate = true;     ///< the CPU clock stops in `waiti` (cpu_waiti_clk_gate)
+    bool core1_parked = true;             ///< core 1 in `waiti`, not in reset: else the gate above never closes (app_cpu.hpp)
     bool memory_clock_gating = true;      ///< SRAM/ROM, cache tag/MMU and SPI0/1 register clocks gate themselves
     bool regulators_not_forced = true;    ///< regulator, RTC and digital domains without force power-up
     bool dboost_off = true;               ///< the digital boost forced off (rtc_dboost_fpd)
@@ -159,6 +163,9 @@ inline void startup() noexcept {
     }
     if constexpr (P.cpu_waiti_clock_gate) {
         clear(reg::cpu_per_conf, bit::cpu_wait_mode_force_on);
+    }
+    if constexpr (P.core1_parked) {
+        app_cpu::park();
     }
     clear(reg::dig_iso, bit::dg_pad_force_unhold | bit::dg_pad_force_noiso);
     if constexpr (P.modem_domain_off) {

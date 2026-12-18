@@ -544,6 +544,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   ticks), `ulp::stop()`. Self-test 48: the timer runs a program every 1000 ticks, which counts its
   runs and computes from an input the main CPU wrote (board and QEMU: 7 runs in 50 ms). QEMU patch
   0032: an RV32IM interpreter in RTC_CNTL, started by the ULP timer, run in no virtual time.
+- An unused APP CPU is parked in `waiti` by the start-up (`app_cpu::park`): in reset it would keep
+  core 0's CPU clock running in `waiti` (33 mA at 240 MHz, measured: `docs/esp32s3-wifi-open.md`).
 - AMP on the APP CPU (`app_cpu.hpp`): `app_cpu::start(entry, stack)` opens core 1's cache buses,
   takes it out of stall, clock gate and reset and hands the ROM the entry
   (`rtos_esp32s3_entry_core1` in `startup.cpp`, as ESP-IDF's `start_other_core` /
@@ -616,7 +618,7 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
 - GDMA (`gdma.hpp`): the channel a template argument, `Chain<N>` descriptors (dma_types.h layout,
   4092 bytes each) in .bss, `start_tx`/`start_rx` as gdma_ll.h does it; SPI2 uses it, AES/SHA
   still run their own block interfaces.
-- QEMU's APP CPU: on the chip core 1 stays in reset with its clock off until the firmware starts it
+- QEMU's APP CPU: on the chip core 1 stays in reset with its clock off until the firmware releases it
   (SYSTEM_CORE_1_CONTROL_0). Espressif's model let it run the ROM from power-on, and under
   `-icount` its instructions took ~88 % of the virtual time, so the firmware ran in bursts of
   ~65 us per millisecond (patch 0010 holds it).

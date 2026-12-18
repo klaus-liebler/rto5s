@@ -238,4 +238,17 @@ rtos_esp32s3_entry_core1:
     callx4  a3
 1:  waiti   0
     j       1b
+
+    /* Core 1 while no one uses it (app_cpu::park): no interrupt enabled, waiting. In RAM and
+       without data accesses: its cache buses are shut. */
+    .align  4
+    .global rtos_esp32s3_park_core1
+    .type   rtos_esp32s3_park_core1, @function
+rtos_esp32s3_park_core1:
+    entry   a1, 32
+    movi    a3, 0
+    wsr     a3, intenable
+    rsync
+2:  waiti   15
+    j       2b
 )");

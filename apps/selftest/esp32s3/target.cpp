@@ -2165,6 +2165,15 @@ void core1_main() noexcept {
     namespace con = s3::console;
     s3::intmatrix::map(target::spare_irqs[amp_ipi_index]) = s3::intmatrix::disabled;  // core 0 stays out
     s3::cpu_intr_from_cpu(amp_ipi_index) = 0;
+    // Regression: an unused core 1 must wait, not sit in reset. Two causes together kept the CPU
+    // clock running in core 0's `waiti` although the clock gate was set up as in ESP-IDF
+    // (power.hpp cpu_waiti_clock_gate): the gate closes only when both cores wait, and a core in
+    // reset, its state after a ROM-direct boot, does not. The emulator has no current; the state is
+    // what can be checked.
+    namespace ac = s3::app_cpu::reg;
+    const std::uint32_t core1_control = *reinterpret_cast<volatile std::uint32_t*>(ac::core_1_control_0);
+    selftest::report("Core 1 is parked while unused: clock on, out of reset, not stalled",
+                     (core1_control & (ac::clkgate_en | ac::reseting | ac::runstall)) == ac::clkgate_en);
     s3::app_cpu::start(&core1_main, core1_boot_stack);
     // the image: core 1's kernel ticks; core 0 reads while core 1 writes, never a torn snapshot
     std::uint32_t reads = 0, torn = 0, last = 0, backwards = 0;
