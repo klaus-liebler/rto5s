@@ -421,8 +421,10 @@ and `esp32s3_webmanager`).
   checked for it.
 
   Now the start-up parks core 1 in `waiti 15` with its interrupts off (`app_cpu::park`,
-  `StartupPower::core1_parked`); `app_cpu::start` takes it from there through a reset. The chip
-  temperature has not been measured again with this change.
+  `StartupPower::core1_parked`); `app_cpu::start` takes it from there through a reset (checked on
+  the board: core 1 runs its entry). With modem sleep on Klaus's network the chip then read
+  34.5-35.9 °C over 10 minutes, LED on, one OPC UA client (before: 38.8 °C on the hotspot, another
+  network and another day).
 
 ## Phase 4 state
 
