@@ -8,7 +8,8 @@
 //
 // One conversion for all (Skip ROM + Convert T), then after tCONV one scratchpad read per
 // sensor (Match ROM + Read Scratchpad, CRC checked). Parasite-powered sensors get the master's
-// strong pullup during the conversion (`parasite_power`).
+// strong pullup during the conversion (`parasite_power`); reading ends it, so tCONV counts from the
+// end of the command on the line (`command_ms`).
 //
 // Taken over from espidf-components/ds18b20ext (Klaus, MIT; it used ESP-IDF's onewire_bus):
 // no heap (an inplace_vector of sensors instead of `new` and std::vector), any master.
@@ -102,14 +103,17 @@ struct Ds18b20 {
 struct Ds18b20Config {
     Ds18b20Resolution resolution = Ds18b20Resolution::bits12;
     bool parasite_power = false;
-    std::uint32_t interval_ms = 1'000;  ///< from one conversion start to the next (at least tCONV)
+    std::uint32_t interval_ms = 1'000;  ///< from one conversion start to the next (at least command_ms + tCONV)
+    /// From poll()'s now_ms until Convert T is out: reset and two bytes (2.5 to 4 ms), and the threads
+    /// that may interrupt the caller meanwhile. More for a thread that others hold up longer.
+    std::uint32_t command_ms = 10;
 };
 
 /// All DS18B20 on one master: discovery, a conversion for all, the readings.
 template <onewire::OneWireMaster M, std::size_t MaxSensors, Ds18b20Config C = {}>
 class Ds18b20Bus {
-    static constexpr std::uint32_t conversion_ms = ds18b20::conversion_ms(C.resolution);
-    static_assert(C.interval_ms >= conversion_ms, "the interval must cover the conversion time");
+    static constexpr std::uint32_t conversion_ms = C.command_ms + ds18b20::conversion_ms(C.resolution);
+    static_assert(C.interval_ms >= conversion_ms, "the interval must cover the command and the conversion time");
     using Sensor = Ds18b20<M>;
 
 public:
@@ -131,7 +135,7 @@ public:
         return sensors_.size();
     }
 
-    /// Start conversions and read them tCONV later. True when new readings came in.
+    /// Start conversions and read them command_ms + tCONV later. True when new readings came in.
     bool poll(std::uint32_t now_ms) noexcept {
         if (sensors_.empty() || !rtos::reached(now_ms, next_ms_)) {
             return false;

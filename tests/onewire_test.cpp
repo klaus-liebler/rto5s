@@ -253,8 +253,8 @@ TEST_F(OneWire, Ds18b20BusConvertsAllAndReadsEach) {
     EXPECT_FALSE(temps.poll(0));      // Convert T for all
     EXPECT_EQ(chip.devices[0].conversions, 1);
     EXPECT_EQ(chip.devices[1].conversions, 1);
-    EXPECT_FALSE(temps.poll(700));    // tCONV (752 ms) not yet over
-    EXPECT_TRUE(temps.poll(752));
+    EXPECT_FALSE(temps.poll(761));    // the command (10 ms) and tCONV (752 ms) not yet over
+    EXPECT_TRUE(temps.poll(762));
     std::vector<std::int32_t> got{*temps.reading(0), *temps.reading(1)};
     std::sort(got.begin(), got.end());
     EXPECT_EQ(got, (std::vector<std::int32_t>{-1012, 2506}));
@@ -273,9 +273,68 @@ TEST_F(OneWire, Ds18b20CrcErrorGivesNoReading) {
     ASSERT_EQ(temps.discover(), 1u);
     chip.devices[0].scratchpad[8] ^= 0x01;  // configure() resealed it: break it again
     (void)temps.poll(0);
-    EXPECT_TRUE(temps.poll(752));
+    EXPECT_TRUE(temps.poll(762));
     EXPECT_FALSE(temps.reading(0).has_value());
     EXPECT_EQ(temps.errors(0), 1u);
+}
+
+/// A master whose operations take the time of their slots (the longest: reset 1.25 ms, a bit 87 us plus
+/// the master's own overhead), with the strong pullup's on time. Virtual time in us.
+struct TimedMaster {
+    static inline std::uint64_t now_us = 0, power_on_us = 0, powered_for_us = 0;
+    static inline bool power = false;
+
+    static void spend(std::uint64_t us) {
+        if (power) {  // the first edge of the next operation ends the strong pullup
+            powered_for_us = now_us - power_on_us;
+            power = false;
+        }
+        now_us += us;
+    }
+    static bool reset() { return spend(1'250), true; }
+    static bool write_byte(std::uint8_t) { return spend(1'200), true; }
+    static bool write_byte_power(std::uint8_t) {
+        spend(1'200);
+        power = true;
+        power_on_us = now_us;
+        return true;
+    }
+    static std::optional<std::uint8_t> read_byte() { return spend(1'200), std::uint8_t{0}; }
+    /// One device, ROM 28 00 .. 00 and its CRC.
+    static std::optional<onewire::Triplet> triplet(bool) {
+        static unsigned bit = 0;
+        spend(300);
+        const bool b = ((make_rom(0x28, 0).bytes[bit / 8] >> (bit % 8)) & 1) != 0;
+        bit = (bit + 1) % 64;
+        return onewire::Triplet{.id_bit = b, .complement_bit = !b, .direction = b};
+    }
+};
+static_assert(onewire::OneWireMaster<TimedMaster>);
+
+/// The strong pullup's on time for a conversion started at `start_us`, polled in every 1 ms tick.
+template <Ds18b20Resolution R>
+std::uint64_t parasite_supply_us(std::uint64_t start_us) {
+    Ds18b20Bus<TimedMaster, 1, {.resolution = R, .parasite_power = true}> temps;
+    EXPECT_EQ(temps.discover(), 1u);
+    TimedMaster::now_us = start_us;
+    EXPECT_FALSE(temps.poll(static_cast<std::uint32_t>(TimedMaster::now_us / 1'000)));
+    EXPECT_TRUE(TimedMaster::power);
+    while (!temps.poll(static_cast<std::uint32_t>(TimedMaster::now_us / 1'000))) {
+        TimedMaster::now_us = (TimedMaster::now_us / 1'000 + 1) * 1'000;
+    }
+    return TimedMaster::powered_for_us;
+}
+
+// Regression: three causes together ended the supply of a parasite-powered DS18B20 before its maximum
+// conversion time: the time was counted from poll()'s now_ms, the command takes milliseconds on the line
+// after that, and reading the results (their reset pulse) ends the strong pullup.
+TEST(Ds18b20Timing, StrongPullupLastsTheWholeConversion) {
+    for (const std::uint64_t start : {5'000'000u, 5'000'999u}) {  // at a tick's beginning and end
+        EXPECT_GE(parasite_supply_us<Ds18b20Resolution::bits9>(start), 93'750u);
+        EXPECT_GE(parasite_supply_us<Ds18b20Resolution::bits10>(start), 187'500u);
+        EXPECT_GE(parasite_supply_us<Ds18b20Resolution::bits11>(start), 375'000u);
+        EXPECT_GE(parasite_supply_us<Ds18b20Resolution::bits12>(start), 750'000u);
+    }
 }
 
 TEST_F(OneWire, ParasitePowerSetsTheStrongPullupForConvert) {

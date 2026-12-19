@@ -106,18 +106,17 @@ void check(bool ok, const char* step) {
 /// and 0x86 in byte 6 of the parasite-powered one.
 bool is_parasite(const ow::Rom& rom) { return rom.bytes[6] == 0x86; }
 
-/// One conversion of all sensors. Ds18b20Bus counts tCONV from the time given to poll(), before the
-/// command's 2 to 4 ms on the line, which is more than the rounding of its conversion time: the results
-/// are fetched 10 ms later than it would.
+/// One conversion of all sensors, read as soon as Ds18b20Bus wants to: the model's parasite-powered device
+/// loses its conversion when the strong pullup ends before the datasheet's maximum time.
 template <class Sensors>
-void convert(Sensors& sensors, rtos::Tick conversion_ms, bool parasite) {
+void convert(Sensors& sensors, bool parasite) {
     const rtos::Tick start = kernel.now();
     check(!sensors.poll(start), "conversion start");
-    while (kernel.now() - start < conversion_ms + 10) {
+    while (!sensors.poll(kernel.now())) {
+        check(kernel.now() - start < 1'000, "conversion end");
         check(Bus::powered() == parasite, "strong pullup during the conversion only with parasite power");
-        kernel.sleep(10);
+        kernel.sleep(1);
     }
-    check(sensors.poll(kernel.now()), "conversion end");
     check(!Bus::powered(), "strong pullup off after the conversion");
     for (std::size_t i = 0; i < sensors.count(); ++i) {
         target::print("onewire: ");
@@ -180,12 +179,12 @@ void main_thread(void*) {
 
     static dev::Ds18b20Bus<Bus, 4> sensors;
     check(sensors.discover() == 3, "discover");
-    convert(sensors, dev::ds18b20::conversion_ms(dev::Ds18b20Resolution::bits12), false);
+    convert(sensors, false);
     check(readings(sensors, 2'506, -1'012, dev::ds18b20::power_on_centi_celsius), "temperatures, external supply");
 
     static dev::Ds18b20Bus<Bus, 4, {.resolution = dev::Ds18b20Resolution::bits9, .parasite_power = true}> parasites;
     check(parasites.discover() == 3, "discover, parasite power");
-    convert(parasites, dev::ds18b20::conversion_ms(dev::Ds18b20Resolution::bits9), true);
+    convert(parasites, true);
     check(readings(parasites, 2'500, -1'050, 12'500), "temperatures, parasite power");
 
     // the CPU while the slots move, against a sleeping thread

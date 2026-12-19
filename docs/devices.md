@@ -65,7 +65,7 @@ The pulses are checked at compile time against the DS18B20's limits ([onewire_li
 
 **Strong pullup** (`write_byte_power`, parasite-powered devices): the end-of-transfer interrupt makes the pin push-pull and high, until the next reset or transfer. The DS18B20 wants it within 10 µs after the command. On the STM32 the DMA interrupt may run above the kernel's priority, so critical sections do not delay it. The ESP32-S3 has one interrupt for the whole RMT, which also wakes the thread: there the application must not mask interrupts for longer than about 7 µs at that moment.
 
-**Parasite-powered conversions:** `Ds18b20Bus` counts the conversion time from the `now_ms` passed to `poll()`, before the command has been sent (2 to 4 ms on the line). Read the results a few milliseconds later than it asks for, or the read ends the strong pullup before the datasheet's maximum conversion time is over.
+**Parasite-powered conversions:** reading the results ends the strong pullup, so `Ds18b20Bus` counts the conversion time only from when the command is out: `Ds18b20Config::command_ms` (default 10 ms) after the `now_ms` passed to `poll()`. The command itself takes 2 to 4 ms; set a larger value if other threads can hold up the calling thread for longer.
 
 The test ([apps/onewire](../apps/onewire/main.cpp)) is the same for all chips. Both emulators model a bus with two DS18B20 with a supply, one parasite-powered and a device of another family; the devices check every slot against the datasheet, and the parasite-powered one converts only with the strong pullup.
 
