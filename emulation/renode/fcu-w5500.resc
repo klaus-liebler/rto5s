@@ -1,0 +1,13 @@
+:name: STM32H563 with a W5500 Ethernet module on the host network
+:description: fcu.resc plus a W5500 on SPI1, connected through a switch to the TAP adapter "rtoos-tap" (192.168.77.1/24 on the host, see setup-tap.ps1).
+
+$tap?="rtoos-tap"
+
+include $ORIGIN/fcu.resc
+include $ORIGIN/W5500.cs
+machine LoadPlatformDescription $ORIGIN/fcu-w5500.repl
+
+emulation CreateSwitch "switch"
+connector Connect sysbus.gpioPortE.w5500 switch
+emulation CreateTap $tap "tap"
+connector Connect host.tap switch

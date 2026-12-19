@@ -147,9 +147,17 @@ ctest --preset arm -R stepper_renode -V
 ctest --preset arm -R hx711_renode -V
 ```
 
-[`fcu_hx711`](../apps/hx711/main.cpp) reads the HX711 model ([HX711.cs](../emulation/renode/HX711.cs): PD_SCK on SPI2_MOSI, DOUT on SPI2_MISO and on PC2, 10 Hz, settling time, gain selection by 25/26/27 pulses, power-down after 60 µs with PD_SCK high) through the driver with gain 64. The first reading is the gain-128 code (the chip's reset state), every later one half of it, so a chip that was reset in between shows. Phases: quiet readings, then 65 readings each with a 100 µs interrupt armed 1..1500 CPU cycles into the transfer, then quiet readings again. Without the TxFIFO fill before `CSTART` the reading with the interrupt 93 cycles in comes back as `0xFFEFFFFF`: the chip powered down after the first bits. A fourth phase reads by interrupts alone: DOUT's falling edge (EXTI2) starts the transfer, the SPI's end-of-transfer interrupt decodes it; one second must bring 10 right readings while the thread sleeps.
+[`fcu_hx711`](../apps/hx711/main.cpp) reads the HX711 model ([HX711.cs](../emulation/renode/HX711.cs): PD_SCK on SPI2_MOSI, DOUT on SPI2_MISO and on PC2, 10 Hz, settling time, gain selection by 25/26/27 pulses, power-down after 60 µs with PD_SCK high) through the driver with gain 64. The first reading is the gain-128 code (the chip's reset state), every later one half of it, so a chip that was reset in between shows. Phases: quiet readings, then 65 readings each with a 100 µs interrupt armed 1..1500 CPU cycles into the transfer, then quiet readings again. Without the TxFIFO fill before `CSTART` the reading with the interrupt 93 cycles in comes back as `0xFFEFFFFF`: the chip powered down after the first bits. A fourth phase reads by interrupts alone: DOUT's falling edge (EXTI2) starts the transfer, the SPI's end-of-transfer interrupt decodes it; one second must bring 10 right readings while the thread sleeps. Phases 5 and 6 send and receive 64 bytes with the CPU away for 400 µs: a write must not depend on the received frames, and a read must not lose one (RxFIFO overrun).
 
 The model's counters can be read in the Renode monitor: `sysbus.gpioPortC.hx711 PowerDowns`, `TimingViolations`, `Readings`; `sysbus.spi2 Stalls`, `FramesTransferred`.
+
+### W5500 test (Renode)
+
+```
+ctest --preset arm -R w5500_renode -V
+```
+
+`fcu_w5500` with the W5500 model at SPI1 on the TAP network; needs the TAP adapter like the network test, else it reports *skipped*. What it checks: [W5500](w5500.md#tests).
 
 ### I2C test (Renode)
 

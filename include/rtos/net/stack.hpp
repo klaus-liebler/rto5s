@@ -230,7 +230,10 @@ public:
         Interface& i = interfaces_[interface_count_];
         i.driver = {&driver, [](void* d) noexcept { return static_cast<Driver*>(d)->link_up(); },
                     [](void* d, PacketRef f) noexcept { return static_cast<Driver*>(d)->transmit(std::move(f)); },
-                    [](void* d) noexcept { return static_cast<Driver*>(d)->receive(); }};
+                    [](void* d) noexcept { return static_cast<Driver*>(d)->receive(); }, nullptr};
+        if constexpr (PendingDriver<Driver>) {
+            i.driver.pending = [](const void* d) noexcept { return static_cast<const Driver*>(d)->pending(); };
+        }
         i.mac = driver.mac();
         i.config = config;
         return static_cast<InterfaceId>(interface_count_++);
@@ -279,6 +282,12 @@ public:
     /// Earliest point in time poll() must run again without new frames (0 = none).
     [[nodiscard]] std::uint32_t next_deadline() const noexcept {
         std::uint32_t best = tcp_.next_deadline();
+        for (std::size_t n = 0; n < interface_count_; ++n) {
+            const ErasedDriver& d = interfaces_[n].driver;
+            if (d.pending != nullptr && d.pending(d.self)) {
+                return now_ms_ | 1u;  // now, at the latest in 1 ms (0 would mean: no deadline)
+            }
+        }
         const auto take = [&best](std::uint32_t t) noexcept {
             if (best == 0 || rtos::earlier(t, best)) {
                 best = t;
@@ -649,6 +658,7 @@ private:
         bool (*link_up)(void*) noexcept = nullptr;
         bool (*transmit)(void*, PacketRef) noexcept = nullptr;
         PacketRef (*receive)(void*) noexcept = nullptr;
+        bool (*pending)(const void*) noexcept = nullptr;  ///< PendingDriver (optional)
     };
 
     struct Interface {

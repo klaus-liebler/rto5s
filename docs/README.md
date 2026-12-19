@@ -28,6 +28,7 @@ how it works, and at the end **Tests**: what checks it, on which level. All test
 | Page | Contents |
 |---|---|
 | [Networking](networking.md) | IP stack, interfaces, the network thread, HTTPS and WebSocket, SSH log terminal, fairness, your own server |
+| [W5500](w5500.md) | Ethernet on SPI for chips without a MAC: driver, wiring, limits, demo |
 | [Security](security.md) | certificates and the project CAs, TLS, authentication, OPC UA trust, ARP hardening, robustness |
 | [OPC UA](opcua.md) | server, security policies, address space, subscriptions; test cases ported from open62541 |
 | [Modbus](modbus.md) | Modbus TCP and RTU, the register map every protocol serves |

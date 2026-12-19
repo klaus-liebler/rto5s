@@ -30,12 +30,12 @@ Each level covers what the level below it cannot.
 | 1 Host | GoogleTest on the PC; the kernel on a mock CPU port, the network over simulated links, USB against a simulated host, the peripherals against register simulations | all logic, every error path, power loss at every flash operation, the order of frames on the wire | `ctest --preset host` |
 | 1a Fuzzing | host (MinGW, fixed seed) and Linux (AFL++, ASan, UBSan) in Docker | reads past buffers, wraps, hangs, lost packet buffers | `tools/fuzz/run.sh` |
 | 2 QEMU | own machine models of the H563 (`fcu`), G431, H743, F103; Espressif's QEMU with own patches (ESP32-S3) | the kernel on the real CPU mechanisms: PendSV, lazy FPU, BASEPRI, SysTick, PSPLIM | `ctest --preset arm` and the chip presets |
-| 3 Renode | the FCU (H563 and H743) with own peripheral models (SPI and I2C with bus time, SDMMC with IDMA, timers with compare outputs, GPDMA, EXTI, USB OTG with a scripted host, the HX711, the INA226), Ethernet over a TAP adapter | peripheral drivers under interrupt load, the real firmware on a real IP network | `ctest --preset arm -R renode` |
+| 3 Renode | the FCU (H563 and H743) with own peripheral models (SPI and I2C with bus time, SDMMC with IDMA, timers with compare outputs, GPDMA, EXTI, USB OTG with a scripted host, the HX711, the INA226, the W5500), Ethernet over a TAP adapter | peripheral drivers under interrupt load, the real firmware on a real IP network | `ctest --preset arm -R renode` |
 | 4 Board | `tools/hwtest` (C#): flashes, reads the console, talks to the board over Ethernet, USB and EtherCAT; PDF report | the real core, caches, RNG, PHY, SD card, Windows' USB and TLS stacks | `dotnet run --project tools/hwtest -- --console COMx` |
 | 4a Conformance | external test suites against the board | the protocol against the test suite of others | [Conformance](conformance.md) |
 
 Emulator tests, by preset: `arm` (H563) `selftest_qemu`, `selftest_renode`, `net_renode`,
-`stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `i2c_renode`,
+`stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `w5500_renode`, `i2c_renode`,
 `exti_renode`; `arm-h743` `h743_selftest_qemu`, `h743_selftest_renode`, `h743_plcslots_renode`,
 `net_renode`, `usb_renode`, `hwtest_renode`; `arm-g431` and `arm-f103` the self-test in both emulators;
 `arm-f407` the self-test in Renode; `esp32s3` boot and self-test in QEMU.

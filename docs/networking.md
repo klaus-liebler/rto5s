@@ -172,6 +172,8 @@ Keep `pump()` short and bounded. Expensive work becomes a background step (`Back
 
 [ethernet.hpp](../port/stm32h563/include/rtos/port/stm32h5/ethernet.hpp) drives the EQoS MAC with RMII: DMA descriptor rings in the non-cacheable region, receive buffers taken directly from the packet pool (zero copy), MDIO for the PHY link (`poll_link()`), and an interrupt that wakes the network thread.
 
+A chip without a MAC gets Ethernet from a [W5500 on SPI](w5500.md): the same driver interface, the same stack.
+
 ## Tests
 
 Every level of the [test overview](test-overview.md) checks the network stack; the protocols above it

@@ -19,6 +19,10 @@ rtos_add_firmware(esp32s3_usb_echo_qemu SOURCES usb_echo.cpp LIBRARIES rtos_esp3
 rtos_certificates(esp32s3_usb_certs DIR ${CMAKE_BINARY_DIR}/certs-esp32s3-usb HOST esp32s3.local IP 192.168.7.1)
 rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rtos_kernel rtos_tls rtos_esp32s3_wolfcrypt esp32s3_usb_certs
                   CONFIG config/usb_net)
+# Ethernet with a W5500 on SPI2: DHCP, ping, HTTP (docs/w5500.md); the same demo as fcu_w5500
+rtos_add_firmware(esp32s3_w5500 SOURCES ../w5500/main.cpp ../w5500/esp32s3/target.cpp LIBRARIES rtos_esp32s3 rtos_kernel
+                  CONFIG ../w5500/esp32s3/config)
+target_include_directories(esp32s3_w5500 PRIVATE ../w5500/esp32s3)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)

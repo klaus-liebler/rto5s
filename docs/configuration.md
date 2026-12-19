@@ -156,6 +156,16 @@ The column names ESP-IDF's counterpart.
 | `power_save_beacon_wait_ms` | 10 | | wait for the beacon after its expected time, then count it as missed |
 | `power_save_ps_poll` | true | | buffered unicast frames: a PS-Poll per frame; false: a Null frame with PM 0 |
 
+### `rto5s_config::w5500`
+
+Defaults of the W5500 driver's template argument (`rtos::devices::W5500Config`, [W5500](w5500.md)).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `tx_frames` | 16 | frames that wait in the chip's transmit memory (16 KB) |
+| `rx_burst` | 16 | frames handed to the stack per poll |
+| `filter` | `multicast` | `own`, `multicast` or `all`: which frames the chip passes on besides its own and broadcast |
+
 ## What is not configured here
 
 - **The board and the chip:** `RTOS_CHIP`, the chip package (`RTOS_STM32H563_PACKAGE`, ...),

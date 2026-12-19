@@ -11,6 +11,9 @@ rtos_add_firmware(fcu_sdcard SOURCES sdcard/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_hx711 SOURCES hx711/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
+# Ethernet with a W5500 on SPI1: DHCP, ping, HTTP (docs/w5500.md); esp32s3_w5500 is the same demo
+rtos_add_firmware(fcu_w5500 SOURCES w5500/main.cpp w5500/stm32h563/target.cpp LIBRARIES rtos_board_fcu CONFIG w5500/stm32h563/config)
+target_include_directories(fcu_w5500 PRIVATE w5500/stm32h563)
 # SSD1306 on I2C1 (PB8/PB9) with the one-button UI on B1 (PC13): NUCLEO-H563ZI, preset nucleo-h563
 rtos_add_firmware(fcu_display_demo SOURCES display_demo/main.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(fcu_display_demo PRIVATE display_demo/stm32h563 display_demo ${CMAKE_BINARY_DIR}/generated)
@@ -62,6 +65,13 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_hx711> --exe ${RTOS_RENODE}
                      --result "HX711 RESULT" --timeout 240)
     set_tests_properties(hx711_renode PROPERTIES TIMEOUT 300)
+    # The W5500 driver and demo against the chip's model at SPI1, over the TAP adapter: DHCP, ping,
+    # HTTP, the cable pulled. Skipped (77) without the adapter, as net_renode, and never next to it:
+    # the same host address.
+    add_test(NAME w5500_renode
+             COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/emulation/w5500_test.py
+                     $<TARGET_FILE:fcu_w5500> ${RTOS_RENODE})
+    set_tests_properties(w5500_renode PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
     # Interrupt-driven I2C against the INA226 model (bus timing): results, NACK, and that the
     # waiting thread sleeps while the bytes move.
     add_test(NAME i2c_renode

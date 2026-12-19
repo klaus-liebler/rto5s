@@ -165,7 +165,9 @@ MCU = "STM32H563"
 MHZ = 250  # the board's core clock, as the firmware reports it
 
 
-def start_renode(renode: Path, elf: Path) -> tuple[subprocess.Popen, Console]:
+def start_renode(renode: Path, elf: Path, monitor: int = -1) -> tuple[subprocess.Popen, Console]:
+    """Renode with the firmware running; `monitor`: TCP port of its monitor (-1: none). With a
+    port Renode runs its commands only once a client has connected: connect meanwhile."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -177,7 +179,7 @@ def start_renode(renode: Path, elf: Path) -> tuple[subprocess.Popen, Console]:
         "connector Connect sysbus.usart3 console",
         "start",
     ])
-    proc = subprocess.Popen([str(renode), "--disable-gui", "--plain", "--port", "-1", "-e", commands],
+    proc = subprocess.Popen([str(renode), "--disable-gui", "--plain", "--port", str(monitor), "-e", commands],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 60
     while True:

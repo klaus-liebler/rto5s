@@ -54,6 +54,7 @@ add_executable(rtos_tests
     ssh_test.cpp
     ssh_shell_test.cpp
     devices_test.cpp
+    w5500_test.cpp
     sensors_test.cpp
     onewire_test.cpp
     control_test.cpp

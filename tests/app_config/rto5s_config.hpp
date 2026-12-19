@@ -26,3 +26,8 @@ namespace rto5s_config::wifi {
 inline constexpr auto power_save = rtos::wifi::PowerSave::max_modem;
 inline constexpr std::uint8_t listen_interval = 5;
 }  // namespace rto5s_config::wifi
+
+namespace rto5s_config::w5500 {
+inline constexpr std::size_t tx_frames = 4;
+inline constexpr auto filter = rtos::devices::W5500Filter::own;
+}  // namespace rto5s_config::w5500

@@ -52,6 +52,12 @@ namespace rtos::wifi {
 /// are missed when the DTIM period does not divide the listen interval).
 enum class PowerSave : std::uint8_t { none, min_modem, max_modem };
 }  // namespace rtos::wifi
+namespace rtos::devices {
+/// Which frames the W5500 passes on besides its own unicast and broadcast (rtos/devices/w5500.hpp):
+/// own = none; multicast = multicast too (mDNS, IPv6, SSDP: the stack picks its groups);
+/// all = every frame on the wire (promiscuous).
+enum class W5500Filter : std::uint8_t { own, multicast, all };
+}  // namespace rtos::devices
 
 // ---- the application's values ---------------------------------------------------------------------
 #if __has_include(<rto5s_config.hpp>)
@@ -175,6 +181,17 @@ inline constexpr bool power_save_ps_poll = true;
 inline constexpr std::uint32_t power_save_keepalive_ms = 10000;
 }  // namespace wifi
 
+namespace w5500 {
+/// Frames the W5500 takes before the first one is on the wire. They wait in the chip's 16 KB
+/// transmit memory, not in pool buffers: 10 of 1514 bytes fit, of shorter ones more.
+inline constexpr std::size_t tx_frames = 16;
+/// Frames handed to the stack per poll, then the other work of the network thread has its turn
+/// (a 100 Mbit/s wire is faster than the SPI: without a limit a flood would never end the poll).
+inline constexpr std::size_t rx_burst = 16;
+/// Filter of the chip for received frames.
+inline constexpr rtos::devices::W5500Filter filter = rtos::devices::W5500Filter::multicast;
+}  // namespace w5500
+
 }  // namespace rtos::config::defaults
 
 // The fallback: a name the application does not declare is looked up in the defaults.
@@ -190,6 +207,9 @@ using namespace rtos::config::defaults::net;
 }
 namespace wifi {
 using namespace rtos::config::defaults::wifi;
+}
+namespace w5500 {
+using namespace rtos::config::defaults::w5500;
 }
 }  // namespace rto5s_config
 
@@ -281,5 +301,14 @@ static_assert(power_save_wake_lead_ms >= 1 && power_save_wake_lead_ms <= 50,
 static_assert(power_save_beacon_wait_ms >= 2 && power_save_beacon_wait_ms <= 100,
               "rto5s_config::wifi::power_save_beacon_wait_ms: 2..100 ms");
 }  // namespace wifi
+
+namespace w5500 {
+namespace c = rto5s_config::w5500;
+inline constexpr std::size_t tx_frames = c::tx_frames;
+inline constexpr std::size_t rx_burst = c::rx_burst;
+inline constexpr rtos::devices::W5500Filter filter = c::filter;
+static_assert(tx_frames >= 1 && tx_frames <= 255, "rto5s_config::w5500::tx_frames: 1..255");
+static_assert(rx_burst >= 1, "rto5s_config::w5500::rx_burst: at least 1");
+}  // namespace w5500
 
 }  // namespace rtos::config

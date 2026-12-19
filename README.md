@@ -49,7 +49,7 @@ place of the hardware. Details: [Architecture](docs/architecture.md).
 | **USB Power Delivery** | USB-C power sink: negotiates fixed voltages and PPS with the power supply |
 | **Storage** | SD cards (SDMMC with DMA), FAT12/16/32 with long names, a power-fail-safe flash file system, typed settings in flash |
 | **Control** | IEC 61131-3 bytecode VM (ST, FBD, SFC compiled in the browser) with verifier and debugger; stepper moves with a sigmoid ramp computed by the compiler |
-| **Device drivers** | INA226, HX711, TMC2209, VL53L0X, TOFSense-F, TCS34725, Feetech servos, WS2812, SSD1306, ST7789, LAN9253, CH224Q |
+| **Device drivers** | INA226, HX711, TMC2209, VL53L0X, TOFSense-F, TCS34725, Feetech servos, WS2812, SSD1306, ST7789, LAN9253, W5500 (Ethernet on SPI), CH224Q |
 
 ## Supported Microcontrollers
 

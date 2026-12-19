@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+//
+// A W5500 module at the STM32H563's SPI1, as apps/w5500/stm32h563/config/rto5s_config.hpp wires it:
+// SCK PA5, MOSI PB5, MISO PA6 (the SPI model's lines), SCSn PD14, RSTn PE11, INTn PE9. Loaded on top
+// of fcu.repl (fcu-w5500.resc).
+w5500: Network.W5500 @ gpioPortE 9
+    MISO -> spi1@0
+    INT -> gpioPortE@9
+
+spi1:
+    SCK -> w5500@0
+    MOSI -> w5500@1
+
+gpioPortD:
+    14 -> w5500@2
+
+gpioPortE:
+    11 -> w5500@3

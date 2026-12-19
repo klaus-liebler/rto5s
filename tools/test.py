@@ -61,6 +61,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "fs": (r"include/rtos/fs/|tests/fat_compat/", ["fat", "fs_path", "flash_disk", "flash_fs"], {"arm": "sdcard|flashfs"}),
     "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
+    "w5500": (r"include/rtos/devices/(w5500|spi)\.hpp|apps/w5500/|emulation/(w5500_test|renode/W5500)", ["w5500"], {"arm": "w5500"}),  # Ethernet on SPI
     "devices": (r"include/rtos/devices/", ["devices", "sensors", "onewire", "i2c_target", "display"], {"arm": "hx711|i2c"}),
     "led": (r"include/rtos/led/", ["led", "port_config_esp32s3"], {}),  # addressable LEDs; the ESP32-S3 RMT line is tested with the port
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),
