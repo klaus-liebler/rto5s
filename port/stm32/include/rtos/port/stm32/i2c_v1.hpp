@@ -50,6 +50,7 @@
 #include <span>
 
 #include "rtos/port/cortex_m/cycle_counter.hpp"
+#include "rtos/port/cortex_m/irq_mask.hpp"
 #include "rtos/port/cortex_m/registers.hpp"
 #include "rtos/port/stm32/gpio.hpp"
 #include "rtos/port/stm32/i2c.hpp"
@@ -151,12 +152,7 @@ inline constexpr std::uint32_t sr1_sb = 1u << 0, sr1_addr = 1u << 1, sr1_btf = 1
                                sr1_ovr = 1u << 11;
 inline constexpr std::uint32_t sr2_busy = 1u << 1;
 
-inline std::uint32_t mask_irq() noexcept {
-    std::uint32_t primask;
-    __asm volatile("mrs %0, primask \n cpsid i" : "=r"(primask)::"memory");
-    return primask;
-}
-inline void restore_irq(std::uint32_t primask) noexcept { __asm volatile("msr primask, %0" ::"r"(primask) : "memory"); }
+using cortex_m::mask_irq, cortex_m::restore_irq;
 }  // namespace i2c_v1_detail
 
 template <I2cHw Hw, I2cConfig Config, I2cRecoveryPins Pins>

@@ -14,6 +14,7 @@
 //     REQSEL is n: read the source width at SAR, write it at DAR in the destination width
 //     (PAM = 0: zero-extended or truncated), advance the incrementing addresses, BNDT minus the
 //     source width; BNDT = half: HTF; BNDT = 0: TCF, the channel is idle and disabled
+//   * a request that is already high when the channel is enabled moves its item then
 //   * SWREQ (memory to memory): the whole block moves when the channel is enabled
 //   * a bus access to nothing (unmapped) sets DTEF and stops the channel
 //   * channel interrupt n = SR flags & CR enables (bits 8..14); MISR shows them
@@ -177,6 +178,10 @@ namespace Antmicro.Renode.Peripherals.DMA
                 {
                     MoveOne(index);
                 }
+            }
+            else if(requestLevel.TryGetValue(c.Request, out var pending) && pending)
+            {
+                MoveOne(index);  // the peripheral asked before the channel was enabled
             }
         }
 

@@ -14,7 +14,8 @@
 //   Leds::start(Tim15::compare_address<1>(), bits.data(), bits.size());
 //
 // The same interface as the STM32H5 GPDMA and STM32G4 DMA drivers (init, start, done, failed,
-// busy, remaining, clear, stop). The streams run in direct mode (no FIFO): memory and peripheral
+// busy, remaining, clear, stop); the streams themselves are the IP the STM32F4 has too
+// (stm32/dma_stream.hpp), here behind the DMAMUX1. The streams run in direct mode (no FIFO): memory and peripheral
 // have the same data width - unlike the H5's GPDMA, this DMA does not widen data (its FIFO
 // packs two half-words into one word instead), so different widths do not compile. A transfer
 // moves `items` data (SxNDTR, at most 65535).
@@ -27,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/port/stm32/dma_stream.hpp"
 #include "rtos/port/stm32h7/chip.hpp"
 #include "rtos/port/stm32h7/rcc.hpp"
 
@@ -51,7 +53,7 @@ enum class DmaRequest : std::uint8_t {
     Adc3 = 115,
 };
 
-enum class DmaDirection : std::uint8_t { MemoryToPeripheral, PeripheralToMemory };
+using stm32::DmaDirection;
 
 struct DmaConfig {
     unsigned controller = 1;           ///< DMA1 or DMA2
@@ -64,25 +66,9 @@ struct DmaConfig {
     std::uint8_t priority = 0;         ///< 0 (low) .. 3 (very high)
 };
 
-namespace dma_detail {
-[[nodiscard]] constexpr std::uint32_t log2(std::uint8_t bytes) noexcept { return bytes == 4 ? 2 : (bytes == 2 ? 1 : 0); }
-inline constexpr std::uint32_t cr_en = 1u << 0, cr_teie = 1u << 2, cr_tcie = 1u << 4, cr_dir_m2p = 1u << 6,
-                               cr_minc = 1u << 10;
-inline constexpr std::uint32_t cr_psize_pos = 11, cr_msize_pos = 13, cr_pl_pos = 16;
-// LISR/HISR, LIFCR/HIFCR: 6 bits per stream (FEIF, -, DMEIF, TEIF, HTIF, TCIF) at 0, 6, 16, 22
-inline constexpr std::uint32_t flag_teif = 1u << 3, flag_tcif = 1u << 5, flags_all = 0x3Du;
-[[nodiscard]] constexpr unsigned flag_shift(unsigned stream) noexcept {
-    constexpr unsigned shifts[4] = {0, 6, 16, 22};
-    return shifts[stream % 4];
-}
-}  // namespace dma_detail
-
 /// SxCR for `c` without EN and the interrupt enables.
 [[nodiscard]] constexpr std::uint32_t dma_cr(const DmaConfig& c) noexcept {
-    using namespace dma_detail;
-    return (c.direction == DmaDirection::MemoryToPeripheral ? cr_dir_m2p : 0u) | (c.memory_increment ? cr_minc : 0u) |
-           (log2(c.peripheral_bytes) << cr_psize_pos) | (log2(c.memory_bytes) << cr_msize_pos) |
-           (static_cast<std::uint32_t>(c.priority) << cr_pl_pos);
+    return stm32::dma_stream_cr(c.direction, c.memory_increment, c.peripheral_bytes, c.memory_bytes, c.priority);
 }
 
 /// DMAMUX1 channel register of DMA `controller` stream `stream` (stm32h743xx.h).
@@ -90,28 +76,16 @@ inline constexpr std::uint32_t flag_teif = 1u << 3, flag_tcif = 1u << 5, flags_a
     return 0x4002'0800 + 4 * ((controller == 1 ? 0u : 8u) + stream);
 }
 
-/// NVIC line of DMA `controller` stream `stream` (stm32h743xx.h DMAx_Streamy_IRQn).
-[[nodiscard]] constexpr std::uint8_t dma_irq(unsigned controller, unsigned stream) noexcept {
-    if (controller == 1) {
-        return stream == 7 ? std::uint8_t{47} : static_cast<std::uint8_t>(11 + stream);
-    }
-    return stream <= 4 ? static_cast<std::uint8_t>(56 + stream) : static_cast<std::uint8_t>(68 + stream - 5);
-}
+using stm32::dma_irq;
 
 template <DmaConfig Config>
-class DmaChannel {
+class DmaChannel : public stm32::DmaStream<{.controller_base = Config.controller == 1 ? 0x4002'0000u : 0x4002'0400u,
+                                            .stream = Config.stream, .cr = dma_cr(Config)}> {
     static_assert(Config.controller == 1 || Config.controller == 2, "the STM32H743 has DMA1 and DMA2 (MDMA, BDMA: not here)");
-    static_assert(Config.stream <= 7, "the streams are 0..7");
     static_assert((Config.memory_bytes == 1 || Config.memory_bytes == 2 || Config.memory_bytes == 4) &&
                       Config.memory_bytes == Config.peripheral_bytes,
                   "direct mode: memory and peripheral data widths 1, 2 or 4 bytes, the same (the H7's DMA packs, it does not widen)");
     static_assert(Config.priority <= 3, "priority 0..3");
-    static constexpr std::uintptr_t dma = Config.controller == 1 ? 0x4002'0000 : 0x4002'0400;
-    static constexpr std::uintptr_t stream = dma + 0x10 + 0x18 * Config.stream;
-    static constexpr std::uint32_t cr = dma_cr(Config);
-    static constexpr unsigned shift = dma_detail::flag_shift(Config.stream);
-    static constexpr std::uintptr_t isr = dma + (Config.stream < 4 ? 0x00 : 0x04);
-    static constexpr std::uintptr_t ifcr = dma + (Config.stream < 4 ? 0x08 : 0x0C);
 
 public:
     static constexpr DmaConfig config = Config;  ///< the configuration (rtos::motion::TimerStepper reads it)
@@ -121,62 +95,11 @@ public:
 
     static void init() noexcept {
         rcc::enable(Config.controller == 1 ? rcc::gate::dma1 : rcc::gate::dma2);
-        stop();
+        DmaChannel::stop();
         MUX::write(static_cast<std::uint32_t>(Config.request));
     }
 
-    /// Move `items` data between `memory` and the register at `peripheral_address`; false if
-    /// the stream is still busy or `items` is 0 or above 65535.
-    static bool start(std::uintptr_t peripheral_address, const void* memory, std::size_t items,
-                      bool interrupt = false) noexcept {
-        using namespace dma_detail;
-        if (items == 0 || items > 0xFFFF || busy()) {
-            return false;
-        }
-        disable();
-        IFCR::write(flags_all << shift);
-        PAR::write(static_cast<std::uint32_t>(peripheral_address));
-        M0AR::write(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(memory)));
-        NDTR::write(static_cast<std::uint32_t>(items));
-        FCR::write(0);  // direct mode
-        CR::write(cr | (interrupt ? cr_tcie | cr_teie : 0u) | cr_en);
-        return true;
-    }
-
-    /// The last transfer completed (TCIF).
-    [[nodiscard]] static bool done() noexcept { return ((ISR::read() >> shift) & dma_detail::flag_tcif) != 0; }
-    /// A bus error stopped the stream (TEIF; the hardware cleared EN).
-    [[nodiscard]] static bool failed() noexcept { return ((ISR::read() >> shift) & dma_detail::flag_teif) != 0; }
-    /// Enabled and data left to move.
-    [[nodiscard]] static bool busy() noexcept {
-        return (CR::read() & dma_detail::cr_en) != 0 && (NDTR::read() & 0xFFFFu) != 0;
-    }
-    /// Data items still to move.
-    [[nodiscard]] static std::uint32_t remaining() noexcept { return NDTR::read() & 0xFFFFu; }
-    /// In the ISR: acknowledge the flags.
-    static void clear() noexcept { IFCR::write(dma_detail::flags_all << shift); }
-
-    /// Abort: disable the stream (it becomes idle, the registers writable again).
-    static void stop() noexcept {
-        disable();
-        IFCR::write(dma_detail::flags_all << shift);
-    }
-
 private:
-    /// EN = 0 takes effect after the current data item: wait until the stream reads disabled.
-    static void disable() noexcept {
-        CR::write(CR::read() & ~dma_detail::cr_en);
-        while ((CR::read() & dma_detail::cr_en) != 0) {
-        }
-    }
-
-    using ISR = Reg<isr>;
-    using IFCR = Reg<ifcr>;
-    using CR = Reg<stream + 0x00>;
-    using NDTR = Reg<stream + 0x04>;
-    using PAR = Reg<stream + 0x08>;
-    using M0AR = Reg<stream + 0x0C>;
-    using FCR = Reg<stream + 0x14>;
     using MUX = Reg<dmamux_channel_address(Config.controller, Config.stream)>;
 };
 

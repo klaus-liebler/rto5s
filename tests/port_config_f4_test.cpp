@@ -12,6 +12,7 @@
 #include "rtos/port/stm32f4/bxcan.hpp"
 #include "rtos/port/stm32f4/chip.hpp"
 #include "rtos/port/stm32f4/clocks.hpp"
+#include "rtos/port/stm32f4/dma.hpp"
 #include "rtos/port/stm32f4/gpio.hpp"
 #include "rtos/port/stm32f4/i2c.hpp"
 #include "rtos/port/stm32f4/iwdg.hpp"
@@ -153,6 +154,27 @@ TEST(F4Gpio, PinDatabase) {
     EXPECT_EQ(plans[3].afl & (0xFu << 4), 9u << 4) << "PD1 AF9";
     EXPECT_EQ(plans[1].type & (1u << 8), 1u << 8) << "PB8 open drain";
     EXPECT_EQ(plans[1].afh & 0xFu, 4u) << "PB8 AF4";
+}
+
+TEST(F4Dma, RequestRoutingAndCr) {
+    using f4::DmaDirection, f4::DmaRequest;
+    // STM32CubeMX DMA-STM32F417_dma_v2_0_Modes.xml
+    EXPECT_EQ(f4::dma_chsel(2, 7, DmaRequest::Usart1Tx), 4);
+    EXPECT_EQ(f4::dma_chsel(2, 5, DmaRequest::Usart1Rx), 4);
+    EXPECT_EQ(f4::dma_chsel(1, 4, DmaRequest::Usart3Tx), 7);
+    EXPECT_EQ(f4::dma_chsel(2, 1, DmaRequest::Usart6Rx), 5);
+    EXPECT_EQ(f4::dma_chsel(1, 7, DmaRequest::Usart1Tx), -1) << "the other controller";
+    EXPECT_EQ(f4::dma_chsel(2, 3, DmaRequest::Usart1Rx), -1);
+    // SxCR: CHSEL 27:25, PL 17:16, MSIZE 14:13, PSIZE 12:11, MINC 10, DIR 7:6
+    EXPECT_EQ(f4::dma_cr({.controller = 2, .stream = 7, .request = DmaRequest::Usart1Tx,
+                          .direction = DmaDirection::MemoryToPeripheral}),
+              (4u << 25) | (1u << 10) | (1u << 6));
+    EXPECT_EQ(f4::dma_cr({.controller = 1, .stream = 4, .request = DmaRequest::Usart3Tx,
+                          .direction = DmaDirection::MemoryToPeripheral, .memory_bytes = 2, .peripheral_bytes = 2,
+                          .priority = 3}),
+              (7u << 25) | (3u << 16) | (1u << 13) | (1u << 11) | (1u << 10) | (1u << 6));
+    EXPECT_EQ(f4::dma_irq(1, 5), 16u);
+    EXPECT_EQ(f4::dma_irq(2, 7), 70u);
 }
 
 }  // namespace

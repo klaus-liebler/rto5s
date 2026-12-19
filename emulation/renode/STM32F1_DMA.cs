@@ -19,6 +19,7 @@
 //     truncated, RM0008 table 79), advance the incrementing addresses, CNDTR - 1; CNDTR = half:
 //     HTIF; CNDTR = 0: TCIF and - CIRC - the reload of CNDTR and the start addresses, else the
 //     channel stays enabled and idle (the hardware's behaviour: EN is not cleared)
+//   * a request that is already high when the channel is enabled moves its item then
 //   * MEM2MEM: the whole block moves when the channel is enabled
 //   * a bus access to nothing (unmapped) sets TEIF and clears EN
 //   * channel interrupt n = flags & enables
@@ -145,6 +146,10 @@ namespace Antmicro.Renode.Peripherals.DMA
                             {
                                 MoveOne(c);
                             }
+                        }
+                        else if(c.Remaining != 0 && requestLevel.TryGetValue((int)((offset - 0x08) / 0x14) + 1, out var pending) && pending)
+                        {
+                            MoveOne(c);  // the peripheral asked before the channel was enabled
                         }
                     }
                     break;

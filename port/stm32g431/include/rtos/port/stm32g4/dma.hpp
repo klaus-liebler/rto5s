@@ -99,6 +99,7 @@ class DmaChannel {
     static constexpr unsigned flag_shift = 4 * (Config.channel - 1);
 
 public:
+    static constexpr DmaConfig config = Config;
     static constexpr std::uint8_t irq = Config.controller == 1 ? static_cast<std::uint8_t>(10 + Config.channel)
                                                               : (Config.channel == 6 ? std::uint8_t{97}
                                                                                      : static_cast<std::uint8_t>(55 + Config.channel));

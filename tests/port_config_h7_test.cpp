@@ -220,8 +220,8 @@ TEST(H7Dma, StreamRegistersRequestsAndInterrupts) {
     EXPECT_EQ(h7::dma_irq(2, 5), 68u) << "DMA2_Stream5_IRQn";
     EXPECT_EQ(h7::dma_irq(2, 7), 70u);
     // LISR/HISR: streams 0..3 (and 4..7) at bits 0, 6, 16, 22
-    EXPECT_EQ(h7::dma_detail::flag_shift(1), 6u);
-    EXPECT_EQ(h7::dma_detail::flag_shift(6), 16u);
+    EXPECT_EQ(rtos::port::stm32::dma_stream_detail::flag_shift(1), 6u);
+    EXPECT_EQ(rtos::port::stm32::dma_stream_detail::flag_shift(6), 16u);
     // stm32h7xx_ll_dmamux.h
     EXPECT_EQ(static_cast<unsigned>(DmaRequest::Tim2Up), 22u);
     EXPECT_EQ(static_cast<unsigned>(DmaRequest::Tim15Ch1), 105u);

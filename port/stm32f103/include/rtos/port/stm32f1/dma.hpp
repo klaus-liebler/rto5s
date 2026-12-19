@@ -92,6 +92,7 @@ class DmaChannel {
     static constexpr unsigned flag_shift = 4 * (channel - 1);
 
 public:
+    static constexpr DmaConfig config = Config;
     static constexpr unsigned channel_number = channel;
     /// DMA1_Channel1..7_IRQn = 11..17
     static constexpr std::uint8_t irq = static_cast<std::uint8_t>(10 + channel);
