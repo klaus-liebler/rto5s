@@ -519,6 +519,7 @@ void net_main(void*) {
 
     bool ap = false;
     auto sta = web::StaState::idle;
+    std::uint32_t losses = 0;
     std::uint32_t next_report = 60'000;
     std::uint64_t asleep_before = 0;
     std::uint32_t report_at = 0;
@@ -556,6 +557,10 @@ void net_main(void*) {
             con::write_dec(link.beacon_clock().resyncs());
             con::write(", dtim period ");
             con::write_dec(link.beacon_clock().dtim_period());
+            con::write(", beacons in all ");
+            con::write_dec(link.stats().beacons);
+            con::write(" gaps ");
+            con::write_dec(link.stats().beacon_gaps);
             const auto& r = radio.stats();
             con::write(", radio wake ");
             con::write_dec(r.wakes != 0 ? static_cast<unsigned>(r.wake_us_total / r.wakes) : 0u);
@@ -577,6 +582,18 @@ void net_main(void*) {
                 con::write_dec(wifi_control->channel());
                 con::write(", https://192.168.4.1/\n");
             }
+        }
+        if (const auto& link = roles->station(); link.stats().losses != losses) {
+            losses = link.stats().losses;
+            static constexpr std::array<std::string_view, 5> why{"-", "ended by the access point", "no beacons",
+                                                                 "access point restarted", "nothing acknowledged"};
+            con::write("[io] ");
+            con::write_dec(kernel.now());
+            con::write(" ms link lost: ");
+            con::write(why[static_cast<std::size_t>(link.loss_reason())]);
+            con::write(", status ");
+            con::write_dec(link.station().status());
+            con::write("\n");
         }
         if (wifi_control->sta_state() != sta) {
             sta = wifi_control->sta_state();

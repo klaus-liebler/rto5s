@@ -178,6 +178,7 @@ struct PsAp {
     std::uint32_t ps_polls = 0;
     std::uint16_t sequence = 0;
     std::uint64_t last_tsf = 0;
+    std::uint32_t deauth_at = 0;  ///< a forgotten station's frame is answered then (class 3 error)
 
     static constexpr std::uint64_t bi = 100 * 1024;
     [[nodiscard]] std::uint64_t tsf() const { return static_cast<std::uint64_t>(std::int64_t{now_ms} * 1000 + tsf_offset_us); }
@@ -241,6 +242,10 @@ struct PsAp {
             on_frame(f);
         }
         station->sent.clear();
+        if (deauth_at != 0 && now_ms >= deauth_at) {
+            deauth_at = 0;
+            air(management(0xC0, {7, 0}));
+        }
         const std::uint64_t t = tsf();
         if (beaconing && last_tsf != 0 && t / bi != last_tsf / bi) {
             beacon(t / bi);
@@ -260,6 +265,8 @@ struct PsAp {
             if (answer_ps_poll && !unicast.empty()) {
                 send_buffered_unicast();
             }
+        } else if ((f[0] & 0x0C) == 0x08 && !associated) {
+            deauth_at = now_ms + 3;
         } else if ((f[0] & 0x0C) == 0x08) {  // data: PM bit
             ps = (f[1] & w::fc_power_management) != 0;
             if (!ps) {
@@ -574,6 +581,119 @@ TEST(WifiPowerSave, KeepAliveWhileAsleep) {
     EXPECT_GE(b.link.power_stats().keepalives - before, 2u);  // every 10 s without sending
     EXPECT_TRUE(b.ap.ps);
     EXPECT_FALSE(b.radio.on);
+}
+
+// ---- link loss --------------------------------------------------------------------------------------
+
+TEST(WifiLinkLoss, SilentApTimesOut) {
+    Bench<min_modem> b;
+    using Link = decltype(b)::Link;
+    b.connect();
+    b.run(3000);
+    b.ap.beaconing = false;
+    b.run(5500);
+    EXPECT_TRUE(b.link.link_up());  // an AP may be away for a while (a channel scan, interference)
+    b.run(1000);
+    EXPECT_EQ(b.link.state(), Link::State::failed);
+    EXPECT_EQ(b.link.loss_reason(), Link::Loss::beacon_timeout);
+    EXPECT_EQ(b.link.stats().losses, 1u);
+    EXPECT_TRUE(b.radio.on);  // ready to scan and join
+    // it comes back: a new join works, the old loss is forgotten
+    b.ap.beaconing = true;
+    b.ap.last_tsf = 0;
+    b.connect();
+    EXPECT_EQ(b.link.loss_reason(), Link::Loss::none);
+    b.run(10'000);
+    EXPECT_TRUE(b.link.link_up());
+}
+
+constexpr w::PowerSaveConfig always_on{.mode = w::PowerSave::none};
+
+TEST(WifiLinkLoss, SilentApTimesOutWithoutPowerSave) {
+    SleepyRadio radio;
+    Pool pool;
+    now_ms = 1000;
+    PsAp ap;
+    ap.station = &radio;
+    w::Link<SleepyRadio, Pool, 8, always_on> link{radio, pool, sta, clock_ms, fill_random};
+    const auto run = [&](std::uint32_t ms) {
+        for (std::uint32_t i = 0; i < ms; ++i) {
+            ap.step();
+            link.service();
+            ++now_ms;
+        }
+    };
+    w::Bss bss{};
+    bss.bssid = bssid;
+    bss.security = w::Security::open;
+    ASSERT_TRUE(link.join(bss, w::Pmk{}));
+    run(10'000);
+    ASSERT_TRUE(link.link_up());
+    EXPECT_GE(link.stats().beacons, 95u);
+    EXPECT_EQ(link.stats().beacon_gaps, 0u);
+    ap.beaconing = false;
+    run(500);
+    ap.beaconing = true;
+    run(500);
+    EXPECT_GE(link.stats().beacon_gaps, 4u);
+    EXPECT_LE(link.stats().beacon_gaps, 5u);
+    ap.beaconing = false;
+    const std::uint32_t deadline = link.next_deadline();  // the runtime wakes for the timeout
+    EXPECT_GT(deadline, now_ms);
+    EXPECT_LE(deadline, now_ms + 6000);
+    run(6100);
+    EXPECT_FALSE(link.link_up());
+    EXPECT_EQ(link.loss_reason(), decltype(link)::Loss::beacon_timeout);
+}
+
+// The combination: the AP restarts within the beacon timeout, beacons with the same BSSID, SSID and
+// channel as before, and the station sleeps between the beacons without sending. The AP has
+// forgotten the station, but its beacons alone kept the link up: board against hostapd,
+// 2026-12-18, "connected" for at least 55 s, no ping answered until a reset.
+TEST(WifiLinkLoss, RestartedApIsNoticedByItsTsf) {
+    Bench<min_modem> b;
+    using Link = decltype(b)::Link;
+    b.connect();
+    b.run(5000);
+    ASSERT_FALSE(b.radio.on);
+    b.ap.beaconing = false;
+    b.run(2000);
+    b.ap.associated = false;
+    b.ap.ps = false;
+    b.ap.tsf_offset_us = -std::int64_t{now_ms} * 1000 + 5'000;  // the TSF starts at 0 again
+    b.ap.last_tsf = 0;
+    b.ap.beaconing = true;
+    b.run(400);
+    EXPECT_EQ(b.link.state(), Link::State::failed);
+    EXPECT_EQ(b.link.loss_reason(), Link::Loss::bss_restarted);
+}
+
+// The combination: the AP drops the station while it sleeps (the deauthentication is not heard) and
+// keeps its TSF, and the station only sends keep-alives. The AP answers those with a
+// deauthentication (class 3 error) a few ms after the ACK, when the receiver was off again.
+TEST(WifiLinkLoss, DeauthenticationAfterAKeepAliveIsHeard) {
+    Bench<min_modem> b;
+    using Link = decltype(b)::Link;
+    b.connect();
+    b.run(3000);
+    ASSERT_FALSE(b.radio.on);
+    b.ap.associated = false;
+    b.run(12'000);
+    EXPECT_EQ(b.link.state(), Link::State::failed);
+    EXPECT_EQ(b.link.loss_reason(), Link::Loss::ended_by_bss);
+    EXPECT_EQ(b.link.station().status(), 7);
+}
+
+TEST(WifiLinkLoss, NoAcknowledgementsForTheTimeout) {
+    Bench<min_modem> b;
+    using Link = decltype(b)::Link;
+    b.connect();
+    b.radio.lose_pm1_acks = true;
+    b.run(7000);  // awake for the first 2 s
+    EXPECT_TRUE(b.link.link_up());
+    b.run(2000);
+    EXPECT_EQ(b.link.loss_reason(), Link::Loss::unacknowledged);
+    EXPECT_FALSE(b.link.link_up());
 }
 
 }  // namespace

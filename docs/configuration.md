@@ -155,6 +155,7 @@ The column names ESP-IDF's counterpart.
 | `power_save_wake_lead_ms` | 3 | | receiver on this long before the expected beacon |
 | `power_save_beacon_wait_ms` | 10 | | wait for the beacon after its expected time, then count it as missed |
 | `power_save_ps_poll` | true | | buffered unicast frames: a PS-Poll per frame; false: a Null frame with PM 0 |
+| `beacon_timeout_ms` | 6000 | `esp_wifi_set_inactive_time` 6 s | the station's link is lost when nothing came from the AP, or no Null frame was acknowledged, for this long (0: never, else at least 3000); applies without power save as well |
 
 ### `rto5s_config::spi`
 

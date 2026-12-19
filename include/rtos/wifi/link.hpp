@@ -30,7 +30,13 @@
 //     A Null frame with PM 1 whose ACK does not come is followed by one with PM 0 (the AP may
 //     have it and buffer); a beacon whose TIM names the station while it is awake does the same.
 //     Asleep for keepalive_ms without sending, the station sends a Null frame with PM 1 after a
-//     beacon (the AP's idle timer).
+//     beacon (the AP's idle timer) and listens a moment longer: an AP that no longer knows the
+//     station answers with a deauthentication.
+//   * link loss: besides a deauthentication or disassociation, the link fails (loss_reason()) when
+//     nothing came from the AP for beacon_timeout_ms, when the AP's TSF went backwards (it
+//     restarted and has forgotten the station; its beacons alone look like before), or when the AP
+//     acknowledged none of the station's Null frames with PM 1 for beacon_timeout_ms. Joining
+//     again is the caller's (web::DualWifiControl).
 //
 // Independent of the chip and the clock: the radio, a millisecond clock and a random source are
 // parameters. Called from the network thread only (receive, transmit, service). No heap: the
@@ -85,7 +91,20 @@ public:
     /// DHCP discover 2 ms after message 4 went unanswered in 4 of 5 joins, the client's retry
     /// came 3 s later). Frames received meanwhile are delivered.
     static constexpr std::uint32_t key_settle_ms = 100;
+    /// Nothing from the AP, or no ACK from it, for this long: the link is lost (0: never).
+    static constexpr std::uint32_t beacon_timeout_ms = rtos::config::wifi::beacon_timeout_ms;
+    /// So many Null frames in a row without an ACK at least, before missing ACKs count as a loss.
+    static constexpr std::uint32_t min_unacknowledged = 10;
     static constexpr std::size_t max_frame = 1600;
+
+    /// Why an established link ended by itself.
+    enum class Loss : std::uint8_t {
+        none,
+        ended_by_bss,     ///< deauthentication, disassociation (station().status(): the reason code)
+        beacon_timeout,   ///< nothing from the AP for beacon_timeout_ms
+        bss_restarted,    ///< the AP's TSF went backwards
+        unacknowledged,   ///< the AP acknowledged nothing for beacon_timeout_ms
+    };
 
     Link(Radio& radio, Pool& pool, const MacAddress& own, Clock clock, RandomFill random) noexcept
         : radio_(radio), pool_(pool), station_(radio, own), own_(own), clock_(clock), random_(random) {
@@ -101,6 +120,9 @@ public:
     bool join(const Bss& bss, const Pmk& pmk) noexcept {
         ps_stop();
         clear_keys();
+        beacons_.reset();
+        tsf_us_ = 0;
+        loss_ = Loss::none;
         bss_ = bss;
         rsn_ = bss.security != Security::open;
         if (!station_.join(bss, clock_())) {
@@ -170,13 +192,26 @@ public:
             leave();
             state_ = State::failed;
         }
+        if (beacon_timeout_ms != 0 && state_ == State::up && now - heard_at_ >= beacon_timeout_ms) {
+            lose(Loss::beacon_timeout);
+        }
         if constexpr (power_save) {
             ps_service(now);
         }
     }
     [[nodiscard]] std::uint32_t next_deadline() const noexcept {
+        if (state_ == State::up) {
+            std::uint32_t at = beacon_timeout_ms != 0 ? heard_at_ + beacon_timeout_ms : 0;
+            if constexpr (power_save) {
+                const std::uint32_t ps = ps_deadline();
+                if (ps != 0 && (at == 0 || static_cast<std::int32_t>(ps - at) < 0)) {
+                    at = ps;
+                }
+            }
+            return at == 0 && beacon_timeout_ms != 0 ? 1 : at;
+        }
         if constexpr (power_save) {
-            if (state_ == State::up || ps_ != PsState::off) {
+            if (ps_ != PsState::off) {
                 return ps_deadline();
             }
         }
@@ -201,7 +236,14 @@ public:
         std::uint32_t eapol_replies = 0;
         std::uint32_t group_rekeys = 0;
         std::uint32_t handshake_failures = 0;
+        std::uint32_t losses = 0;             ///< links that ended by themselves (loss_reason())
+        std::uint32_t beacons = 0;            ///< the AP's beacons received while associated
+        /// Beacons that did not arrive, from the gaps in the received ones' timestamps. With power
+        /// save this includes those the station slept through.
+        std::uint32_t beacon_gaps = 0;
     };
+    /// Why the last link ended (Loss::none: it has not, or leave() ended it).
+    [[nodiscard]] Loss loss_reason() const noexcept { return loss_; }
     [[nodiscard]] const Stats& stats() const noexcept { return stats_; }
     [[nodiscard]] State state() const noexcept { return state_; }
     [[nodiscard]] const Station<Radio>& station() const noexcept { return station_; }
@@ -246,12 +288,18 @@ private:
     }
 
     void on_frame(std::span<const std::uint8_t> f, std::uint32_t age_us = 0) noexcept {
-        if constexpr (power_save) {
-            if (ps_ != PsState::off && f.size() >= header_bytes && f[0] == subtype::beacon &&
-                std::equal(bss_.bssid.begin(), bss_.bssid.end(), f.begin() + 16)) {
-                ps_on_beacon(f, age_us);
+        if (station_.state() == Station<Radio>::State::associated && f.size() >= header_bytes &&
+            f[0] == subtype::beacon && std::equal(bss_.bssid.begin(), bss_.bssid.end(), f.begin() + 16)) {
+            const auto b = parse_beacon_timing(f);
+            if (!b || !on_bss_beacon(*b)) {
                 return;
             }
+            if constexpr (power_save) {
+                if (ps_ != PsState::off) {
+                    ps_on_beacon(*b, age_us);
+                }
+            }
+            return;
         }
         const auto before = station_.state();
         auto d = station_.on_frame(f, clock_());
@@ -262,6 +310,7 @@ private:
         if (!d) {
             return;
         }
+        heard_at_ = clock_();
         if constexpr (power_save) {
             ps_on_data((d->destination[0] & 1) == 0, more_data(f));
         }
@@ -295,11 +344,50 @@ private:
         using S = typename Station<Radio>::State;
         if (s == S::associated) {
             associated_at_ = clock_();
+            heard_at_ = associated_at_;
+            unacknowledged_ = 0;
             state_ = rsn_ ? State::handshake : State::up;
         } else if (s == S::failed) {
+            if (state_ == State::up) {
+                loss_ = Loss::ended_by_bss;
+                ++stats_.losses;
+            }
             clear_keys();
             state_ = State::failed;
         }
+    }
+
+    /// A beacon of the station's BSS. false: it shows that the link is gone.
+    bool on_bss_beacon(const BeaconTiming& b) noexcept {
+        const std::uint64_t last = std::exchange(tsf_us_, b.timestamp_us);
+        heard_at_ = clock_();
+        ++stats_.beacons;
+        if (last == 0) {
+            return true;
+        }
+        // The TSF only counts up (11.1.3); a small step back may be a correction. An AP that
+        // restarted starts again near 0 and knows no station.
+        if (b.timestamp_us + 1'000'000 < last) {
+            if (state_ == State::up) {
+                lose(Loss::bss_restarted);
+                return false;
+            }
+            return true;
+        }
+        if (const std::uint64_t bi = b.beacon_interval_tu * 1024u; bi != 0 && b.timestamp_us > last) {
+            const std::uint64_t n = b.timestamp_us / bi - last / bi;
+            stats_.beacon_gaps += n > 1 ? static_cast<std::uint32_t>(n - 1) : 0;
+        }
+        return true;
+    }
+
+    /// The link is gone without the BSS having said so: a deauthentication, should it still know
+    /// the station, and down.
+    void lose(Loss why) noexcept {
+        leave();
+        loss_ = why;
+        ++stats_.losses;
+        state_ = State::failed;
     }
 
     /// An EAPOL frame. The reply goes out as protected as the frame came in: the AP repeats
@@ -533,8 +621,26 @@ private:
             case PsState::entering:
                 if (radio_.tx_idle()) {
                     if (radio_.tx_acked()) {
-                        ps_doze(now);
+                        unacknowledged_ = 0;
+                        if (std::exchange(keepalive_, false)) {
+                            // an AP that forgot the station deauthenticates it now: hear that
+                            ps_ = PsState::retrieving;
+                            poll_pending_ = false;
+                            group_open_ = true;
+                            group_until_ = now + Ps.group_wait_ms;
+                        } else {
+                            ps_doze(now);
+                        }
                     } else {
+                        keepalive_ = false;
+                        if (unacknowledged_++ == 0) {
+                            unacknowledged_since_ = now;
+                        }
+                        if (beacon_timeout_ms != 0 && unacknowledged_ >= min_unacknowledged &&
+                            now - unacknowledged_since_ >= beacon_timeout_ms) {
+                            lose(Loss::unacknowledged);
+                            return;
+                        }
                         // Not acknowledged: perhaps only the ACK got lost and the AP buffers the
                         // station's frames while the station stays awake and never reads the TIM
                         // (board, 2026-12-17: 310 in 20 minutes, OPC UA sessions dropped, HTTPS
@@ -607,11 +713,8 @@ private:
         return at == 0 && ps_ != PsState::awake && ps_ != PsState::listening ? 1 : at;
     }
 
-    void ps_on_beacon(std::span<const std::uint8_t> f, std::uint32_t age_us) noexcept {
-        const auto b = parse_beacon_timing(f);
-        if (!b) {
-            return;
-        }
+    void ps_on_beacon(const BeaconTiming& beacon, std::uint32_t age_us) noexcept {
+        const BeaconTiming* b = &beacon;
         const std::uint32_t now = clock_();
         const std::uint8_t count = b->tim ? b->tim->dtim_count : 0;
         const std::uint8_t period = b->tim ? b->tim->dtim_period : 1;
@@ -653,7 +756,8 @@ private:
                 // nothing sent for keepalive_ms: the AP's idle timer
                 ++ps_stats_.keepalives;
                 last_tx_ = now;
-                ps_ = PsState::entering;  // dozes once the frame is out
+                keepalive_ = true;
+                ps_ = PsState::entering;  // dozes a moment after the frame is out
                 ps_deadline_ = now + 50;
                 return;
             }
@@ -664,6 +768,7 @@ private:
     void ps_on_data(bool unicast, bool more) noexcept {
         const std::uint32_t now = clock_();
         if (unicast) {
+            unacknowledged_ = 0;  // the AP hears the station: it answers it
             if (ps_ == PsState::awake) {
                 awake_until_ = now + Ps.awake_ms;
             } else if (ps_ == PsState::retrieving && poll_pending_) {
@@ -725,7 +830,14 @@ private:
     std::array<std::uint8_t, max_frame> rx_plain_{};
     std::array<std::uint8_t, max_frame> tx_plain_{};
     std::array<std::uint8_t, max_frame + ccmp_overhead> tx_sealed_{};
+    // link loss
+    Loss loss_ = Loss::none;
+    std::uint32_t heard_at_ = 0;  ///< the last beacon or data frame from the AP
+    std::uint64_t tsf_us_ = 0;    ///< the last beacon's timestamp (0: none since the join)
+    std::uint32_t unacknowledged_ = 0;  ///< Null frames with PM 1 in a row without an ACK
+    std::uint32_t unacknowledged_since_ = 0;
     // power save
+    bool keepalive_ = false;     ///< the Null frame under way is a keep-alive
     PsState ps_ = PsState::off;
     std::uint32_t last_tx_ = 0;  // the last frame the station sent (keep-alive)
     BeaconClock beacons_;

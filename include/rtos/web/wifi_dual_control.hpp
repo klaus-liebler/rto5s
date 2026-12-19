@@ -79,7 +79,10 @@ public:
         std::ranges::copy(ssid, ssid_.begin());
         ssid_length_ = ssid.size();
         state_ = StaState::connecting;
-        if (!try_join()) {
+        // after a failure the last scan may be out of date (the access point is gone, or back on
+        // another channel): a new one
+        if (failure_ != Failure::none || !try_join()) {
+            failure_ = Failure::none;
             phase_ = Phase::scanning;
             (void)dual_.scan_start(ssid);  // naming it: hidden networks and late beacons
         }

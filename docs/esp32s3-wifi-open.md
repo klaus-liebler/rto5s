@@ -189,6 +189,36 @@ and `esp32s3_webmanager`).
   once and moves towards later ones by 1/16 (clock drift). A beacon more than a quarter interval
   off, or with another DTIM count, starts it over. A missed beacon is waited for at the next
   wake-up; after 4 in a row the receiver stays on until one comes.
+- **Link loss** (`Link::loss_reason()`, with and without power save). A deauthentication or
+  disassociation ends the link at once; besides that it ends when
+  * nothing (beacon, data frame) came from the AP for `beacon_timeout_ms` (6 s, as ESP-IDF),
+  * the AP's TSF went backwards by more than 1 s: it restarted and knows the station no longer.
+    Its beacons look like before, so they alone kept the link "up" (2026-12-18, hostapd
+    restarted: at least 55 s, until a reset),
+  * the AP acknowledged none of at least 10 Null frames with PM 1 for `beacon_timeout_ms`.
+
+  After a keep-alive Null frame the receiver stays on for `group_wait_ms`: an AP that dropped the
+  station answers with a deauthentication a few ms after the ACK. `web::DualWifiControl` then
+  joins again (3 times from the last scan) and reports a failure; the Wi-Fi manager's retry 30 s
+  later scans first, so that an AP that came back on another channel is found. Tests:
+  `WifiLinkLoss` in `wifi_power_save_test.cpp`, `WifiDualControl.FindsTheNetworkAgainOnAnotherChannel`.
+  On the board (2026-12-19, `esp32s3_io`, hostapd on an MT7921 killed without a
+  deauthentication), each time followed by 10 of 10 pings:
+
+  | AP | noticed | connected again |
+  |---|---|---|
+  | back at once, same channel | as soon as it beaconed ("access point restarted") | 3 s after that |
+  | silent for 15 s | after 6 s ("no beacons") | 23 s after its return (the manager's retry) |
+  | back at once on channel 6 instead of 11 | after 6 s ("no beacons") | 6 s after that |
+- **Missed beacons on a busy channel** (2026-12-18/19, Fritzbox on channel 1 at -83 dBm at the
+  board, several other networks on that channel): the station missed 21 % of the beacons. The power save is not the
+  cause. With the receiver always on (`power_save = none`) 43 % and 32 % were missing in two
+  minutes; `esp32s3_wifi_diag`, which only listens, received 54-78 % in 10 s rounds with the own
+  PHY and 46-74 % with libphy. An independent monitor (MT7921, -71 dBm) captured 55 % and 48 % of
+  them at the same times. The captured beacons came 0.4 ms after their TBTT (more than 3 ms late:
+  3 of 175), well inside the window from `power_save_wake_lead_ms` to `power_save_beacon_wait_ms`.
+  So the beacons are lost on the air (collisions, weak signal); another channel for the AP helps,
+  other driver settings do not. On a quiet channel 11 the same firmware missed 3 of 528.
 - **Radio** (`Adapter::radio_sleep` / `radio_wake`, ESP-IDF's `esp_phy_disable` / `esp_phy_enable`
   for the Wi-Fi modem): PHY digital registers saved, `phy_close_rf`, the Wi-Fi/BT common modem
   clocks gated (the MAC keeps its state, its microsecond clock stands); back: clocks,

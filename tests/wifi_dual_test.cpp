@@ -454,4 +454,24 @@ TEST_F(WifiDualControl, RejoinsWhenTheBssEndsTheJoin) {
     EXPECT_LT(now_ms - kicked, 10'000u);  // not the manager's retry 30 s later
 }
 
+// The combination: the access point falls silent (no deauthentication) and comes back on another
+// channel. The station must notice, and the connect after the failed rejoins must scan again: the
+// last scan still lists the BSS on its old channel, every join from it fails there.
+TEST_F(WifiDualControl, FindsTheNetworkAgainOnAnotherChannel) {
+    using rtos::web::StaState;
+    ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));
+    run(20'000);
+    ASSERT_EQ(control.sta_state(), StaState::connected);
+    router_radio.set_channel(11);
+    ASSERT_TRUE(router.start("home", "home-passphrase", 11));
+    run(15'000);
+    ASSERT_EQ(control.sta_state(), StaState::failed);
+    EXPECT_EQ(control.failure(), Control::Failure::join_failed);  // the rejoins on the old channel
+    EXPECT_EQ(device.station().stats().losses, 1u);
+    ASSERT_TRUE(control.sta_connect("home", "home-passphrase"));  // the manager's retry
+    run(20'000);
+    EXPECT_EQ(control.sta_state(), StaState::connected);
+    EXPECT_EQ(control.channel(), 11);
+}
+
 }  // namespace

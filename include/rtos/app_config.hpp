@@ -179,6 +179,10 @@ inline constexpr bool power_save_ps_poll = true;
 /// Asleep this long without sending, the station sends a Null frame (PM 1) at the next beacon it
 /// listens to, so that the AP does not drop it as idle (ESP-IDF: ESP_WIFI_SLP_DEFAULT_MAX_ACTIVE_TIME).
 inline constexpr std::uint32_t power_save_keepalive_ms = 10000;
+/// The station's link is lost when nothing (beacon, data frame) came from the access point for this
+/// long, or when the access point acknowledged none of its Null frames for this long (ESP-IDF:
+/// beacon timeout 6 s, esp_wifi_set_inactive_time). 0: never.
+inline constexpr std::uint32_t beacon_timeout_ms = 6000;
 }  // namespace wifi
 
 namespace spi {
@@ -322,6 +326,9 @@ inline constexpr std::uint32_t power_save_wake_lead_ms = c::power_save_wake_lead
 inline constexpr std::uint32_t power_save_beacon_wait_ms = c::power_save_beacon_wait_ms;
 inline constexpr bool power_save_ps_poll = c::power_save_ps_poll;
 inline constexpr std::uint32_t power_save_keepalive_ms = c::power_save_keepalive_ms;
+inline constexpr std::uint32_t beacon_timeout_ms = c::beacon_timeout_ms;
+static_assert(beacon_timeout_ms == 0 || beacon_timeout_ms >= 3000,
+              "rto5s_config::wifi::beacon_timeout_ms: 0 (never) or at least 3000 ms (a scan leaves the channel for 2 s)");
 static_assert(listen_interval >= 1, "rto5s_config::wifi::listen_interval: at least 1 beacon");
 static_assert(power_save_awake_ms >= 10, "rto5s_config::wifi::power_save_awake_ms: at least 10 ms");
 static_assert(power_save_keepalive_ms >= 1000, "rto5s_config::wifi::power_save_keepalive_ms: at least 1000 ms");
