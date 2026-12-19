@@ -7,7 +7,7 @@
 The firmware apps/w5500 runs on the STM32H563 model, the W5500 model (renode/W5500.cs) hangs on its
 SPI1 pins and on the TAP adapter "rtoos-tap". The PC is the peer, with its own IP stack:
   DHCP lease, ping with 32 and 1472 bytes, the HTTP page, 100 KB byte by byte (one after the other
-  and three at a time with pings in between), the cable pulled and plugged in again, and at the
+  and three at a time with pings in between), few CPU instructions per download, the cable pulled and plugged in again, and at the
   end the driver's error counters and the model's protocol violations, all 0.
 Exit code 0 if every check passed, 77 (CTest: skipped) without the TAP adapter (net_test.py).
 """
@@ -30,6 +30,9 @@ from net_test import DEVICE_IP, HOST_IP, RENODE, SKIPPED, check  # noqa: E402
 DATA_BYTES = 100 * 1024
 DATA = bytes(ord("!") + (i * 7 + i // 251) % 94 for i in range(DATA_BYTES))  # apps/w5500/main.cpp: data_byte()
 MODEL = "sysbus.gpioPortE.w5500"
+# Instructions for one GET /data: 2.6 million measured with the frames by DMA, 11 million when the network
+# thread polls the SPI while they move. A count of the emulator, not a figure for the hardware.
+CPU_LIMIT = 5_000_000
 
 
 class Monitor:
@@ -64,6 +67,11 @@ class Monitor:
     def number(self, name: str) -> int | None:
         m = re.search(r"0x([0-9A-Fa-f]+)", self.command(f"{MODEL} {name}"))
         return int(m.group(1), 16) if m else None
+
+    def instructions(self) -> int:
+        """Instructions the CPU has executed; while it waits for an interrupt (WFI) none are counted."""
+        m = re.search(r"0x([0-9A-Fa-f]+)", self.command("sysbus.cpu ExecutedInstructions"))
+        return int(m.group(1), 16) if m else 0
 
 
 def ping(size: int, count: int = 3) -> tuple[bool, str]:
@@ -119,6 +127,12 @@ def main() -> int:
         status, body = get("/data")
         dt = time.monotonic() - t0
         check("GET /data, byte-exact", status == 200 and body == DATA, f"{len(body)} bytes in {dt:.1f} s")
+
+        before, t0 = monitor.instructions(), time.monotonic()
+        body = get("/data")[1]
+        dt, used = time.monotonic() - t0, monitor.instructions() - before
+        check("CPU: the thread sleeps while the SPI moves the frames", body == DATA and used < CPU_LIMIT,
+              f"{used / 1e6:.1f} million instructions for 100 KB in {dt:.1f} s")
 
         bodies: list[bytes] = []
         threads = [threading.Thread(target=lambda: bodies.append(get("/data", 60)[1])) for _ in range(3)]

@@ -723,6 +723,22 @@ TEST(Esp32s3Spi, ClockDivider) {
     EXPECT_EQ(s::spi_clock_reg({1, 8}), 7u | 3u << 6 | 7u << 12 | 0u << 18);
 }
 
+// What the GDMA receives is whole words; the bytes before and behind them go through the SPI's buffer.
+TEST(Esp32s3Spi, DmaReceivesWholeWords) {
+    namespace s = rtos::port::esp32s3;
+    for (std::uintptr_t address = 0x3FC9'0000; address < 0x3FC9'0004; ++address) {
+        for (std::size_t n = 8; n < 80; ++n) {
+            const s::SpiDmaSplit split = s::spi_dma_split(address, n);
+            EXPECT_EQ((address + split.head) % 4, 0u);
+            EXPECT_EQ(split.body % 4, 0u);
+            EXPECT_GE(split.body, 4u);
+            EXPECT_LT(split.head, 4u);
+            EXPECT_LT(n - split.head - split.body, 4u);
+        }
+    }
+    EXPECT_EQ(s::spi_dma_split(0x3FC9'0000, 1514).body, 1512u) << "a frame at a word boundary: 2 bytes behind it";
+}
+
 // GDMA descriptors as dma_types.h lays them out; a chain splits at 4092 bytes and ends in suc_eof.
 TEST(Esp32s3Gdma, DescriptorChain) {
     namespace gdma = rtos::port::esp32s3::gdma;

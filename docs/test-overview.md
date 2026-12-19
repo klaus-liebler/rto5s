@@ -35,10 +35,12 @@ Each level covers what the level below it cannot.
 | 4a Conformance | external test suites against the board | the protocol against the test suite of others | [Conformance](conformance.md) |
 
 Emulator tests, by preset: `arm` (H563) `selftest_qemu`, `selftest_renode`, `net_renode`,
-`stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `w5500_renode`, `onewire_renode`, `i2c_renode`,
-`exti_renode`; `arm-h743` `h743_selftest_qemu`, `h743_selftest_renode`, `h743_plcslots_renode`,
+`stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `spi_dma_renode`,
+`w5500_renode`, `onewire_renode`, `i2c_renode`,
+`exti_renode`; `arm-h743` `h743_selftest_qemu`, `h743_selftest_renode`, `h743_plcslots_renode`, `h743_spi_dma_renode`,
 `net_renode`, `usb_renode`, `hwtest_renode`; `arm-g431` and `arm-f103` the self-test in both emulators;
-`arm-f407` the self-test in Renode; `esp32s3` boot and self-test in QEMU.
+`arm-f407` the self-test in Renode; `esp32s3` boot and self-test, `esp32s3_spi_dma_qemu`
+and others in QEMU.
 
 `python tools/test.py` runs what a change needs: every test of the changed packages (host and the
 emulator tests that cover them), the first test of every other test file; `--all` runs everything.

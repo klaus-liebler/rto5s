@@ -156,6 +156,16 @@ The column names ESP-IDF's counterpart.
 | `power_save_beacon_wait_ms` | 10 | | wait for the beacon after its expected time, then count it as missed |
 | `power_save_ps_poll` | true | | buffered unicast frames: a PS-Poll per frame; false: a Null frame with PM 0 |
 
+### `rto5s_config::spi`
+
+SPI masters with DMA: `SpiDmaMaster` on the STM32H5/H7, `SpiMaster` with a `dma_channel` on the ESP32-S3
+([Devices](devices.md#spi-polling-or-dma-with-the-thread-asleep)). The drivers do not read this value
+themselves: the application passes it as their template argument.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `dma_min_bytes` | 64 | shorter transfers are polled: a sleep and a wake-up cost more than the bytes take |
+
 ### `rto5s_config::w5500`
 
 Defaults of the W5500 driver's template argument (`rtos::devices::W5500Config`, [W5500](w5500.md)).

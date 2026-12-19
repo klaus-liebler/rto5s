@@ -29,6 +29,7 @@ TEST(AppConfig, ApplicationValuesReplaceTheDefaults) {
     static_assert(rtos::config::port::kernel_interrupt_priority == 3);
     static_assert(rtos::config::wifi::power_save == rtos::wifi::PowerSave::max_modem);
     static_assert(rtos::config::wifi::listen_interval == 5);
+    static_assert(rtos::config::spi::dma_min_bytes == 32);
     static_assert(rtos::config::w5500::tx_frames == 4);
     static_assert(rtos::config::w5500::filter == rtos::devices::W5500Filter::own);
     static_assert(rtos::devices::onewire::configured_uart_timing.slot == 100'000);

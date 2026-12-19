@@ -13,6 +13,9 @@ rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
 # the native 1-Wire master: search and DS18B20 on UART5 (the F103 and the ESP32-S3 build it too)
 rtos_add_firmware(fcu_onewire SOURCES onewire/main.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(fcu_onewire PRIVATE onewire/stm32h563)
+# SPI transfers by DMA with the thread asleep, on a looped SPI1 (h743_spi_dma, esp32s3_spi_dma too)
+rtos_add_firmware(fcu_spi_dma SOURCES spi_dma/main.cpp LIBRARIES rtos_board_fcu)
+target_include_directories(fcu_spi_dma PRIVATE spi_dma/stm32h563)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
 # Ethernet with a W5500 on SPI1: DHCP, ping, HTTP (docs/w5500.md); esp32s3_w5500 is the same demo
 rtos_add_firmware(fcu_w5500 SOURCES w5500/main.cpp w5500/stm32h563/target.cpp LIBRARIES rtos_board_fcu CONFIG w5500/stm32h563/config)
@@ -68,6 +71,11 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_hx711> --exe ${RTOS_RENODE}
                      --result "HX711 RESULT" --timeout 240)
     set_tests_properties(hx711_renode PROPERTIES TIMEOUT 300)
+    # SPI by DMA with the thread asleep, MOSI wired to MISO: every size and alignment, timeout, CPU share.
+    add_test(NAME spi_dma_renode
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_spi_dma> --platform spi_loop_h563
+                     --exe ${RTOS_RENODE} --result "SPI DMA RESULT")
+    set_tests_properties(spi_dma_renode PROPERTIES TIMEOUT 120)
     # The W5500 driver and demo against the chip's model at SPI1, over the TAP adapter: DHCP, ping,
     # HTTP, the cable pulled. Skipped (77) without the adapter, as net_renode, and never next to it:
     # the same host address.

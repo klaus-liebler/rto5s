@@ -16,9 +16,11 @@
 //     source width; BNDT = half: HTF; BNDT = 0: TCF, the channel is idle and disabled
 //   * a request that is already high when the channel is enabled moves its item then
 //   * SWREQ (memory to memory): the whole block moves when the channel is enabled
+//   * SUSP stops an active channel (SUSPF and IDLEF, EN stays); RESET takes effect only on a suspended or
+//     disabled channel, as on the chip: on a running one it is ignored and logged as an error
 //   * a bus access to nothing (unmapped) sets DTEF and stops the channel
 //   * channel interrupt n = SR flags & CR enables (bits 8..14); MISR shows them
-// Not modelled: linked lists (LLR != 0 is logged), bursts, 2D addressing, triggers, suspend,
+// Not modelled: linked lists (LLR != 0 is logged), bursts, 2D addressing, triggers,
 // security/privilege attributes, FIFO levels.
 using System;
 using System.Collections.Generic;
@@ -155,13 +157,31 @@ namespace Antmicro.Renode.Peripherals.DMA
             var c = channel[index];
             if((value & CrReset) != 0)
             {
+                if((c.Sr & SrIdle) == 0)
+                {
+                    this.Log(LogLevel.Error, "channel {0}: RESET of a running channel has no effect, suspend it first", index);
+                    return;
+                }
                 c.Cr = 0;
                 c.Sr = SrIdle;
                 return;
             }
-            var enable = (value & CrEn) != 0 && (c.Cr & CrEn) == 0;
-            c.Cr = value & ~CrReset;
-            if(!enable)
+            var wasEnabled = (c.Cr & CrEn) != 0;
+            var wasSuspended = wasEnabled && (c.Cr & CrSusp) != 0;
+            c.Cr = value | (c.Cr & CrEn);  // writing 0 into EN is ignored
+            if(wasEnabled)
+            {
+                if((value & CrSusp) != 0)
+                {
+                    c.Sr |= SrSusp | SrIdle;
+                    return;
+                }
+                if(!wasSuspended)
+                {
+                    return;
+                }
+            }
+            else if((value & CrEn) == 0)
             {
                 return;
             }
@@ -250,7 +270,7 @@ namespace Antmicro.Renode.Peripherals.DMA
         {
             public uint Lbar, Sr, Cr, Tr1, Tr2, Bndt, Block, Sar, Dar, Llr;
             public ulong Transfers;
-            public bool Enabled => (Cr & CrEn) != 0;
+            public bool Enabled => (Cr & CrEn) != 0 && (Cr & CrSusp) == 0;
             public bool SoftwareRequest => (Tr2 & (1u << 9)) != 0;
             public int Request => (int)(Tr2 & 0x7F);
             public bool Interrupt => (Sr & Cr & 0x7F00) != 0;
@@ -264,8 +284,8 @@ namespace Antmicro.Renode.Peripherals.DMA
         }
 
         private const int ChannelCount = 8;
-        private const uint CrEn = 1u << 0, CrReset = 1u << 1;
-        private const uint SrIdle = 1u << 0, SrTc = 1u << 8, SrHt = 1u << 9, SrDte = 1u << 10, SrUse = 1u << 12;
+        private const uint CrEn = 1u << 0, CrReset = 1u << 1, CrSusp = 1u << 2;
+        private const uint SrIdle = 1u << 0, SrTc = 1u << 8, SrHt = 1u << 9, SrDte = 1u << 10, SrUse = 1u << 12, SrSusp = 1u << 13;
         private const uint Sinc = 1u << 3, Dinc = 1u << 19;
 
         private readonly IMachine machine;

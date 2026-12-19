@@ -315,11 +315,20 @@ i2c4: I2C.STM32H5_I2C @ sysbus 0x58001C00
     EventIRQ -> nvic@95
     ErrorIRQ -> nvic@96
 
-// SPI2: STM32H5_SPI.cs (the same IP), kernel clock PLL1 Q 100 MHz.
+// SPI1, SPI2: STM32H5_SPI.cs (the same IP), kernel clock PLL1 Q 100 MHz, DMA requests to DMAMUX1.
+spi1: SPI.STM32H5_SPI @ sysbus 0x40013000
+    kernelFrequency: 100000000
+    fifoSize: 16
+    IRQ -> nvic@35
+    RxDma -> dmamux1@37
+    TxDma -> dmamux1@38
+
 spi2: SPI.STM32H5_SPI @ sysbus 0x40003800
     kernelFrequency: 100000000
     fifoSize: 16
     IRQ -> nvic@36
+    RxDma -> dmamux1@39
+    TxDma -> dmamux1@40
 
 // UART5 and USART6: Renode's STM32F7_USART like USART1-3 (kernel clock PCLK1/PCLK2 100 MHz).
 uart5: UART.STM32F7_USART @ sysbus 0x40005000

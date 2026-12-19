@@ -28,7 +28,7 @@
 namespace rtos::port::stm32h5 {
 
 enum class DmaRequest : std::uint8_t {
-    Spi1Rx = 6, Spi1Tx = 7, Spi2Rx = 8, Spi2Tx = 9,
+    Spi1Rx = 6, Spi1Tx = 7, Spi2Rx = 8, Spi2Tx = 9, Spi3Rx = 10, Spi3Tx = 11, Spi4Rx = 47, Spi4Tx = 48,
     Usart1Rx = 21, Usart1Tx = 22, Usart2Rx = 23, Usart2Tx = 24, Usart3Rx = 25, Usart3Tx = 26,
     Uart4Rx = 27, Uart4Tx = 28, Uart5Rx = 29, Uart5Tx = 30, Uart7Rx = 33, Uart7Tx = 34,
     Uart8Rx = 35, Uart8Tx = 36, Uart9Rx = 37, Uart9Tx = 38, Uart12Rx = 43, Uart12Tx = 44,
@@ -56,7 +56,7 @@ namespace gpdma_detail {
 [[nodiscard]] constexpr std::uint32_t log2(std::uint8_t bytes) noexcept { return bytes == 4 ? 2 : (bytes == 2 ? 1 : 0); }
 inline constexpr std::uint32_t tr1_sinc = 1u << 3, tr1_dinc = 1u << 19;
 inline constexpr std::uint32_t tr2_dreq = 1u << 10;
-inline constexpr std::uint32_t cr_en = 1u << 0, cr_reset = 1u << 1, cr_tcie = 1u << 8, cr_dteie = 1u << 10;
+inline constexpr std::uint32_t cr_en = 1u << 0, cr_reset = 1u << 1, cr_susp = 1u << 2, cr_tcie = 1u << 8, cr_dteie = 1u << 10;
 inline constexpr std::uint32_t sr_idlef = 1u << 0, sr_tcf = 1u << 8, sr_dtef = 1u << 10, sr_usef = 1u << 12;
 inline constexpr std::uint32_t fcr_all = 0x7F00u;  // TCF .. TOF
 }  // namespace gpdma_detail
@@ -78,6 +78,12 @@ inline constexpr std::uint32_t fcr_all = 0x7F00u;  // TCF .. TOF
            (c.direction == DmaDirection::MemoryToPeripheral ? gpdma_detail::tr2_dreq : 0u);
 }
 
+/// `c` with a fixed memory address.
+[[nodiscard]] constexpr DmaConfig dma_repeat(DmaConfig c) noexcept {
+    c.memory_increment = false;
+    return c;
+}
+
 template <DmaConfig Config>
 class DmaChannel {
     static_assert(Config.channel < 8, "GPDMA1 has channels 0..7");
@@ -96,6 +102,8 @@ public:
     static constexpr DmaConfig config = Config;
     /// The GPDMA1 channel (resource checks, rtos/distinct.hpp: no channel twice).
     static constexpr unsigned id = Config.channel;
+    /// The same channel, reading or writing one memory address over and over.
+    using Repeat = DmaChannel<dma_repeat(Config)>;
 
     static void init() noexcept {
         rcc::enable(rcc::gate::gpdma1);
@@ -137,10 +145,15 @@ public:
     /// In the ISR: acknowledge the flags.
     static void clear() noexcept { FCR::write(gpdma_detail::fcr_all); }
 
-    /// Abort: reset the channel (it becomes idle).
+    /// Abort: suspend and reset the channel (it becomes idle). RESET has no effect on a running channel (SVD,
+    /// GPDMA_CxCR.RESET; HAL_DMA_Abort does the same): it would go on moving data into memory that is
+    /// no longer the transfer's. Suspended after the current data item: a few bus cycles.
     static void stop() noexcept {
         using namespace gpdma_detail;
         if (busy()) {
+            CR::write(CR::read() | cr_susp);
+            while (busy()) {  // IDLEF: suspended, or the block ended meanwhile
+            }
             CR::write(cr_reset);
         }
         CR::write(0);

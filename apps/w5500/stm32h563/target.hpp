@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// W5500 demo, STM32H563 part: SPI1, INTn on an EXTI line, console USART3 (board package boards/fcu).
+// W5500 demo, STM32H563 part: SPI1 with GPDMA1 channels 0 and 1, INTn on an EXTI line, console USART3 (board package boards/fcu).
 // The pins: config/rto5s_config.hpp.
 #pragma once
 
@@ -37,8 +37,15 @@ inline constexpr std::array pins{
 };
 static_assert(gpio::pins_distinct(pins, board::pins::base));
 
-using Spi = h5::SpiMaster<h5::SpiId::Spi1, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = w5500_demo::spi_max_hz,
-                                            .cpu_hz = board::sysclk_hz}>;
+using PolledSpi = h5::SpiMaster<h5::SpiId::Spi1, {.kernel_hz = board::pll1_q_hz, .max_bus_hz = w5500_demo::spi_max_hz,
+                                                  .cpu_hz = board::sysclk_hz}>;
+using SpiTxDma = h5::DmaChannel<{.channel = 0, .request = h5::DmaRequest::Spi1Tx,
+                                 .direction = h5::DmaDirection::MemoryToPeripheral}>;
+using SpiRxDma = h5::DmaChannel<{.channel = 1, .request = h5::DmaRequest::Spi1Rx,
+                                 .direction = h5::DmaDirection::PeripheralToMemory, .priority = 1}>;
+/// Register accesses are polled, frames go by DMA.
+template <class Wait>
+using Spi = h5::SpiDmaMaster<PolledSpi, SpiTxDma, SpiRxDma, Wait, rtos::config::spi::dma_min_bytes>;
 using Interrupt = h5::ExtiLine<interrupt_pin, h5::ExtiEdge::Falling>;
 
 struct Pins {
@@ -47,7 +54,9 @@ struct Pins {
     static bool interrupt() noexcept { return !gpio::read(interrupt_pin); }
 };
 
-void on_w5500_interrupt() noexcept;  // main.cpp
+// main.cpp
+void on_w5500_interrupt() noexcept;
+void on_spi_interrupt() noexcept;
 
 inline void print(std::string_view text) noexcept { board::print(text); }
 inline std::uint32_t random() noexcept { return board::Rng::next(); }
@@ -59,14 +68,15 @@ inline void init() noexcept {
     board::CycleCounter::enable();  // the SPI's timeouts
     board::Rng::init();
     gpio::configure<pins>();
-    Spi::init();
 }
 
 /// In the network thread, before the driver is used.
-inline void start_interrupt() noexcept {
+inline void start_interrupts() noexcept {
     Interrupt::init();
-    board::nvic::ipr(Interrupt::irq) = 6u << (8 - board::irq_priority_bits);
-    board::nvic::enable(Interrupt::irq);
+    for (const unsigned irq : {unsigned{Interrupt::irq}, unsigned{PolledSpi::irq}}) {
+        board::nvic::ipr(irq) = 6u << (8 - board::irq_priority_bits);
+        board::nvic::enable(irq);
+    }
     Interrupt::enable();
 }
 

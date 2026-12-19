@@ -8,7 +8,7 @@ All tests on one page, with the figures, the protocols by level and the independ
 |---|---|---|---|
 | 1: host unit tests | GoogleTest on the PC | all logic: kernel (on a mock CPU port), IP stack (over simulated links), TLS, HTTPS, WebSocket, Modbus, OPC UA, USB (against a simulated host); fuzzers | `ctest --preset host` |
 | 2: QEMU | own machine `fcu` | the kernel on the real CPU mechanisms: PendSV, lazy FPU, interrupt priorities and BASEPRI, SysTick, PSPLIM | `ctest --preset arm` (`selftest_qemu`) |
-| 3: Renode | FCU platform with Ethernet, timers, SPI with an HX711 and an SD card, on a TAP network | everything that involves the CPU's peripherals: the same self-test, the end-to-end network test of the real firmware, the stepper ramp measured on the STEP pin, the SD card driver against a card image, FlashFs and the PLC's program slots in the internal flash, the HX711 behind a bit-timed SPI, interrupt-driven I2C against an INA226 and against a second I2C as an EEPROM target, GPIO edge interrupts | `ctest --preset arm` (`selftest_renode`, `net_renode`, `stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `i2c_renode`, `exti_renode`) |
+| 3: Renode | FCU platform with Ethernet, timers, SPI with an HX711 and an SD card, on a TAP network | everything that involves the CPU's peripherals: the same self-test, the end-to-end network test of the real firmware, the stepper ramp measured on the STEP pin, the SD card driver against a card image, FlashFs and the PLC's program slots in the internal flash, the HX711 behind a bit-timed SPI, interrupt-driven I2C against an INA226 and against a second I2C as an EEPROM target, GPIO edge interrupts | `ctest --preset arm` (`selftest_renode`, `net_renode`, `stepper_renode`, `sdcard_renode`, `flashfs_renode`, `plcslots_renode`, `hx711_renode`, `spi_dma_renode`, `i2c_renode`, `exti_renode`) |
 | 4: hardware | the FCU revision 3, driven by a C# program on the PC ([Hardware end-to-end test](hwtest.md)) | what only the board shows: the kernel self-test on the real core, caches, the real RNG, PHY and link, SD card, USB against Windows, every network protocol over real Ethernet; a PDF report after a passed run | `dotnet run --project tools/hwtest -- --console COMx` |
 
 `python tools/test.py` runs the tests a change needs: everything for the changed packages, the basic tests (the first of each test file) for the others; `--all` runs everything, `--dry-run` shows the selection.
@@ -150,6 +150,14 @@ ctest --preset arm -R hx711_renode -V
 [`fcu_hx711`](../apps/hx711/main.cpp) reads the HX711 model ([HX711.cs](../emulation/renode/HX711.cs): PD_SCK on SPI2_MOSI, DOUT on SPI2_MISO and on PC2, 10 Hz, settling time, gain selection by 25/26/27 pulses, power-down after 60 µs with PD_SCK high) through the driver with gain 64. The first reading is the gain-128 code (the chip's reset state), every later one half of it, so a chip that was reset in between shows. Phases: quiet readings, then 65 readings each with a 100 µs interrupt armed 1..1500 CPU cycles into the transfer, then quiet readings again. Without the TxFIFO fill before `CSTART` the reading with the interrupt 93 cycles in comes back as `0xFFEFFFFF`: the chip powered down after the first bits. A fourth phase reads by interrupts alone: DOUT's falling edge (EXTI2) starts the transfer, the SPI's end-of-transfer interrupt decodes it; one second must bring 10 right readings while the thread sleeps. Phases 5 and 6 send and receive 64 bytes with the CPU away for 400 µs: a write must not depend on the received frames, and a read must not lose one (RxFIFO overrun).
 
 The model's counters can be read in the Renode monitor: `sysbus.gpioPortC.hx711 PowerDowns`, `TimingViolations`, `Readings`; `sysbus.spi2 Stalls`, `FramesTransferred`.
+
+### SPI by DMA (Renode, QEMU)
+
+```
+ctest --preset arm -R spi_dma_renode -V
+```
+
+[`fcu_spi_dma`](../apps/spi_dma/main.cpp), `h743_spi_dma` (preset `arm-h743`) and `esp32s3_spi_dma` (preset `esp32s3`, QEMU) run the same test on an SPI whose MOSI is its MISO. What it checks: [Devices](devices.md#spi-polling-or-dma-with-the-thread-asleep). The SPI model raises a DMA request per frame (`RxDma`, `TxDma`), served by the GPDMA model or by DMAMUX1 and DMA1.
 
 ### W5500 test (Renode)
 

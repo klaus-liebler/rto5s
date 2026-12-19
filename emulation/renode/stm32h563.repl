@@ -224,21 +224,29 @@ spi1: SPI.STM32H5_SPI @ sysbus 0x40013000
     kernelFrequency: 100000000
     fifoSize: 16
     IRQ -> nvic@55
+    RxDma -> gpdma1@6
+    TxDma -> gpdma1@7
 
 spi2: SPI.STM32H5_SPI @ sysbus 0x40003800
     kernelFrequency: 100000000
     fifoSize: 16
     IRQ -> nvic@56
+    RxDma -> gpdma1@8
+    TxDma -> gpdma1@9
 
 spi3: SPI.STM32H5_SPI @ sysbus 0x40003C00
     kernelFrequency: 100000000
     fifoSize: 16
     IRQ -> nvic@57
+    RxDma -> gpdma1@10
+    TxDma -> gpdma1@11
 
 spi4: SPI.STM32H5_SPI @ sysbus 0x40014C00
     kernelFrequency: 250000000
     fifoSize: 8
     IRQ -> nvic@82
+    RxDma -> gpdma1@47
+    TxDma -> gpdma1@48
 
 // Note: with MACCR.SARC = 000 the model logs "Attempted to use external MAC address"
 // for every TX frame and leaves the frame unchanged - which is what the STM32

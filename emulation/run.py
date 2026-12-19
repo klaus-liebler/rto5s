@@ -49,6 +49,8 @@ PLATFORMS = {
     "stm32f407": ("stm32f407", "stm32f407.resc", "usart1"),  # Renode only so far (no QEMU machine)
     "onewire_h563": ("", "onewire_h563.resc", "usart3"),  # Renode: the FCU with a 1-Wire bus on UART5
     "onewire_f103": ("", "onewire_f103.resc", "usart1"),  # Renode: the STM32F103 with a 1-Wire bus on USART2
+    "spi_loop_h563": ("", "spi_loop_h563.resc", "usart3"),  # Renode: the FCU with SPI1's MOSI on its MISO
+    "spi_loop_h743": ("", "spi_loop_h743.resc", "usart3"),  # Renode: the FCU revision 3, the same
     "fcu_rev3": ("stm32h743", "fcu_rev3.resc", "usart3"),  # Renode only: the FCU revision 3 board
     "esp32s3": ("esp32s3", "", "uart0"),  # QEMU only (Espressif's fork); the image is a whole flash (tools/esp_image.py)
 }

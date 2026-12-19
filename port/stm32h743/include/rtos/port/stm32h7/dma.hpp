@@ -78,6 +78,12 @@ struct DmaConfig {
 
 using stm32::dma_irq;
 
+/// `c` with a fixed memory address.
+[[nodiscard]] constexpr DmaConfig dma_repeat(DmaConfig c) noexcept {
+    c.memory_increment = false;
+    return c;
+}
+
 template <DmaConfig Config>
 class DmaChannel : public stm32::DmaStream<{.controller_base = Config.controller == 1 ? 0x4002'0000u : 0x4002'0400u,
                                             .stream = Config.stream, .cr = dma_cr(Config)}> {
@@ -91,6 +97,8 @@ public:
     static constexpr DmaConfig config = Config;  ///< the configuration (rtos::motion::TimerStepper reads it)
     /// The stream, DMA1 0-7 and DMA2 8-15 (resource checks, rtos/distinct.hpp: no stream twice).
     static constexpr unsigned id = (Config.controller - 1) * 8 + Config.stream;
+    /// The same stream, reading or writing one memory address over and over.
+    using Repeat = DmaChannel<dma_repeat(Config)>;
     static constexpr std::uint8_t irq = dma_irq(Config.controller, Config.stream);
 
     static void init() noexcept {

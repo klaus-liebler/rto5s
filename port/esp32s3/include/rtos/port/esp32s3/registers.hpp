@@ -50,6 +50,7 @@ inline constexpr std::uint32_t disabled = 16;
 /// map register in interrupt_core0_reg.h).
 namespace source {
 inline constexpr unsigned gpio = 16;
+inline constexpr unsigned spi2 = 21;  // ETS_SPI2_INTR_SOURCE (SPI2_INTR_MAP)
 inline constexpr unsigned uart0 = 27;
 inline constexpr unsigned rmt = 40;
 inline constexpr unsigned systimer_target0 = 57;

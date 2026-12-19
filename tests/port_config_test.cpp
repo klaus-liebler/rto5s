@@ -207,6 +207,27 @@ TEST(SpiConfig, PrescalerIsTheSmallestWithinTheBusLimit) {
 
 // Errata ES0565 2.18.2 / ES0392 2.22.6, 2.22.2: the SPI is not disabled (nor restarted) within
 // one SCK period after EOT - in CPU cycles, rounded up.
+// SpiDmaMaster: the request numbers of stm32h5xx_hal_dma.h (GPDMA1_REQUEST_SPIx_*), the memory the DMA
+// may use, and the channel that sends one byte over and over.
+TEST(SpiConfig, DmaRequestsAndMemory) {
+    EXPECT_EQ(h5::spi_hw(h5::SpiId::Spi1).dma_rx, 6u);
+    EXPECT_EQ(h5::spi_hw(h5::SpiId::Spi1).dma_tx, 7u);
+    EXPECT_EQ(h5::spi_hw(h5::SpiId::Spi3).dma_rx, 10u);
+    EXPECT_EQ(h5::spi_hw(h5::SpiId::Spi4).dma_rx, 47u);
+    EXPECT_EQ(h5::spi_hw(h5::SpiId::Spi4).dma_tx, 48u);
+    const auto usable = [](std::uintptr_t a, std::size_t n) { return h5::dma_usable(reinterpret_cast<const void*>(a), n); };
+    EXPECT_TRUE(usable(0x2000'0000, 640 * 1024));
+    EXPECT_FALSE(usable(0x2000'0001, 640 * 1024)) << "beyond the SRAM";
+    EXPECT_FALSE(usable(0x1FFF'FFFF, 2));
+    EXPECT_TRUE(usable(0x0800'0000, 100)) << "constants in the flash";
+    EXPECT_FALSE(usable(0x6000'0000, 100)) << "external memory is cached";
+    constexpr h5::DmaConfig tx{.channel = 0, .request = h5::DmaRequest::Spi1Tx,
+                               .direction = h5::DmaDirection::MemoryToPeripheral};
+    EXPECT_EQ(h5::dma_tr1(tx), 1u << 3) << "bytes, SINC";
+    EXPECT_EQ(h5::dma_tr1(h5::dma_repeat(tx)), 0u) << "bytes from one address";
+    EXPECT_EQ(h5::dma_tr2(h5::dma_repeat(tx)), h5::dma_tr2(tx));
+}
+
 TEST(SpiConfig, EotGuardIsOneSckPeriod) {
     namespace st = rtos::port::stm32;
     // the HX711: SCK 781.25 kHz, CPU 250 MHz -> 320 cycles (1.28 us)

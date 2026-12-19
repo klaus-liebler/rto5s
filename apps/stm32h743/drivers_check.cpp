@@ -179,6 +179,17 @@ void drivers_check() noexcept {
     (void)Spi2::transfer(b, b);
     (void)Spi2::start(b);
     (void)Spi2::finish(b);
+    using SpiTx = h7::DmaChannel<{.controller = 2, .stream = 6, .request = h7::DmaRequest::Spi2Tx,
+                                  .direction = h7::DmaDirection::MemoryToPeripheral}>;
+    using SpiRx = h7::DmaChannel<{.controller = 2, .stream = 7, .request = h7::DmaRequest::Spi2Rx,
+                                  .direction = h7::DmaDirection::PeripheralToMemory, .priority = 1}>;
+    using Spi2Dma = h7::SpiDmaMaster<Spi2, SpiTx, SpiRx, OneWireWait, 64>;
+    static_assert(rtos::devices::SpiBus<Spi2Dma>);
+    Spi2Dma::init();
+    (void)Spi2Dma::transfer(b, b);
+    (void)Spi2Dma::write(b);
+    (void)Spi2Dma::read(b);
+    Spi2Dma::on_irq();
     (void)Scale::init();
     (void)Scale::poll();
 

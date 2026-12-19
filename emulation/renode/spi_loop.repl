@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT
+//
+// A wire from SPI1's MOSI to its MISO (apps/spi_dma), loaded after the board's platform.
+spi1:
+    MOSI -> spi1@0

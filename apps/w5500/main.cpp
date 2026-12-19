@@ -46,9 +46,22 @@ struct Pins : target::Pins {
     static void delay_ms(std::uint32_t ms) noexcept { kernel.sleep(ms + 1); }  // + 1: a tick may be nearly over
 };
 
+/// The network thread sleeps while the SPI moves a frame by DMA.
+rtos::Semaphore<Kernel> spi_done{kernel, 0, 1};
+struct SpiWait {
+    static void reset() noexcept {
+        while (spi_done.take(rtos::no_wait)) {
+        }
+    }
+    static bool wait(std::uint32_t timeout_us) noexcept { return spi_done.take(timeout_us / 1000 + 2); }
+    static void signal() noexcept { (void)spi_done.give_from_isr(); }
+};
+using Spi = target::Spi<SpiWait>;
+
+// The frame buffers are memory the DMA reaches: on both chips any variable in the internal RAM is.
 using Pool = net::PacketPool<32>;
 using Stack = net::Stack<Pool>;
-using Ethernet = dev::W5500<target::Spi, Pins, Pool>;
+using Ethernet = dev::W5500<Spi, Pins, Pool>;
 static_assert(net::NetDriver<Ethernet>);
 
 Pool pool;
@@ -193,7 +206,7 @@ std::size_t stats_json(std::span<char> out) noexcept {
         "\"rx_frames\":%lu,\"tx_frames\":%lu,\"tx_busy\":%lu,\"rx_no_buffer\":%lu,\"rx_errors\":%lu,"
         "\"tx_stuck\":%lu,\"recoveries\":%lu,\"spi_errors\":%lu,\"pool_min\":%lu}\n",
         u(kernel.now()), ip.a, ip.b, ip.c, ip.d, u(e.link_up() ? e.speed_mbps() : 0), e.full_duplex() ? "true" : "false",
-        u(target::Spi::bus_hz), u(s.rx_frames), u(s.tx_frames), u(s.tx_busy), u(s.rx_no_buffer), u(s.rx_errors),
+        u(Spi::bus_hz), u(s.rx_frames), u(s.tx_frames), u(s.tx_busy), u(s.rx_no_buffer), u(s.rx_errors),
         u(s.tx_stuck), u(s.recoveries), u(s.spi_errors), u(static_cast<std::uint32_t>(pool.min_available())));
     return n > 0 ? std::min(static_cast<std::size_t>(n), out.size() - 1) : 0;
 }
@@ -241,12 +254,13 @@ Kernel::Thread net_thread;
 alignas(16) std::array<std::byte, 8 * 1024> net_stack;
 
 void net_main(void*) {
-    target::start_interrupt();
+    Spi::init();
+    target::start_interrupts();
     Ethernet& e = ethernet();
     if (!e.init()) {
         print("w5500: no answer (SPI wiring, supply?), trying again\n");  // poll_link() does
     } else {
-        print("w5500: found, SPI at %lu Hz\n", static_cast<unsigned long>(target::Spi::bus_hz));
+        print("w5500: found, SPI at %lu Hz\n", static_cast<unsigned long>(Spi::bus_hz));
     }
     (void)stack.attach(e);
     stack.set_random([](void*) noexcept { return target::random(); }, nullptr);
@@ -265,6 +279,9 @@ void net_main(void*) {
 
 /// INTn fell: from the target's interrupt handler.
 void target::on_w5500_interrupt() noexcept { kernel.notify_from_isr(net_thread, slot_wake, 1, rtos::NotifyAction::SetBits); }
+
+/// From the target's SPI interrupt handler.
+void target::on_spi_interrupt() noexcept { ::Spi::on_irq(); }
 
 int main() {
     target::init();

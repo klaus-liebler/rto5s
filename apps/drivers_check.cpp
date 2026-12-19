@@ -310,6 +310,18 @@ void drivers_check() noexcept {
         (void)AsyncLcd::write_rows(0, 10, rows);
         (void)AsyncLcd::wait();
         LcdSpi::abort_dma_write<LcdDma>();
+        // the blocking calls with the thread asleep
+        using SpiTx = h5::DmaChannel<{.channel = 4, .request = h5::DmaRequest::Spi2Tx,
+                                      .direction = h5::DmaDirection::MemoryToPeripheral}>;
+        using SpiRx = h5::DmaChannel<{.channel = 5, .request = h5::DmaRequest::Spi2Rx,
+                                      .direction = h5::DmaDirection::PeripheralToMemory, .priority = 1}>;
+        using Spi2Dma = h5::SpiDmaMaster<Spi2, SpiTx, SpiRx, OneWireWait, 64>;
+        static_assert(rtos::devices::SpiBus<Spi2Dma>);
+        Spi2Dma::init();
+        (void)Spi2Dma::transfer(rows, rows);
+        (void)Spi2Dma::write(rows);
+        (void)Spi2Dma::read(rows);
+        Spi2Dma::on_irq();
     }
     stepper_a.init();
     (void)stepper_a.start(100);

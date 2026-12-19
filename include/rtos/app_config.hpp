@@ -181,6 +181,12 @@ inline constexpr bool power_save_ps_poll = true;
 inline constexpr std::uint32_t power_save_keepalive_ms = 10000;
 }  // namespace wifi
 
+namespace spi {
+/// SPI masters with DMA (stm32/spi_dma.hpp, esp32s3/spi.hpp): shorter transfers are polled. A sleep and
+/// a wake-up take some microseconds, 64 bytes at 25 MHz take 20.
+inline constexpr std::size_t dma_min_bytes = 64;
+}  // namespace spi
+
 namespace w5500 {
 /// Frames the W5500 takes before the first one is on the wire. They wait in the chip's 16 KB
 /// transmit memory, not in pool buffers: 10 of 1514 bytes fit, of shorter ones more.
@@ -224,6 +230,9 @@ using namespace rtos::config::defaults::net;
 }
 namespace wifi {
 using namespace rtos::config::defaults::wifi;
+}
+namespace spi {
+using namespace rtos::config::defaults::spi;
 }
 namespace w5500 {
 using namespace rtos::config::defaults::w5500;
@@ -321,6 +330,12 @@ static_assert(power_save_wake_lead_ms >= 1 && power_save_wake_lead_ms <= 50,
 static_assert(power_save_beacon_wait_ms >= 2 && power_save_beacon_wait_ms <= 100,
               "rto5s_config::wifi::power_save_beacon_wait_ms: 2..100 ms");
 }  // namespace wifi
+
+namespace spi {
+namespace c = rto5s_config::spi;
+inline constexpr std::size_t dma_min_bytes = c::dma_min_bytes;
+static_assert(dma_min_bytes >= 8 && dma_min_bytes <= 4096, "rto5s_config::spi::dma_min_bytes: 8..4096");
+}  // namespace spi
 
 namespace w5500 {
 namespace c = rto5s_config::w5500;

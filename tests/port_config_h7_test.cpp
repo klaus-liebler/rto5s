@@ -187,6 +187,21 @@ TEST(H7Timer, DmaRegistersSitAt0x48) {
     EXPECT_FALSE(h7::timer_hw(h7::TimerId::Tim15).burst_source) << "no TIMx_DCR.DBSS on the H7";
 }
 
+// SpiDmaMaster: request numbers of stm32h7xx_ll_dmamux.h, and only the non-cacheable DMA region.
+TEST(H7Buses, SpiDmaRequestsAndMemory) {
+    EXPECT_EQ(h7::spi_hw(h7::SpiId::Spi1).dma_rx, 37u);
+    EXPECT_EQ(h7::spi_hw(h7::SpiId::Spi5).dma_tx, 86u);
+    EXPECT_EQ(h7::spi_hw(h7::SpiId::Spi6).dma_tx, 0u) << "SPI6: BDMA only";
+    const auto usable = [](std::uintptr_t a, std::size_t n) { return h7::dma_usable(reinterpret_cast<const void*>(a), n); };
+    EXPECT_TRUE(usable(0x3000'0000, 256 * 1024));
+    EXPECT_FALSE(usable(0x3000'0000, 256 * 1024 + 1)) << "SRAM3 is cacheable";
+    EXPECT_FALSE(usable(0x2000'0000, 64)) << "DTCM: out of the DMA's reach";
+    EXPECT_FALSE(usable(0x2400'8000, 64)) << "AXI SRAM: cached";
+    constexpr h7::DmaConfig tx{.stream = 0, .request = h7::DmaRequest::Spi1Tx,
+                               .direction = h7::DmaDirection::MemoryToPeripheral};
+    EXPECT_EQ(h7::dma_cr(tx) & ~h7::dma_cr(h7::dma_repeat(tx)), 1u << 10) << "MINC";
+}
+
 TEST(H7Buses, I2cSpiSdmmcInstances) {
     EXPECT_EQ(h7::i2c_hw(h7::I2cId::I2c4).base, 0x5800'1C00u);
     EXPECT_EQ(h7::i2c_hw(h7::I2cId::I2c4).irq_event, 95u);

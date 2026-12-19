@@ -62,6 +62,8 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
     "w5500": (r"include/rtos/devices/(w5500|spi)\.hpp|apps/w5500/|emulation/(w5500_test|renode/W5500)", ["w5500"], {"arm": "w5500"}),  # Ethernet on SPI
+    "spi": (r"include/rtos/devices/spi\.hpp|apps/spi_dma/|/spi(_dma)?\.hpp|/(gpdma|gdma)\.hpp|/stm32h7/dma\.hpp|emulation/renode/(spi_loop|STM32H5_(SPI|GPDMA)|STM32H7_DMA)",
+            ["port_config*"], {"arm": "spi_dma|hx711|w5500", "arm-h743": "spi_dma", "esp32s3": "spi_dma"}),  # SPI masters, by DMA too
     "onewire": (r"include/rtos/devices/(onewire|ds18b20)|apps/onewire/|/onewire(_usart|_rmt)?\.hpp|emulation/renode/(STM32_OneWire|onewire)|patches/0038",
                 ["onewire", "onewire_line"], {"arm": "onewire", "arm-f103": "onewire", "esp32s3": "onewire"}),  # 1-Wire masters on USART and RMT
     "devices": (r"include/rtos/devices/", ["devices", "sensors", "onewire", "i2c_target", "display"], {"arm": "hx711|i2c"}),

@@ -1,0 +1,8 @@
+:name: SPI loopback on the STM32H563
+:description: fcu.resc with SPI1's MOSI connected to its MISO (apps/spi_dma). Set $bin to the ELF to run.
+
+$name?="spi_loop_h563"
+$bin?=@build/arm/apps/fcu_spi_dma.elf
+
+include $ORIGIN/fcu.resc
+machine LoadPlatformDescription $ORIGIN/spi_loop.repl

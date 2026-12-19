@@ -6,6 +6,8 @@
 //       kernelFrequency: 100000000
 //       fifoSize: 16
 //       IRQ -> nvic@56
+//       RxDma -> gpdma1@8        // optional
+//       TxDma -> gpdma1@9
 //
 // Why an own model: Renode's SPI models move whole frames at once, with no time on the bus.
 // Devices that use the data lines as something else need the bit timing - the HX711 takes
@@ -29,10 +31,13 @@
 //     rest on "last bit")
 //   * after TSIZE frames: EOT and TXC, CSTART clears; RxFIFO full: OVR, the frame is lost
 //   * SPE = 0 flushes both FIFOs and aborts a transfer; the lines keep their level
+//   * DMA requests, one per frame: RxDma while RXDMAEN and RXP, TxDma while TXDMAEN and TXP. The DMA
+//     models move one item per rising edge, so the line falls and rises again for every further frame
+//     (start the channel before SPE, as the reference manual says)
 //   * before the first transfer MOSI is high: the reset level is not documented, high is the
 //     worst case for a device that clocks on MOSI (the driver's job is to drive it low)
 // Not modelled: slave mode, CRC, TI/I2S, half duplex/simplex, CPHA = 1 (logged), frames over
-// 8 bits, MIDI/MSSI idle times, DMA requests, SS output.
+// 8 bits, MIDI/MSSI idle times, SS output.
 using System;
 using System.Collections.Generic;
 using Antmicro.Renode.Core;
@@ -52,6 +57,8 @@ namespace Antmicro.Renode.Peripherals.SPI
             IRQ = new GPIO();
             MOSI = new GPIO();
             SCK = new GPIO();
+            RxDma = new GPIO();
+            TxDma = new GPIO();
             // Half-bit ticks: the timer counts kernel clocks, its limit is half the prescaler.
             halfBit = new LimitTimer(machine.ClockSource, (ulong)kernelFrequency, this, "halfBit", limit: 1,
                                      direction: Direction.Ascending, enabled: false,
@@ -64,6 +71,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         public GPIO IRQ { get; }
         public GPIO MOSI { get; }
         public GPIO SCK { get; }
+        public GPIO RxDma { get; }
+        public GPIO TxDma { get; }
 
         /// Frames that went over the bus since reset (for tests and the monitor).
         public ulong FramesTransferred { get; private set; }
@@ -371,6 +380,45 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             var sr = Status();
             IRQ.Set((sr & ier & 0x7F) != 0);
+            ServeDma();
+        }
+
+        private bool RxRequest => Enabled && (cfg1 & Rxdmaen) != 0 && rx.Count > 0;
+        private bool TxRequest => Enabled && (cfg1 & Txdmaen) != 0 && tx.Count < fifoSize && (Tsize == 0 || written < Tsize);
+
+        /// Raises the requests until nobody answers (no channel is enabled) or nothing is left to ask for.
+        private void ServeDma()
+        {
+            if(servingDma)
+            {
+                return;  // the DMA's own access to RXDR/TXDR
+            }
+            servingDma = true;
+            bool moved;
+            do
+            {
+                moved = false;
+                if(RxRequest)
+                {
+                    var before = rx.Count;
+                    RxDma.Set(false);
+                    RxDma.Set(true);
+                    moved |= rx.Count != before;
+                }
+                if(TxRequest)
+                {
+                    var before = written;
+                    TxDma.Set(false);
+                    TxDma.Set(true);
+                    moved |= written != before;
+                }
+            }
+            while(moved);
+            RxDma.Set(RxRequest);
+            TxDma.Set(TxRequest);
+            servingDma = false;
+            var sr = Status();
+            IRQ.Set((sr & ier & 0x7F) != 0);
         }
 
         private bool Enabled => (cr1 & Spe) != 0;
@@ -392,7 +440,7 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private const uint Spe = 1u << 0, Cstart = 1u << 9;
         private const uint Master = 1u << 22, Lsbfrst = 1u << 23, Cpha = 1u << 24, Afcntr = 1u << 31;
-        private const uint Bpass = 1u << 31;
+        private const uint Bpass = 1u << 31, Rxdmaen = 1u << 14, Txdmaen = 1u << 15;
 
         private readonly long kernelFrequency;
         private readonly int fifoSize;
@@ -400,7 +448,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private readonly Queue<byte> tx = new Queue<byte>();
         private readonly Queue<byte> rx = new Queue<byte>();
         private uint cr1, cr2, cfg1, cfg2, ier;
-        private bool eot, txtf, ovr;
+        private bool eot, txtf, ovr, servingDma;
         private uint written, sent;
         private bool started, shifting, stalled, secondHalf, miso, mosiLevel;
         private uint frame, frameRx;

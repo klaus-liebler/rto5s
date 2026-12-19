@@ -14,6 +14,10 @@ add_subdirectory(../hwtest hwtest)
 # USB device check on the FCU revision 3 (USB2_OTG_FS, CDC-ACM echo) and its Renode test
 rtos_add_firmware(h743_usb SOURCES usb_echo.cpp LIBRARIES rtos_board_fcu)
 
+# SPI transfers by DMA with the thread asleep, on a looped SPI1 (apps/spi_dma)
+rtos_add_firmware(h743_spi_dma SOURCES ../spi_dma/main.cpp LIBRARIES rtos_board_fcu)
+target_include_directories(h743_spi_dma PRIVATE ../spi_dma/stm32h743)
+
 # the PLC's A/B program slots: the last two sectors of bank 2 (docs/plc.md "Program store")
 # SSD1306 OLED on I2C1 (PB8/PB9) with the one-button UI on B1 (PC13): for a NUCLEO-H743ZI(2),
 # preset nucleo-h743 (docs/display.md "Demo on the NUCLEO-H743ZI")
@@ -50,6 +54,10 @@ if(EXISTS "${RTOS_RENODE}")
     add_test(NAME usb_renode
              COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/emulation/usb_test.py $<TARGET_FILE:h743_usb>
                      --exe ${RTOS_RENODE})
+    add_test(NAME h743_spi_dma_renode
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_spi_dma> --platform spi_loop_h743
+                     --exe ${RTOS_RENODE} --result "SPI DMA RESULT")
+    set_tests_properties(h743_spi_dma_renode PROPERTIES TIMEOUT 120)
     # the program slots against the flash interface model (STM32H7_FLASH.cs: unlock, sector erase)
     add_test(NAME h743_plcslots_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_plcslots> --platform fcu_rev3

@@ -374,9 +374,11 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   pins through the GPIO matrix (at most 40 MHz), software chip select; transfers in chunks of
   the 64-byte buffer, polled. Self-test: 100 bytes at 10 MHz over one looped pad (GPIO6) come
   back, an open MISO (GPIO15, pull-up) reads 0xFF; board: 114 us. QEMU model in patch 0011.
-  With `dma_channel` a transfer of more than 64 bytes (up to `dma_max_bytes`, buffers in internal
-  RAM, a word-aligned receive buffer) goes through GDMA in one piece, without gaps; the rest, and
-  transmit data in flash, uses the buffer. Self-test: 1000 bytes at 10 MHz, 841 us on the board
+  With `dma_channel` a transfer of `dma_min_bytes` to `dma_max_bytes` (buffers in internal RAM) goes
+  through GDMA in one piece, without gaps; up to 3 received bytes before and after the whole words, and
+  transmit data in flash, use the buffer. With a `Wait` policy as the second template argument the thread
+  sleeps until the TRANS_DONE interrupt ([Devices](devices.md#spi-polling-or-dma-with-the-thread-asleep));
+  test `esp32s3_spi_dma_qemu`, not on the board yet. Self-test: 1000 bytes at 10 MHz, 841 us on the board
   (800 us of SCK). QEMU: patch 0012.
 - RMT (`rmt.hpp`): `Tx<{channel 0..3, pin, source_hz, resolution_hz, idle_high}>` sends up to
   47 level/duration symbols (rmt_symbol_word_t), `Rx<{channel 4..7, pin, ..., idle_ticks,

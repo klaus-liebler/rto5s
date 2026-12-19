@@ -30,6 +30,10 @@
 // paced by the SPI's TX request (TXDMAEN); the end-of-transfer interrupt calls finish_dma_write().
 // The received frames are dropped (OVR is harmless: the transfer still ends at EOT).
 //
+// The same in both directions (start_dma_transfer<TxDma, RxDma>(), start_dma_read<TxDma, RxDma>()): a
+// second channel empties the RxFIFO (RXDMAEN). These are the building blocks of SpiDmaMaster
+// (stm32/spi_dma.hpp), which has the blocking calls of this master and lets the thread sleep.
+//
 // End of a transfer, silicon errata (ES0565 STM32H563 2.18.2, ES0392 STM32H743 2.22.6 and
 // 2.22.2): disabling the SPI right after EOT can cut the last SCK pulse (EOT comes when the last
 // bit is sampled, half an SCK period before the pulse ends - at 250 MHz PCLK and 781 kHz SCK the
@@ -45,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 #include "rtos/port/cortex_m/cycle_counter.hpp"
 #include "rtos/port/cortex_m/registers.hpp"
@@ -89,13 +94,14 @@ struct SpiHw {
     rcc::Gate gate;
     std::uint8_t irq;
     std::uint8_t fifo_bytes;  ///< ST HAL: the full-featured instances 16, the limited ones 8
+    std::uint8_t dma_rx = 0, dma_tx = 0;  ///< request numbers (the chip's DmaRequest); 0: none
 };
 
 namespace spi_detail {
 inline constexpr std::uint32_t cr1_spe = 1u << 0, cr1_cstart = 1u << 9, cr1_ssi = 1u << 12;
 inline constexpr std::uint32_t cfg2_master = 1u << 22, cfg2_lsbfrst = 1u << 23, cfg2_cpha = 1u << 24,
                                cfg2_cpol = 1u << 25, cfg2_ssm = 1u << 26, cfg2_afcntr = 1u << 31;
-inline constexpr std::uint32_t cfg1_txdmaen = 1u << 15;
+inline constexpr std::uint32_t cfg1_rxdmaen = 1u << 14, cfg1_txdmaen = 1u << 15;
 inline constexpr std::uint32_t sr_rxp = 1u << 0, sr_txp = 1u << 1, sr_eot = 1u << 3;
 inline constexpr std::uint32_t ier_eotie = 1u << 3;
 inline constexpr std::uint32_t ifcr_all = 0xBF8u;  // EOTC..MODFC (3..9), SUSPC (11)
@@ -120,6 +126,7 @@ public:
     static constexpr std::uint32_t bus_hz = spi_bus_hz(Config);
     /// Frames (up to 8 bits) that fit the TxFIFO: a transfer of at most this many runs without a gap.
     static constexpr std::size_t fifo_frames = Hw.fifo_bytes;
+    static constexpr std::uint8_t dma_request_rx = Hw.dma_rx, dma_request_tx = Hw.dma_tx;
 
     /// Clock on, frame format, prescaler; the pins stay driven while idle (AFCNTR).
     static void init() noexcept {
@@ -176,22 +183,93 @@ public:
         return true;
     }
 
-    /// Receive only (sends `fill`).
     /// Sends `tx` (at most 65535 bytes) through the DMA channel `Dma` (memory to peripheral, bytes,
     /// request: this SPI's TX) and returns at once; the received bytes are dropped. The end (EOT: the
     /// last bit out) raises the SPI interrupt: call finish_dma_write() there. `tx` must stay until
     /// then, in memory the DMA reaches (RTOS_DMA_BUFFER).
     template <class Dma>
     static bool start_dma_write(std::span<const std::byte> tx) noexcept {
+        return start_dma<Dma, void>(tx.data(), nullptr, tx.size());
+    }
+
+    /// Full duplex by DMA, as start_dma_write(): `RxDma` (peripheral to memory, this SPI's RX request)
+    /// fills `rx`, which has the size of `tx`. At EOT the last bytes may still be on their way from
+    /// the RxFIFO: `rx` is complete when RxDma::done().
+    template <class TxDma, class RxDma>
+    static bool start_dma_transfer(std::span<const std::byte> tx, std::span<std::byte> rx) noexcept {
+        return tx.size() == rx.size() && start_dma<TxDma, RxDma>(tx.data(), rx.data(), rx.size());
+    }
+
+    /// Receive by DMA while `fill` goes out, as start_dma_transfer(). The bytes sent need no memory of
+    /// their own: the transmit channel reads the last byte of `rx` over and over (TxDma::Repeat). It
+    /// holds `fill` until the last frame has come in, and by then every byte has been fetched.
+    template <class TxDma, class RxDma>
+    static bool start_dma_read(std::span<std::byte> rx, std::byte fill) noexcept {
+        if (rx.empty()) {
+            return false;
+        }
+        rx.back() = fill;
+        return start_dma<typename TxDma::Repeat, RxDma>(&rx.back(), rx.data(), rx.size());
+    }
+
+    /// In the SPI interrupt: true if a DMA transfer ended (all bits moved); its interrupt is off then.
+    static bool finish_dma() noexcept {
+        if ((SR::read() & spi_detail::sr_eot) == 0) {
+            return false;
+        }
+        IER::write(0);
+        ended();
+        return true;
+    }
+
+    static bool finish_dma_write() noexcept { return finish_dma(); }
+
+    /// Stops a DMA transfer that did not end (a timeout) and its channels.
+    template <class... Dma>
+    static void abort_dma() noexcept {
+        IER::write(0);
+        (Dma::stop(), ...);
+        IFCR::write(spi_detail::ifcr_all);
+        CR1::write(spi_detail::cr1_ssi);
+        CFG1::write(cfg1);
+        eot_pending_ = false;
+    }
+
+    template <class Dma>
+    static void abort_dma_write() noexcept { abort_dma<Dma>(); }
+
+    /// Receive only (sends `fill`).
+    static bool read(std::span<std::byte> rx, std::byte fill = std::byte{0xFF},
+                     std::uint32_t timeout_us = 10'000) noexcept {
+        contract_assert(rx.size() <= 0xFFFF);
+        fill_ = fill;
+        return run(rx.size(), nullptr, rx.data(), timeout_us);
+    }
+
+private:
+    /// `RxDma` void: send only.
+    template <class TxDma, class RxDma>
+    static bool start_dma(const std::byte* tx, std::byte* rx, std::size_t n) noexcept {
         using namespace spi_detail;
-        static_assert(Dma::config.memory_bytes == 1 && Dma::config.peripheral_bytes == 1, "TXDR is written bytewise");
-        if (tx.empty() || tx.size() > 0xFFFF || IER::read() != 0) {
+        constexpr bool receives = !std::is_void_v<RxDma>;
+        static_assert(TxDma::config.memory_bytes == 1 && TxDma::config.peripheral_bytes == 1, "TXDR is written bytewise");
+        if (n == 0 || n > 0xFFFF || IER::read() != 0) {
             return false;
         }
         disable_after_eot();
-        CR2::write(static_cast<std::uint32_t>(tx.size()));  // TSIZE
-        CFG1::write(cfg1 | cfg1_txdmaen);                    // with SPE = 0 (RM0481: CFG1 is locked)
-        if (!Dma::start(Hw.base + 0x20, tx.data(), tx.size())) {
+        __asm volatile("dsb" ::: "memory");  // what the CPU wrote is in memory before the DMA reads it
+        CR2::write(static_cast<std::uint32_t>(n));  // TSIZE
+        // with SPE = 0 (RM0481: CFG1 is locked after it); the receive channel first, as ST's HAL
+        CFG1::write(cfg1 | cfg1_txdmaen | (receives ? cfg1_rxdmaen : 0u));
+        bool started = true;
+        if constexpr (receives) {
+            static_assert(RxDma::config.memory_bytes == 1 && RxDma::config.peripheral_bytes == 1, "RXDR is read bytewise");
+            started = RxDma::start(Hw.base + 0x30, rx, n);
+        }
+        if (!started || !TxDma::start(Hw.base + 0x20, tx, n)) {
+            if constexpr (receives) {
+                RxDma::stop();
+            }
             CFG1::write(cfg1);
             return false;
         }
@@ -202,35 +280,6 @@ public:
         return true;
     }
 
-    /// In the SPI interrupt: true if a DMA send ended (all bits out); its interrupt is off then.
-    static bool finish_dma_write() noexcept {
-        if ((SR::read() & spi_detail::sr_eot) == 0) {
-            return false;
-        }
-        IER::write(0);
-        ended();
-        return true;
-    }
-
-    /// Stops a DMA send that did not end (a timeout).
-    template <class Dma>
-    static void abort_dma_write() noexcept {
-        IER::write(0);
-        Dma::stop();
-        IFCR::write(spi_detail::ifcr_all);
-        CR1::write(spi_detail::cr1_ssi);
-        CFG1::write(cfg1);
-        eot_pending_ = false;
-    }
-
-    static bool read(std::span<std::byte> rx, std::byte fill = std::byte{0xFF},
-                     std::uint32_t timeout_us = 10'000) noexcept {
-        contract_assert(rx.size() <= 0xFFFF);
-        fill_ = fill;
-        return run(rx.size(), nullptr, rx.data(), timeout_us);
-    }
-
-private:
     static bool run(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t timeout_us) noexcept {
         using namespace spi_detail;
         if (n == 0) {
@@ -303,7 +352,7 @@ private:
         while (cortex_m::CycleCounter::now() - eot_cycle_ < eot_guard_cycles) {
         }
         CR1::write(spi_detail::cr1_ssi);
-        CFG1::write(cfg1);  // TXDMAEN off again (SPE = 0)
+        CFG1::write(cfg1);  // the DMA requests off again (SPE = 0)
         eot_pending_ = false;
     }
 

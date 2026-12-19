@@ -20,10 +20,20 @@
 //
 // Without DMA a transfer runs in chunks of the 64-byte data buffer (W0..W15): each chunk is
 // written, sent and read back while the CPU polls TRANS_DONE (between chunks SCK pauses: harmless
-// for SPI devices that frame by CS). With a GDMA channel (dma_channel) a transfer of more than 64
-// bytes, up to dma_max_bytes, goes in one piece from and to memory (gdma.hpp), if its buffers lie
-// in internal RAM and the receive buffer is word-aligned with a multiple of 4 bytes; otherwise,
-// and for read(), the chunks. The CPU still waits for TRANS_DONE. Timeout on SYSTIMER.
+// for SPI devices that frame by CS). Timeout on SYSTIMER.
+//
+// With a GDMA channel (dma_channel) a transfer of dma_min_bytes to dma_max_bytes whose buffers lie in
+// internal RAM goes in one piece from and to memory (gdma.hpp). The GDMA writes whole words: up to 3
+// received bytes before the first word boundary and after the last one go through the buffer.
+// read() fills `rx` with the fill byte and sends it from there: a byte has gone out before the one that
+// replaces it has come in.
+//
+// How the CPU waits for a DMA transfer is the second template argument:
+//   * SpiPolled (default): it polls TRANS_DONE
+//   * a devices::SpiWait policy: the calling thread sleeps until the TRANS_DONE interrupt. Route
+//     `source` to a CPU interrupt at a kernel-aware level and call on_irq() there.
+//       using Bus = SpiMaster<{..., .dma_channel = 0, .dma_min_bytes = rtos::config::spi::dma_min_bytes}, Wait>;
+//       intmatrix::map(Bus::source) = cpu_int;  xt::enable_interrupt(cpu_int);
 //
 // Registers: ESP-IDF v6.0 components/soc/esp32s3/register/soc/spi_reg.h, reg_base.h
 // (DR_REG_SPI2_BASE), system_reg.h (PERIP_CLK_EN0/RST_EN0 SPI2 bit 6), gpio_sig_map.h
@@ -31,14 +41,19 @@
 // (master_init, set_mode, cal_clock, write/read_buffer, apply_config, user_start, usr_is_done).
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
+#include "rtos/devices/spi.hpp"
 #include "rtos/port/esp32s3/gpio.hpp"
 #include "rtos/port/esp32s3/chip.hpp"
 #include "rtos/port/esp32s3/gdma.hpp"
+#include "rtos/port/esp32s3/registers.hpp"
 
 namespace rtos::port::esp32s3 {
 
@@ -48,9 +63,13 @@ struct SpiConfig {
     gpio::Pin sck, mosi, miso;
     std::uint8_t mode = 0;          ///< SPI mode 0..3 (CPOL = bit 1, CPHA = bit 0)
     bool lsb_first = false;
-    std::int8_t dma_channel = -1;   ///< GDMA channel 0..4 for transfers above 64 bytes; -1: none
+    std::int8_t dma_channel = -1;   ///< GDMA channel 0..4 for long transfers; -1: none
+    std::uint32_t dma_min_bytes = 64;    ///< shorter ones go through the buffer (rtos::config::spi)
     std::uint32_t dma_max_bytes = 4092;  ///< the longest DMA transfer (descriptors in RAM: 12 B per 4092)
 };
+
+/// Default: the CPU polls until a DMA transfer has ended.
+struct SpiPolled {};
 
 struct SpiClock {
     std::uint32_t pre = 0, n = 0;   // divider values (not register values)
@@ -84,6 +103,15 @@ struct SpiClock {
     return (c.n - 1) | (h - 1) << 6 | (c.n - 1) << 12 | (c.pre - 1) << 18;
 }
 
+/// The words of a receive buffer of `n` >= 8 bytes at `address` that the GDMA writes, and the bytes before them.
+struct SpiDmaSplit {
+    std::size_t head, body;
+};
+[[nodiscard]] constexpr SpiDmaSplit spi_dma_split(std::uintptr_t address, std::size_t n) noexcept {
+    const std::size_t head = (4 - address % 4) % 4;
+    return {head, (n - head) / 4 * 4};
+}
+
 namespace spi_detail {
 inline constexpr std::uintptr_t base = 0x6002'4000;
 inline constexpr std::uintptr_t cmd = 0x00, ctrl = 0x08, user = 0x10, user1 = 0x14, user2 = 0x18,
@@ -110,7 +138,7 @@ inline volatile std::uint32_t& reg(std::uintptr_t offset) noexcept {
 }
 }  // namespace spi_detail
 
-template <SpiConfig Config>
+template <SpiConfig Config, class Wait = SpiPolled>
 class SpiMaster {
     static constexpr SpiClock clk = spi_clock(Config.apb_hz, Config.max_bus_hz);
     static_assert(clk.n != 0, "SPI: max_bus_hz below APB / 1024");
@@ -119,9 +147,13 @@ class SpiMaster {
     static_assert(gpio::usable(Config.sck) && gpio::usable(Config.mosi) && gpio::usable(Config.miso),
                   "SPI pins: GPIOs that exist and are not flash/PSRAM");
     static_assert(Config.dma_channel < 5, "GDMA channels 0..4");
-    static_assert(Config.dma_channel < 0 || (Config.dma_max_bytes > 64 && Config.dma_max_bytes * 8 <= 0x4'0000),
-                  "SPI DMA: above 64 bytes (the buffer does those), MS_DLEN holds at most 32 KB");
     static constexpr bool use_dma = Config.dma_channel >= 0;
+    static constexpr bool interrupt_driven = !std::is_same_v<Wait, SpiPolled>;
+    static_assert(!use_dma || (Config.dma_min_bytes >= 8 && Config.dma_max_bytes >= Config.dma_min_bytes &&
+                               Config.dma_max_bytes * 8 <= 0x4'0000),
+                  "SPI DMA: from 8 bytes (a whole word at any alignment), MS_DLEN holds at most 32 KB");
+    static_assert(!interrupt_driven || (use_dma && devices::SpiWait<Wait>),
+                  "Wait: SpiPolled, or an SpiWait policy together with a dma_channel");
     using Dma = gdma::Channel<use_dma ? static_cast<unsigned>(Config.dma_channel) : 0u>;
     struct DmaChains {
         gdma::Chain<Config.dma_max_bytes> tx, rx;
@@ -153,31 +185,18 @@ public:
     static constexpr std::uint32_t ctrl_value = spi_detail::ctrl_d_pol | spi_detail::ctrl_q_pol |
                                                 (Config.lsb_first ? spi_detail::ctrl_wr_lsb | spi_detail::ctrl_rd_lsb : 0u);
     static constexpr std::uint32_t misc_value = spi_detail::misc_cs_all_dis | (cpol ? spi_detail::misc_ck_idle_edge : 0u);
-    static constexpr unsigned source = 21;  ///< interrupt matrix source ETS_SPI2_INTR_SOURCE (SPI2_INTR_MAP)
+    static constexpr unsigned source = esp32s3::source::spi2;  ///< interrupt matrix source
 
     /// Pins, clock gate and reset, the master configuration (spi_ll_master_init + set_mode + clock).
     static void init() noexcept {
         using namespace spi_detail;
         auto& clk_en0 = *reinterpret_cast<volatile std::uint32_t*>(perip_clk_en0);
-        auto& rst_en0 = *reinterpret_cast<volatile std::uint32_t*>(perip_rst_en0);
         clk_en0 = clk_en0 | gate;
-        rst_en0 = rst_en0 | gate;
-        rst_en0 = rst_en0 & ~gate;
-        reg(clk_gate) = clk_en | mst_clk_active | mst_clk_sel;
-        reg(user1) = 0;            // CS setup/hold times 0 (the CS lines are off)
-        reg(slave) = 0;            // master
-        reg(dma_conf) = 0;
-        reg(dma_int_ena) = 0;
-        reg(ctrl) = ctrl_value;
-        reg(clock_reg) = clock_value;
-        reg(user) = user_value;
-        reg(user2) = 0;
-        reg(misc) = misc_value;
+        reset();
         gpio::configure<pins>();
         if constexpr (use_dma) {
             gdma::enable();
         }
-        apply();
     }
 
     /// Full duplex: rx[i] is what came in while tx[i] went out; tx.size() == rx.size().
@@ -196,7 +215,39 @@ public:
         return run(rx.size(), f.data(), rx.data(), timeout_us, true);
     }
 
+    /// The SPI's interrupt (`source`): the DMA transfer has ended, its interrupt goes off.
+    static void on_irq() noexcept
+        requires interrupt_driven
+    {
+        using namespace spi_detail;
+        if ((reg(dma_int_ena) & reg(dma_int_raw) & trans_done) != 0) {
+            reg(dma_int_ena) = 0;
+            Wait::signal();
+        }
+    }
+
 private:
+    static constexpr std::uint32_t ticks_per_us = systimer::hz / 1'000'000;
+
+    /// Peripheral reset and the configuration: also what stops a transfer that timed out.
+    static void reset() noexcept {
+        using namespace spi_detail;
+        auto& rst_en0 = *reinterpret_cast<volatile std::uint32_t*>(perip_rst_en0);
+        rst_en0 = rst_en0 | gate;
+        rst_en0 = rst_en0 & ~gate;
+        reg(clk_gate) = clk_en | mst_clk_active | mst_clk_sel;
+        reg(user1) = 0;            // CS setup/hold times 0 (the CS lines are off)
+        reg(slave) = 0;            // master
+        reg(dma_conf) = 0;
+        reg(dma_int_ena) = 0;
+        reg(ctrl) = ctrl_value;
+        reg(clock_reg) = clock_value;
+        reg(user) = user_value;
+        reg(user2) = 0;
+        reg(misc) = misc_value;
+        apply();
+    }
+
     static void apply() noexcept {
         using namespace spi_detail;
         reg(cmd) = cmd_update;  // spi_ll_apply_config: the registers go to the SPI clock domain
@@ -204,20 +255,14 @@ private:
         }
     }
 
-    static bool dma_fits(std::size_t n, const std::byte* tx, const std::byte* rx) noexcept {
-        if constexpr (!use_dma) {
-            return false;
-        } else {
-            return n > buffer_bytes_for_dma && n <= Config.dma_max_bytes && gdma::reachable(tx, n) &&
-                   (rx == nullptr ||
-                    (gdma::reachable(rx, n) && reinterpret_cast<std::uintptr_t>(rx) % 4 == 0 && n % 4 == 0));
-        }
-    }
-    static constexpr std::size_t buffer_bytes_for_dma = spi_detail::buffer_bytes;
-
     /// One DMA transfer (spi_master.c s_spi_prepare_data + spi_hal_hw_prepare_rx/tx + user_start).
-    static bool run_dma(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t limit, std::uint32_t t0) noexcept {
+    static bool run_dma(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t timeout_us,
+                        std::uint32_t t0) noexcept {
         using namespace spi_detail;
+        if constexpr (interrupt_driven) {
+            Wait::reset();
+        }
+        std::atomic_signal_fence(std::memory_order_seq_cst);  // the buffers are written before the registers
         reg(dma_conf) = dma_afifo_rst | rx_afifo_rst;
         reg(dma_int_clr) = outfifo_empty_err | infifo_full_err | trans_done;
         if (rx != nullptr) {
@@ -228,28 +273,62 @@ private:
         reg(user) = rx != nullptr ? user_value : user_value & ~user_usr_miso;
         reg(ms_dlen) = static_cast<std::uint32_t>(n * 8 - 1);
         apply();
+        if constexpr (interrupt_driven) {
+            reg(dma_int_ena) = trans_done;
+        }
         reg(cmd) = cmd_usr;
         bool ok = true;
-        while ((reg(dma_int_raw) & trans_done) == 0) {
-            if (systimer::now32() - t0 > limit) {
-                ok = false;
-                break;
+        if constexpr (interrupt_driven) {
+            ok = Wait::wait(timeout_us);
+            reg(dma_int_ena) = 0;
+        } else {
+            const std::uint32_t limit = timeout_us * ticks_per_us;
+            while ((reg(dma_int_raw) & trans_done) == 0) {
+                if (systimer::now32() - t0 > limit) {
+                    ok = false;
+                    break;
+                }
             }
         }
-        reg(dma_conf) = 0;
-        reg(user) = user_value;
+        std::atomic_signal_fence(std::memory_order_seq_cst);  // read what the GDMA wrote
         Dma::release();
+        if (ok) {
+            reg(dma_conf) = 0;
+            reg(user) = user_value;
+        } else {
+            reset();
+        }
         return ok;
     }
 
     static bool run(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t timeout_us,
                     bool repeat_tx = false) noexcept {
-        using namespace spi_detail;
-        const std::uint32_t limit = timeout_us * (systimer::hz / 1'000'000);
         const std::uint32_t t0 = systimer::now32();
-        if (!repeat_tx && dma_fits(n, tx, rx)) {
-            return run_dma(n, tx, rx, limit, t0);
+        if constexpr (use_dma) {
+            if (n >= Config.dma_min_bytes && n <= Config.dma_max_bytes && (repeat_tx || gdma::reachable(tx, n)) &&
+                (rx == nullptr || gdma::reachable(rx, n))) {
+                const SpiDmaSplit s = rx == nullptr ? SpiDmaSplit{0, n} : spi_dma_split(reinterpret_cast<std::uintptr_t>(rx), n);
+                const std::size_t end = s.head + s.body;
+                const auto tx_at = [&](std::size_t i) { return repeat_tx ? tx : tx + i; };
+                const auto rx_at = [&](std::size_t i) { return rx == nullptr ? nullptr : rx + i; };
+                const std::byte* out = tx_at(s.head);
+                if (repeat_tx) {
+                    std::fill_n(rx + s.head, s.body, tx[0]);
+                    out = rx + s.head;
+                }
+                return run_buffer(s.head, tx, rx, timeout_us, t0, repeat_tx) &&
+                       run_dma(s.body, out, rx_at(s.head), timeout_us, t0) &&
+                       run_buffer(n - end, tx_at(end), rx_at(end), timeout_us, t0, repeat_tx);
+            }
         }
+        return run_buffer(n, tx, rx, timeout_us, t0, repeat_tx);
+    }
+
+    /// In chunks of the data buffer, polled.
+    static bool run_buffer(std::size_t n, const std::byte* tx, std::byte* rx, std::uint32_t timeout_us, std::uint32_t t0,
+                           bool repeat_tx) noexcept {
+        using namespace spi_detail;
+        const std::uint32_t limit = timeout_us * ticks_per_us;
         for (std::size_t done = 0; done < n;) {
             const std::size_t chunk = n - done < buffer_bytes ? n - done : buffer_bytes;
             for (std::size_t i = 0; i < chunk; i += 4) {
@@ -266,6 +345,7 @@ private:
             reg(cmd) = cmd_usr;
             while ((reg(dma_int_raw) & trans_done) == 0) {
                 if (systimer::now32() - t0 > limit) {
+                    reset();
                     return false;
                 }
             }

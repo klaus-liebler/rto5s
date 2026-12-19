@@ -26,6 +26,9 @@ target_include_directories(esp32s3_w5500 PRIVATE ../w5500/esp32s3)
 # the native 1-Wire master on the RMT: search and DS18B20 (apps/onewire)
 rtos_add_firmware(esp32s3_onewire SOURCES ../onewire/main.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
 target_include_directories(esp32s3_onewire PRIVATE ../onewire/esp32s3)
+# SPI transfers by GDMA with the thread asleep, on a looped pad (apps/spi_dma)
+rtos_add_firmware(esp32s3_spi_dma SOURCES ../spi_dma/main.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
+target_include_directories(esp32s3_spi_dma PRIVATE ../spi_dma/esp32s3)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)
@@ -90,6 +93,9 @@ if(EXISTS "${RTOS_QEMU_ESP32}")
     add_test(NAME esp32s3_onewire_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_onewire>/esp32s3_onewire.flash.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --onewire 4 --result "ONEWIRE RESULT" --timeout 90)
+    add_test(NAME esp32s3_spi_dma_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_spi_dma>/esp32s3_spi_dma.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --result "SPI DMA RESULT" --timeout 90)
 endif()
 
 # ---- Wi-Fi bring-up (stage 4): needs the ESP-IDF libraries (RTOS_ESP_IDF) -------------------

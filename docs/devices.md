@@ -35,6 +35,31 @@ Sensors that convert for a while satisfy `devices::PolledSensor` ([i2c_sensor.hp
 
 Drivers that wait for an answer (TMC2209, Feetech) block the calling thread for a few milliseconds: they belong in an I/O thread, never in the network thread.
 
+## SPI: polling, or DMA with the thread asleep
+
+Every SPI master has the same blocking calls (`write`, `read`, `transfer`; concept `SpiBus`,
+[spi.hpp](../include/rtos/devices/spi.hpp)), so a device driver takes any of them. What the CPU does
+while the bytes move depends on the master:
+
+| Chip | Polled | Long transfers by DMA, the thread asleep | Tested |
+|---|---|---|---|
+| STM32H5, H7 | `SpiMaster<Id, {...}>` | `SpiDmaMaster<SpiMaster<...>, TxDma, RxDma, Wait, min_bytes>` | Renode `spi_dma_renode`, `h743_spi_dma_renode` |
+| ESP32-S3 | `SpiMaster<{...}>` | `SpiMaster<{..., .dma_channel, .dma_min_bytes}, Wait>` | QEMU `esp32s3_spi_dma_qemu` |
+| STM32G4 | `SpiMaster<Id, {...}>` | - | |
+
+- **One interrupt per transfer**, at its end. `Wait` is the application's policy (concept `SpiWait`), usually a
+  semaphore; the interrupt handler calls the master's `on_irq()` and needs a kernel-aware priority.
+- **Short transfers stay polled**, below `min_bytes` (`rtos::config::spi::dma_min_bytes`, 64).
+- **Memory:** a buffer the DMA must not use is polled, not refused. STM32H7: only `RTOS_DMA_BUFFER` goes by
+  DMA (the DTCM is out of reach, the AXI SRAM cached). STM32H5: internal SRAM and flash. ESP32-S3: internal RAM.
+- **`read()`** needs no second buffer for the fill bytes: they come from the receive buffer itself.
+- **Timeout:** the transfer and its DMA channels are stopped, nothing is written to the buffer after the return.
+
+The test firmware [apps/spi_dma](../apps/spi_dma/main.cpp) runs on an SPI with MOSI connected to MISO: sizes from 1
+to 4000 bytes at every alignment, other memory, a timeout, and the CPU left for another thread while 20 frames
+of 1514 bytes move (polled none, by DMA nearly all). It has not run on hardware yet; the emulators model neither
+the H7's data cache nor the bus load.
+
 ## HX711 on an SPI master
 
 The HX711 has no SPI. Its clock input PD_SCK hangs on MOSI, and every byte `0x55` gives four clock pulses. PD_SCK high for more than 60 µs powers the chip down; a reading in progress is lost and the chip comes back at channel A, gain 128, after 400 ms of settling. Two things keep PD_SCK low when it must be:
