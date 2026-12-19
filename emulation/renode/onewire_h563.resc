@@ -1,0 +1,28 @@
+:name: 1-Wire on the STM32H563
+:description: The native 1-Wire master (UART5, GPDMA1) with four devices. Set $bin to the ELF to run.
+
+$name?="onewire_h563"
+$bin?=@build/arm/apps/fcu_onewire.elf
+
+using sysbus
+mach create $name
+include $ORIGIN/STM32H5_SDMMC.cs
+include $ORIGIN/STM32H5_FLASH.cs
+include $ORIGIN/STM32H5_SPI.cs
+include $ORIGIN/HX711.cs
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32H5_GPDMA.cs
+include $ORIGIN/STM32H5_I2C.cs
+include $ORIGIN/INA226.cs
+include $ORIGIN/STM32H5_EXTI.cs
+include $ORIGIN/STM32_OneWireUSART.cs
+include $ORIGIN/PulseGenerator.cs
+machine LoadPlatformDescription $ORIGIN/fcu.repl
+machine LoadPlatformDescription $ORIGIN/onewire_h563.repl
+
+macro reset
+"""
+    sysbus LoadELF $bin
+    cpu VectorTableOffset 0x08000000
+"""
+runMacro $reset

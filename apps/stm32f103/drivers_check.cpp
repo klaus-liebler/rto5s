@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/port/stm32f1/onewire.hpp"
+#include "rtos/devices/ds18b20.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/port/stm32f1/bxcan.hpp"
 #include "rtos/devices/i2c.hpp"
@@ -76,6 +78,20 @@ using UartRxDma = f1::DmaChannel<{.request = f1::DmaRequest::Usart1Rx, .directio
 std::array<std::uint16_t, rtos::devices::ws2812_slots(5)> led_slots{};
 using Watchdog = f1::Iwdg<{.pclk1_hz = clocks.pclk1_hz(), .timeout_ms = 2'000}>;
 static_assert(Watchdog::registers.earliest_ms() >= 2'000 && Watchdog::registers.latest_ms() <= 4'100);
+
+// 1-Wire on USART3: search, DS18B20s with a supply and parasite-powered
+struct OneWireWait {
+    static void reset() noexcept {}
+    static bool wait(std::uint32_t) noexcept { return true; }
+    static void signal() noexcept {}
+};
+f1::OneWireBuffer onewire_buffer;
+using OneWireTxDma = f1::DmaChannel<{.request = f1::DmaRequest::Usart3Tx, .direction = f1::DmaDirection::MemoryToPeripheral}>;
+using OneWireRxDma = f1::DmaChannel<{.request = f1::DmaRequest::Usart3Rx, .direction = f1::DmaDirection::PeripheralToMemory}>;
+using OneWire = f1::OneWireUart<f1::UsartId::Usart3, {.kernel_hz = clocks.pclk1_hz(), .pin = {f1::gpio::GpioPort::B, 10}},
+                                OneWireTxDma, OneWireRxDma, onewire_buffer, OneWireWait>;
+static_assert(rtos::devices::onewire::OneWireMaster<OneWire>);
+rtos::devices::Ds18b20Bus<OneWire, 4, {.parasite_power = true}> onewire_sensors;
 }  // namespace
 
 void drivers_check() noexcept {
@@ -133,4 +149,9 @@ void drivers_check() noexcept {
     UartRxDma::stop();
     Watchdog::start();
     Watchdog::kick();
+    OneWire::init();
+    (void)onewire_sensors.discover();
+    (void)onewire_sensors.poll(0);
+    OneWire::on_usart_irq();
+    OneWire::on_dma_irq();
 }

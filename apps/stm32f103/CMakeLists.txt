@@ -4,6 +4,10 @@ rtos_add_firmware(f103_selftest SOURCES ../selftest/main.cpp ../selftest/stm32f1
                   LIBRARIES rtos_stm32f103)
 target_include_directories(f103_selftest PRIVATE ../selftest ../selftest/stm32f103)
 
+# the native 1-Wire master: search and DS18B20 on USART2 (apps/onewire)
+rtos_add_firmware(f103_onewire SOURCES ../onewire/main.cpp LIBRARIES rtos_stm32f103)
+target_include_directories(f103_onewire PRIVATE ../onewire/stm32f103)
+
 # compile check of all chip drivers (instantiated with a 72 MHz clock tree, not linked)
 add_library(rtos_f103_drivers_check OBJECT drivers_check.cpp)
 target_link_libraries(rtos_f103_drivers_check PRIVATE rtos_stm32f103)
@@ -18,6 +22,9 @@ if(EXISTS "${RTOS_QEMU}")
                      --exe ${RTOS_QEMU} --allow-unsupported "WS2812")
 endif()
 if(EXISTS "${RTOS_RENODE}")
+    add_test(NAME onewire_f103_renode
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:f103_onewire> --platform onewire_f103
+                     --exe ${RTOS_RENODE} --result "ONEWIRE RESULT" --timeout 120)
     add_test(NAME f103_selftest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:f103_selftest> --platform stm32f103
                      --exe ${RTOS_RENODE})

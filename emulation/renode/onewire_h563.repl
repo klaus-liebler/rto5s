@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+//
+// A 1-Wire bus on UART5's TX pin PC12 of the Factory Control Unit (apps/onewire), loaded after fcu.repl.
+// UART5 runs from PCLK1 = 125 MHz; DMA requests: GPDMA1_REQUEST_UART5_RX/TX (stm32h5xx_hal_dma.h).
+onewire: UART.STM32_OneWireUSART @ sysbus 0x40005000
+    frequency: 125000000
+    gpio: gpioPortC
+    gpioPin: 12
+    alternateFunction: 8
+    IRQ -> nvic@62
+    RxDma -> gpdma1@29
+    TxDma -> gpdma1@30

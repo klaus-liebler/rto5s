@@ -47,6 +47,8 @@ PLATFORMS = {
     "stm32h743": ("stm32h743", "stm32h743.resc", "usart3"),
     "stm32f103": ("stm32f103", "stm32f103.resc", "usart1"),
     "stm32f407": ("stm32f407", "stm32f407.resc", "usart1"),  # Renode only so far (no QEMU machine)
+    "onewire_h563": ("", "onewire_h563.resc", "usart3"),  # Renode: the FCU with a 1-Wire bus on UART5
+    "onewire_f103": ("", "onewire_f103.resc", "usart1"),  # Renode: the STM32F103 with a 1-Wire bus on USART2
     "fcu_rev3": ("stm32h743", "fcu_rev3.resc", "usart3"),  # Renode only: the FCU revision 3 board
     "esp32s3": ("esp32s3", "", "uart0"),  # QEMU only (Espressif's fork); the image is a whole flash (tools/esp_image.py)
 }
@@ -183,6 +185,7 @@ def main() -> int:
                     help="accept UNSUPPORTED tests whose name contains TEXT")
     ap.add_argument("--interactive", action="store_true", help="just show the console")
     ap.add_argument("--usj-echo", action="store_true", help="esp32s3: be the USB-Serial-JTAG host (echo check)")
+    ap.add_argument("--onewire", type=int, metavar="PAD", help="esp32s3: a 1-Wire bus with four devices on this pad")
     ap.add_argument("--result", default="SELFTEST RESULT", metavar="PREFIX",
                     help='the result line: "<PREFIX>: PASS|FAIL ..." (default: SELFTEST RESULT)')
     args = ap.parse_args()
@@ -201,6 +204,12 @@ def main() -> int:
         proc, stream = start_qemu(exe, args.elf.resolve(), args.platform,
                                   ["-chardev", f"socket,id=usj,host=127.0.0.1,port={usj_port},server=on,wait=off",
                                    "-global", "driver=misc.esp32s3.usb_serial_jtag,property=chardev,value=usj"])
+    elif args.onewire is not None:
+        if args.emulator != "qemu" or args.platform != "esp32s3":
+            print("error: --onewire needs qemu --platform esp32s3", file=sys.stderr)
+            return 2
+        proc, stream = start_qemu(exe, args.elf.resolve(), args.platform,
+                                  ["-global", f"driver=misc.esp32s3.rmt,property=onewire-pad,value={args.onewire}"])
     else:
         starter = start_qemu if args.emulator == "qemu" else start_renode
         proc, stream = starter(exe, args.elf.resolve(), args.platform)

@@ -271,12 +271,14 @@ endif()
 
 # rto5s's static and object libraries are compiled once per build tree, for every program in it:
 # their sources must not depend on a program's configuration. RTOS_LIBRARY_TU makes
-# rtos/app_config.hpp stop the build there.
+# rtos/app_config.hpp stop the build there. The compile checks of the drivers (*_drivers_check) are in
+# no program: they may use the defaults.
 function(rtos_mark_library_sources dir)
     get_property(targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
     foreach(t IN LISTS targets)
         get_target_property(type ${t} TYPE)
-        if(t MATCHES "^rtos_" AND (type STREQUAL "STATIC_LIBRARY" OR type STREQUAL "OBJECT_LIBRARY"))
+        if(t MATCHES "^rtos_" AND NOT t MATCHES "drivers_check$" AND
+           (type STREQUAL "STATIC_LIBRARY" OR type STREQUAL "OBJECT_LIBRARY"))
             target_compile_definitions(${t} PRIVATE RTOS_LIBRARY_TU)
         endif()
     endforeach()

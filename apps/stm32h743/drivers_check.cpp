@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/port/stm32h7/onewire.hpp"
+#include "rtos/devices/ds18b20.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/hx711.hpp"
@@ -106,6 +108,20 @@ static_assert(Watchdog::registers.earliest_ms() >= 5'000 && Watchdog::registers.
 using Pool = rtos::net::PacketPool<16>;
 RTOS_DMA_BUFFER Pool pool;
 RTOS_DMA_BUFFER h7::Ethernet<Pool> ethernet{pool, rtos::net::MacAddress{}, 0};
+
+// 1-Wire on UART4: search, DS18B20s with a supply and parasite-powered
+struct OneWireWait {
+    static void reset() noexcept {}
+    static bool wait(std::uint32_t) noexcept { return true; }
+    static void signal() noexcept {}
+};
+RTOS_DMA_BUFFER h7::OneWireBuffer onewire_buffer;
+using OneWireTxDma = h7::DmaChannel<{.controller = 2, .stream = 6, .request = h7::DmaRequest::Uart4Tx, .direction = h7::DmaDirection::MemoryToPeripheral}>;
+using OneWireRxDma = h7::DmaChannel<{.controller = 2, .stream = 7, .request = h7::DmaRequest::Uart4Rx, .direction = h7::DmaDirection::PeripheralToMemory}>;
+using OneWire = h7::OneWireUart<h7::UsartId::Uart4, {.kernel_hz = clocks.pclk1_hz(), .pin = {h7::gpio::GpioPort::C, 10}},
+                                OneWireTxDma, OneWireRxDma, onewire_buffer, OneWireWait>;
+static_assert(rtos::devices::onewire::OneWireMaster<OneWire>);
+rtos::devices::Ds18b20Bus<OneWire, 4, {.parasite_power = true}> onewire_sensors;
 }  // namespace
 
 void drivers_check() noexcept;
@@ -246,6 +262,11 @@ void drivers_check() noexcept {
     (void)ethernet.receive();
     (void)ethernet.irq();
     (void)ethernet.phy_read(h7::lan8742::bsr);
+    OneWire::init();
+    (void)onewire_sensors.discover();
+    (void)onewire_sensors.poll(0);
+    OneWire::on_usart_irq();
+    OneWire::on_dma_irq();
 }
 
 // the PLC's program slots in the FCU's flash: the last two sectors of bank 2 (docs/plc.md)

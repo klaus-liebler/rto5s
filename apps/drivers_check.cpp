@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "board/fcu.hpp"
+#include "rtos/port/stm32h5/onewire.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/ads1115.hpp"
@@ -109,6 +110,20 @@ using PdClock = h5::MicrosecondTimer<h5::TimerId::Tim5, board::clocks.timer1_hz(
 PdClock pd_clock;
 RTOS_DMA_BUFFER h5::Ucpd<{.kernel_hz = board::clocks.ucpd_hz()}> ucpd;
 rtos::usb_pd::Sink<decltype(ucpd), PdClock> pd_sink{ucpd, pd_clock};
+
+// 1-Wire on UART7: search, DS18B20s with a supply and parasite-powered
+struct OneWireWait {
+    static void reset() noexcept {}
+    static bool wait(std::uint32_t) noexcept { return true; }
+    static void signal() noexcept {}
+};
+RTOS_DMA_BUFFER h5::OneWireBuffer onewire_buffer;
+using OneWireTxDma = h5::DmaChannel<{.channel = 6, .request = h5::DmaRequest::Uart7Tx, .direction = h5::DmaDirection::MemoryToPeripheral}>;
+using OneWireRxDma = h5::DmaChannel<{.channel = 7, .request = h5::DmaRequest::Uart7Rx, .direction = h5::DmaDirection::PeripheralToMemory}>;
+using OneWire = h5::OneWireUart<h5::UsartId::Uart7, {.kernel_hz = board::clocks.pclk1_hz(), .pin = {h5::gpio::GpioPort::E, 8}},
+                                OneWireTxDma, OneWireRxDma, onewire_buffer, OneWireWait>;
+static_assert(rtos::devices::onewire::OneWireMaster<OneWire>);
+rtos::devices::Ds18b20Bus<OneWire, 4, {.parasite_power = true}> onewire_sensors;
 }  // namespace
 
 void drivers_check() noexcept {
@@ -336,6 +351,11 @@ void drivers_check() noexcept {
     (void)Spi2::transfer(b, b);
     (void)Spi2::write(b);
     (void)Spi2::read(b);
+    OneWire::init();
+    (void)onewire_sensors.discover();
+    (void)onewire_sensors.poll(0);
+    OneWire::on_usart_irq();
+    OneWire::on_dma_irq();
 }
 
 // the PLC's program slots in the FCU's flash: the last 256 KB of bank 2 (docs/plc.md)

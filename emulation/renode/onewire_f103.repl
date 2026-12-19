@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+//
+// The STM32F103's USART2 with a 1-Wire bus on its TX pin PA2 (apps/onewire), loaded after
+// stm32f103.repl, whose USART2 (Renode's, without DMA) onewire_f103.resc unregisters first. DMA1
+// channel 6 is USART2_RX, channel 7 USART2_TX (RM0008 table 78); PCLK1 = 32 MHz.
+onewire: UART.STM32_OneWireUSART @ sysbus 0x40004400
+    frequency: 32000000
+    firstGeneration: true
+    gpio: gpioPortA
+    gpioPin: 2
+    IRQ -> nvic@38
+    RxDma -> dma1@6
+    TxDma -> dma1@7

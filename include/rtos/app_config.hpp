@@ -192,6 +192,23 @@ inline constexpr std::size_t rx_burst = 16;
 inline constexpr rtos::devices::W5500Filter filter = rtos::devices::W5500Filter::multicast;
 }  // namespace w5500
 
+namespace onewire {
+// The native 1-Wire masters (rtos/devices/onewire_line.hpp checks the values against the DS18B20's
+// limits). On a UART (STM32) the two baud rates of Maxim's application note 214 make all pulses:
+inline constexpr std::uint32_t uart_reset_baud = 9600;
+inline constexpr std::uint32_t uart_slot_baud = 115'200;
+// With a pulse generator (ESP32-S3 RMT) every pulse has its own length in microseconds (application
+// note 126; the reset pulse with a margin to the 480 us of the datasheet):
+inline constexpr std::uint32_t reset_low_us = 500;
+inline constexpr std::uint32_t reset_high_us = 500;
+/// Low of a write-1 and a read slot.
+inline constexpr std::uint32_t write1_low_us = 6;
+/// A read slot whose low is at least this long is a 0.
+inline constexpr std::uint32_t sample_us = 13;
+inline constexpr std::uint32_t write0_low_us = 60;
+inline constexpr std::uint32_t slot_us = 70;
+}  // namespace onewire
+
 }  // namespace rtos::config::defaults
 
 // The fallback: a name the application does not declare is looked up in the defaults.
@@ -210,6 +227,9 @@ using namespace rtos::config::defaults::wifi;
 }
 namespace w5500 {
 using namespace rtos::config::defaults::w5500;
+}
+namespace onewire {
+using namespace rtos::config::defaults::onewire;
 }
 }  // namespace rto5s_config
 
@@ -310,5 +330,18 @@ inline constexpr rtos::devices::W5500Filter filter = c::filter;
 static_assert(tx_frames >= 1 && tx_frames <= 255, "rto5s_config::w5500::tx_frames: 1..255");
 static_assert(rx_burst >= 1, "rto5s_config::w5500::rx_burst: at least 1");
 }  // namespace w5500
+
+namespace onewire {
+namespace c = rto5s_config::onewire;
+inline constexpr std::uint32_t uart_reset_baud = c::uart_reset_baud;
+inline constexpr std::uint32_t uart_slot_baud = c::uart_slot_baud;
+inline constexpr std::uint32_t reset_low_us = c::reset_low_us;
+inline constexpr std::uint32_t reset_high_us = c::reset_high_us;
+inline constexpr std::uint32_t write1_low_us = c::write1_low_us;
+inline constexpr std::uint32_t sample_us = c::sample_us;
+inline constexpr std::uint32_t write0_low_us = c::write0_low_us;
+inline constexpr std::uint32_t slot_us = c::slot_us;
+// (the limits: rtos/devices/onewire_line.hpp)
+}  // namespace onewire
 
 }  // namespace rtos::config

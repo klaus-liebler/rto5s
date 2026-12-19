@@ -31,3 +31,8 @@ namespace rto5s_config::w5500 {
 inline constexpr std::size_t tx_frames = 4;
 inline constexpr auto filter = rtos::devices::W5500Filter::own;
 }  // namespace rto5s_config::w5500
+
+namespace rto5s_config::onewire {
+inline constexpr std::uint32_t uart_slot_baud = 100'000;
+inline constexpr int reset_low_us = 600;
+}  // namespace rto5s_config::onewire

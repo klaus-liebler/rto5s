@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "rtos/config.hpp"
+#include "rtos/devices/onewire_line.hpp"
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/mdns.hpp"
 #include "rtos/net/stack.hpp"
@@ -30,6 +31,8 @@ TEST(AppConfig, ApplicationValuesReplaceTheDefaults) {
     static_assert(rtos::config::wifi::listen_interval == 5);
     static_assert(rtos::config::w5500::tx_frames == 4);
     static_assert(rtos::config::w5500::filter == rtos::devices::W5500Filter::own);
+    static_assert(rtos::devices::onewire::configured_uart_timing.slot == 100'000);
+    static_assert(rtos::devices::onewire::configured_pulse_timing.reset_low == 600'000);
     SUCCEED();
 }
 
@@ -42,6 +45,8 @@ TEST(AppConfig, ValuesLeftOutKeepTheirDefaults) {
     static_assert(rtos::config::port::nvic_priority_bits == d::port::nvic_priority_bits);
     static_assert(rtos::config::wifi::power_save_awake_ms == d::wifi::power_save_awake_ms);
     static_assert(rtos::config::w5500::rx_burst == d::w5500::rx_burst);
+    static_assert(rtos::config::onewire::uart_reset_baud == d::onewire::uart_reset_baud);
+    static_assert(rtos::config::onewire::slot_us == d::onewire::slot_us);
     SUCCEED();
 }
 

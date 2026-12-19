@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rtos/port/stm32g4/onewire.hpp"
+#include "rtos/devices/ds18b20.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/devices/i2c_target.hpp"
 #include "rtos/devices/ina226.hpp"
@@ -85,6 +87,20 @@ using Current = rtos::devices::Ina226<I2c2, {.shunt_micro_ohm = 10'000, .max_cur
 // No HX711 on the G4: the driver queues its 8 clock bytes in the SPI TxFIFO before the start
 // (Spi::fifo_frames >= 8: a pause with PD_SCK high powers the HX711 down), and the G4's SPI
 // does not offer that (no fifo_frames). The H5 drivers check instantiates it.
+
+// 1-Wire on USART3: search, DS18B20s with a supply and parasite-powered
+struct OneWireWait {
+    static void reset() noexcept {}
+    static bool wait(std::uint32_t) noexcept { return true; }
+    static void signal() noexcept {}
+};
+g4::OneWireBuffer onewire_buffer;
+using OneWireTxDma = g4::DmaChannel<{.controller = 2, .channel = 1, .request = g4::DmaRequest::Usart3Tx, .direction = g4::DmaDirection::MemoryToPeripheral}>;
+using OneWireRxDma = g4::DmaChannel<{.controller = 2, .channel = 2, .request = g4::DmaRequest::Usart3Rx, .direction = g4::DmaDirection::PeripheralToMemory}>;
+using OneWire = g4::OneWireUart<g4::UsartId::Usart3, {.kernel_hz = clocks.pclk1_hz(), .pin = {g4::gpio::GpioPort::B, 10}},
+                                OneWireTxDma, OneWireRxDma, onewire_buffer, OneWireWait>;
+static_assert(rtos::devices::onewire::OneWireMaster<OneWire>);
+rtos::devices::Ds18b20Bus<OneWire, 4, {.parasite_power = true}> onewire_sensors;
 }  // namespace
 
 void drivers_check() noexcept {
@@ -168,4 +184,9 @@ void drivers_check() noexcept {
     if (Current::probe() && Current::init()) {
         (void)Current::read();
     }
+    OneWire::init();
+    (void)onewire_sensors.discover();
+    (void)onewire_sensors.poll(0);
+    OneWire::on_usart_irq();
+    OneWire::on_dma_irq();
 }

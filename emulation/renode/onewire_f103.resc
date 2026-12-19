@@ -1,0 +1,21 @@
+:name: 1-Wire on the STM32F103
+:description: The native 1-Wire master (USART2, DMA1) with four devices. Set $bin to the ELF to run.
+
+$name?="onewire_f103"
+$bin?=@build/arm-f103/apps/stm32f103/f103_onewire.elf
+
+using sysbus
+include $ORIGIN/STM32H5_TIM.cs
+include $ORIGIN/STM32F1_DMA.cs
+include $ORIGIN/STM32_OneWireUSART.cs
+mach create $name
+machine LoadPlatformDescription $ORIGIN/stm32f103.repl
+sysbus Unregister sysbus.usart2
+machine LoadPlatformDescription $ORIGIN/onewire_f103.repl
+
+macro reset
+"""
+    sysbus LoadELF $bin
+    cpu VectorTableOffset 0x08000000
+"""
+runMacro $reset

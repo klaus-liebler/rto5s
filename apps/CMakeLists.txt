@@ -10,6 +10,9 @@ rtos_add_firmware(fcu_stepper SOURCES stepper/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_sdcard SOURCES sdcard/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_hx711 SOURCES hx711/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_i2c SOURCES i2c/main.cpp LIBRARIES rtos_board_fcu)
+# the native 1-Wire master: search and DS18B20 on UART5 (the F103 and the ESP32-S3 build it too)
+rtos_add_firmware(fcu_onewire SOURCES onewire/main.cpp LIBRARIES rtos_board_fcu)
+target_include_directories(fcu_onewire PRIVATE onewire/stm32h563)
 rtos_add_firmware(fcu_exti SOURCES exti/main.cpp LIBRARIES rtos_board_fcu)
 # Ethernet with a W5500 on SPI1: DHCP, ping, HTTP (docs/w5500.md); esp32s3_w5500 is the same demo
 rtos_add_firmware(fcu_w5500 SOURCES w5500/main.cpp w5500/stm32h563/target.cpp LIBRARIES rtos_board_fcu CONFIG w5500/stm32h563/config)
@@ -78,6 +81,10 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_i2c> --exe ${RTOS_RENODE}
                      --result "I2C RESULT")
     set_tests_properties(i2c_renode PROPERTIES TIMEOUT 120)
+    # 1-Wire on a USART: the bus model checks every pulse against the DS18B20's limits
+    add_test(NAME onewire_renode
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_onewire> --platform onewire_h563
+                     --exe ${RTOS_RENODE} --result "ONEWIRE RESULT" --timeout 120)
     # EXTI: light barrier pulses (shorter than the I/O cycle) and the INA226 conversion-ready
     # ALERT driving the reads.
     add_test(NAME exti_renode

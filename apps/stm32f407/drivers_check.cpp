@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <span>
 
+#include "rtos/port/stm32f4/onewire.hpp"
+#include "rtos/devices/ds18b20.hpp"
 #include "rtos/devices/can.hpp"
 #include "rtos/port/stm32f4/bxcan.hpp"
 #include "rtos/port/stm32f4/clocks.hpp"
@@ -56,6 +58,20 @@ static_assert(Can::bit_timing.valid && Can::bit_timing.prescaler * Can::bit_timi
 using Tick = f4::Timer<f4::TimerId::Tim2, {.kernel_hz = clocks.timer1_hz(), .update_hz = 1'000}>;
 using Watchdog = f4::Iwdg<{.pclk1_hz = clocks.pclk1_hz(), .timeout_ms = 2'000}>;
 static_assert(Watchdog::registers.earliest_ms() >= 2'000 && Watchdog::registers.latest_ms() <= 5'600);
+
+// 1-Wire on USART6: search, DS18B20s with a supply and parasite-powered
+struct OneWireWait {
+    static void reset() noexcept {}
+    static bool wait(std::uint32_t) noexcept { return true; }
+    static void signal() noexcept {}
+};
+f4::OneWireBuffer onewire_buffer;
+using OneWireTxDma = f4::DmaChannel<{.controller = 2, .stream = 6, .request = f4::DmaRequest::Usart6Tx, .direction = f4::DmaDirection::MemoryToPeripheral}>;
+using OneWireRxDma = f4::DmaChannel<{.controller = 2, .stream = 1, .request = f4::DmaRequest::Usart6Rx, .direction = f4::DmaDirection::PeripheralToMemory}>;
+using OneWire = f4::OneWireUart<f4::UsartId::Usart6, {.kernel_hz = clocks.pclk2_hz(), .pin = {f4::gpio::GpioPort::C, 6}},
+                                OneWireTxDma, OneWireRxDma, onewire_buffer, OneWireWait>;
+static_assert(rtos::devices::onewire::OneWireMaster<OneWire>);
+rtos::devices::Ds18b20Bus<OneWire, 4, {.parasite_power = true}> onewire_sensors;
 }  // namespace
 
 void drivers_check() noexcept {
@@ -91,4 +107,9 @@ void drivers_check() noexcept {
     Tick::start();
     Watchdog::start();
     Watchdog::kick();
+    OneWire::init();
+    (void)onewire_sensors.discover();
+    (void)onewire_sensors.poll(0);
+    OneWire::on_usart_irq();
+    OneWire::on_dma_irq();
 }
