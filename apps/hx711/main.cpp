@@ -36,6 +36,13 @@
 // TSIZE and every long write timed out although all frames had gone out. The fix ends a
 // send-only transfer at EOT.
 //
+//   6. receive: the same with read(zeros) - every read must bring all 64 frames.
+// Phase 6 is the regression test for a third combination: (a) a reader kept the TxFIFO full
+// whatever the RxFIFO held, (b) the CPU is away in the middle of a transfer longer than the FIFO,
+// (c) the TxFIFO, the shift register and the RxFIFO together hold more frames than the RxFIFO alone:
+// when they have all been shifted, one is lost (OVR) and read() timed out. The fix lets no more
+// frames be under way than the RxFIFO holds (found with the W5500's long reads).
+//
 // Ends with one line:
 //     HX711 RESULT: PASS (<n> interrupts, <hits> during a transfer, <n> by interrupts)
 //     HX711 RESULT: FAIL <reason>
@@ -212,6 +219,18 @@ void main_thread(void*) {
         }
     }
     board::print("hx711: send-only transfers ok\n");
+
+    // 6. receive, with the CPU away for longer than the FIFOs last
+    for (std::uint32_t delay = 200; delay <= 3000; delay += 97) {
+        std::array<std::byte, 64> received{};
+        Burst::set_counter(0);
+        Burst::set_period(delay);
+        Burst::start();
+        if (!Spi2::read(received, std::byte{0})) {
+            finish("receive transfer failed with an interrupt during it (RxFIFO overrun)", 0, delay);
+        }
+    }
+    board::print("hx711: receive transfers ok\n");
     finish(nullptr);
 }
 

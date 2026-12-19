@@ -243,7 +243,7 @@ private:
         CR1::write(cr1_ssi | cr1_spe);
         // Fill the TxFIFO first, then start: the hardware sends what is queued without the CPU.
         std::size_t sent = 0, received = 0;
-        while (sent < n && (SR::read() & sr_txp) != 0) {
+        while (sent < n && sent < fifo_frames && (SR::read() & sr_txp) != 0) {
             txdr8() = static_cast<std::uint8_t>(tx != nullptr ? tx[sent] : fill_);
             ++sent;
         }
@@ -255,7 +255,10 @@ private:
         // 478 frames received, all 478 sent).
         while (rx != nullptr ? received < n : sent < n) {
             const std::uint32_t sr = SR::read();
-            if (sent < n && (sr & sr_txp) != 0) {
+            // A reader must not have more frames under way than the RxFIFO holds: the master does not
+            // stop at a full RxFIFO, so if the CPU is away (an interrupt) while TxFIFO + shift
+            // register + RxFIFO hold more, the excess is lost (OVR) and the count never reaches n.
+            if (sent < n && (sr & sr_txp) != 0 && (rx == nullptr || sent - received < fifo_frames)) {
                 txdr8() = static_cast<std::uint8_t>(tx != nullptr ? tx[sent] : fill_);
                 ++sent;
             }
