@@ -62,6 +62,8 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "control": (r"include/rtos/control/", ["control"], {}),  # PID controllers
     "motion": (r"include/rtos/motion/", ["motion", "*stepper"], {"arm": "stepper"}),
     "w5500": (r"include/rtos/devices/(w5500|spi)\.hpp|apps/w5500/|emulation/(w5500_test|renode/W5500)", ["w5500"], {"arm": "w5500"}),  # Ethernet on SPI
+    "onewire": (r"include/rtos/devices/(onewire|ds18b20)|apps/onewire/|/onewire(_usart|_rmt)?\.hpp|emulation/renode/(STM32_OneWire|onewire)|patches/0038",
+                ["onewire", "onewire_line"], {"arm": "onewire", "arm-f103": "onewire", "esp32s3": "onewire"}),  # 1-Wire masters on USART and RMT
     "devices": (r"include/rtos/devices/", ["devices", "sensors", "onewire", "i2c_target", "display"], {"arm": "hx711|i2c"}),
     "led": (r"include/rtos/led/", ["led", "port_config_esp32s3"], {}),  # addressable LEDs; the ESP32-S3 RMT line is tested with the port
     "display": (r"include/rtos/display/|tests/display/|fonts/", ["display", "ui"], {}),

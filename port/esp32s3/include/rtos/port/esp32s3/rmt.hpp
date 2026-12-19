@@ -91,7 +91,7 @@ struct RxConfig {
 
 namespace detail {
 inline constexpr std::uintptr_t base = 0x6001'6000, mem = 0x6001'6800;
-inline constexpr std::uintptr_t int_raw = 0x70, int_clr = 0x7C, sys_conf = 0xC0;
+inline constexpr std::uintptr_t int_raw = 0x70, int_st = 0x74, int_ena = 0x78, int_clr = 0x7C, sys_conf = 0xC0;
 inline constexpr std::uintptr_t perip_clk_en0 = 0x600C'0018, perip_rst_en0 = 0x600C'0020;
 inline constexpr std::uint32_t gate = 1u << 9;
 // SYS_CONF: APB_FIFO_MASK (RAM by address), SCLK_DIV_NUM 0 (/1), SCLK_SEL 1 (APB), SCLK_ACTIVE, CLK_EN
@@ -115,8 +115,8 @@ inline volatile std::uint32_t* block(unsigned channel) noexcept {
 }
 }  // namespace detail
 
-/// The RMT's clock gate out of reset, the group clock (APB / 1), RAM access by address. Once,
-/// before the channels' init.
+/// The RMT's clock gate out of reset, the group clock (APB / 1), RAM access by address. Before the
+/// channels' init; again (by a second driver on the RMT) it changes nothing.
 inline void enable() noexcept {
     using namespace detail;
     auto& clk = *reinterpret_cast<volatile std::uint32_t*>(perip_clk_en0);
@@ -124,12 +124,17 @@ inline void enable() noexcept {
     if ((clk & gate) == 0 || (rs & gate) != 0) {
         clk = clk | gate;
         rs = rs | gate;
-        rs = rs & ~gate;
+        rs = rs & ~gate;  // INT_ENA is 0: the channels are polled unless their driver enables interrupts
     }
     reg(sys_conf) = sys_conf_value;
-    reg(0x78) = 0;    // INT_ENA: polled
-    reg(int_clr) = ~0u;
 }
+
+/// Interrupts of the channels (bits as in RMT_INT_RAW: CHn_TX_END n, CHm_RX_END 12 + m). One CPU
+/// interrupt serves the whole RMT (source::rmt). From threads of the same priority or before the start.
+inline void enable_interrupts(std::uint32_t bits) noexcept { detail::reg(detail::int_ena) = detail::reg(detail::int_ena) | bits; }
+/// The enabled interrupts that are raised.
+[[nodiscard]] inline std::uint32_t pending() noexcept { return detail::reg(detail::int_st); }
+inline void acknowledge(std::uint32_t bits) noexcept { detail::reg(detail::int_clr) = bits; }
 
 template <TxConfig Config>
 class Tx {
@@ -143,15 +148,16 @@ class Tx {
     static constexpr std::uint32_t conf_value = (div & 0xFF) << detail::tx_div_shift |
                                                 std::uint32_t{Config.mem_blocks} << detail::tx_mem_size_shift |
                                                 detail::idle_out_en | (Config.idle_high ? detail::idle_out_lv : 0u);
-    static constexpr std::uint32_t end_bit = 1u << Config.channel;  // CHn_TX_END
 
 public:
+    static constexpr std::uint32_t end_bit = 1u << Config.channel;  ///< CHn_TX_END
     static constexpr std::size_t max_symbols = block_words * Config.mem_blocks - 1;
 
-    /// The channel's clock, idle level and pad (RMT_SIG_OUTn through the GPIO matrix).
+    /// The channel's clock and idle level; the caller configures the pad.
+    static void init_channel() noexcept { detail::reg(conf0) = conf_value | detail::tx_conf_update; }
+    /// The channel and its pad (RMT_SIG_OUTn through the GPIO matrix).
     static void init() noexcept {
-        using namespace detail;
-        reg(conf0) = conf_value | tx_conf_update;
+        init_channel();
         constexpr auto sig = static_cast<gpio::OutSignal>(static_cast<unsigned>(gpio::OutSignal::RMT_SIG_OUT0) + Config.channel);
         constexpr std::array pins{gpio::peripheral_output(Config.pin, sig)};
         gpio::configure<pins>();
@@ -185,22 +191,26 @@ class Rx {
     static_assert(Config.idle_ticks >= 1 && Config.idle_ticks <= max_duration, "RMT idle threshold: 1..32767 ticks");
     static constexpr unsigned m = Config.channel - 4u;
     static constexpr std::uintptr_t conf0 = 0x30 + 8u * m, conf1 = conf0 + 4, status = 0x60 + 4u * m;
-    static constexpr std::uint32_t conf0_value = (div & 0xFF) | std::uint32_t{Config.idle_ticks}
-                                                 << detail::rx_idle_thres_shift | 1u << detail::rx_mem_size_shift;
+    static constexpr std::uint32_t conf0_value(std::uint32_t idle_ticks) noexcept {
+        return (div & 0xFF) | idle_ticks << detail::rx_idle_thres_shift | 1u << detail::rx_mem_size_shift;
+    }
     static constexpr std::uint32_t conf1_value =
         (Config.filter_cycles != 0 ? detail::rx_filter_en | std::uint32_t{Config.filter_cycles}
                                                                << detail::rx_filter_thres_shift
                                    : 0u);
-    static constexpr std::uint32_t end_bit = 1u << (16 + m);  // CHm_RX_END
 
 public:
+    static constexpr std::uint32_t end_bit = 1u << (16 + m);  ///< CHm_RX_END
     static constexpr std::size_t max_symbols = block_words;
 
-    /// The channel's clock, idle threshold, filter and pad (RMT_SIG_INm through the GPIO matrix).
+    /// The channel's clock, idle threshold and filter; the caller configures the pad.
+    static void init_channel() noexcept {
+        detail::reg(conf0) = conf0_value(Config.idle_ticks);
+        detail::reg(conf1) = conf1_value | detail::rx_conf_update;
+    }
+    /// The channel and its pad (RMT_SIG_INm through the GPIO matrix).
     static void init() noexcept {
-        using namespace detail;
-        reg(conf0) = conf0_value;
-        reg(conf1) = conf1_value | rx_conf_update;
+        init_channel();
         constexpr auto sig = static_cast<gpio::InSignal>(static_cast<unsigned>(gpio::InSignal::RMT_SIG_IN0) + m);
         constexpr std::array pins{gpio::peripheral_input(Config.pin, sig, Config.pull)};
         gpio::configure<pins>();
@@ -211,6 +221,12 @@ public:
         reg(int_clr) = end_bit | 1u << (20 + m);
         reg(conf1) = conf1_value | mem_wr_rst | rx_apb_mem_rst | mem_owner_hw;
         reg(conf1) = conf1_value | mem_owner_hw | rx_en | rx_conf_update;
+    }
+    /// start() with another idle threshold than the configured one (1..32767 ticks).
+    static void start(std::uint16_t idle_ticks) noexcept {
+        contract_assert(idle_ticks >= 1 && idle_ticks <= max_duration);
+        detail::reg(conf0) = conf0_value(idle_ticks);
+        start();
     }
     /// The line has been idle for idle_ticks after the last edge (RX_END).
     [[nodiscard]] static bool done() noexcept { return (detail::reg(detail::int_raw) & end_bit) != 0; }

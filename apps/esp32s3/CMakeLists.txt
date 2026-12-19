@@ -23,6 +23,9 @@ rtos_add_firmware(esp32s3_usb_net SOURCES usb_net.cpp LIBRARIES rtos_esp32s3 rto
 rtos_add_firmware(esp32s3_w5500 SOURCES ../w5500/main.cpp ../w5500/esp32s3/target.cpp LIBRARIES rtos_esp32s3 rtos_kernel
                   CONFIG ../w5500/esp32s3/config)
 target_include_directories(esp32s3_w5500 PRIVATE ../w5500/esp32s3)
+# the native 1-Wire master on the RMT: search and DS18B20 (apps/onewire)
+rtos_add_firmware(esp32s3_onewire SOURCES ../onewire/main.cpp LIBRARIES rtos_esp32s3 rtos_kernel)
+target_include_directories(esp32s3_onewire PRIVATE ../onewire/esp32s3)
 # USB-Serial-JTAG echo, checked from the PC with tools/usb_echo_check.py (303a:1001): RAM-only
 rtos_add_firmware(esp32s3_usj_echo RAM SOURCES usj_echo.cpp LIBRARIES rtos_esp32s3)
 # ... and as a flash image for QEMU, whose model's serial port emulation/run.py drives (--usj-echo)
@@ -83,6 +86,10 @@ if(EXISTS "${RTOS_QEMU_ESP32}")
     add_test(NAME esp32s3_usj_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_usj_echo_qemu>/esp32s3_usj_echo_qemu.flash.bin
                      --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --usj-echo --result "USJ ECHO RESULT" --timeout 90)
+    # 1-Wire on the RMT: the bus model checks every pulse against the DS18B20's limits
+    add_test(NAME esp32s3_onewire_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE_DIR:esp32s3_onewire>/esp32s3_onewire.flash.bin
+                     --platform esp32s3 --exe ${RTOS_QEMU_ESP32} --onewire 4 --result "ONEWIRE RESULT" --timeout 90)
 endif()
 
 # ---- Wi-Fi bring-up (stage 4): needs the ESP-IDF libraries (RTOS_ESP_IDF) -------------------

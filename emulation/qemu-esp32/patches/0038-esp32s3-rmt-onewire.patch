@@ -1,0 +1,655 @@
+esp32s3: a 1-Wire bus with DS18B20 sensors on an RMT pad
+
+hw/misc/onewire_bus.c is the bus: the line as the wired AND of the master, the devices and the pull-up,
+two DS18B20 with a supply, one parasite-powered, one device of another family. The devices follow the
+protocol bit by bit, check every low pulse and slot against the DS18B20 datasheet's limits, and the
+parasite-powered one converts only with the strong pullup (the same model as in Renode:
+emulation/renode/STM32_OneWireUSART.cs).
+
+The RMT model puts it on a pad with the property onewire-pad (default: none; emulation/run.py --onewire):
+what a transmit channel sends on that pad is the master's part, and the receive channel on the same pad
+records the whole line. The pad's open-drain bit (GPIO_PINn_PAD_DRIVER) must be set while the master
+sends; cleared, with the transmitter idle and high, it is the strong pullup.
+
+--- a/hw/misc/esp32s3_rmt.c
++++ b/hw/misc/esp32s3_rmt.c
+@@ -16,6 +16,9 @@
+  *   ticks, packed two per word, until a level lasts IDLE_THRES ticks (its duration recorded as 0);
+  *   then CHm_RX_END and MEM_WADDR_EX. MEM_WR_RST resets the write address.
+  * - INT_RAW/ST/ENA/CLR and the interrupt line.
++ * - with the property onewire-pad=<n> (-global driver=misc.esp32s3.rmt,property=onewire-pad,value=<n>)
++ *   a 1-Wire bus with DS18B20 sensors on that pad (onewire_bus.c): what a transmit channel sends there
++ *   is the master's part of the line, a receiver on the pad records the line.
+  * Not modelled: carrier modulation and demodulation, the RX filter (every recorded pulse is
+  * longer), continuous/loop mode, wrap with TX_LIM/RX_LIM thresholds, DMA, sync, FIFO access,
+  * receiving a pad that no RMT channel drives.
+@@ -31,6 +34,7 @@
+ #include "qapi/error.h"
+ #include "hw/hw.h"
+ #include "hw/irq.h"
++#include "hw/qdev-properties.h"
+ #include "hw/sysbus.h"
+ #include "hw/misc/esp32s3_rmt.h"
+ 
+@@ -102,25 +106,25 @@
+     return esp32s3_rmt_idle_level(s, n);
+ }
+ 
+-/* What receive channel m records of transmit channel n's segments (see the header comment) */
+-static void esp32s3_rmt_record(Esp32s3RmtState *s, unsigned m, unsigned n, int64_t now)
++/* What receive channel m records of a line that is at `level`, then runs through the segments, then
++ * stays at `idle_level` (see the header comment) */
++static void esp32s3_rmt_record(Esp32s3RmtState *s, unsigned m, bool level, const Esp32s3RmtSegment *seg,
++                               unsigned count, bool idle_level, int64_t now)
+ {
+     Esp32s3RmtRx *r = &s->rx[m];
+-    const Esp32s3RmtTx *t = &s->tx[n];
+     const uint32_t conf0 = R(A_RX_CONF0(m));
+     const double tick = esp32s3_rmt_tick_ns(s, conf0 & 0xFF);
+     const uint32_t idle = (conf0 >> 8) & 0x7FFF;
+     const uint32_t capacity = MIN((conf0 >> 24) & 0xF, 4 - m) * ESP32S3_RMT_BLOCK_WORDS * 2;
+-    bool level = esp32s3_rmt_idle_level(s, n);  /* the line before the first edge */
+     int64_t at = 0, run_start = -1;
+     uint32_t parts = 0;
+     uint16_t half[ESP32S3_RMT_BLOCK_WORDS * 8];
+     int64_t end_ns = -1;
+ 
+     /* level runs: merge equal neighbours; the run that started at the last edge continues as idle */
+-    for (unsigned i = 0; i <= t->count && end_ns < 0; ++i) {
+-        const bool l = i < t->count ? t->seg[i].level : esp32s3_rmt_idle_level(s, n);
+-        const int64_t d = i < t->count ? t->seg[i].ns : INT64_MAX / 4;
++    for (unsigned i = 0; i <= count && end_ns < 0; ++i) {
++        const bool l = i < count ? seg[i].level : idle_level;
++        const int64_t d = i < count ? seg[i].ns : INT64_MAX / 4;
+         if (l != level) {
+             if (run_start >= 0) {
+                 const uint32_t ticks = (uint32_t)MIN((at - run_start) / tick + 0.5, 0x7FFF);
+@@ -154,6 +158,55 @@
+     timer_mod(&r->end, now + end_ns);
+ }
+ 
++/* The 1-Wire bus is on the pad that transmit channel n drives */
++static bool esp32s3_rmt_on_onewire(Esp32s3RmtState *s, unsigned n, bool *open_drain)
++{
++    return s->onewire_pad >= 0 && s->pad && s->pad(s->route_opaque, n, open_drain) == s->onewire_pad;
++}
++
++static bool esp32s3_rmt_strong_pullup(void *opaque)
++{
++    Esp32s3RmtState *s = opaque;
++    for (unsigned n = 0; n < 4; ++n) {
++        bool open_drain;
++        if (esp32s3_rmt_on_onewire(s, n, &open_drain)) {
++            return !open_drain && esp32s3_rmt_signal_level(s, n);
++        }
++    }
++    return false;
++}
++
++/* Channel n's transmission on the 1-Wire bus: the line it makes together with the devices */
++static unsigned esp32s3_rmt_onewire(Esp32s3RmtState *s, unsigned n, int64_t now, bool open_drain,
++                                    Esp32s3RmtSegment *line, unsigned capacity, bool *before)
++{
++    const Esp32s3RmtTx *t = &s->tx[n];
++    int64_t at = now, start, end;
++    unsigned count = 0;
++    onewire_bus_begin(&s->onewire, now, open_drain);
++    *before = !onewire_bus_next_low(&s->onewire, now, &start, &end) || start >= now;
++    for (unsigned i = 0; i < t->count;) {
++        int64_t ns = 0;
++        const bool level = t->seg[i].level;
++        while (i < t->count && t->seg[i].level == level) {
++            ns += t->seg[i++].ns;
++        }
++        if (!level) {
++            onewire_bus_pulse(&s->onewire, at, at + ns);
++        }
++        at += ns;
++    }
++    at = now;
++    while (count + 2 <= capacity && onewire_bus_next_low(&s->onewire, at, &start, &end)) {
++        if (start > at) {
++            line[count++] = (Esp32s3RmtSegment){ .level = true, .ns = start - at };
++        }
++        line[count++] = (Esp32s3RmtSegment){ .level = false, .ns = end - MAX(start, at) };
++        at = end;
++    }
++    return count;
++}
++
+ static void esp32s3_rmt_tx_start(Esp32s3RmtState *s, unsigned n)
+ {
+     Esp32s3RmtTx *t = &s->tx[n];
+@@ -185,10 +238,19 @@
+     const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     t->start_ns = now;
+     t->busy = true;
++    const Esp32s3RmtSegment *seg = t->seg;
++    unsigned count = t->count;
++    bool before = esp32s3_rmt_idle_level(s, n), after = before, open_drain;
++    Esp32s3RmtSegment line[128];
++    if (esp32s3_rmt_on_onewire(s, n, &open_drain)) {
++        count = esp32s3_rmt_onewire(s, n, now, open_drain, line, ARRAY_SIZE(line), &before);
++        seg = line;
++        after = true;
++    }
+     for (unsigned m = 0; m < 4; ++m) {
+         const uint32_t c1 = R(A_RX_CONF1(m));
+         if ((c1 & RX_EN) && (c1 & RX_MEM_OWNER) && s->route && s->route(s->route_opaque, m, n)) {
+-            esp32s3_rmt_record(s, m, n, now);
++            esp32s3_rmt_record(s, m, before, seg, count, after, now);
+         }
+     }
+     timer_mod(&t->end, now + total);
+@@ -331,6 +393,7 @@
+     }
+     R(A_SYS_CONF) = 0x05000010;         /* SCLK_DIV_NUM 1, SCLK_SEL APB, SCLK_ACTIVE */
+     R(A_DATE) = 34607489;
++    onewire_bus_reset(&s->onewire);
+ }
+ 
+ static void esp32s3_rmt_init(Object *obj)
+@@ -341,16 +404,23 @@
+     memory_region_init_io(&s->iomem, obj, &esp32s3_rmt_ops, s, TYPE_ESP32S3_RMT, 0x1000);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
+     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    onewire_bus_init(&s->onewire, esp32s3_rmt_strong_pullup, s);
+     for (int i = 0; i < 4; ++i) {
+         timer_init_ns(&s->tx[i].end, QEMU_CLOCK_VIRTUAL, tx_cb[i], s);
+         timer_init_ns(&s->rx[i].end, QEMU_CLOCK_VIRTUAL, rx_cb[i], s);
+     }
+ }
+ 
++static Property esp32s3_rmt_properties[] = {
++    DEFINE_PROP_INT32("onewire-pad", Esp32s3RmtState, onewire_pad, -1),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
+ static void esp32s3_rmt_class_init(ObjectClass *klass, void *data)
+ {
+     ResettableClass *rc = RESETTABLE_CLASS(klass);
+     rc->phases.hold = esp32s3_rmt_reset_hold;
++    device_class_set_props(DEVICE_CLASS(klass), esp32s3_rmt_properties);
+ }
+ 
+ static const TypeInfo esp32s3_rmt_info = {
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -168,6 +168,7 @@
+   'esp32s3_rng.c',
+   'esp32s3_ledc.c',
+   'esp32s3_rmt.c',
++  'onewire_bus.c',
+   'esp32s3_usb_otg.c',
+   'esp32s3_pcnt.c',
+   'esp32s3_mcpwm.c',
+--- /dev/null
++++ b/hw/misc/onewire_bus.c
+@@ -0,0 +1,356 @@
++/*
++ * 1-Wire bus with DS18B20 temperature sensors
++ *
++ * rto5s (emulation/qemu-esp32/patches). The same devices and checks as in Renode:
++ * emulation/renode/STM32_OneWireUSART.cs.
++ *
++ * The line is the wired AND of the master, the devices and the pull-up resistor. The master (the SoC's
++ * RMT) hands over each low pulse it is about to send, in order; the model adds what the devices and a
++ * short pull low, and the master's receiver looks at the sum.
++ *
++ * Times: DS18B20 datasheet, AC electrical characteristics. Counted from the first falling edge the line
++ * is shorted to ground for 5 ms, then empty; from 20 ms on the devices are there:
++ *     28-060504030201  DS18B20  external supply   25.0625 degC   presence after 15 us for 60 us
++ *     28-060504030281  DS18B20  external supply  -10.125 degC    presence after 30 us for 120 us
++ *     28-860504030201  DS18B20  parasite power   125 degC        presence after 60 us for 240 us
++ *     3A-665544332211  another family (ROM commands only)
++ * Each device follows the protocol bit by bit: Search, Read, Match, Skip ROM; Convert T, Write and Read
++ * Scratchpad, Read Power Supply. It checks every slot: low 1..15 us for a 1 and for reading, 60..120 us
++ * for a 0, at least 60 us from falling edge to falling edge and 1 us high in between, 480 us high after a
++ * reset pulse of 480..960 us. A violation is reported and the device ignores the bus until the next reset.
++ * A 0 is held for 16..59 us after the falling edge (tRDV: valid for 15 us). The temperature register has
++ * 85 degC until a conversion is complete (93.75 ms x 2^(bits - 9)). The parasite-powered device converts
++ * only if the strong pullup is on 10 us after the command's last slot and stays on, with no edge on the
++ * line, for the whole conversion; else it keeps its old temperature.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/error-report.h"
++#include "qemu/timer.h"
++#include "hw/misc/onewire_bus.h"
++
++#define US              1000LL
++#define SHORTED_FOR     (5000 * US)
++#define CONNECTED_AFTER (20000 * US)
++#define SUPPLY_WITHIN   (10 * US)
++
++enum {
++    IGNORING, ROM_COMMAND, READ_ROM, MATCH_ROM, SEARCH_ID, SEARCH_COMPLEMENT, SEARCH_DIRECTION, FUNCTION,
++    WRITE_SCRATCHPAD, READ_SCRATCHPAD, POWER_SUPPLY, CONVERTING
++};
++
++static bool bit_of(const uint8_t *bytes, unsigned n)
++{
++    return bytes[n / 8] >> (n % 8) & 1;
++}
++
++static uint8_t crc8(const uint8_t *bytes, unsigned n)
++{
++    uint8_t crc = 0;
++    for (unsigned i = 0; i < 8 * n; ++i) {
++        const bool mix = (crc & 1) != bit_of(bytes, i);
++        crc = crc >> 1 ^ (mix ? 0x8C : 0);
++    }
++    return crc;
++}
++
++static void violation(OnewireBus *b, const OnewireDevice *d, const char *text, int64_t ns)
++{
++    ++b->violations;
++    warn_report("1-Wire: %02X-%02X..%02X: %s (%" PRId64 " ns)", d->rom[0], d->rom[1], d->rom[6], text, ns);
++}
++
++static void pull_low(OnewireBus *b, int64_t from, int64_t to)
++{
++    if (b->count < ARRAY_SIZE(b->low)) {
++        b->low[b->count++] = (OnewireLow){ from, to };
++    }
++}
++
++static void enter(OnewireDevice *d, int state)
++{
++    d->state = state;
++    d->count = 0;
++    d->value = 0;
++}
++
++static void settle(OnewireDevice *d, int64_t t)
++{
++    if (d->converting && t >= d->done_at) {
++        d->converting = false;
++        d->scratchpad[0] = d->temperature & 0xFF;
++        d->scratchpad[1] = d->temperature >> 8;
++    }
++}
++
++/* The device's bit in a read slot that starts at t */
++static bool send_bit(OnewireDevice *d, int64_t t)
++{
++    bool bit;
++    switch (d->state) {
++    case SEARCH_ID:
++        d->state = SEARCH_COMPLEMENT;
++        return bit_of(d->rom, d->count);
++    case SEARCH_COMPLEMENT:
++        d->state = SEARCH_DIRECTION;
++        return !bit_of(d->rom, d->count);
++    case POWER_SUPPLY:
++        return !d->parasite;
++    case CONVERTING:
++        settle(d, t);
++        return !d->converting;
++    case READ_ROM:
++        bit = bit_of(d->rom, d->count);
++        if (++d->count == 64) {
++            enter(d, FUNCTION);
++        }
++        return bit;
++    default:    /* READ_SCRATCHPAD: 9 bytes, then ones */
++        bit = d->count >= 72 || bit_of(d->scratchpad, d->count);
++        ++d->count;
++        return bit;
++    }
++}
++
++static void function_command(OnewireBus *b, OnewireDevice *d, uint8_t command, int64_t end)
++{
++    switch (command) {
++    case 0x44:
++        d->converting = true;
++        d->done_at = end + (93750 * US << (d->scratchpad[4] >> 5 & 3));
++        enter(d, d->parasite ? IGNORING : CONVERTING);
++        if (d->parasite) {
++            timer_mod(&b->supply, end + SUPPLY_WITHIN);
++        }
++        break;
++    case 0x4E:
++        enter(d, WRITE_SCRATCHPAD);
++        break;
++    case 0xBE:
++        d->scratchpad[8] = crc8(d->scratchpad, 8);
++        enter(d, READ_SCRATCHPAD);
++        break;
++    case 0xB4:
++        enter(d, POWER_SUPPLY);
++        break;
++    default:
++        d->state = IGNORING;
++        break;
++    }
++}
++
++/* A bit of the master in a slot that is over at `end` */
++static void receive_bit(OnewireBus *b, OnewireDevice *d, bool bit, int64_t end)
++{
++    if (d->state == SEARCH_DIRECTION || d->state == MATCH_ROM) {
++        if (bit != bit_of(d->rom, d->count)) {
++            d->state = IGNORING;
++            return;
++        }
++        ++d->count;
++        if (d->state == SEARCH_DIRECTION) {
++            d->state = SEARCH_ID;
++        }
++        if (d->count == 64) {
++            enter(d, FUNCTION);
++        }
++        return;
++    }
++    d->value |= (unsigned)bit << (d->count % 8);
++    if (++d->count % 8 != 0) {
++        return;
++    }
++    const uint8_t byte = d->value;
++    d->value = 0;
++    switch (d->state) {
++    case ROM_COMMAND:
++        enter(d, byte == 0xF0 ? SEARCH_ID : byte == 0x33 ? READ_ROM : byte == 0x55 ? MATCH_ROM
++                 : byte == 0xCC ? FUNCTION : IGNORING);
++        break;
++    case WRITE_SCRATCHPAD:
++        d->scratchpad[1 + d->count / 8] = d->count == 24 ? (byte & 0x60) | 0x1F : byte;
++        if (d->count == 24) {
++            d->state = IGNORING;
++        }
++        break;
++    default:    /* FUNCTION; the other family has no function commands here */
++        if (d->rom[0] == 0x28) {
++            function_command(b, d, byte, end);
++        } else {
++            d->state = IGNORING;
++        }
++        break;
++    }
++}
++
++static void device_pulse(OnewireBus *b, OnewireDevice *d, int64_t s, int64_t e)
++{
++    const int64_t width = e - s;
++    settle(d, s);
++    if (d->parasite && d->converting) {
++        violation(b, d, "the line moves during a parasite-powered conversion", width);
++        d->converting = false;
++    }
++    if (width >= 480 * US) {
++        if (width > 960 * US) {
++            violation(b, d, "reset pulse longer than 960 us", width);
++        }
++        pull_low(b, e + d->presence_after, e + d->presence_after + d->presence);
++        d->next_slot = e + 480 * US;
++        enter(d, ROM_COMMAND);
++        return;
++    }
++    if (d->state == IGNORING) {
++        return;
++    }
++    const char *broken = NULL;
++    const bool sending = d->state == READ_ROM || d->state == SEARCH_ID || d->state == SEARCH_COMPLEMENT ||
++                         d->state == READ_SCRATCHPAD || d->state == POWER_SUPPLY || d->state == CONVERTING;
++    if (s < d->next_slot) {
++        broken = "falling edge too early";
++    } else if (width < 1 * US) {
++        broken = "low for less than 1 us";
++    } else if (width > 15 * US && (sending || width < 60 * US || width > 120 * US)) {
++        broken = sending ? "read slot low for more than 15 us" : "write slot low for neither 1..15 us nor 60..120 us";
++    }
++    if (broken) {
++        violation(b, d, broken, s < d->next_slot ? d->next_slot - s : width);
++        d->state = IGNORING;
++        return;
++    }
++    d->next_slot = MAX(s + 60 * US, e + 1 * US);
++    if (!sending) {
++        receive_bit(b, d, width <= 15 * US, MAX(e, s + 60 * US));
++    } else if (!send_bit(d, s)) {
++        pull_low(b, s, s + d->hold);
++        d->next_slot = MAX(d->next_slot, s + d->hold + 1 * US);
++    }
++}
++
++void onewire_bus_begin(OnewireBus *b, int64_t now, bool open_drain)
++{
++    unsigned kept = 0;
++    for (unsigned i = 0; i < b->count; ++i) {
++        if (b->low[i].end > now) {
++            b->low[kept++] = b->low[i];
++        }
++    }
++    b->count = kept;
++    if (!open_drain) {
++        violation(b, &b->device[0], "the pad is not open drain while the master sends", 0);
++        for (unsigned i = 0; i < ONEWIRE_DEVICES; ++i) {
++            b->device[i].state = IGNORING;
++        }
++    }
++}
++
++void onewire_bus_pulse(OnewireBus *b, int64_t start, int64_t end)
++{
++    if (b->first_edge < 0) {
++        b->first_edge = start;
++        pull_low(b, start, start + SHORTED_FOR);
++    }
++    pull_low(b, start, end);
++    if (start >= b->first_edge + CONNECTED_AFTER) {
++        for (unsigned i = 0; i < ONEWIRE_DEVICES; ++i) {
++            device_pulse(b, &b->device[i], start, end);
++        }
++    }
++}
++
++bool onewire_bus_next_low(const OnewireBus *b, int64_t after, int64_t *start, int64_t *end)
++{
++    int64_t s = INT64_MAX, e = 0;
++    for (unsigned i = 0; i < b->count; ++i) {
++        if (b->low[i].end > after && b->low[i].start < s) {
++            s = b->low[i].start;
++            e = b->low[i].end;
++        }
++    }
++    if (s == INT64_MAX) {
++        return false;
++    }
++    for (bool grown = true; grown;) {   /* overlapping and touching pulses are one */
++        grown = false;
++        for (unsigned i = 0; i < b->count; ++i) {
++            if (b->low[i].start <= e && b->low[i].end > e) {
++                e = b->low[i].end;
++                grown = true;
++            }
++        }
++    }
++    *start = s;
++    *end = e;
++    return true;
++}
++
++/* A parasite-powered device converts: is its supply (still) there? */
++static void supply_check(void *opaque)
++{
++    OnewireBus *b = opaque;
++    const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    const bool strong = b->strong_pullup(b->opaque);
++    bool more = false;
++    for (unsigned i = 0; i < ONEWIRE_DEVICES; ++i) {
++        OnewireDevice *d = &b->device[i];
++        if (!d->parasite || !d->converting) {
++            continue;
++        }
++        if (strong) {
++            settle(d, now);
++            more |= d->converting;
++        } else {
++            info_report("1-Wire: no strong pullup for the parasite-powered conversion");
++            d->converting = false;
++        }
++    }
++    if (more) {
++        timer_mod(&b->supply, now + 50 * US);
++    }
++}
++
++void onewire_bus_reset(OnewireBus *b)
++{
++    static const struct {
++        uint8_t rom[7];
++        bool parasite;
++        uint16_t temperature;
++        int presence_after, presence, hold;
++    } devices[ONEWIRE_DEVICES] = {
++        { { 0x28, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 }, false, 0x0191, 15, 60, 16 },
++        { { 0x28, 0x81, 0x02, 0x03, 0x04, 0x05, 0x06 }, false, 0xFF5E, 30, 120, 30 },
++        { { 0x28, 0x01, 0x02, 0x03, 0x04, 0x05, 0x86 }, true, 0x07D0, 60, 240, 45 },
++        { { 0x3A, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 }, false, 0, 30, 110, 59 },
++    };
++    static const uint8_t scratchpad[9] = { 0x50, 0x05, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10, 0 };  /* 85 degC, 12 bits */
++
++    timer_del(&b->supply);
++    b->first_edge = -1;
++    b->count = 0;
++    b->violations = 0;
++    for (unsigned i = 0; i < ONEWIRE_DEVICES; ++i) {
++        OnewireDevice *d = &b->device[i];
++        memset(d, 0, sizeof(*d));
++        memcpy(d->rom, devices[i].rom, 7);
++        d->rom[7] = crc8(d->rom, 7);
++        memcpy(d->scratchpad, scratchpad, sizeof(scratchpad));
++        d->parasite = devices[i].parasite;
++        d->temperature = devices[i].temperature;
++        d->presence_after = devices[i].presence_after * US;
++        d->presence = devices[i].presence * US;
++        d->hold = devices[i].hold * US;
++        d->state = IGNORING;
++    }
++}
++
++void onewire_bus_init(OnewireBus *b, bool (*strong_pullup)(void *opaque), void *opaque)
++{
++    b->strong_pullup = strong_pullup;
++    b->opaque = opaque;
++    timer_init_ns(&b->supply, QEMU_CLOCK_VIRTUAL, supply_check, b);
++    onewire_bus_reset(b);
++}
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -584,6 +584,15 @@
+     return pad >= 0 && esp32s3_gpio_signal_from_pad(&s->gpio, ESP32S3_RMT_SIG0 + m, pad);
+ }
+ 
++/* The pad that transmit channel n (RMT_SIG_OUT<n>) drives, with GPIO_PINn_PAD_DRIVER (bit 2) */
++static int esp32s3_rmt_pad(void *opaque, unsigned n, bool *open_drain)
++{
++    Esp32s3SocState *s = opaque;
++    const int pad = esp32s3_gpio_signal_pad(&s->gpio, ESP32S3_RMT_SIG0 + n);
++    *open_drain = pad >= 0 && (s->gpio.pin[pad] & BIT(2));
++    return pad;
++}
++
+ /* A touch pad that the GPIO matrix drives (GPIO_ENABLE): it cannot be charged */
+ static bool esp32s3_touch_pad_driven(void *opaque, int pad)
+ {
+@@ -1916,6 +1925,7 @@
+         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->gpspi2), 0,
+                            qdev_get_gpio_in(intmatrix_dev, ETS_SPI2_INTR_SOURCE));
+         ss->rmt.route = esp32s3_rmt_route;
++        ss->rmt.pad = esp32s3_rmt_pad;
+         ss->rmt.route_opaque = ss;
+         qdev_realize(DEVICE(&ss->rmt), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->rmt, ESP32S3_RMT_BASE);
+--- a/include/hw/misc/esp32s3_rmt.h
++++ b/include/hw/misc/esp32s3_rmt.h
+@@ -11,6 +11,7 @@
+ 
+ #include "hw/sysbus.h"
+ #include "qemu/timer.h"
++#include "hw/misc/onewire_bus.h"
+ 
+ #define TYPE_ESP32S3_RMT "misc.esp32s3.rmt"
+ #define ESP32S3_RMT(obj) OBJECT_CHECK(Esp32s3RmtState, (obj), TYPE_ESP32S3_RMT)
+@@ -31,6 +32,9 @@
+ /* Whether receive signal RMT_SIG_IN<rx> comes from the pad that transmit signal RMT_SIG_OUT<tx> drives */
+ typedef bool (*Esp32s3RmtRoute)(void *opaque, unsigned rx, unsigned tx);
+ 
++/* The pad that RMT_SIG_OUT<tx> drives (-1: none) and whether it is open drain */
++typedef int (*Esp32s3RmtPad)(void *opaque, unsigned tx, bool *open_drain);
++
+ typedef struct Esp32s3RmtTx {
+     bool busy;
+     int64_t start_ns;
+@@ -55,7 +59,10 @@
+     Esp32s3RmtTx tx[4];
+     Esp32s3RmtRx rx[4];
+     Esp32s3RmtRoute route;
+-    void *route_opaque;
++    Esp32s3RmtPad pad;
++    void *route_opaque;             /* of both callbacks */
++    int32_t onewire_pad;            /* property "onewire-pad": a 1-Wire bus on this pad; -1: none */
++    OnewireBus onewire;
+ };
+ 
+ /* The level of RMT_SIG_OUT<channel> now (the GPIO matrix samples it) */
+--- /dev/null
++++ b/include/hw/misc/onewire_bus.h
+@@ -0,0 +1,50 @@
++/*
++ * 1-Wire bus with DS18B20 temperature sensors (see hw/misc/onewire_bus.c)
++ *
++ * rto5s (emulation/qemu-esp32/patches).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "qemu/timer.h"
++
++#define ONEWIRE_DEVICES 4
++
++typedef struct OnewireLow {
++    int64_t start, end;         /* QEMU_CLOCK_VIRTUAL, ns */
++} OnewireLow;
++
++typedef struct OnewireDevice {
++    uint8_t rom[8];
++    uint8_t scratchpad[9];
++    bool parasite, converting;
++    uint16_t temperature;
++    int64_t presence_after, presence, hold;
++    int64_t next_slot, done_at;
++    int state;
++    unsigned count, value;
++} OnewireDevice;
++
++typedef struct OnewireBus {
++    OnewireDevice device[ONEWIRE_DEVICES];
++    OnewireLow low[256];        /* who pulls the line low when: master, devices, the short */
++    unsigned count;
++    int64_t first_edge;
++    unsigned violations;
++    QEMUTimer supply;
++    bool (*strong_pullup)(void *opaque);
++    void *opaque;
++} OnewireBus;
++
++/* strong_pullup: the master's pad drives the line high now, not open drain */
++void onewire_bus_init(OnewireBus *b, bool (*strong_pullup)(void *opaque), void *opaque);
++void onewire_bus_reset(OnewireBus *b);
++
++/* A transmission starts at `now`: then its low pulses in order, then the line's */
++void onewire_bus_begin(OnewireBus *b, int64_t now, bool open_drain);
++void onewire_bus_pulse(OnewireBus *b, int64_t start, int64_t end);
++/* The first low of the line that ends after `after`; false: none */
++bool onewire_bus_next_low(const OnewireBus *b, int64_t after, int64_t *start, int64_t *end);

@@ -57,6 +57,7 @@ add_executable(rtos_tests
     w5500_test.cpp
     sensors_test.cpp
     onewire_test.cpp
+    onewire_line_test.cpp
     control_test.cpp
     led_test.cpp
     i2c_target_test.cpp

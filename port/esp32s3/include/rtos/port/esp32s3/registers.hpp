@@ -51,6 +51,7 @@ inline constexpr std::uint32_t disabled = 16;
 namespace source {
 inline constexpr unsigned gpio = 16;
 inline constexpr unsigned uart0 = 27;
+inline constexpr unsigned rmt = 40;
 inline constexpr unsigned systimer_target0 = 57;
 inline constexpr unsigned from_cpu_intr0 = 79;  // .. from_cpu_intr3 = 82: software-raised
 }  // namespace source

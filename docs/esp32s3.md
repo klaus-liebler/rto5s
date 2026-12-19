@@ -384,6 +384,8 @@ flash (the libraries' "IRAM" sections run from flash, as with ESP-IDF's default 
   1..256 checked at compile time; one RAM block per channel (no wrap/refill, carrier or DMA yet).
   Self-test: 24 WS2812-style bits at 10 MHz ticks out on GPIO6 and recorded back by channel 4
   (+-1 tick), board and QEMU (patch 0013: the RMT model replaces the unimplemented device).
+  1-Wire master on two channels: `onewire_rmt.hpp` ([Devices](devices.md#1-wire-without-a-bridge-chip)),
+  test `esp32s3_onewire_qemu` (patch 0038: a 1-Wire bus with DS18B20s on a pad, `run.py --onewire <pad>`).
 - PCNT (`pcnt.hpp`): `Pcnt<{unit 0..3, ch0/ch1 {pulse, control, rising, falling, high, low},
   limits, thresholds, events, glitch_ns}>`; limits (high > 0 > low), the glitch filter in APB
   cycles (1..1023) and the pins are checked at compile time, unused inputs are constant low (as

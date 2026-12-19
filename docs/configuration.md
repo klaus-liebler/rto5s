@@ -166,6 +166,21 @@ Defaults of the W5500 driver's template argument (`rtos::devices::W5500Config`, 
 | `rx_burst` | 16 | frames handed to the stack per poll |
 | `filter` | `multicast` | `own`, `multicast` or `all`: which frames the chip passes on besides its own and broadcast |
 
+### `rto5s_config::onewire`
+
+Pulses of the native 1-Wire masters ([Devices](devices.md#1-wire-without-a-bridge-chip)). Values outside
+the DS18B20's limits stop the build (`rtos/devices/onewire_line.hpp`).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `uart_reset_baud` | 9600 | STM32: baud rate of the reset pulse (Maxim application note 214) |
+| `uart_slot_baud` | 115200 | STM32: baud rate of the slots |
+| `reset_low_us`, `reset_high_us` | 500, 500 | ESP32-S3: reset pulse, time for the presence pulse |
+| `write1_low_us` | 6 | ESP32-S3: low of a write-1 and a read slot |
+| `sample_us` | 13 | ESP32-S3: a read slot that is low for at least this long is a 0 |
+| `write0_low_us` | 60 | ESP32-S3: low of a write-0 slot |
+| `slot_us` | 70 | ESP32-S3: slot including the recovery time |
+
 ## What is not configured here
 
 - **The board and the chip:** `RTOS_CHIP`, the chip package (`RTOS_STM32H563_PACKAGE`, ...),

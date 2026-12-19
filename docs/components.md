@@ -133,7 +133,7 @@ Effort: S = a few hours, M = a day, L = several days.
 | nau88c22 | audio codec (labathome) | **yes, now** `nau88c22.hpp` (control port; playback needs the I2S sink, below) | done | - | MIT |
 | led, rgbled | single LEDs, RGB strips, animations, RMT | yes (`led/led.hpp`, `led/strip.hpp`, `esp32s3/led_rmt.hpp`, `devices/ws2812.hpp` for STM32 timer+DMA) | - | - | MIT |
 | ds2482 | I2C to 1-Wire bridge | **yes, now** `onewire.hpp` (master concept, ROM search, CRC), `ds2482.hpp` (DS2482-100; not the -800) | done | - | MIT |
-| ds18b20ext | DS18B20 on ESP-IDF's onewire_bus | **yes, now** `ds18b20.hpp` on any 1-Wire master | a master on RMT/UART without DS2482 only on demand | M | MIT |
+| ds18b20ext | DS18B20 on ESP-IDF's onewire_bus | **yes, now** `ds18b20.hpp` on any 1-Wire master | masters without DS2482: `onewire_usart.hpp` (STM32), `onewire_rmt.hpp` (ESP32-S3) ([Devices](devices.md#1-wire-without-a-bridge-chip)) | - | MIT |
 | rotenc | rotary encoder on PCNT | partly: `esp32s3/pcnt.hpp`, STM32 timer encoder mode | a small encoder component (steps, acceleration) | S | MIT |
 | adc_buttons_and_encoder | buttons and an encoder on one ADC pin | no | yes, header-only on the ADC drivers | S | MIT |
 | pidcontroller | PID and PID-T1 controller templates | **yes, now** `control/pid.hpp` | done | - | MIT |

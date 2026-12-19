@@ -26,6 +26,8 @@
 | TI TAS5805M | [tas5805m.hpp](../include/rtos/devices/tas5805m.hpp) | I2C | class-D amplifier control: TI's start-up sequence, volume, mono mix, faults, PPC3 tables (`apply()`) |
 | Nuvoton NAU88C22 | [nau88c22.hpp](../include/rtos/devices/nau88c22.hpp) | I2C | audio codec control: the datasheet's pop-free power-up, BTL or stereo speakers, MCLK divider at compile time, volume |
 | Maxim DS2482-100 | [ds2482.hpp](../include/rtos/devices/ds2482.hpp) | I2C | 1-Wire master (`onewire::OneWireMaster`): reset, bytes, search triplet, strong pullup; ROM search in [onewire.hpp](../include/rtos/devices/onewire.hpp) |
+| 1-Wire on a USART (STM32) | [onewire_usart.hpp](../port/stm32/include/rtos/port/stm32/onewire_usart.hpp) | USART + 2 DMA channels, one pin | 1-Wire master without a bridge chip (see below) |
+| 1-Wire on the RMT (ESP32-S3) | [onewire_rmt.hpp](../port/esp32s3/include/rtos/port/esp32s3/onewire_rmt.hpp) | RMT, 1 transmit + 1 receive channel, one pin | 1-Wire master without a bridge chip (see below) |
 | Maxim DS18B20 | [ds18b20.hpp](../include/rtos/devices/ds18b20.hpp) | 1-Wire | temperature; `Ds18b20Bus` finds all, converts them together, reads each (CRC checked) |
 | onsemi FUSB302B | [usb_pd/fusb302.hpp](../include/rtos/usb_pd/fusb302.hpp) | I2C | USB Type-C/PD controller as the PHY of `usb_pd::Sink` (polled in a thread) |
 
@@ -47,6 +49,25 @@ The Renode test `hx711_renode` ([apps/hx711](../apps/hx711/main.cpp)) checks all
 ## INA226: conversion ready on ALERT
 
 `enable_conversion_ready_alert()` sets MASK/ENABLE.CNVR: ALERT (open drain, active low) goes low when a measurement is done and stays low until `acknowledge()` reads MASK/ENABLE. An EXTI interrupt on the ALERT pin tells the thread when `read()` has new values instead of reading on a fixed period. The default configuration (0x4327: 4 averages, 1.1 ms per conversion) gives a new measurement every 8.8 ms.
+
+## 1-Wire without a bridge chip
+
+The native masters satisfy the same concept as the DS2482 (`onewire::OneWireMaster`), so the ROM search and `Ds18b20Bus` run on them unchanged. The bus needs one open-drain pin and its external pull-up (DS18B20: 4.7 kΩ). The calling thread sleeps during every transfer, in a `onewire::TransferWait` that the application implements with a semaphore or a notification.
+
+| Chip | Driver | How | Tested |
+|---|---|---|---|
+| STM32H5/G4/H7 (new USART), F1/F4 (first generation) | `stm32h5::OneWireUart<Id, {.kernel_hz, .pin}, TxDma, RxDma, Buffer, Wait>` and the same in `stm32g4`, `stm32h7`, `stm32f1`, `stm32f4` | half-duplex USART (Maxim application note 214): reset at 9600 baud, a slot is a byte at 115200 baud, 8 slots per DMA transfer | Renode `onewire_renode` (H563), `onewire_f103_renode`; G4, H7 and F4 are only built (`drivers_check`) |
+| ESP32-S3 | `esp32s3::OneWireRmt<{.tx_channel, .rx_channel, .pin, .source_hz}, Wait>` | the slots are RMT symbols, a receive channel on the same pad measures the lows | QEMU `esp32s3_onewire_qemu` |
+
+None of them has run on a real board yet.
+
+The pulses are checked at compile time against the DS18B20's limits ([onewire_line.hpp](../include/rtos/devices/onewire_line.hpp), which names the sources); `rto5s_config::onewire` changes them ([Configuration](configuration.md)).
+
+**Strong pullup** (`write_byte_power`, parasite-powered devices): the end-of-transfer interrupt makes the pin push-pull and high, until the next reset or transfer. The DS18B20 wants it within 10 µs after the command. On the STM32 the DMA interrupt may run above the kernel's priority, so critical sections do not delay it. The ESP32-S3 has one interrupt for the whole RMT, which also wakes the thread: there the application must not mask interrupts for longer than about 7 µs at that moment.
+
+**Parasite-powered conversions:** `Ds18b20Bus` counts the conversion time from the `now_ms` passed to `poll()`, before the command has been sent (2 to 4 ms on the line). Read the results a few milliseconds later than it asks for, or the read ends the strong pullup before the datasheet's maximum conversion time is over.
+
+The test ([apps/onewire](../apps/onewire/main.cpp)) is the same for all chips. Both emulators model a bus with two DS18B20 with a supply, one parasite-powered and a device of another family; the devices check every slot against the datasheet, and the parasite-powered one converts only with the strong pullup.
 
 ## I2C target: the chip as an I2C EEPROM
 
