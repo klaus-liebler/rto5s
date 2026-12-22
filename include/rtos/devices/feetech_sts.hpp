@@ -23,8 +23,11 @@ namespace rtos::devices {
 namespace feetech {
 enum class Instruction : std::uint8_t { Ping = 0x01, Read = 0x02, Write = 0x03, SyncWrite = 0x83 };
 inline constexpr std::uint8_t broadcast = 0xFE;
-// memory table (STS)
-inline constexpr std::uint8_t torque_enable = 40, acceleration = 41, goal_position = 42, lock = 55, present_position = 56;
+// memory table (STS): EEPROM below torque_enable (written only while `lock` is 0), RAM from it on
+inline constexpr std::uint8_t id_address = 5, torque_enable = 40, acceleration = 41, goal_position = 42, lock = 55,
+                              present_position = 56;
+/// Written to torque_enable: the present position becomes the middle 2048 (the servo stores the offset).
+inline constexpr std::uint8_t calibrate_middle = 128;
 inline constexpr std::uint8_t feedback_length = 15;  ///< present position (56) .. present current (69, 70)
 
 /// Sign-magnitude 16-bit values (bit 15 = negative), as the STS series encodes them.
@@ -117,12 +120,58 @@ public:
 
     bool ping(std::uint8_t id) noexcept { return send(id, feetech::Instruction::Ping, {}) && reply(id, {}); }
 
+    /// At most 32 bytes (the reply buffer).
     bool read(std::uint8_t id, std::uint8_t address, std::span<std::uint8_t> out) noexcept {
         const std::array<std::uint8_t, 2> p{address, static_cast<std::uint8_t>(out.size())};
         return send(id, feetech::Instruction::Read, p) && reply(id, out);
     }
 
+    /// `data` (at most 16 bytes) from `address` on; RAM, or EEPROM while it is unlocked (see store()).
+    bool write(std::uint8_t id, std::uint8_t address, std::span<const std::uint8_t> data) noexcept {
+        std::array<std::uint8_t, 17> p{address};
+        if (data.size() + 1 > p.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < data.size(); ++i) {
+            p[1 + i] = data[i];
+        }
+        return send(id, feetech::Instruction::Write, std::span(p).first(data.size() + 1)) && reply(id, {});
+    }
+
+    /// Like write(), into the EEPROM: unlocks it, writes, locks it again.
+    bool store(std::uint8_t id, std::uint8_t address, std::span<const std::uint8_t> data) noexcept {
+        const bool ok = unlock(id, true) && write(id, address, data);
+        return unlock(id, false) && ok;
+    }
+
+    /// A new bus address, kept in the EEPROM. Whether the servo answers the write under the old or the
+    /// new address differs between firmware versions: the answer is not checked, locking the EEPROM
+    /// again under the new address is the proof.
+    bool set_id(std::uint8_t id, std::uint8_t new_id) noexcept {
+        if (new_id == id) {
+            return ping(id);
+        }
+        if (new_id >= feetech::broadcast || !unlock(id, true)) {
+            return false;
+        }
+        const std::array<std::uint8_t, 2> p{feetech::id_address, new_id};
+        if (!send(id, feetech::Instruction::Write, p)) {
+            return false;
+        }
+        (void)reply(new_id, {});  // or under `id`: the next send() drops it
+        if (unlock(new_id, false)) {
+            return true;
+        }
+        (void)unlock(id, false);  // the ID did not change: lock it again under the old one
+        return false;
+    }
+
 private:
+    bool unlock(std::uint8_t id, bool open) noexcept {
+        const std::array<std::uint8_t, 1> v{static_cast<std::uint8_t>(open ? 0 : 1)};
+        return write(id, feetech::lock, v);
+    }
+
     bool send(std::uint8_t id, feetech::Instruction instruction, std::span<const std::uint8_t> params) noexcept {
         std::array<std::byte, 16> junk{};
         while (uart_.read(junk) != 0) {  // a late reply of an earlier request

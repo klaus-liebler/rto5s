@@ -507,6 +507,95 @@ TEST(Feetech, SyncWriteAndFeedback) {
     EXPECT_EQ(f->current, 5);
 }
 
+/// One STS servo with its memory table: ping, read, write; the EEPROM (below torque_enable) only
+/// while unlocked. `answer_new_id`: the reply to an ID write comes under the new address (some
+/// firmware versions) or under the old one.
+struct ServoMemory {
+    std::array<std::uint8_t, 71> mem{};
+    bool answer_new_id = true;
+    std::deque<std::byte> rx;
+    std::vector<std::vector<std::uint8_t>> packets;
+    ServoMemory() {
+        mem[feetech::id_address] = 1;  // factory default
+        mem[feetech::lock] = 1;
+    }
+    void answer(std::uint8_t id, std::span<const std::uint8_t> params) {
+        std::array<std::uint8_t, feetech::max_packet> r{};
+        const std::size_t n = feetech::packet(r, id, static_cast<feetech::Instruction>(0), params);
+        for (std::size_t i = 0; i < n; ++i) rx.push_back(std::byte{r[i]});
+    }
+    std::size_t write(std::span<const std::byte> d) {
+        std::vector<std::uint8_t> p;
+        for (auto x : d) p.push_back(std::to_integer<std::uint8_t>(x));
+        packets.push_back(p);
+        const std::uint8_t id = p[2];
+        if (id != mem[feetech::id_address]) return d.size();
+        const auto ins = static_cast<feetech::Instruction>(p[4]);
+        if (ins == feetech::Instruction::Ping) {
+            answer(id, {});
+        } else if (ins == feetech::Instruction::Read) {
+            answer(id, std::span(mem).subspan(p[5], p[6]));
+        } else if (ins == feetech::Instruction::Write) {
+            const std::uint8_t address = p[5];
+            for (std::size_t i = 6; i + 1 < p.size(); ++i) {
+                const std::size_t a = address + (i - 6);
+                if (a < feetech::torque_enable && mem[feetech::lock] != 0) continue;  // EEPROM locked
+                mem[a] = p[i];
+            }
+            answer(answer_new_id ? mem[feetech::id_address] : id, {});
+        }
+        return d.size();
+    }
+    std::size_t read(std::span<std::byte> out) {
+        std::size_t n = 0;
+        while (n < out.size() && !rx.empty()) {
+            out[n++] = rx.front();
+            rx.pop_front();
+        }
+        return n;
+    }
+};
+
+TEST(Feetech, WriteAndStoreUnlockTheEeprom) {
+    ServoMemory servo;
+    FeetechBus<ServoMemory, TestClock> bus{servo};
+    ASSERT_TRUE(bus.ping(1));
+    EXPECT_FALSE(bus.ping(2));
+    const std::array<std::uint8_t, 2> goal{0x00, 0x08};
+    ASSERT_TRUE(bus.write(1, feetech::goal_position, goal));
+    EXPECT_EQ(servo.mem[42], 0x00);
+    EXPECT_EQ(servo.mem[43], 0x08);
+    // FF FF 01 05 03 2A 00 08 <checksum>
+    EXPECT_EQ(servo.packets.back(), (std::vector<std::uint8_t>{0xFF, 0xFF, 1, 5, 3, 42, 0x00, 0x08, 0xC4}));
+    const std::array<std::uint8_t, 1> max_temp{80};
+    ASSERT_TRUE(bus.write(1, 13, max_temp)) << "the servo answers even though the EEPROM is locked";
+    EXPECT_EQ(servo.mem[13], 0);
+    ASSERT_TRUE(bus.store(1, 13, max_temp));
+    EXPECT_EQ(servo.mem[13], 80);
+    EXPECT_EQ(servo.mem[feetech::lock], 1) << "locked again";
+    std::array<std::uint8_t, 2> back{};
+    ASSERT_TRUE(bus.read(1, 42, back));
+    EXPECT_EQ(back[1], 0x08);
+}
+
+TEST(Feetech, SetIdWhicheverAddressAnswers) {
+    for (const bool answer_new_id : {true, false}) {
+        ServoMemory servo;
+        servo.answer_new_id = answer_new_id;
+        FeetechBus<ServoMemory, TestClock> bus{servo};
+        ASSERT_TRUE(bus.set_id(1, 14)) << answer_new_id;
+        EXPECT_EQ(servo.mem[feetech::id_address], 14);
+        EXPECT_EQ(servo.mem[feetech::lock], 1) << "locked under the new address";
+        EXPECT_FALSE(bus.ping(1));
+        EXPECT_TRUE(bus.ping(14));
+    }
+    ServoMemory servo;
+    FeetechBus<ServoMemory, TestClock> bus{servo};
+    EXPECT_FALSE(bus.set_id(2, 14)) << "no servo 2";
+    EXPECT_FALSE(bus.set_id(1, feetech::broadcast));
+    EXPECT_EQ(servo.mem[feetech::id_address], 1);
+}
+
 // ---- WS2812 ----------------------------------------------------------------------------------
 
 TEST(Ws2812, GrbBitsMsbFirstAndResetSlot) {
