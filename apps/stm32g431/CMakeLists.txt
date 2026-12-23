@@ -1,6 +1,6 @@
 # STM32G431 examples (RTOS_CHIP = stm32g431, preset arm-g431): the kernel self-test on the bare
 # chip and the compile check of all its drivers. Boards come with the products.
-rtos_add_firmware(g431_selftest SOURCES ../selftest/main.cpp ../selftest/stm32g431/target.cpp
+rtos_add_firmware(g431_selftest SOURCES ../selftest/main.cpp ../selftest/cortex_m_faults.cpp ../selftest/stm32g431/target.cpp
                   LIBRARIES rtos_stm32g431)
 target_include_directories(g431_selftest PRIVATE ../selftest ../selftest/stm32g431)
 

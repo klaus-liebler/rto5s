@@ -30,6 +30,14 @@ MEMORY
 _min_msp_size = 2K;
 _estack = ORIGIN(DTCM) + LENGTH(DTCM);
 
+/* The fault handlers an application does not define: rtos_port_fault, which writes the fault
+   record (cortex_m/fault_record.hpp), or Default_Handler if the program has none. */
+PROVIDE(rtos_port_fault = Default_Handler);
+PROVIDE(HardFault_Handler = rtos_port_fault);
+PROVIDE(MemManage_Handler = rtos_port_fault);
+PROVIDE(BusFault_Handler = rtos_port_fault);
+PROVIDE(UsageFault_Handler = rtos_port_fault);
+
 SECTIONS
 {
   /* no external RAM here: RTOS_EXT_RAM objects (rtos/ext_ram.hpp) must not link (ld reports a
@@ -110,6 +118,17 @@ SECTIONS
     . = ALIGN(32);
     __sdmmc_end = .;
   } > RAM_SDMMC
+
+  /* Not cleared at start-up: what a program keeps over a reset (the fault record). In the
+   * DTCM: not cached, so nothing is lost in a dirty cache line. */
+  .noinit (NOLOAD) :
+  {
+    . = ALIGN(8);
+    *(.noinit .noinit.*)
+    . = ALIGN(8);
+  } > DTCM AT > DTCM
+  /* Lower end of the main stack's room (MSPLIM on the Cortex-M33). */
+  _msp_limit = ADDR(.noinit) + SIZEOF(.noinit);
 
   /* The main stack's room in the DTCM (nothing else is placed there yet). */
   .msp_stack (NOLOAD) :

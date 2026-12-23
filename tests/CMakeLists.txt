@@ -23,6 +23,7 @@ add_executable(rtos_tests
     serial_frame_test.cpp
     profile_stepper_test.cpp
     timer_stepper_test.cpp
+    cortex_m_port_test.cpp
     port_config_test.cpp
     port_config_g4_test.cpp
     port_config_h7_test.cpp
@@ -101,6 +102,7 @@ target_link_libraries(rtos_tests PRIVATE rtos_kernel rtos_tls rtos_wifi rtos_opc
 target_include_directories(rtos_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                            ${PROJECT_SOURCE_DIR}/port/cortex_m/include ${PROJECT_SOURCE_DIR}/port/stm32/include ${PROJECT_SOURCE_DIR}/port/dwc2/include
                            ${PROJECT_SOURCE_DIR}/port/stm32h563/include ${PROJECT_SOURCE_DIR}/port/cortex_m33/include
+                           ${PROJECT_SOURCE_DIR}/port/cortex_m4/include
                            ${PROJECT_SOURCE_DIR}/port/stm32g431/include ${PROJECT_SOURCE_DIR}/port/stm32h743/include
                            ${PROJECT_SOURCE_DIR}/port/cortex_m7/include ${PROJECT_SOURCE_DIR}/port/stm32f103/include
                           ${PROJECT_SOURCE_DIR}/port/stm32f407/include ${PROJECT_SOURCE_DIR}/port/esp32s3/include

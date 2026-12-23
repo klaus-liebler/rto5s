@@ -52,7 +52,7 @@ template <std::size_t NotifySlots>
 struct ThreadControlBlock {
     // ---- context (accessed by the port's switch code) -----------------------------
     void* sp = nullptr;              ///< Saved process stack pointer.
-    std::uintptr_t stack_limit = 0;  ///< Lowest valid stack address (Cortex-M33: PSPLIM).
+    std::uintptr_t stack_limit = 0;  ///< Lowest valid stack address (Cortex-M33: PSPLIM; M4/M7: the end of the MPU guard).
 
     // ---- scheduling ----------------------------------------------------------------
     Link<ThreadControlBlock> sched_link{this};  ///< Ready queue membership.

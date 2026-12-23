@@ -90,6 +90,12 @@ inline constexpr unsigned nvic_priority_bits = 4;
 /// Cortex-M: interrupts with a priority value below this are never masked by the kernel (they
 /// must not call the kernel); those from it on may (BASEPRI).
 inline constexpr unsigned kernel_interrupt_priority = 5;
+/// Cortex-M: the hardware stops a stack overflow. M4/M7: an MPU region at the end of the running
+/// thread's stack (up to 64 bytes of each stack); M33: MSPLIM for the interrupt stack (the threads'
+/// PSPLIM is always set). No effect on a core without either (Cortex-M3 of the STM32F1).
+inline constexpr bool stack_guard = true;
+/// Cortex-M: a fault leaves a record for the next start (rtos/port/cortex_m/fault_record.hpp).
+inline constexpr bool fault_record = true;
 }  // namespace port
 
 namespace net {
@@ -265,6 +271,8 @@ namespace port {
 namespace c = rto5s_config::port;
 inline constexpr unsigned nvic_priority_bits = c::nvic_priority_bits;
 inline constexpr unsigned kernel_interrupt_priority = c::kernel_interrupt_priority;
+inline constexpr bool stack_guard = c::stack_guard;
+inline constexpr bool fault_record = c::fault_record;
 static_assert(nvic_priority_bits >= 2 && nvic_priority_bits <= 8, "rto5s_config::port::nvic_priority_bits: 2..8");
 static_assert(kernel_interrupt_priority >= 1 && kernel_interrupt_priority < (1u << nvic_priority_bits),
               "rto5s_config::port::kernel_interrupt_priority: 1 .. 2^nvic_priority_bits - 1");

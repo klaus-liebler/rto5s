@@ -80,11 +80,11 @@ What the threads demonstrate:
 
 ## `fcu_selftest`: the kernel on the real mechanisms
 
-The host tests run the kernel on a mock port. The self-test checks what a mock cannot: real PendSV context switches, lazy FPU stacking, interrupts above and below the kernel's BASEPRI mask, SysTick timing, the PSPLIM stack limit and the DWT cycle counter. It runs on the board and in both emulators and ends with exactly one line:
+The host tests run the kernel on a mock port. The self-test checks what a mock cannot: real PendSV context switches, lazy FPU stacking, interrupts above and below the kernel's BASEPRI mask, SysTick timing, the stack limit (PSPLIM, MSPLIM or the MPU guard), the fault record and the DWT cycle counter. It runs on the board and in both emulators and ends (after a restart of its own, which tests the fault record) with exactly one line:
 
 ```
 SELFTEST RESULT: PASS (n/n)
-SELFTEST RESULT: PASS (n/n, 1 unsupported)       # Renode: no PSPLIM enforcement
+SELFTEST RESULT: PASS (n/n, 2 unsupported)       # Renode: no PSPLIM and MSPLIM enforcement
 ```
 
 Cases: priority preemption, preemption threshold, FPU context, ISR notify, sleep, timeout, round robin, semaphore from ISR, queue from ISR, pool free from a zero-latency ISR, stack limit, cycle counter. Fault handlers print the fault and end the test. When you port rto5s to a new board, this firmware is the first thing to bring up: if it passes, the CPU port and clock tree are right.

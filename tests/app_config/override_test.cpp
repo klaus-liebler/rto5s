@@ -27,6 +27,7 @@ TEST(AppConfig, ApplicationValuesReplaceTheDefaults) {
     static_assert(rtos::config::kernel::max_threads == 6);
     static_assert(!rtos::config::kernel::run_statistics);
     static_assert(rtos::config::port::kernel_interrupt_priority == 3);
+    static_assert(!rtos::config::port::stack_guard);
     static_assert(rtos::config::wifi::power_save == rtos::wifi::PowerSave::max_modem);
     static_assert(rtos::config::wifi::listen_interval == 5);
     static_assert(rtos::config::spi::dma_min_bytes == 32);
@@ -44,6 +45,7 @@ TEST(AppConfig, ValuesLeftOutKeepTheirDefaults) {
     static_assert(rtos::config::net::dhcp_retry_initial_ms == d::net::dhcp_retry_initial_ms);
     static_assert(rtos::config::kernel::notify_slots == d::kernel::notify_slots);
     static_assert(rtos::config::port::nvic_priority_bits == d::port::nvic_priority_bits);
+    static_assert(rtos::config::port::fault_record == d::port::fault_record);
     static_assert(rtos::config::wifi::power_save_awake_ms == d::wifi::power_save_awake_ms);
     static_assert(rtos::config::w5500::rx_burst == d::w5500::rx_burst);
     static_assert(rtos::config::onewire::uart_reset_baud == d::onewire::uart_reset_baud);

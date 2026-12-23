@@ -88,6 +88,7 @@
 #include "register_map_bacnet.hpp"
 #include "register_map_opcua.hpp"
 #include "board/chip.hpp"
+#include "rtos/port/cortex_m/fault_record.hpp"
 #include "rtos/rtos.hpp"
 #include "rtos/time.hpp"
 
@@ -945,6 +946,23 @@ void net_main(void*) {
 
 }  // namespace
 
+/// What ended the last run, if it was a fault (docs/kernel.md "After a fault"): into the log, where
+/// the web app, the SSH terminal and the console see it, and forgotten.
+void report_last_fault() noexcept {
+    namespace cm = rtos::port::cortex_m;
+    if (const auto fault = cm::last_fault()) {
+        const char* what = !fault->stack_overflow()  ? (fault->in_interrupt() ? "fault in an interrupt" : "fault")
+                           : fault->interrupt_stack() ? "overflow of the interrupt stack"
+                                                      : "stack overflow";
+        RTOS_LOG_ERROR("last run: %s, thread %s", what, fault->thread.data());
+        RTOS_LOG_ERROR("exc %u pc %08x lr %08x sp %08x", unsigned(fault->exception), unsigned(fault->pc),
+                       unsigned(fault->lr), unsigned(fault->sp));
+        RTOS_LOG_ERROR("cfsr %08x hfsr %08x mmfar %08x bfar %08x", unsigned(fault->cfsr), unsigned(fault->hfsr),
+                       unsigned(fault->mmfar), unsigned(fault->bfar));
+        cm::clear_last_fault();
+    }
+}
+
 extern "C" void ETH_IRQHandler() noexcept {
     if (ethernet.irq()) {
         kernel.notify_from_isr(net_tcb, slot_wake, 1, rtos::NotifyAction::SetBits);
@@ -958,6 +976,7 @@ int main() {
     board::print(" / Factory Control Unit\n");
     rtos::log::set_sink(journal.sink([]() noexcept { return kernel.now(); }));
     RTOS_LOG_INFO("rto5s net - %s / Factory Control Unit", board::mcu_name.data());
+    report_last_fault();
     board::CycleCounter::enable();
     Port::configure(board::sysclk_hz, 1000);
     std::ranges::fill(net_stack, stack_paint);

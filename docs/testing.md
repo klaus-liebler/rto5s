@@ -76,7 +76,7 @@ The platform is [emulation/renode/fcu.repl](../emulation/renode/fcu.repl) (on to
 python emulation/run.py renode build/arm/apps/fcu_selftest.elf --allow-unsupported "stack limit"
 python emulation/run.py renode build/arm/apps/fcu_demo.elf --interactive
 python emulation/run.py renode build/arm-g431/apps/stm32g431/g431_selftest.elf --platform stm32g431
-python emulation/run.py renode build/arm-h743/apps/stm32h743/h743_selftest.elf --platform stm32h743
+python emulation/run.py renode build/arm-h743/apps/stm32h743/h743_selftest.elf --platform stm32h743 --allow-unsupported "stack guard"
 python emulation/run.py renode build/arm-f103/apps/stm32f103/f103_selftest.elf --platform stm32f103
 ```
 
@@ -86,7 +86,9 @@ With the GUI: start `renode`, then `$bin=@build/arm/apps/fcu_demo.elf; include @
 
 An emulator gap is fixed in the emulator model where possible. Otherwise the self-test reports the feature as `UNSUPPORTED`, and the runner allows exactly that feature for that emulator (`--allow-unsupported`). Tests are never weakened.
 
-- Renode does not enforce PSPLIM. A thread stack overflow there corrupts memory silently, and stack painting misses frames that are not written densely. Size stacks from the frames.
+- Renode does not enforce PSPLIM. A thread stack overflow there corrupts memory silently, and stack painting misses frames that are not written densely. Size stacks from the frames. It does not enforce MSPLIM either; the STM32H563 self-test allows both as `stack limit`.
+- Renode's Cortex-M7 ignores the 32-byte stack guard where a lower-numbered MPU region covers the same page, as `configure_mpu()`'s AXI SRAM region does; with that region switched off it enforces the guard, and so does its Cortex-M4. The STM32H743 self-test allows `stack guard` there; QEMU enforces it, and `h743_selftest_qemu` runs the test in full.
+- The self-test overflows a stack on purpose at its end, resets the chip and checks the fault record in the second run, so its console output appears twice. The Renode scripts therefore load the image once, outside `macro reset`: loading it again would clear `.noinit`.
 - Neither emulator models the STM32H5 `USB_DRD_FS` controller: the driver is tested on the host against a register simulation ([usb_drd_fs_test.cpp](../tests/usb_drd_fs_test.cpp)). The STM32H743's USB2_OTG_FS has a host simulation too ([usb_otg_fs_test.cpp](../tests/usb_otg_fs_test.cpp)) and the own Renode model above; both model the core after ST's header and HAL, not the silicon.
 - The flash interface is an own model, [STM32H5_FLASH.cs](../emulation/renode/STM32H5_FLASH.cs) (unlock keys, sector erase). The CPU programs by writing to flash memory, and Renode accepts such writes even without PG and more than once per erase. The "program once" rule is checked by the host tests' NOR simulation instead.
 - Renode's own STM32 SDMMC model moves data only through the FIFO (no IDMA), and its SD card answers CMD8 with the card status instead of R7. The platform therefore uses an own model, [STM32H5_SDMMC.cs](../emulation/renode/STM32H5_SDMMC.cs) (compiled by `fcu.resc`): SDMMC v2 with IDMA and an SD card that follows the Simplified Specification (states, R7 echo, SDHC/SDSC addressing, CSD 2.0/1.0, a programming phase after writes). QEMU has no SDMMC.

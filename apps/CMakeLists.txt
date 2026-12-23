@@ -1,5 +1,5 @@
 rtos_add_firmware(fcu_demo SOURCES demo/main.cpp LIBRARIES rtos_board_fcu)
-rtos_add_firmware(fcu_selftest SOURCES selftest/main.cpp selftest/fcu/target.cpp LIBRARIES rtos_board_fcu)
+rtos_add_firmware(fcu_selftest SOURCES selftest/main.cpp selftest/cortex_m_faults.cpp selftest/fcu/target.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(fcu_selftest PRIVATE selftest selftest/fcu)
 rtos_add_firmware(fcu_bench SOURCES bench/main.cpp LIBRARIES rtos_board_fcu rtos_tls)
 # login cost: PBKDF2 cycles per iteration (docs/security.md), run with emulation/run.py --result "AUTHBENCH RESULT"

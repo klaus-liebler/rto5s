@@ -95,6 +95,14 @@ Compare the names with the table below.
 |---|---|---|
 | `nvic_priority_bits` | 4 | priority bits of the NVIC (STM32H5, G4, H7, F1, F4: 4) |
 | `kernel_interrupt_priority` | 5 | ISRs with a priority value below it are never masked by the kernel and must not call it |
+| `stack_guard` | true | the hardware stops a stack overflow: Cortex-M4/M7 an MPU region at the end of the running thread's stack (up to 64 bytes of each stack), Cortex-M33 MSPLIM for the interrupt stack (the threads' PSPLIM is always set); no effect on the Cortex-M3 of the STM32F1 ([kernel](kernel.md#stack-overflow)) |
+| `fault_record` | true | a fault leaves a record for the next start ([kernel](kernel.md#after-a-fault)) |
+
+Both switched off, the image is the same, byte for byte, as before they existed (compared for 22
+firmware images on the STM32H563, H743 and F103). Switched on, both together take 570 to 990 bytes of
+flash and 72 to 80 bytes of RAM, plus the guard in each stack on the M4/M7; `stack_guard` adds five
+instructions to a context switch on the M4/M7 (counted in the disassembly, not measured) and none on
+the M33.
 
 ### `rto5s_config::net`
 

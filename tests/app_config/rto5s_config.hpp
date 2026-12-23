@@ -11,6 +11,7 @@ inline constexpr bool run_statistics = false;
 
 namespace rto5s_config::port {
 inline constexpr unsigned kernel_interrupt_priority = 3;
+inline constexpr bool stack_guard = false;
 }
 
 namespace rto5s_config::net {

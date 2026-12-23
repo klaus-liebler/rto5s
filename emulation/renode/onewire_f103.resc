@@ -13,9 +13,11 @@ machine LoadPlatformDescription $ORIGIN/stm32f103.repl
 sysbus Unregister sysbus.usart2
 machine LoadPlatformDescription $ORIGIN/onewire_f103.repl
 
+# The image is loaded once, as a programmer writes it. A reset loads nothing: LoadELF would also
+# zero .noinit, which the chip's SRAM keeps over a reset (the fault record).
+sysbus LoadELF $bin
 macro reset
 """
-    sysbus LoadELF $bin
     cpu VectorTableOffset 0x08000000
 """
 runMacro $reset

@@ -277,8 +277,9 @@ public:
         if (yield_requested_) [[unlikely]] {
             rotate_yielded(*prev);  // out of line: keeps the common switch path short
         }
-        // Software stack check complementing the hardware PSPLIM check (the register
-        // spill done by the switch code itself is not covered by PSPLIM).
+        // Software stack check complementing the hardware's: PSPLIM does not cover the register
+        // spill done by the switch code itself, and a large stack frame can jump over the MPU guard
+        // of the ARMv7-M ports (stack_limit is the end of that guard).
         contract_assert(reinterpret_cast<std::uintptr_t>(sp) >= prev->stack_limit);
 
         if (wake_requests_pending() || deferred_.load(std::memory_order_relaxed) != nullptr) {
@@ -739,6 +740,9 @@ private:
         t.slice_left = p.time_slice;
         // PSPLIM requires 8-byte alignment; round the stack bottom up.
         t.stack_limit = (reinterpret_cast<std::uintptr_t>(p.stack.data()) + 7u) & ~std::uintptr_t{7u};
+        if constexpr (StackGuardingPort<Port>) {
+            t.stack_limit = Port::stack_limit(t.stack_limit);  // the guard's part of the stack is not usable
+        }
         t.sp = Port::init_stack(p.stack, &thread_trampoline, this, &t);
         contract_assert(t.sp != nullptr);
 

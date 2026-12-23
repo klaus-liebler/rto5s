@@ -20,9 +20,11 @@ machine LoadPlatformDescription $ORIGIN/fcu.repl
 # I2C1 as a target (slave) on I2C4's bus: apps/i2c (EEPROM emulation at I2C1's own address)
 sysbus.i2c4 ConnectTarget sysbus.i2c1
 
+# The image is loaded once, as a programmer writes it. A reset loads nothing: LoadELF would also
+# zero .noinit, which the chip's SRAM keeps over a reset (the fault record).
+sysbus LoadELF $bin
 macro reset
 """
-    sysbus LoadELF $bin
     cpu VectorTableOffset 0x08000000
 """
 runMacro $reset

@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "rtos/rtos.hpp"
@@ -50,6 +51,14 @@ void spare_irq(unsigned index) noexcept;
 
 /// The target's own tests, run after the kernel tests (target.cpp).
 void target_tests();
+
+/// Cortex-M (cortex_m_faults.cpp): stack protection and fault record, the last of the target's tests -
+/// in the first run it ends with a restart, the second run reports the result.
+void fault_tests();
+/// Spare interrupt 0 asks first: true if it ran for the test of the interrupt stack's limit.
+bool fault_test_interrupt() noexcept;
+/// The stack of a test thread that ended (1024 bytes), for a test that needs one more.
+std::span<std::byte> finished_stack() noexcept;
 
 }  // namespace selftest
 

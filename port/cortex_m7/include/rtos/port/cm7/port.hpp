@@ -5,8 +5,9 @@
 // The M7 runs the ARMv7-M port of the Cortex-M4 unchanged (cm4/port.hpp, cortex_m4/src/port.cpp):
 // the same exception model, BASEPRI kernel lock, PendSV context switch and lazy FPU stacking.
 // The double-precision FPU does not change the frame: d0-d15 are s0-s31, the context switch
-// saves s16-s31 (= d8-d15) as on the M4. No stack limit register (ARMv7-M): the kernel's
-// stack check at every context switch, as on the M4.
+// saves s16-s31 (= d8-d15) as on the M4. No stack limit register (ARMv7-M): the MPU guard
+// of cm4/stack_guard.hpp, here in region 15 (the STM32H7's core has 16), above the static map of
+// stm32h7/mpu.hpp.
 //
 // ARM erratum 837070 (a BASEPRI raise takes effect one instruction late) affects Cortex-M7
 // r0p0/r0p1 only; the STM32H743 has r1p1 (ST's stm32h743xx.h, __CM7_REV 0x0101), so the
@@ -25,7 +26,7 @@ using namespace cortex_m;
 using Core = cm4::Core;
 inline constexpr std::uint32_t kernel_basepri = cm4::kernel_basepri;
 inline constexpr std::uint32_t lowest_priority = cm4::lowest_priority;
-using Cm7Port = cm4::Cm4Port;
+using Cm7Port = cm4::Armv7mPort<15>;
 
 static_assert(rtos::CpuPort<Cm7Port>);
 

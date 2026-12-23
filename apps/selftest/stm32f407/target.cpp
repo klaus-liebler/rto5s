@@ -56,16 +56,11 @@ void flush() noexcept { Console::flush(); }
 
 }  // namespace target
 
-void selftest::target_tests() {}
+void selftest::target_tests() { fault_tests(); }
 
 extern "C" {
 void TIM2_IRQHandler() noexcept { selftest::spare_irq(0); }
 void TIM3_IRQHandler() noexcept { selftest::spare_irq(1); }
 void TIM4_IRQHandler() noexcept { selftest::spare_irq(2); }
 void TIM5_IRQHandler() noexcept { selftest::spare_irq(3); }
-
-void UsageFault_Handler() noexcept { selftest::fatal("UsageFault"); }
-void HardFault_Handler() noexcept { selftest::fatal("HardFault"); }
-void MemManage_Handler() noexcept { selftest::fatal("MemManage"); }
-void BusFault_Handler() noexcept { selftest::fatal("BusFault"); }
 }

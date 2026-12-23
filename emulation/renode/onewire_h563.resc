@@ -20,9 +20,11 @@ include $ORIGIN/PulseGenerator.cs
 machine LoadPlatformDescription $ORIGIN/fcu.repl
 machine LoadPlatformDescription $ORIGIN/onewire_h563.repl
 
+# The image is loaded once, as a programmer writes it. A reset loads nothing: LoadELF would also
+# zero .noinit, which the chip's SRAM keeps over a reset (the fault record).
+sysbus LoadELF $bin
 macro reset
 """
-    sysbus LoadELF $bin
     cpu VectorTableOffset 0x08000000
 """
 runMacro $reset

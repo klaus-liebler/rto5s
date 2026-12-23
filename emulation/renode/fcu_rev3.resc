@@ -25,9 +25,11 @@ include $ORIGIN/CH224Q.cs
 machine LoadPlatformDescription $ORIGIN/fcu_rev3.repl
 
 
+# The image is loaded once, as a programmer writes it. A reset loads nothing: LoadELF would also
+# zero .noinit, which the chip's SRAM keeps over a reset (the fault record).
+sysbus LoadELF $bin
 macro reset
 """
-    sysbus LoadELF $bin
     cpu VectorTableOffset 0x08000000
     # the plant at rest: light barriers 1/2 free (NPN, high), the eFuse's power good (PA10, active
     # high), the pressure sensor at 1/4 of the range (ADC1 INP18, 16 bit), the CPU at 35 degrees

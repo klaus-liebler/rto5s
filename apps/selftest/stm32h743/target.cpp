@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Self-test, the STM32H743's part: kernel binding, clock, caches and console, interrupt vectors,
-// fault handlers, and the D2 SRAM clocks of the start-up. The Cortex-M7 has no stack limit
-// register; the chip drivers are covered by the host tests and drivers_check.
+// and the D2 SRAM clocks of the start-up. The chip drivers are covered by the host tests and drivers_check.
 #include <array>
 #include <cstdint>
 
@@ -85,16 +84,14 @@ void test_d2_sram_clocks() {
 
 }  // namespace
 
-void selftest::target_tests() { test_d2_sram_clocks(); }
+void selftest::target_tests() {
+    test_d2_sram_clocks();
+    fault_tests();
+}
 
 extern "C" {
 void TIM2_IRQHandler() noexcept { selftest::spare_irq(0); }
 void TIM3_IRQHandler() noexcept { selftest::spare_irq(1); }
 void TIM4_IRQHandler() noexcept { selftest::spare_irq(2); }
 void TIM7_IRQHandler() noexcept { selftest::spare_irq(3); }
-
-void UsageFault_Handler() noexcept { selftest::fatal("UsageFault"); }
-void HardFault_Handler() noexcept { selftest::fatal("HardFault"); }
-void MemManage_Handler() noexcept { selftest::fatal("MemManage"); }
-void BusFault_Handler() noexcept { selftest::fatal("BusFault"); }
 }

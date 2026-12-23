@@ -122,7 +122,7 @@ test tool, the Modbus Organization's conformance test: all of them for members o
 - EtherCAT: no independent master yet (SOEM or IgH are the free candidates).
 - Modbus: no independent client or conformance suite.
 - USB Power Delivery: only against a simulated source; neither emulator models the UCPD.
-- The F407 has no QEMU machine; Renode does not enforce PSPLIM.
+- The F407 has no QEMU machine; Renode does not enforce PSPLIM and MSPLIM, nor the stack guard on the Cortex-M7.
 
 ## Material for the AALE 2027 paper
 

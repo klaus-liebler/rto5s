@@ -46,6 +46,9 @@ CORE = [
 # Cortex-M3/M4/M7: no SecureFault (ARMv7-M exception 7 is reserved).
 CORE_M4 = [name if name != "SecureFault_Handler" else None for name in CORE]
 STRONG = {"Reset_Handler", "SVC_Handler", "PendSV_Handler", "SysTick_Handler"}
+# The application's, or the linker script's PROVIDE: the fault record's handler or Default_Handler.
+# (A weak alias here would be bound to Default_Handler by the assembler already.)
+FAULTS = {"HardFault_Handler", "MemManage_Handler", "BusFault_Handler", "UsageFault_Handler"}
 
 
 def svd_names(path):
@@ -87,14 +90,17 @@ def main() -> None:
         "//",
         "// Every handler except the kernel's and Reset_Handler is a weak alias of",
         "// Default_Handler; define an extern \"C\" function with the same name to install it.",
+        "// The four fault handlers are resolved by the linker script (PROVIDE): the application's, else",
+        "// rtos_port_fault (cortex_m/fault_record.hpp), else Default_Handler.",
         "#include <array>",
         "#include <cstdint>",
         "",
         'extern "C" {',
         "extern std::uint32_t _estack;",
         "",
-        "/// Unhandled exception or interrupt: stop in the debugger.",
-        "void Default_Handler() noexcept {",
+        "/// Unhandled exception or interrupt: stop in the debugger. (externally_visible: the linker script",
+        "/// refers to it, which link-time optimisation does not see.)",
+        "[[gnu::externally_visible]] void Default_Handler() noexcept {",
         '    __asm volatile("bkpt #0");',
         "    for (;;) {",
         "    }",
@@ -104,7 +110,7 @@ def main() -> None:
     for name in core:
         if name is None:
             continue
-        if name in STRONG:
+        if name in STRONG or name in FAULTS:
             o.append(f"void {name}() noexcept;")
         else:
             o.append(f'void {name}() noexcept __attribute__((weak, alias("Default_Handler")));')

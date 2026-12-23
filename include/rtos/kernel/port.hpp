@@ -77,4 +77,12 @@ concept SingleCorePort = requires {
     requires P::single_core;
 };
 
+/// Optional: the port keeps a hardware guard at the lower end of the running thread's stack
+/// (ARMv7-M: an MPU region). `stack_limit(bottom)` is the lowest address the thread may use then;
+/// the kernel stores it as the thread's limit and checks the saved stack pointer against it.
+template <class P>
+concept StackGuardingPort = requires(std::uintptr_t bottom) {
+    { P::stack_limit(bottom) } noexcept -> std::same_as<std::uintptr_t>;
+};
+
 }  // namespace rtos

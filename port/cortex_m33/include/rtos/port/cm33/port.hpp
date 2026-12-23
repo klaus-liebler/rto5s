@@ -7,6 +7,8 @@
 // What ARMv8-M adds:
 // * Threads run on PSP with PSPLIM = bottom of their stack: hardware stack
 //   overflow detection (UsageFault STKOF) at no run-time cost.
+// * The interrupt stack has its limit too: MSPLIM = the linker script's _msp_limit
+//   (rto5s_config::port::stack_guard), set once at start.
 // * Security state agnostic: the EXC_RETURN value for new threads is derived at
 //   run time from the start-up SVC, so the same binary works in Secure or
 //   Non-secure state (TrustZone enabled or not).
@@ -21,6 +23,7 @@
 #include "rtos/port/cm33/cycle_counter.hpp"
 #include "rtos/port/cm33/registers.hpp"
 #include "rtos/port/cortex_m/core.hpp"
+#include "rtos/port/cortex_m/fault_record.hpp"
 
 
 extern "C" {
@@ -41,7 +44,12 @@ struct Cm33Port : Core {
     /// + s16-s31 64 B = 204 B worst case per switch, plus margin for the entry call.
     static constexpr std::size_t min_stack_bytes = 256;
 
-    static void start_first_thread(void* sp, std::uintptr_t limit) noexcept { rtos_port_start_first_thread(sp, limit); }
+    static void start_first_thread(void* sp, std::uintptr_t limit) noexcept {
+        if constexpr (config::port::stack_guard) {
+            __asm volatile("msr msplim, %0" ::"r"(&_msp_limit));
+        }
+        rtos_port_start_first_thread(sp, limit);
+    }
 };
 
 static_assert(rtos::CpuPort<Cm33Port>);
@@ -54,7 +62,9 @@ static_assert(rtos::CpuPort<Cm33Port>);
 /// rtos_port_switch is called from the PendSV assembly; it returns the next thread's
 /// PSP in r0 and its PSPLIM in r1 (AAPCS: 64-bit result in r0:r1).
 #define RTOS_CM33_BIND_KERNEL(kernel_object)                                                      \
+    RTOS_CORTEX_M_BIND_FAULT_RECORD(kernel_object)                                                \
     extern "C" [[gnu::used]] std::uint64_t rtos_port_switch(void* sp) noexcept {                  \
+        RTOS_CORTEX_M_KEEP_FAULT_RECORD()                                                         \
         auto& next = (kernel_object).switch_context(sp);                                          \
         return (static_cast<std::uint64_t>(next.stack_limit) << 32) |                             \
                static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(next.sp));             \

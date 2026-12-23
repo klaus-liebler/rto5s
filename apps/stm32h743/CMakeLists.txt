@@ -1,6 +1,6 @@
 # STM32H743 examples (RTOS_CHIP = stm32h743, preset arm-h743): the kernel self-test on the bare
 # chip, the compile check of all its drivers and fcu_net on the FCU revision 3 board.
-rtos_add_firmware(h743_selftest SOURCES ../selftest/main.cpp ../selftest/stm32h743/target.cpp
+rtos_add_firmware(h743_selftest SOURCES ../selftest/main.cpp ../selftest/cortex_m_faults.cpp ../selftest/stm32h743/target.cpp
                   LIBRARIES rtos_stm32h743)
 target_include_directories(h743_selftest PRIVATE ../selftest ../selftest/stm32h743)
 
@@ -70,7 +70,10 @@ if(EXISTS "${RTOS_RENODE}")
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_hwtest> --platform fcu_rev3
                      --exe ${RTOS_RENODE} --result "HWTEST RESULT" --allow-unsupported cache --allow-unsupported ecat.esc)
     set_tests_properties(hwtest_renode PROPERTIES TIMEOUT 120)
+    # Renode's Cortex-M7 ignores the stack guard's 32-byte region where a lower-numbered region covers
+    # the same page (configure_mpu()'s AXI SRAM; without that region it enforces the guard). QEMU does
+    # enforce it: h743_selftest_qemu runs the test in full.
     add_test(NAME h743_selftest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:h743_selftest> --platform stm32h743
-                     --exe ${RTOS_RENODE})
+                     --exe ${RTOS_RENODE} --allow-unsupported "stack guard")
 endif()

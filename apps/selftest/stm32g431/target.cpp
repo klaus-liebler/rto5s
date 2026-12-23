@@ -125,16 +125,14 @@ void test_sampling_chain() {
 }
 }  // namespace
 
-void selftest::target_tests() { test_sampling_chain(); }
+void selftest::target_tests() {
+    test_sampling_chain();
+    fault_tests();
+}
 
 extern "C" {
 void TIM2_IRQHandler() noexcept { selftest::spare_irq(0); }
 void TIM3_IRQHandler() noexcept { selftest::spare_irq(1); }
 void TIM4_IRQHandler() noexcept { selftest::spare_irq(2); }
 void TIM7_IRQHandler() noexcept { selftest::spare_irq(3); }
-
-void UsageFault_Handler() noexcept { selftest::fatal("UsageFault"); }
-void HardFault_Handler() noexcept { selftest::fatal("HardFault"); }
-void MemManage_Handler() noexcept { selftest::fatal("MemManage"); }
-void BusFault_Handler() noexcept { selftest::fatal("BusFault"); }
 }

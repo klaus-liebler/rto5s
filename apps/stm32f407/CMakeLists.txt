@@ -1,6 +1,6 @@
 # STM32F407 examples (RTOS_CHIP = stm32f407, preset arm-f407): the kernel self-test on the bare
 # chip and the compile check of all its drivers. Boards come with the products.
-rtos_add_firmware(f407_selftest SOURCES ../selftest/main.cpp ../selftest/stm32f407/target.cpp
+rtos_add_firmware(f407_selftest SOURCES ../selftest/main.cpp ../selftest/cortex_m_faults.cpp ../selftest/stm32f407/target.cpp
                   LIBRARIES rtos_stm32f407)
 target_include_directories(f407_selftest PRIVATE ../selftest ../selftest/stm32f407)
 

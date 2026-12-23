@@ -3,14 +3,17 @@
 //
 // Every handler except the kernel's and Reset_Handler is a weak alias of
 // Default_Handler; define an extern "C" function with the same name to install it.
+// The four fault handlers are resolved by the linker script (PROVIDE): the application's, else
+// rtos_port_fault (cortex_m/fault_record.hpp), else Default_Handler.
 #include <array>
 #include <cstdint>
 
 extern "C" {
 extern std::uint32_t _estack;
 
-/// Unhandled exception or interrupt: stop in the debugger.
-void Default_Handler() noexcept {
+/// Unhandled exception or interrupt: stop in the debugger. (externally_visible: the linker script
+/// refers to it, which link-time optimisation does not see.)
+[[gnu::externally_visible]] void Default_Handler() noexcept {
     __asm volatile("bkpt #0");
     for (;;) {
     }
@@ -18,10 +21,10 @@ void Default_Handler() noexcept {
 
 void Reset_Handler() noexcept;
 void NMI_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
-void HardFault_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
-void MemManage_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
-void BusFault_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
-void UsageFault_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
+void HardFault_Handler() noexcept;
+void MemManage_Handler() noexcept;
+void BusFault_Handler() noexcept;
+void UsageFault_Handler() noexcept;
 void SVC_Handler() noexcept;
 void DebugMon_Handler() noexcept __attribute__((weak, alias("Default_Handler")));
 void PendSV_Handler() noexcept;

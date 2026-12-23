@@ -18,6 +18,7 @@ TEST(AppConfigDefaults, WithoutApplicationHeaderEveryValueIsTheDefault) {
     static_assert(rtos::config::net::tcp_connections == d::net::tcp_connections);
     static_assert(rtos::config::kernel::max_threads == d::kernel::max_threads);
     static_assert(rtos::config::port::kernel_interrupt_priority == d::port::kernel_interrupt_priority);
+    static_assert(rtos::config::port::stack_guard && rtos::config::port::fault_record);
     static_assert(rtos::DefaultConfig::max_threads == d::kernel::max_threads);
     static_assert(rtos::net::DefaultStackConfig::arp_ttl_ms == d::net::arp_ttl_ms);
     static_assert(rtos::wifi::PowerSaveConfig{}.mode == d::wifi::power_save);

@@ -1,6 +1,6 @@
 # STM32F103 examples (RTOS_CHIP = stm32f103, preset arm-f103): the kernel self-test on the bare
 # chip and the compile check of all its drivers. Boards come with the products.
-rtos_add_firmware(f103_selftest SOURCES ../selftest/main.cpp ../selftest/stm32f103/target.cpp
+rtos_add_firmware(f103_selftest SOURCES ../selftest/main.cpp ../selftest/cortex_m_faults.cpp ../selftest/stm32f103/target.cpp
                   LIBRARIES rtos_stm32f103)
 target_include_directories(f103_selftest PRIVATE ../selftest ../selftest/stm32f103)
 

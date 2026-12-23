@@ -10,8 +10,8 @@
 // context switches, FPU lazy stacking, interrupts above the kernel's BASEPRI mask,
 // SysTick timing, the kernel objects driven from interrupts of both classes
 // (kernel-aware and zero-latency), the DWT cycle counter against SysTick (both count
-// SYSCLK cycles). The target adds what only its chip has (selftest.hpp, <target>/target.cpp:
-// on the STM32H563 the PSPLIM hardware stack limit and the DTS temperature sensor).
+// SYSCLK cycles). The target adds what only its chip has (selftest.hpp, <target>/target.cpp), the
+// Cortex-M targets also stack protection and fault record (cortex_m_faults.cpp).
 //
 // A test whose hardware mechanism the platform does not implement (e.g. an
 // emulator without PSPLIM enforcement) is reported as UNSUPPORTED, not as FAIL:
@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <string_view>
 
 #include "rtos/log/log.hpp"
@@ -65,6 +66,8 @@ Kernel::Thread& spawn(const char* name, Kernel::Entry entry, std::uint8_t priori
                                  .time_slice = time_slice});
     return s.tcb;
 }
+
+std::span<std::byte> finished_stack() noexcept { return slots[1].stack; }  // t1's (slot 0: the runner)
 
 void signal_done() { kernel.notify(*runner, slot_done, 0, NotifyAction::Increment); }
 

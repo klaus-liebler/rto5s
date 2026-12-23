@@ -29,6 +29,8 @@ using SHPR3 = Reg<0xE000'ED20>;  // PendSV [23:16], SysTick [31:24]
 using SHCSR = Reg<0xE000'ED24>;  // System handler control and state
 using CFSR = Reg<0xE000'ED28>;   // Configurable fault status (MMFSR|BFSR|UFSR)
 using HFSR = Reg<0xE000'ED2C>;   // HardFault status
+using MMFAR = Reg<0xE000'ED34>;  // MemManage fault address
+using BFAR = Reg<0xE000'ED38>;   // BusFault address
 using CPACR = Reg<0xE000'ED88>;  // Coprocessor access (CP10/CP11 = FPU)
 inline constexpr std::uint32_t icsr_pendsvset = 1u << 28;
 inline constexpr std::uint32_t aircr_vectkey = 0x05FAu << 16;    // write key
