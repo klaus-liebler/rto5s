@@ -45,6 +45,8 @@ from pathlib import Path
 HOST_IP = "192.168.77.1"
 DEVICE_IP = "192.168.77.2"
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import renode_process  # noqa: E402
 RENODE = Path("C:/opt/renode/renode.exe")
 SKIPPED = 77
 
@@ -179,8 +181,7 @@ def start_renode(renode: Path, elf: Path, monitor: int = -1) -> tuple[subprocess
         "connector Connect sysbus.usart3 console",
         "start",
     ])
-    proc = subprocess.Popen([str(renode), "--disable-gui", "--plain", "--port", str(monitor), "-e", commands],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = renode_process.start(renode, commands, monitor)
     deadline = time.monotonic() + 60
     while True:
         try:

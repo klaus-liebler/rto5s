@@ -37,7 +37,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["cortex_m_port", "port_config_f4"], {"arm-f407": "."}),
     "esp32s3": (r"port/(esp32s3|xtensa_lx7)/|apps/esp32s3/|cmake/xtensa-esp32s3|tools/esp_image\.py|tools/ulp_embed\.py|tools/riscv/|tools/gen_esp32s3_(signals|wifi_osi|wifi_regulatory|phy_init_data)\.py|tools/wifi_(frames|trace_diff|phy_trace_check)\.py|emulation/qemu-esp32/|tests/esp32s3_profile/|boards/no_profile/",
                 ["port_config_esp32s3", "esp32s3_wifi_mac"], {"esp32s3": "."}),
-    "emulation": (r"emulation/(run|qemu/|renode/)", [], {preset: "." for preset in CHIPS}),
+    "emulation": (r"emulation/(run|qemu/|renode)", [], {preset: "." for preset in CHIPS}),
     "log": (r"include/rtos/log/", ["log"], {}),
     "audio": (r"(include/rtos|src)/audio/|third_party/minimp3/|tests/audio/", ["audio"], {}),  # MP3 on minimp3
     "update": (r"(include/rtos|src)/update/", ["update"], {}),  # update files, firmware and package slots

@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import renode_process  # noqa: E402
 DEFAULT_QEMU = Path("C:/opt/qemu-stm32h5/qemu-system-arm.exe")
 DEFAULT_RENODE = Path("C:/opt/renode/renode.exe")
 # the self-test's "[selftest] UNSUPPORTED <name>", the hardware test's "HWTEST CASE <id> UNSUPPORTED <why>"
@@ -120,9 +122,7 @@ def start_renode(exe: Path, elf: Path, platform: str) -> tuple[subprocess.Popen,
         f"connector Connect sysbus.{console} console",
         "start",
     ])
-    proc = subprocess.Popen(
-        [str(exe), "--disable-gui", "--plain", "--port", "-1", "-e", commands],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    proc = renode_process.start(exe, commands)
     deadline = time.monotonic() + 60
     while True:
         try:

@@ -66,9 +66,14 @@ public sealed class RenodeTarget(Options options) : ITarget
             $"$bin=@{elf.Replace('\\', '/')}", $"include @{resc}",
             $"emulation CreateServerSocketTerminal {port} \"console\" false",
             "connector Connect sysbus.usart3 console", "start");
+        var renodeHome = Path.Combine(Path.GetTempPath(), "rto5s-hwtest-renode");
+        Directory.CreateDirectory(Path.Combine(renodeHome, "AppData", "Roaming"));
         renode = Process.Start(new ProcessStartInfo(options.RenodeExe, ["--disable-gui", "--plain", "--port", "-1", "-e", commands])
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            // a user profile of its own: instances that start together collide in the command history
+            // (emulation/renode_process.py)
+            Environment = { ["USERPROFILE"] = renodeHome },
         }) ?? throw new InvalidOperationException("Renode did not start");
         renode.OutputDataReceived += (_, _) => { };
         renode.ErrorDataReceived += (_, _) => { };

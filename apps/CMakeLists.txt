@@ -1,6 +1,11 @@
 rtos_add_firmware(fcu_demo SOURCES demo/main.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(fcu_selftest SOURCES selftest/main.cpp selftest/cortex_m_faults.cpp selftest/fcu/target.cpp LIBRARIES rtos_board_fcu)
 target_include_directories(fcu_selftest PRIVATE selftest selftest/fcu)
+# the same with link-time optimisation, which drops what only assembly or the C library refers to
+# (vector table, system calls, stdout hooks) unless it is marked
+rtos_add_firmware(fcu_selftest_lto SOURCES selftest/main.cpp selftest/cortex_m_faults.cpp selftest/fcu/target.cpp
+                  LIBRARIES rtos_board_fcu LTO)
+target_include_directories(fcu_selftest_lto PRIVATE selftest selftest/fcu)
 rtos_add_firmware(fcu_bench SOURCES bench/main.cpp LIBRARIES rtos_board_fcu rtos_tls)
 # login cost: PBKDF2 cycles per iteration (docs/security.md), run with emulation/run.py --result "AUTHBENCH RESULT"
 rtos_add_firmware(fcu_authbench SOURCES authbench/main.cpp LIBRARIES rtos_board_fcu rtos_tls)
@@ -39,8 +44,14 @@ set(RTOS_RUNNER ${PROJECT_SOURCE_DIR}/emulation/run.py)
 if(EXISTS "${RTOS_QEMU}")
     add_test(NAME selftest_qemu
              COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE:fcu_selftest> --exe ${RTOS_QEMU})
+    add_test(NAME selftest_lto_qemu
+             COMMAND Python3::Interpreter ${RTOS_RUNNER} qemu $<TARGET_FILE:fcu_selftest_lto> --exe ${RTOS_QEMU})
 endif()
 if(EXISTS "${RTOS_RENODE}")
+    # parallel starts of Renode (emulation/renode_process.py)
+    add_test(NAME renode_start
+             COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/emulation/renode_start_test.py
+                     $<TARGET_FILE:fcu_selftest> --exe ${RTOS_RENODE})
     # Renode does not enforce the ARMv8-M stack limit registers (PSPLIM).
     add_test(NAME selftest_renode
              COMMAND Python3::Interpreter ${RTOS_RUNNER} renode $<TARGET_FILE:fcu_selftest> --exe ${RTOS_RENODE}

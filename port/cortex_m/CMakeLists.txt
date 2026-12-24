@@ -8,19 +8,37 @@ target_link_libraries(rtos_port_cortex_m INTERFACE rtos_kernel)
 add_library(rtos_cortex_m_startup OBJECT src/startup.cpp)
 target_link_libraries(rtos_cortex_m_startup PRIVATE rtos_port_cortex_m)
 
-# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [FLASH_DATA_START <address>] [CONFIG <dir>])
+# rtos_add_firmware(<name> SOURCES <src>... LIBRARIES <lib>... [FLASH_DATA_START <address>] [CONFIG <dir>] [LTO])
 # CONFIG: the directory of the program's rto5s_config.hpp (docs/configuration.md).
+# LTO: link-time optimisation for the program's sources, the start-up and the vector table (a project
+# that sets CMAKE_INTERPROCEDURAL_OPTIMIZATION has it everywhere and does not need this).
 # Builds <name>.elf plus <name>.bin and a linker map for the chip of this build tree (its package
 # sets RTOS_CHIP_VECTORS, the OBJECT library with its vector table; the linker script comes with
 # the chip library). FLASH_DATA_START keeps the flash from that address to the end free for data
 # (FlashFs, settings): the link fails if the image reaches it.
 function(rtos_add_firmware name)
-    cmake_parse_arguments(FW "" "FLASH_DATA_START;CONFIG" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(FW "LTO" "FLASH_DATA_START;CONFIG" "SOURCES;LIBRARIES" ${ARGN})
     if(NOT RTOS_CHIP_VECTORS)
         message(FATAL_ERROR "rtos_add_firmware: no chip package in this build (RTOS_CHIP_VECTORS)")
     endif()
-    add_executable(${name} ${FW_SOURCES} $<TARGET_OBJECTS:rtos_cortex_m_startup> $<TARGET_OBJECTS:${RTOS_CHIP_VECTORS}>)
+    if(FW_LTO)
+        set(base)
+        foreach(objects rtos_cortex_m_startup ${RTOS_CHIP_VECTORS})
+            get_target_property(sources ${objects} SOURCES)
+            get_target_property(dir ${objects} SOURCE_DIR)
+            foreach(source ${sources})
+                cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY ${dir})
+                list(APPEND base ${source})
+            endforeach()
+        endforeach()
+    else()
+        set(base $<TARGET_OBJECTS:rtos_cortex_m_startup> $<TARGET_OBJECTS:${RTOS_CHIP_VECTORS}>)
+    endif()
+    add_executable(${name} ${FW_SOURCES} ${base})
     target_link_libraries(${name} PRIVATE ${FW_LIBRARIES})
+    if(FW_LTO)
+        set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+    endif()
     if(FW_CONFIG)  # <dir>/rto5s_config.hpp: the program's configuration (rtos/app_config.hpp)
         rtos_app_config(${name} ${FW_CONFIG})
     endif()

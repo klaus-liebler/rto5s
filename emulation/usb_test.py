@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import renode_process  # noqa: E402
 DEFAULT_RENODE = Path("C:/opt/renode/renode.exe")
 
 
@@ -58,8 +60,7 @@ def main() -> int:
             "connector Connect sysbus.usart3 console",
             "start",
         ]
-        proc = subprocess.Popen([str(args.exe), "--disable-gui", "--plain", "--port", "-1", "-e", "; ".join(commands)],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        proc = renode_process.start(args.exe, "; ".join(commands))
         console = b""
         result = ""
         try:

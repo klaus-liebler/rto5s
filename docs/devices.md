@@ -11,7 +11,7 @@
 | Avia HX711 | [hx711.hpp](../include/rtos/devices/hx711.hpp) | SPI (MOSI clocks, MISO samples) | 24-bit load cell readings, moving average; the 8 clock bytes run from the TxFIFO without a pause (see below) |
 | WIZnet W5500 | [w5500.hpp](../include/rtos/devices/w5500.hpp) | SPI, optional INTn and RSTn | Ethernet MAC and PHY as a network interface of the stack ([W5500](w5500.md)) |
 | Trinamic TMC2209 | [tmc2209.hpp](../include/rtos/devices/tmc2209.hpp) | single-wire UART (with echo) | init (micro steps, StealthChop), currents, internal step generator, sensorless homing with StallGuard4 (StealthChop, CoolStep off, as the datasheet requires): SG_RESULT polled over UART and/or the DIAG output by edge interrupt (stop ~1 ms after the stall; DIAG from a driver error, reset or charge pump undervoltage fails the homing); `velocity()` in full steps/s at the set microstep resolution |
-| Feetech STS servos | [feetech_sts.hpp](../include/rtos/devices/feetech_sts.hpp) | UART (1 Mbit/s) | sync write of positions, feedback, torque |
+| Feetech STS servos | [feetech_sts.hpp](../include/rtos/devices/feetech_sts.hpp) | UART (1 Mbit/s) | sync write of positions, feedback, torque; `write` (registers), `store` (EEPROM, unlocked only for the write), `set_id` (new bus address) |
 | WS2812 LEDs | [ws2812.hpp](../include/rtos/devices/ws2812.hpp) | timer + DMA | timing from the timer clock, bit slots for the compare register |
 | Aosong AHT20/AHT21 | [aht2x.hpp](../include/rtos/devices/aht2x.hpp) | I2C | humidity, temperature; calibration repair of an uncalibrated chip, CRC checked (`PolledSensor`) |
 | Rohm BH1750 | [bh1750.hpp](../include/rtos/devices/bh1750.hpp) | I2C | ambient light in millilux, mode as template argument (`PolledSensor`) |
