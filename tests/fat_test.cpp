@@ -27,11 +27,31 @@ struct RamDisk {
     bool present = true;
     int reads = 0;
     int writes = 0;
+    int fail_at = -1;  ///< >= 0: this command (counted from now) fails, and with `stays` every later one
+    bool stays = false;
+    int failed = 0;
+
+    /// Counts a command down; true: it fails.
+    bool faulty() noexcept {
+        if (fail_at < 0) {
+            return false;
+        }
+        if (fail_at == 0) {
+            fail_at = stays ? 0 : -1;
+            ++failed;
+            return true;
+        }
+        --fail_at;
+        return false;
+    }
 
     explicit RamDisk(std::uint64_t blocks) : data(blocks * 512) {}
     SdStatus read(std::uint64_t block, std::span<std::byte> out) noexcept {
         if (!present) {
             return SdStatus::NoCard;
+        }
+        if (faulty()) {
+            return SdStatus::CardError;
         }
         if (reinterpret_cast<std::uintptr_t>(out.data()) % 4 != 0 || (block * 512 + out.size()) > data.size()) {
             return SdStatus::CardError;
@@ -43,6 +63,9 @@ struct RamDisk {
     SdStatus write(std::uint64_t block, std::span<const std::byte> in) noexcept {
         if (!present) {
             return SdStatus::NoCard;
+        }
+        if (faulty()) {
+            return SdStatus::CardError;
         }
         if (reinterpret_cast<std::uintptr_t>(in.data()) % 4 != 0 || (block * 512 + in.size()) > data.size()) {
             return SdStatus::CardError;
@@ -449,6 +472,101 @@ TEST(Fat, MultiSectorTransfersForContiguousClusters) {
     EXPECT_EQ(in, big);
     // 512 sectors in contiguous clusters: one command for the data, a few for the FAT
     EXPECT_LT(disk.reads - reads_before, 8);
+}
+
+/// Every single command of a series of file operations fails once, or from then on: the operation says
+/// so (nothing is lost silently), nothing hangs, and files the series does not touch stay intact.
+TYPED_TEST(FatTyped, EveryFailingCommandIsReported) {
+    const auto keep = pattern(3'000, 9);
+    const auto big = pattern(6'000, 4);
+    for (int i = 0; i < 20; ++i) {  // fills the first directory sector: names cross into the next
+        put_text(this->fs, p("/dir entry with a long name " + std::to_string(i)), "x");
+    }
+    ASSERT_TRUE(this->fs.create_directory("/sub"));
+    put_file(this->fs, "/sub/keep.bin", keep);
+    put_file(this->fs, "/old.bin", big);
+    ASSERT_TRUE(this->fs.unmount());
+    // only the first 512 KB are ever used: the copies of the volume stay small
+    const std::size_t used = std::min<std::size_t>(this->disk.data.size(), 2048 * 512);
+    const std::vector<std::byte> image(this->disk.data.begin(), this->disk.data.begin() + static_cast<std::ptrdiff_t>(used));
+
+    // true: every step reported success
+    const auto series = [&]() -> bool {
+        bool ok = this->fs.mount().has_value();
+        ok = ok && this->fs.space().has_value();
+        const auto step = [&](auto&& r) { ok = static_cast<bool>(r) && ok; };
+        step(this->fs.create_directory("/a new directory"));
+        if (auto f = this->fs.open("/a new directory/file.bin", replace)) {
+            step(f->write(std::span<const std::byte>(big)));
+            step(f->sync());
+            step(f->seek(100));
+            step(f->truncate());
+            step(f->close());
+        } else {
+            ok = false;
+        }
+        if (auto f = this->fs.open("/old.bin", OpenMode::read)) {
+            std::vector<std::byte> in(big.size());
+            const auto n = f->read(std::span(in));
+            step(n);
+            if (n && *n == in.size()) {
+                EXPECT_EQ(in, big);  // a read that reports success has the right data
+            }
+            step(f->close());
+        } else {
+            ok = false;
+        }
+        step(this->fs.rename("/a new directory", "/sub/moved"));
+        step(this->fs.rename("/old.bin", "/dir entry with a long name 3"));
+        step(this->fs.remove("/dir entry with a long name 7"));
+        step(this->fs.status("/sub/keep.bin"));
+        step(this->fs.unmount());
+        return ok;
+    };
+    for (const bool stays : {false, true}) {
+        int silent = 0;
+        int at = 0;
+        for (;; ++at) {
+            ASSERT_LT(at, 2'000);
+            std::ranges::copy(image, this->disk.data.begin());
+            this->disk.stays = stays;
+            this->disk.fail_at = at;
+            this->disk.failed = 0;
+            const bool ok = series();
+            const bool reached = this->disk.failed != 0;
+            this->disk.fail_at = -1;
+            (void)this->fs.unmount();
+            if (!reached) {
+                EXPECT_TRUE(ok);
+                break;  // the series needs no more commands than this
+            }
+            silent += ok;
+            ASSERT_TRUE(this->fs.mount()) << "command " << at;
+            EXPECT_EQ(get_file(this->fs, "/sub/keep.bin"), keep) << "command " << at;
+            ASSERT_TRUE(this->fs.unmount());
+        }
+        EXPECT_GT(at, 30);
+        EXPECT_EQ(silent, 0) << "stays " << stays;
+    }
+}
+
+TEST(Fat, ErrorsHaveADescription) {
+    for (const Error e : {Error::NotFound, Error::Exists, Error::NotEmpty, Error::NotADirectory, Error::IsADirectory, Error::NoSpace,
+                          Error::TooManyOpen, Error::Busy, Error::ReadOnly, Error::InvalidName, Error::InvalidArgument,
+                          Error::NoMedia, Error::Io, Error::Corrupt, Error::Unsupported, Error::NotMounted}) {
+        EXPECT_NE(describe(e), "?") << static_cast<int>(e);
+    }
+}
+
+TEST(Fat, WithoutAMountEverythingSaysSo) {
+    RamDisk disk(2048);
+    Fs fs(disk);
+    EXPECT_EQ(fs.space().error(), Error::NotMounted);
+    EXPECT_EQ(fs.status("/a").error(), Error::NotMounted);
+    EXPECT_EQ(fs.create_directory("/a").error(), Error::NotMounted);
+    EXPECT_EQ(fs.remove("/a").error(), Error::NotMounted);
+    EXPECT_EQ(fs.rename("/a", "/b").error(), Error::NotMounted);
+    EXPECT_EQ(fs.open_directory("/").error(), Error::NotMounted);
 }
 
 /// Random bytes, and a valid volume with random sectors overwritten: mount and walk must fail

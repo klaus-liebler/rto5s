@@ -1643,3 +1643,128 @@ TEST_F(Ipv6Router, StatelessDhcpv6) {
     EXPECT_TRUE(step(600'000).empty());
     EXPECT_EQ(step(100'000).size(), 1u) << "refresh after 700 s";
 }
+
+// The network thread sleeps until Stack::next_deadline(): polled only then, the stack must do
+// everything a stack polled every second does - DAD, router solicitations, MLD reports, lifetimes -
+// in the same second. A timer missing in next_deadline() would be noticed only when some frame arrives.
+TEST_F(Ipv6Router, SleepingUntilTheDeadlineMissesNothing) {
+    poll();
+    std::size_t polls = 0;
+    const auto sleep_until = [&](std::uint32_t end) {
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> out;  // when, ICMPv6 type
+        for (;;) {
+            const std::uint32_t d = stack.next_deadline();
+            if (d == 0 || d > end) {
+                now = end;
+                return out;
+            }
+            poll(d > now ? d - now : 0);
+            for (const auto& f : sent()) {
+                if (f.ethertype() == ethertype_ipv6 && f.next_header() == ip6::icmp) {
+                    out.emplace_back(now, f.icmp_type());
+                }
+            }
+            if (++polls > 5'000) {
+                ADD_FAILURE() << "the deadline does not advance: " << d << " at " << now;
+                return out;
+            }
+        }
+    };
+    const auto count = [](const auto& frames, std::uint8_t type) {
+        return std::ranges::count_if(frames, [&](const auto& f) { return f.second == type; });
+    };
+    const auto start = sleep_until(now + 30'000);
+    EXPECT_EQ(count(start, ip6::neighbor_solicitation), 1) << "the DAD probe";
+    EXPECT_EQ(count(start, ip6::router_solicitation), 3);
+    EXPECT_GE(count(start, ip6::mld_report_v2), 2) << "the solicited-node group, repeated";
+    EXPECT_FALSE(stack.ipv6().link_local(eth).is_unspecified());
+
+    // a prefix that is preferred for 20 s and valid for 60 s, a router for 40 s
+    const Ipv6Address prefix = *parse_ipv6("2001:db8:5::");
+    deliver(ra(40, {prefix_option(prefix, 64, ip6::prefix_on_link | ip6::prefix_autonomous, 60, 20)}));
+    const std::uint32_t t0 = now;
+    AddressState state{};
+    (void)sleep_until(t0 + 15'000);
+    ASSERT_FALSE(slaac(prefix, &state).is_unspecified());
+    EXPECT_EQ(state, AddressState::Preferred);
+    (void)sleep_until(t0 + 22'000);
+    EXPECT_FALSE(slaac(prefix, &state).is_unspecified());
+    EXPECT_EQ(state, AddressState::Deprecated);
+    std::array<Ipv6Address, 2> routers{};
+    EXPECT_EQ(stack.ipv6().routers(eth, routers), 1u);
+    (void)sleep_until(t0 + 42'000);
+    EXPECT_EQ(stack.ipv6().routers(eth, routers), 0u);
+    (void)sleep_until(t0 + 62'000);
+    EXPECT_TRUE(slaac(prefix).is_unspecified());
+    EXPECT_LT(polls, 500u) << "asleep most of the time";
+}
+
+// RFC 3810 5.1.9 / RFC 2710 4: a query for one group is answered for that group only; leaving a
+// group is reported, with MLDv1 as Done.
+TEST_F(Ipv6Stack, MldGroupQueryAndLeave) {
+    bring_up();
+    const Ipv6Address group = *parse_ipv6("ff05::1234");
+    const Ipv6Address router = *parse_ipv6("fe80::99");
+    const auto query = [&](const Ipv6Address& about, std::uint16_t delay, bool v1) {
+        std::vector<std::byte> body(v1 ? 20 : 24);
+        store_be16(body.data(), delay);
+        about.store(body.data() + 4);
+        std::vector<std::byte> hbh = {std::byte{ip6::icmp}, std::byte{0}, std::byte{5}, std::byte{2},
+                                      std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0}};
+        const auto m = Ipv6Stack::icmp(ip6::mld_query, 0, body, router, about);
+        hbh.insert(hbh.end(), m.begin(), m.end());
+        return ipv6(ip6::hop_by_hop, hbh, about, router, 1);
+    };
+    ASSERT_TRUE(stack.ipv6().join(eth, group));
+    ASSERT_TRUE(stack.ipv6().join(eth, group));  // two users of the group
+    for (int i = 0; i < 5; ++i) {
+        poll(1000);
+    }
+    (void)sent();
+    deliver(query(group, 1000, false));
+    poll(1001);
+    auto frames = sent();
+    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_TRUE(frames[0].icmp(ip6::mld_report_v2));
+    EXPECT_EQ(Ipv6Address::load(frames[0].l4() + 12), group);
+    // 5.1.3: 0x8000 is the exponential form of 32768 ms; the random delay here is 1 + 100000 % 32769
+    deliver(query(group, 0x8000, false));
+    poll(1693);
+    EXPECT_TRUE(sent().empty());
+    poll(1);
+    EXPECT_EQ(sent().size(), 1u);
+
+    stack.ipv6().leave(eth, group);
+    EXPECT_TRUE(sent().empty()) << "one user is left";
+    stack.ipv6().leave(eth, group);
+    frames = sent();
+    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_TRUE(frames[0].icmp(ip6::mld_report_v2));
+    EXPECT_EQ(std::to_integer<int>(frames[0].l4()[8]), 3) << "CHANGE_TO_INCLUDE";
+
+    ASSERT_TRUE(stack.ipv6().join(eth, group));
+    deliver(query(group, 1000, true));  // an MLDv1 querier
+    for (int i = 0; i < 5; ++i) {
+        poll(1000);
+    }
+    (void)sent();
+    stack.ipv6().leave(eth, group);
+    frames = sent();
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_TRUE(frames[0].icmp(ip6::mld_done));
+    EXPECT_EQ(frames[0].dst(), *parse_ipv6("ff02::2"));
+}
+
+// RFC 4861 7.2.5: a router that advertises itself without the R flag is no default router any more.
+TEST_F(Ipv6Router, RouterThatBecomesAHostIsDropped) {
+    bring_up();
+    ASSERT_TRUE(stack.ipv6().add_router(eth, peer_ll));
+    std::array<Ipv6Address, 2> routers{};
+    deliver(echo_request(ll));
+    const auto resolve = sent();
+    ASSERT_TRUE(find(resolve, ip6::neighbor_solicitation));
+    deliver(na(peer_ll, ip6::na_solicited | ip6::na_override | ip6::na_router, ll));
+    EXPECT_EQ(stack.ipv6().routers(eth, routers), 1u);
+    deliver(na(peer_ll, ip6::na_solicited | ip6::na_override, ll));
+    EXPECT_EQ(stack.ipv6().routers(eth, routers), 0u);
+}

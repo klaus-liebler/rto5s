@@ -888,6 +888,11 @@ struct FakeApi {
         if (r.path == "/api/login") {
             return Server::ApiResult::Pending;
         }
+        if (r.path == "/api/locked") {
+            out.status = "429 Too Many Requests";
+            out.retry_after_s = 30;
+            return Server::ApiResult::Done;
+        }
         out.status = "404 Not Found";
         out.write("{}");
         return Server::ApiResult::Done;
@@ -1079,5 +1084,146 @@ TEST_F(HttpsWebSocket, InvalidUtf8IsClosedWith1007) {
     EXPECT_EQ(got, std::string("\x88\x02\x03\xef", 4));
     EXPECT_TRUE(c.peer.fin);
     EXPECT_FALSE(c.peer.reset);
+}
+
+/// The application's side of the WebSocket: echoes every message.
+struct FakeWs {
+    Server* server = nullptr;
+    int opened = 0, closed = 0;
+    std::vector<std::string> messages;
+    static Server::WebSocketHandler handler(FakeWs& self) {
+        return {&self, [](void* c, Server::SessionId) noexcept { ++static_cast<FakeWs*>(c)->opened; },
+                [](void* c, Server::SessionId id, std::span<const std::byte> data, bool binary) noexcept {
+                    auto& w = *static_cast<FakeWs*>(c);
+                    w.messages.emplace_back(reinterpret_cast<const char*>(data.data()), data.size());
+                    EXPECT_TRUE(w.server->send(id, data, binary));
+                },
+                [](void* c, Server::SessionId) noexcept { ++static_cast<FakeWs*>(c)->closed; }};
+    }
+};
+
+/// The fixture's server has no WebSocket handler: this one has its own.
+class HttpsWebSocketApp : public HttpsWebSocket {
+protected:
+    void SetUp() override {
+        app.server = &server;
+        ws = FakeWs::handler(app);
+        std::destroy_at(&server);  // not started yet
+        std::construct_at(&server, stack, tls, std::span<const HttpResource>(resources), "/ws", ws);
+        HttpsWebSocket::SetUp();
+    }
+    FakeWs app;
+};
+
+TEST_F(HttpsWebSocketApp, MessagesReachTheApplicationAndTheCloseIsAnswered) {
+    Client& c = open_websocket();
+    EXPECT_EQ(app.opened, 1);
+    EXPECT_EQ(server.websocket_clients(), 1u);
+    const std::string hello = "hello";
+    write(c, frame(0x81, std::as_bytes(std::span(hello))));
+    EXPECT_EQ(read(c, 50), "\x81\x05hello");  // a text frame comes back as text
+    write(c, frame(0x82, std::as_bytes(std::span(hello))));
+    EXPECT_EQ(read(c, 50), "\x82\x05hello");
+    EXPECT_EQ(app.messages, (std::vector<std::string>{"hello", "hello"}));
+    write(c, frame(0x88, std::array{std::byte{0x03}, std::byte{0xE8}}));  // close 1000
+    EXPECT_EQ(read(c, 50), std::string("\x88\x02\x03\xE8", 4));
+    EXPECT_TRUE(c.peer.fin);
+    EXPECT_EQ(server.websocket_clients(), 0u);
+}
+
+/// A browser that vanished (laptop closed, cable pulled) must not hold its session: a ping after
+/// ws_ping_interval_ms of silence, the end after ws_pong_timeout_ms without an answer.
+TEST_F(HttpsWebSocketApp, SilentPeerIsPingedAndGivenUpWithoutAPong) {
+    Client& c = open_websocket();
+    now += 20'000;
+    EXPECT_EQ(read(c, 5), std::string("\x89\x00", 2));
+    write(c, frame(0x8A, {}));  // the pong
+    EXPECT_EQ(read(c, 5), "");
+    now += 11'000;  // longer than the pong timeout: the answered ping is over
+    EXPECT_EQ(read(c, 5), "");
+    EXPECT_EQ(server.websocket_clients(), 1u);
+    now += 10'000;
+    EXPECT_EQ(read(c, 5), std::string("\x89\x00", 2));
+    EXPECT_FALSE(c.peer.reset);
+    now += 10'000;  // no pong this time
+    for (int i = 0; i < 5; ++i) {
+        pass();
+    }
+    EXPECT_TRUE(c.peer.reset);
+    EXPECT_EQ(server.dead_websockets(), 1u);
+    EXPECT_EQ(server.websocket_clients(), 0u);
+    EXPECT_EQ(app.closed, 1);
+}
+
+TEST_F(HttpsFairness, UnfinishedHandshakeAndIdleKeepAliveTimeOut) {
+    Client& silent = add_silent_client();
+    for (int i = 0; i < 10; ++i) {
+        pass();
+    }
+    ASSERT_TRUE(silent.peer.established);
+    now += 10'000;
+    for (int i = 0; i < 5; ++i) {
+        pass();
+    }
+    EXPECT_TRUE(silent.peer.reset);
+    EXPECT_EQ(server.timeouts(), 1u);
+
+    Client& idle = add_client();
+    idle.request = "GET /page HTTP/1.1\r\nHost: fcu.local\r\n\r\n";  // keep-alive
+    for (int i = 0; i < 3'000 && idle.state != Client::State::Done; ++i) {
+        pass();
+    }
+    ASSERT_EQ(idle.state, Client::State::Done);
+    for (int i = 0; i < 5; ++i) {
+        pass();  // the client's last ACK is an event, too
+    }
+    now += 5'000;
+    pass();
+    EXPECT_FALSE(idle.peer.fin);
+    now += 5'000;
+    for (int i = 0; i < 5; ++i) {
+        pass();
+    }
+    EXPECT_TRUE(idle.peer.fin) << "an orderly end, not a reset";
+    EXPECT_FALSE(idle.peer.reset);
+    EXPECT_EQ(server.timeouts(), 2u);
+}
+
+TEST_F(HttpsUpload, StalledUploadTimesOutAndCancels) {
+    Client& c = add_client();
+    c.request = "POST /upload/x HTTP/1.1\r\nHost: fcu.local\r\nContent-Length: 50000\r\n\r\n" + std::string(3'000, 'x');
+    for (int i = 0; i < 3'000 && upload.received.size() < 3'000; ++i) {
+        pass();
+    }
+    ASSERT_EQ(upload.received.size(), 3'000u);
+    now += 10'000;
+    for (int i = 0; i < 5; ++i) {
+        pass();
+    }
+    EXPECT_TRUE(c.peer.reset);
+    EXPECT_EQ(upload.cancels, 1);
+    EXPECT_EQ(upload.ends, 0);
+    EXPECT_EQ(server.timeouts(), 1u);
+}
+
+/// The web app is stored as Brotli only: a client that does not take it hears so.
+TEST_F(HttpsApi, CompressedResourcesNeedTheClientsConsent) {
+    resources[0] = {"/app", "text/html", "br", std::as_bytes(std::span(app_page.data(), app_page.size()))};
+    const auto get = [&](std::string_view path, std::string_view header) {
+        return run("GET " + std::string(path) + " HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n" +
+                   std::string(header) + "\r\n");
+    };
+    const std::string r = get("/app", "Accept-Encoding: gzip, br\r\n");
+    EXPECT_EQ(r.rfind("HTTP/1.1 200", 0), 0u) << r;
+    EXPECT_NE(r.find("Content-Encoding: br\r\n"), std::string::npos);
+    EXPECT_EQ(get("/app", "Accept-Encoding: gzip\r\n").rfind("HTTP/1.1 406", 0), 0u);
+    EXPECT_EQ(get("/app", "").rfind("HTTP/1.1 406", 0), 0u);
+    EXPECT_EQ(get("/nothing", "").rfind("HTTP/1.1 404", 0), 0u);  // no "*" resource now
+}
+
+TEST_F(HttpsApi, RetryAfterIsSentWithTheRefusal) {
+    const std::string r = run("GET /api/locked HTTP/1.1\r\nHost: fcu.local\r\nConnection: close\r\n\r\n");
+    EXPECT_EQ(r.rfind("HTTP/1.1 429", 0), 0u) << r;
+    EXPECT_NE(r.find("\r\nRetry-After: 30\r\n"), std::string::npos) << r;
 }
 }  // namespace

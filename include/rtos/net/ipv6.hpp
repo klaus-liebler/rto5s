@@ -586,6 +586,9 @@ public:
 
     /// A frame of type 0x86DD, the IPv6 header at data(); `from` is its Ethernet source.
     void input(InterfaceId id, PacketRef packet, const MacAddress& from, bool link_multicast) noexcept {
+        // The thread may have slept for minutes: a lifetime in this frame starts now, not when the
+        // stack ran last.
+        tick(owner_.now_ms());
         PacketBuffer& b = *packet;
         if (b.size() < ipv6_header_size) {
             return drop();

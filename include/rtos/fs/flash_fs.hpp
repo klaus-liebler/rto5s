@@ -248,8 +248,9 @@ public:
             return fs_->file_read(**f, std::as_writable_bytes(out));
         }
         /// All of `in` at the position (the end with OpenMode::append); fewer bytes only if the
-        /// volume ran full after some were taken (NoSpace if none). Visible to others, and safe
-        /// from a power loss, after the next sync() or close().
+        /// volume ran full or the flash failed after some were taken (the error if none): close()
+        /// then commits these. Visible to others, and safe from a power loss, after the next
+        /// sync() or close().
         template <ByteLike T, std::size_t N>
         Result<std::size_t> write(std::span<T, N> in) noexcept {
             auto f = state();

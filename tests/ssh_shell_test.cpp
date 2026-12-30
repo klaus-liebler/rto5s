@@ -3,7 +3,7 @@
 // SSH command shell (rtos::net::SshShell) over the IP stack: a wolfSSH client talks to the shell
 // through TCP segments that the test carries between the client and the stack (net_fixture.hpp's
 // mock driver): banner and prompt, a command and its output, several commands in one segment,
-// exit closing the connection.
+// exit closing the connection. The log terminal (rtos::net::LogTerminal) runs on the same fixture.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -18,6 +18,7 @@
 #undef interface
 #include "net_grant.hpp"
 #include "net_fixture.hpp"
+#include "rtos/net/log_terminal.hpp"
 #include "rtos/net/ssh_shell.hpp"
 
 #include <wolfssl/wolfcrypt/settings.h>
@@ -105,7 +106,6 @@ int client_user_auth(byte type, WS_UserAuthData* data, void*) {
 
 class SshShellTest : public NetTest {
 protected:
-    static constexpr std::uint16_t port = 22;
     static constexpr std::uint16_t client_port = 40000;
     static constexpr std::array<std::uint32_t, 9> pool_sizes{64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384};
     static constexpr std::array<std::uint32_t, 9> pool_counts{128, 64, 64, 32, 16, 16, 8, 8, 4};
@@ -120,7 +120,8 @@ protected:
         authorized[0] = pub.substr(0, pub.find('\n'));
         ASSERT_EQ(context.init(server_memory, {bytes(host_key, sizeof host_key), authorized}, 2, {pool_sizes, pool_counts}),
                   SshInitResult::Ok);
-        ASSERT_TRUE(shell.start(granted(shell), port));
+        ASSERT_TRUE(shell.start(granted(shell), 22));
+        ASSERT_TRUE(terminal.start(granted(terminal), 2222));
 
         WOLFSSL_HEAP_HINT* hint = nullptr;
         std::array<word32, 9> sizes{}, counts{};
@@ -189,6 +190,10 @@ protected:
             while (shell.background_pending()) {
                 shell.background_step();
             }
+            terminal.service();
+            while (terminal.background_pending()) {
+                terminal.background_step();
+            }
             poll(1);
         }
         bool got = false;
@@ -251,6 +256,10 @@ protected:
     std::array<std::string_view, 1> authorized{};
     SshServerContext context;
     Shell shell{stack, context, &echo_command, nullptr, "t> ", "rto5s test shell"};
+    using Journal = rtos::log::Journal<8, 64>;
+    Journal journal;
+    LogTerminal<TestStack, Journal, 1> terminal{stack, context, journal};
+    std::uint16_t port = 22;  ///< the service the client connects to
     ClientIo io;
     WOLFSSH_CTX* client_ctx = nullptr;
     WOLFSSH* client = nullptr;
@@ -315,6 +324,61 @@ TEST_F(SshShellTest, PipedInputRunsBeforeTheEof) {
     EXPECT_EQ(screen, "a 1\r\nran [a 1]\r\nt> b 2\r\nran [b 2]\r\nt> ");
     EXPECT_EQ(shell.stats().commands, 2u);
     EXPECT_TRUE(fin) << "the end of the input closes the shell";
+}
+
+class LogTerminalTest : public SshShellTest {
+protected:
+    LogTerminalTest() { port = 2222; }
+    void log(std::string_view text) { journal.append(rtos::log::Level::Info, "test.cpp", 1, now, text); }
+    /// Rounds without looking for a text: the terminal polls the journal every poll_ms.
+    void wait_closed() {
+        std::array<byte, 64> buf{};
+        for (int round = 0; round < 40 && !fin; ++round) {
+            (void)wolfSSH_stream_read(client, buf.data(), static_cast<word32>(buf.size()));
+            carry();
+        }
+    }
+};
+
+// First what the journal still holds (the boot log), then each new record; a terminal that the
+// journal overtook says how many lines it missed. q ends the session.
+TEST_F(LogTerminalTest, ShowsTheBootLogThenNewLinesAndWhatWasLost) {
+    log("boot one");
+    log("boot two");
+    ASSERT_TRUE(ssh_connect()) << "client error " << wolfSSH_get_error(client);
+    read_until("boot two");
+    const auto one = screen.find("boot one");
+    ASSERT_NE(one, std::string::npos) << screen;
+    EXPECT_LT(one, screen.find("boot two"));
+    EXPECT_EQ(terminal.stats().sessions, 1u);
+    EXPECT_EQ(terminal.terminals(), 1u);
+
+    screen.clear();
+    log("later");
+    EXPECT_NE(read_until("later").find("later"), std::string::npos);
+    EXPECT_EQ(screen.find("boot"), std::string::npos) << "a line is shown once";
+    EXPECT_EQ(terminal.stats().lost, 0u);
+
+    screen.clear();
+    for (int i = 0; i < 11; ++i) {  // the journal holds 8
+        log("burst " + std::to_string(i));
+    }
+    read_until("burst 10");
+    EXPECT_NE(screen.find("... 3 lines lost"), std::string::npos) << screen;
+    EXPECT_EQ(screen.find("burst 2"), std::string::npos);
+    EXPECT_NE(screen.find("burst 3"), std::string::npos);
+    EXPECT_EQ(terminal.stats().lost, 3u);
+
+    type("xq");
+    wait_closed();
+    EXPECT_TRUE(fin);
+}
+
+TEST_F(LogTerminalTest, TheClientsEofEndsTheSession) {
+    ASSERT_TRUE(ssh_connect()) << "client error " << wolfSSH_get_error(client);
+    ASSERT_EQ(wolfSSH_stream_send_eof(client), WS_SUCCESS);
+    wait_closed();
+    EXPECT_TRUE(fin);
 }
 
 }  // namespace

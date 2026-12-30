@@ -293,4 +293,60 @@ TEST_F(BacnetIpTest, TracesRequestsWithObjectPropertyAndValue) {
     EXPECT_EQ(e[2].op.code, rtos::trace::bacnet_unconfirmed | 8);
 }
 
+TEST_F(BacnetIpTest, BbmdTablesAreWrittenReadAndPruned) {
+    rtos::net::BacnetIpServer<TestStack> server{stack, device, {.mode = bn::IpMode::Bbmd}};
+    ASSERT_TRUE(server.start(granted(server)));
+    poll();
+    (void)bacnet_frames();
+    const auto ask = [&](bn::BvlcFunction f, const std::vector<std::byte>& body) {
+        deliver(udp(bip, bip, bvlc(f, body)));
+        const auto f1 = bacnet_frames();
+        return f1.size() == 1 ? payload(f1[0]) : std::vector<std::byte>{};
+    };
+    const auto success = bytes({0x81, 0x00, 0x00, 0x06, 0x00, 0x00});
+    // Write-BDT with one peer, read back as it was written; a cut entry is refused and changes nothing
+    const auto entry = bytes({10, 1, 0, 1, 0xBA, 0xC0, 255, 255, 255, 0});
+    EXPECT_EQ(ask(bn::BvlcFunction::WriteBdt, entry), success);
+    EXPECT_EQ(ask(bn::BvlcFunction::WriteBdt, bytes({10, 1, 0, 2, 0xBA})), bytes({0x81, 0x00, 0x00, 0x06, 0x00, 0x10}));
+    EXPECT_EQ(ask(bn::BvlcFunction::ReadBdt, {}), bvlc(bn::BvlcFunction::ReadBdtAck, entry));
+    // the same tables as the Network Port object's properties
+    std::array<std::byte, 64> buf{};
+    bn::Writer bdt(buf);
+    server.encode_bdt(0, bdt);
+    EXPECT_EQ(std::vector<std::byte>(bdt.data().begin(), bdt.data().end()),
+              bytes({0x0E, 0x0E, 0x1C, 10, 1, 0, 1, 0x0F, 0x1A, 0xBA, 0xC0, 0x0F, 0x1C, 255, 255, 255, 0}));
+    ASSERT_EQ(ask(bn::BvlcFunction::RegisterForeignDevice, bytes({0x00, 0x3C})), success);
+    bn::Writer fdt(buf);
+    server.encode_fdt(0, fdt);
+    EXPECT_EQ(std::vector<std::byte>(fdt.data().begin(), fdt.data().end()),
+              bytes({0x0D, 0x06, 192, 168, 77, 1, 0xBA, 0xC0, 0x19, 60, 0x29, 90}));  // TTL + 30 s grace
+    // Delete-Foreign-Device-Table-Entry: once, then there is none
+    const auto fd = bytes({192, 168, 77, 1, 0xBA, 0xC0});
+    EXPECT_EQ(ask(bn::BvlcFunction::DeleteFdtEntry, fd), success);
+    EXPECT_EQ(ask(bn::BvlcFunction::DeleteFdtEntry, fd), bytes({0x81, 0x00, 0x00, 0x06, 0x00, 0x50}));
+    EXPECT_EQ(ask(bn::BvlcFunction::ReadFdt, {}), bvlc(bn::BvlcFunction::ReadFdtAck, {}));
+}
+
+TEST_F(BacnetIpTest, WhatIsNetworkNumberIsAnsweredLocally) {
+    rtos::net::BacnetIpServer<TestStack> server{stack, device, {.network_number = 5}};
+    ASSERT_TRUE(server.start(granted(server)));
+    poll();
+    (void)bacnet_frames();
+    deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalBroadcastNpdu, bytes({0x01, 0x80, 0x12})), subnet_broadcast));
+    const auto f = bacnet_frames();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].ip_dst(), subnet_broadcast);
+    EXPECT_EQ(payload(f[0]), bvlc(bn::BvlcFunction::OriginalBroadcastNpdu, bytes({0x01, 0x80, 0x13, 0x00, 0x05, 0x01})));
+    // through a router (with a source network) it is not for us (6.4.19)
+    deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalBroadcastNpdu, bytes({0x01, 0x88, 0x00, 0x09, 0x01, 0x42, 0x12})),
+                subnet_broadcast));
+    // messages with a vendor id, complete and cut off
+    deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalUnicastNpdu, bytes({0x01, 0x80, 0x80, 0x01, 0x02}))));
+    EXPECT_EQ(server.stats().malformed, 0u);
+    deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalUnicastNpdu, bytes({0x01, 0x80, 0x80, 0x01}))));
+    deliver(udp(bip, bip, bvlc(bn::BvlcFunction::OriginalUnicastNpdu, bytes({0x01, 0x80}))));
+    EXPECT_EQ(server.stats().malformed, 2u);
+    EXPECT_TRUE(bacnet_frames().empty());
+}
+
 }  // namespace

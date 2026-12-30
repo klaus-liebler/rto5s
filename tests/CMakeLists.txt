@@ -117,11 +117,13 @@ target_compile_definitions(rtos_tests PRIVATE PLC_CORPUS_DIR="${CMAKE_CURRENT_SO
 set_source_files_properties(audio_test.cpp PROPERTIES COMPILE_OPTIONS "--embed-dir=${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_compile_options(rtos_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(RTOS_HOST_SANITIZERS STREQUAL "trap")
-    # UBSan in trap mode needs no runtime library; static linking makes the test
-    # executable independent of the toolchain's DLLs.
+    # UBSan in trap mode needs no runtime library.
     target_compile_options(rtos_tests PRIVATE -fsanitize=undefined -fsanitize-trap=undefined)
-    target_link_options(rtos_tests PRIVATE -static)
 endif()  # address: set for the whole build (CMakeLists.txt)
+if(WIN32)
+    # Independent of the toolchain's DLLs.
+    target_link_options(rtos_tests PRIVATE -static)
+endif()
 
 include(GoogleTest)
 gtest_discover_tests(rtos_tests)
