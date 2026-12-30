@@ -84,6 +84,7 @@ struct BacnetIpStats {
 template <class Stack, std::size_t MaxBdt = 8, std::size_t MaxFdt = 16>
 class BacnetIpServer final : public bacnet::Link {
 public:
+    using NetParts = NetPartList<UdpSocketSlot, EventHandlerSlot>;
     static constexpr std::size_t max_ports = 8;
 
     BacnetIpServer(Stack& stack, bacnet::Device& device, const BacnetIpConfig& config = {}) noexcept
@@ -95,17 +96,18 @@ public:
     BacnetIpServer& operator=(const BacnetIpServer&) = delete;
 
     /// Bind the UDP port, set up the ports (after every stack.attach()) and announce the device.
-    bool start() noexcept {
+    [[nodiscard]] bool start(NetGrant<BacnetIpServer> grant) noexcept {
         ports_.clear();
         for (InterfaceId i = 0; i < stack_.interface_count() && ports_.size() < max_ports; ++i) {
             if (config_.on.contains(i)) {
                 ports_.push_back(i);
             }
         }
-        if (!tables_.set_bdt(config_.bdt) || !stack_.udp_bind(config_.port, udp_handler_, config_.on)) {
+        if (!tables_.set_bdt(config_.bdt) ||
+            !stack_.udp_bind(grant.part(UdpSocketSlot{}), config_.port, udp_handler_, config_.on) ||
+            !stack_.subscribe(grant.part(EventHandlerSlot{}), events_)) {
             return false;
         }
-        (void)stack_.subscribe(events_);
         next_fd_ms_ = stack_.now_ms();
         device_.start(stack_.now_ms());
         return true;

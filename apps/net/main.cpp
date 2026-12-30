@@ -371,9 +371,6 @@ void update_input_registers() noexcept {
     registers.set_inputs(reg_uptime, values);
 }
 
-// Everything the network thread runs: the stack, then the services in this order.
-net::NetRuntime<Stack> runtime{stack};
-
 // ---- thread ---------------------------------------------------------------------------
 Kernel::Thread net_tcb;
 // Deepest path: an OPC UA OpenSecureChannel step with the RSA-2048 private key -
@@ -645,9 +642,25 @@ void on_ws_message(void*, Server::SessionId id, std::span<const std::byte> data,
 
 // ---- application tasks of the network thread (a NetService) ----------------------------
 
+// IPv6 addresses on the console (emulation/net_test.py reaches the device by its link-local one).
+const net::NetEventHandler ipv6_events{
+    .ipv6_address = [](void*, net::InterfaceId, const net::Ipv6Address& address, net::ip6::AddressEvent event) noexcept {
+        const auto text = net::to_text(address);
+        const char* what = event == net::ip6::AddressEvent::Added     ? "added"
+                           : event == net::ip6::AddressEvent::Removed ? "removed"
+                                                                      : "duplicate";
+        RTOS_LOG_INFO("ipv6: %.*s %s", static_cast<int>(text.size), text.chars.data(), what);
+        board::print("ipv6: ");
+        board::print(text.view());
+        board::print(" ");
+        board::print(what);
+        board::print("\n");
+    }};
+
 /// PHY link polling (MDIO), the static fallback, the 10 Hz status broadcast and the
 /// log lines for TLS handshakes and SNTP.
 struct AppTasks {
+    using NetParts = net::NetPartList<net::EventHandlerSlot>;
     rtos::Tick next_link_poll = 0;
     rtos::Tick next_status = 0;
     rtos::Tick fallback_at = 0;
@@ -659,89 +672,10 @@ struct AppTasks {
     static inline std::size_t tcp_peak = 0;  ///< TCP slots in use, highest since the last report
 
     /// Longest service() call and background step since the last report (service.hpp).
-    static void report_latency() noexcept {
-        std::size_t worst_service = 0, worst_step = 0;
-        for (std::size_t i = 0; i < runtime.size(); ++i) {
-            if (runtime.stats(i).max_service_cycles > runtime.stats(worst_service).max_service_cycles) {
-                worst_service = i;
-            }
-            if (runtime.stats(i).max_step_cycles > runtime.stats(worst_step).max_step_cycles) {
-                worst_step = i;
-            }
-        }
-        constexpr std::uint32_t cycles_per_us = board::sysclk_hz / 1'000'000;
-        board::print("net: longest service ");
-        board::print(runtime.name(worst_service));
-        board::print(" ");
-        board::print_dec(runtime.stats(worst_service).max_service_cycles / cycles_per_us);
-        board::print(" us, longest step ");
-        if (runtime.stats(worst_step).steps == 0) {
-            board::print("none\n");
-        } else {
-            board::print(runtime.name(worst_step));
-            board::print(" ");
-            board::print_dec(runtime.stats(worst_step).max_step_cycles / cycles_per_us);
-            board::print(" us\n");
-        }
-        // wolfSSL pool (TLS + OPC UA): high-water mark overall and per bucket
-        // (size:peak/total<largest request)
-        const net::TlsPoolStats& pool = net::tls_pool_stats();
-        board::print("tls: pool peak ");
-        board::print_dec(pool.peak_bytes);
-        board::print(" of ");
-        board::print_dec(pool.total_bytes);
-        board::print(" bytes, failures ");
-        board::print_dec(pool.failures);
-        board::print(", buckets");
-        for (std::size_t i = 0; i < pool.count; ++i) {
-            board::print(" ");
-            board::print_dec(pool.buckets[i].size);
-            board::print(":");
-            board::print_dec(pool.buckets[i].peak);
-            board::print("/");
-            board::print_dec(pool.buckets[i].total);
-            board::print("<");
-            board::print_dec(pool.buckets[i].largest);
-        }
-        board::print("\n");
-        // TCP slots in use: peak since the last report, then local port/state of each
-        // (state: TcpState's index; 3 = Established, 9 = TimeWait)
-        board::print("tcp: peak ");
-        board::print_dec(static_cast<std::uint32_t>(tcp_peak));
-        board::print(" of ");
-        board::print_dec(static_cast<std::uint32_t>(NetConfig::tcp_connections));
-        board::print(",");
-        tcp_peak = 0;
-        stack.tcp().for_each_connection([](const auto& c) noexcept {
-            board::print(" ");
-            board::print_dec(c.local_port());
-            board::print("/");
-            board::print_dec(static_cast<std::uint32_t>(c.state()));
-        });
-        board::print("\n");
-        board::print("https: refused ");
-        board::print_dec(server.refused());
-        board::print(", evictions ");
-        board::print_dec(server.evictions());
-        board::print(", stale handshakes ");
-        board::print_dec(server.stale_handshakes());
-        board::print(", handshake failures ");
-        board::print_dec(server.handshake_failures());
-        board::print(" (last -");
-        board::print_dec(static_cast<std::uint32_t>(-server.last_handshake_error()));
-        board::print("), tls failures ");
-        board::print_dec(server.tls_failures());
-        board::print(" (last wolfSSL error -");
-        board::print_dec(static_cast<std::uint32_t>(-server.last_tls_error()));
-        board::print("), timeouts ");
-        board::print_dec(server.timeouts());
-        board::print("\n");
-        board::print("net: stack ");
-        board::print_dec(static_cast<std::uint32_t>(net_stack_used()));
-        board::print(" of ");
-        board::print_dec(static_cast<std::uint32_t>(net_stack.size()));
-        board::print(" bytes\n");
-        runtime.reset_stats();
+    static void report_latency() noexcept;
+
+    [[nodiscard]] bool start(net::NetGrant<AppTasks> grant) noexcept {
+        return stack.subscribe(grant.part(net::EventHandlerSlot{}), ipv6_events);
     }
 
     void service() noexcept {
@@ -807,6 +741,107 @@ struct AppTasks {
     }
 } app_tasks;
 
+// Everything the network thread runs, in this order; a further server is one more entry. The TCP
+// listeners, UDP sockets and event handlers they need are checked against rto5s_config.hpp here.
+net::NetRuntime runtime{stack,
+                        net::service<"app">(app_tasks),
+                        net::service<"dhcp">(dhcp),
+                        net::service<"dhcpv6">(dhcpv6),
+                        net::service<"dns">(dns),
+                        net::service<"mdns">(mdns),
+                        net::service<"sntp">(sntp),
+                        net::service<"https">(server),
+                        net::service<"modbus">(modbus),
+                        net::service<"opcua">(opcua),
+                        net::service<"bacnet">(bacnet_ip),
+                        net::service<"mqtt">(mqtt),
+                        net::service<"ssh">(log_terminal)};
+
+void AppTasks::report_latency() noexcept {
+    std::size_t worst_service = 0, worst_step = 0;
+    for (std::size_t i = 0; i < runtime.size(); ++i) {
+        if (runtime.stats(i).max_service_cycles > runtime.stats(worst_service).max_service_cycles) {
+            worst_service = i;
+        }
+        if (runtime.stats(i).max_step_cycles > runtime.stats(worst_step).max_step_cycles) {
+            worst_step = i;
+        }
+    }
+    constexpr std::uint32_t cycles_per_us = board::sysclk_hz / 1'000'000;
+    board::print("net: longest service ");
+    board::print(runtime.name(worst_service));
+    board::print(" ");
+    board::print_dec(runtime.stats(worst_service).max_service_cycles / cycles_per_us);
+    board::print(" us, longest step ");
+    if (runtime.stats(worst_step).steps == 0) {
+        board::print("none\n");
+    } else {
+        board::print(runtime.name(worst_step));
+        board::print(" ");
+        board::print_dec(runtime.stats(worst_step).max_step_cycles / cycles_per_us);
+        board::print(" us\n");
+    }
+    // wolfSSL pool (TLS + OPC UA): high-water mark overall and per bucket
+    // (size:peak/total<largest request)
+    const net::TlsPoolStats& pool = net::tls_pool_stats();
+    board::print("tls: pool peak ");
+    board::print_dec(pool.peak_bytes);
+    board::print(" of ");
+    board::print_dec(pool.total_bytes);
+    board::print(" bytes, failures ");
+    board::print_dec(pool.failures);
+    board::print(", buckets");
+    for (std::size_t i = 0; i < pool.count; ++i) {
+        board::print(" ");
+        board::print_dec(pool.buckets[i].size);
+        board::print(":");
+        board::print_dec(pool.buckets[i].peak);
+        board::print("/");
+        board::print_dec(pool.buckets[i].total);
+        board::print("<");
+        board::print_dec(pool.buckets[i].largest);
+    }
+    board::print("\n");
+    // TCP slots in use: peak since the last report, then local port/state of each
+    // (state: TcpState's index; 3 = Established, 9 = TimeWait)
+    board::print("tcp: peak ");
+    board::print_dec(static_cast<std::uint32_t>(tcp_peak));
+    board::print(" of ");
+    board::print_dec(static_cast<std::uint32_t>(NetConfig::tcp_connections));
+    board::print(",");
+    tcp_peak = 0;
+    stack.tcp().for_each_connection([](const auto& c) noexcept {
+        board::print(" ");
+        board::print_dec(c.local_port());
+        board::print("/");
+        board::print_dec(static_cast<std::uint32_t>(c.state()));
+    });
+    board::print("\n");
+    board::print("https: refused ");
+    board::print_dec(server.refused());
+    board::print(", evictions ");
+    board::print_dec(server.evictions());
+    board::print(", stale handshakes ");
+    board::print_dec(server.stale_handshakes());
+    board::print(", handshake failures ");
+    board::print_dec(server.handshake_failures());
+    board::print(" (last -");
+    board::print_dec(static_cast<std::uint32_t>(-server.last_handshake_error()));
+    board::print("), tls failures ");
+    board::print_dec(server.tls_failures());
+    board::print(" (last wolfSSL error -");
+    board::print_dec(static_cast<std::uint32_t>(-server.last_tls_error()));
+    board::print("), timeouts ");
+    board::print_dec(server.timeouts());
+    board::print("\n");
+    board::print("net: stack ");
+    board::print_dec(static_cast<std::uint32_t>(net_stack_used()));
+    board::print(" of ");
+    board::print_dec(static_cast<std::uint32_t>(net_stack.size()));
+    board::print(" bytes\n");
+    runtime.reset_stats();
+}
+
 // ---- network thread ------------------------------------------------------------------
 
 bool rng_fill(std::span<std::byte> out) noexcept {
@@ -819,21 +854,6 @@ bool rng_fill(std::span<std::byte> out) noexcept {
     return true;
 }
 
-// IPv6 addresses on the console (emulation/net_test.py reaches the device by its link-local one).
-const net::NetEventHandler ipv6_events{
-    .ipv6_address = [](void*, net::InterfaceId, const net::Ipv6Address& address, net::ip6::AddressEvent event) noexcept {
-        const auto text = net::to_text(address);
-        const char* what = event == net::ip6::AddressEvent::Added     ? "added"
-                           : event == net::ip6::AddressEvent::Removed ? "removed"
-                                                                      : "duplicate";
-        RTOS_LOG_INFO("ipv6: %.*s %s", static_cast<int>(text.size), text.chars.data(), what);
-        board::print("ipv6: ");
-        board::print(text.view());
-        board::print(" ");
-        board::print(what);
-        board::print("\n");
-    }};
-
 void net_main(void*) {
     board::init_ethernet();
     if (!ethernet.init(board::hclk_hz)) {
@@ -844,7 +864,6 @@ void net_main(void*) {
     const net::InterfaceId attached = stack.attach(ethernet);
     contract_assert(attached == eth_if);
     stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
-    stack.subscribe(ipv6_events);
 
     constexpr unsigned eth_irq = Ethernet::irq_number;
     board::nvic::ipr(eth_irq) = 6u << (8 - board::irq_priority_bits);
@@ -892,48 +911,38 @@ void net_main(void*) {
         return;
     }
 
-    mdns.start(net::InterfaceSet::all(), &on_mdns_renamed);
-    dhcp.start();
-    dhcpv6.start(&on_dhcpv6, nullptr);
-    sntp.start();
+    runtime.start<"dns">();
+    if (!runtime.start<"app">() || !runtime.start<"mdns">(net::InterfaceSet::all(), &on_mdns_renamed) ||
+        !runtime.start<"dhcp">() || !runtime.start<"dhcpv6">(&on_dhcpv6, nullptr) || !runtime.start<"sntp">()) {
+        board::print("net: a service did not start\n");
+    }
     server.set_api(api_handler);
-    server.start(443);  // all interfaces (a list: net::InterfaceSet::of({...}))
+    if (!runtime.start<"https">(443)) {  // all interfaces (a list: net::InterfaceSet::of({...}))
+        board::print("https: listen failed\n");
+    }
     board::print("net: mdns ");
     board::print(mdns.name());
     board::print(", https://");
     board::print(mdns.name());
     board::print("/\n");
 
-    // Services run in the network thread ("in process"); a further server is one
-    // more add().
-    runtime.add(app_tasks, "app");
-    runtime.add(dhcp, "dhcp");
-    runtime.add(dhcpv6, "dhcpv6");
-    runtime.add(dns, "dns");
-    runtime.add(mdns, "mdns");
-    runtime.add(sntp, "sntp");
-    runtime.add(server, "https");
-    if (!modbus.start()) {
+    if (!runtime.start<"modbus">()) {
         board::print("modbus: listen failed\n");
     }
-    runtime.add(modbus, "modbus");
-    if (!opcua.start()) {
+    if (!runtime.start<"opcua">()) {
         board::print("opcua: listen failed\n");
     }
-    runtime.add(opcua, "opcua");
-    if (!bacnet_ip.start()) {
+    if (!runtime.start<"bacnet">()) {
         board::print("bacnet: bind failed\n");
     }
-    runtime.add(bacnet_ip, "bacnet");
     if constexpr (!fcu_net_config::mqtt_host.empty()) {
         mqtt.select(0b01);  // Led
-        mqtt.start({.client = {.host = fcu_net_config::mqtt_host, .connect = {.client_id = "fcu"}}, .base = "fcu"});
+        runtime.start<"mqtt">(net::MqttRegistersConfig{
+            .client = {.host = fcu_net_config::mqtt_host, .connect = {.client_id = "fcu"}}, .base = "fcu"});
     }
-    runtime.add(mqtt, "mqtt");
-    if (!log_terminal.start(22)) {
+    if (!runtime.start<"ssh">(22)) {
         board::print("ssh: listen failed\n");
     }
-    runtime.add(log_terminal, "ssh");
     RTOS_LOG_INFO("net: services up, log terminal on port 22");
     runtime.set_cycle_counter([]() noexcept { return board::CycleCounter::now(); });
     for (;;) {

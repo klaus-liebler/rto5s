@@ -6,7 +6,7 @@
 //
 //   rtos::net::WebSocketOutbox<Server, 2048, Kernel::Lock> outbox{server};
 //   outbox.set_wake([](void*) noexcept { kernel.notify(net_tcb, slot_wake, 1, SetBits); }, nullptr);
-//   runtime.add(outbox, "ws-outbox");                 // network thread
+//   net::NetRuntime runtime{stack, ..., net::service<"ws-outbox">(outbox)};  // network thread
 //
 //   outbox.broadcast(status);                          // any thread or kernel-aware ISR
 //   outbox.send(session, reply);

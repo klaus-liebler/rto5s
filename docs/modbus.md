@@ -18,14 +18,14 @@ rtos::modbus::RegisterBank<64, 32, Kernel::Lock> registers{{nullptr, &on_written
 
 // Modbus TCP: port 502, 2 clients, all interfaces
 rtos::net::ModbusTcpServer<Stack, 2> modbus{stack, registers};
-modbus.start();
-runtime.add(modbus, "modbus");
 
 // Modbus RTU over the USB serial port: the CDC-ACM function is the byte channel,
 // the stack is the millisecond clock (now_ms()), unit address 1, 5 ms silence ends a frame
 rtos::usb::CdcAcm<> acm;
 rtos::modbus::RtuService<rtos::usb::CdcAcm<>, Stack> rtu{acm, stack, registers, 1, 5};
-runtime.add(rtu, "rtu");
+
+net::NetRuntime runtime{stack, net::service<"modbus">(modbus), net::service<"rtu">(rtu)};
+if (!runtime.start<"modbus">()) ...   // in the network thread
 ```
 
 Application threads read and write with `registers.holding(i)`, `set_holding(i, v)` and `set_inputs(first, values)`. The write hook `on_written(context, start, count)` runs after a Modbus (or OPC UA) client has written holding registers, e.g. to switch an output.

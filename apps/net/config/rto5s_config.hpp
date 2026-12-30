@@ -10,7 +10,7 @@ inline constexpr std::size_t notify_slots = 2;
 }  // namespace rto5s_config::kernel
 
 namespace rto5s_config::net {
-inline constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, spare
+inline constexpr std::size_t udp_sockets = 7;  // DHCP, mDNS, SNTP, 2 DNS queries, BACnet, DHCPv6
 // Browsers open several connections per page (spare sockets, keep-alive, the
 // WebSocket); closing ones linger in TIME_WAIT. Plus Modbus and OPC UA clients.
 // On the FCU (hwtest load test with OPC UA Basic256Sha256 before it, 13.12.2026) 12 were

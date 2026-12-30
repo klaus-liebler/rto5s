@@ -56,7 +56,6 @@ static_assert(Pool::capacity() >= 8 + NetConfig::rx_reserve + NetConfig::tcp_con
 RTOS_DMA_BUFFER Pool pool;
 RTOS_DMA_BUFFER Ethernet ethernet{pool, board::mac_address(), board::phy_address};
 Stack stack{pool};
-net::NetRuntime<Stack> runtime{stack};
 
 constexpr net::Ipv4Config address{.address = net::Ipv4Address::from(192, 168, 250, 2),
                                   .netmask = net::Ipv4Address::from(255, 255, 255, 0),
@@ -118,6 +117,17 @@ void on_echo(void*, const net::UdpDatagram& d) noexcept {
     }
 }
 const net::UdpHandler echo{nullptr, &on_echo};
+struct UdpEcho {
+    using NetParts = net::NetPartList<net::UdpSocketSlot>;
+    [[nodiscard]] bool start(net::NetGrant<UdpEcho> grant) noexcept {
+        return stack.udp_bind(grant.part(net::UdpSocketSlot{}), 7, echo);
+    }
+    void service() noexcept {}
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept { return 0; }
+} udp_echo;
+
+net::NetRuntime runtime{stack, net::service<"discard">(discard), net::service<"chargen">(chargen),
+                        net::service<"echo">(udp_echo)};
 
 std::uint32_t now_ms() noexcept {
     static std::uint64_t cycles = 0;
@@ -145,11 +155,9 @@ int main() {
     board::print("net: ETH up, waiting for the link\n");
     (void)stack.attach(ethernet);
     stack.set_config(0, address);
-    (void)discard.listen(9);
-    (void)chargen.listen(19);
-    (void)stack.udp_bind(7, echo);
-    runtime.add(discard, "discard");
-    runtime.add(chargen, "chargen");
+    if (!runtime.start<"discard">(9) || !runtime.start<"chargen">(19) || !runtime.start<"echo">()) {
+        board::print("NET FAIL: a service did not start\n");
+    }
     bool link = false;
     std::uint32_t next_link = 0;
     net_load::Meter load;

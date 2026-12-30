@@ -52,6 +52,7 @@ template <class Stack>
     requires(Stack::has_ipv6)
 class Dhcpv6Client {
 public:
+    using NetParts = NetPartList<UdpSocketSlot, EventHandlerSlot>;
     using Callback = void (*)(void* context, InterfaceId interface, const Dhcpv6Info& info) noexcept;
 
     explicit Dhcpv6Client(Stack& stack) noexcept : stack_(stack) {}
@@ -59,11 +60,13 @@ public:
     Dhcpv6Client& operator=(const Dhcpv6Client&) = delete;
 
     /// Serve the interfaces in `on`; `callback` gets every accepted Reply.
-    bool start(Callback callback, void* context, InterfaceSet on = InterfaceSet::all()) noexcept {
+    [[nodiscard]] bool start(NetGrant<Dhcpv6Client> grant, Callback callback, void* context,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
         callback_ = callback;
         context_ = context;
         on_ = on;
-        return stack_.udp_bind(dhcp6::client_port, handler_, on) && stack_.subscribe(events_);
+        return stack_.udp_bind(grant.part(UdpSocketSlot{}), dhcp6::client_port, handler_, on) &&
+               stack_.subscribe(grant.part(EventHandlerSlot{}), events_);
     }
 
     void service() noexcept {

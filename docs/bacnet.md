@@ -28,8 +28,8 @@ bn::DeviceStorage<points.size(), 0, 0, 0> storage;  // points, classes, trend lo
 bn::Device device{{.instance = 7, .name = "fcu"}, {points, {}, {}}, storage.view(), registers};
 rtos::net::BacnetIpServer<Stack> bip{stack, device};
 
-bip.start();                // after every stack.attach(): binds 47808, announces the device (I-Am)
-runtime.add(bip, "bacnet");
+net::NetRuntime runtime{stack, net::service<"bacnet">(bip)};
+if (!runtime.start<"bacnet">()) ...  // after every stack.attach(): binds 47808, announces the device (I-Am)
 ```
 
 The FCU firmware generates its tables from the register map schema (UniversalRegisterAccess `[BacnetObject]`, `[BacnetAlarm]`, `[BacnetTrend]` → `register_map_bacnet.hpp`) and adds a Notification Class, a wall clock (SNTP) and a reset hook (ReinitializeDevice).

@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "fuzz_support.hpp"
 #include "net_fixture.hpp"
 #include "trace_fixture.hpp"
@@ -285,7 +286,7 @@ public:
                   rtos::net::OpcUaInitResult::Ok);
         ua::registers::Bind(bank);
         g_setpoint = 0;
-        ASSERT_TRUE(server.start(port));
+        ASSERT_TRUE(server.start(granted(server), port));
         connect();
     }
 

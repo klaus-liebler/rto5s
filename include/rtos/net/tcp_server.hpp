@@ -48,6 +48,7 @@
 
 #include "rtos/time.hpp"
 #include "rtos/net/service.hpp"
+#include "rtos/net/slots.hpp"
 #include "rtos/net/tcp.hpp"
 
 namespace rtos::net {
@@ -81,6 +82,7 @@ class TcpServer {
 public:
     using Connection = typename Stack::TcpConnection;
     using SessionId = std::uint8_t;
+    using NetParts = NetPartList<TcpListenerSlot>;
     static_assert(MaxSessions <= 255);
 
     explicit TcpServer(Stack& stack) noexcept : stack_(stack) {}
@@ -91,8 +93,8 @@ public:
     TcpServer& operator=(const TcpServer&) = delete;
 
     /// Serve `port` on the interfaces in `on` (default: all).
-    bool listen(std::uint16_t port, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return stack_.tcp().listen(port, handler_, on);
+    [[nodiscard]] bool start(NetGrant<TcpServer> grant, std::uint16_t port, InterfaceSet on = InterfaceSet::all()) noexcept {
+        return stack_.tcp().listen(grant.part(TcpListenerSlot{}), port, handler_, on);
     }
 
     // ---- NetService ------------------------------------------------------------

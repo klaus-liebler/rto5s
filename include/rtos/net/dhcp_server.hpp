@@ -38,6 +38,7 @@ struct DhcpServerConfig {
 template <class Stack, std::size_t MaxLeases = 4>
 class DhcpServer {
 public:
+    using NetParts = NetPartList<UdpSocketSlot>;
     static constexpr std::uint32_t offer_hold_ms = 10'000;
     static constexpr std::uint32_t declined_hold_ms = 600'000;
 
@@ -49,9 +50,9 @@ public:
     DhcpServer(const DhcpServer&) = delete;
     DhcpServer& operator=(const DhcpServer&) = delete;
 
-    bool start() noexcept {
+    [[nodiscard]] bool start(NetGrant<DhcpServer> grant) noexcept {
         return stack_.configured(interface_) &&
-               stack_.udp_bind(dhcp::server_port, udp_handler_, InterfaceSet::of({interface_}));
+               stack_.udp_bind(grant.part(UdpSocketSlot{}), dhcp::server_port, udp_handler_, InterfaceSet::of({interface_}));
     }
 
     // NetService: expiry is checked lazily when an address is needed.

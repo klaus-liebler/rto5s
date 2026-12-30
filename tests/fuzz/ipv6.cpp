@@ -14,6 +14,7 @@
 #include <deque>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "fuzz_main.hpp"
 #include "rtos/net/checksum.hpp"
 #include "rtos/net/dhcpv6.hpp"
@@ -113,14 +114,16 @@ void fuzz_one(std::span<const std::uint8_t> input) {
                                     while (c.read(b) != 0) {
                                     }
                                 }, nullptr, nullptr};
-    stack.tcp().listen(80, tcp_handler);
+    bool ok = stack.tcp().listen(granted(net::TcpListenerSlot{}), 80, tcp_handler);
     net::UdpHandler udp_handler{nullptr, [](void*, const net::UdpDatagram&) noexcept {}};
-    stack.udp_bind(5000, udp_handler);
+    ok &= stack.udp_bind(granted(net::UdpSocketSlot{}), 5000, udp_handler);
     net::MdnsResponder<Stack> mdns{stack, "fcu"};
-    mdns.start();
+    ok &= mdns.start(granted(mdns));
     net::Dhcpv6Client<Stack> dhcpv6{stack};
-    dhcpv6.start(nullptr, nullptr);
+    ok &= dhcpv6.start(granted(dhcpv6), nullptr, nullptr);
+    contract_assert(ok);
     net::DnsResolver<Stack> dns{stack};
+    dns.start(granted(dns));
     const std::array<net::IpAddress, 1> servers{net::IpAddress{net::Ipv6Address::from(0xfe80, 0, 0, 0, 0, 0, 0, 1)}};
     dns.set_servers(servers);
 

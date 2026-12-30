@@ -2,8 +2,8 @@
 //
 // Interface identifiers and sets: which interfaces a server, socket or listener
 // serves. Default everywhere: all interfaces; otherwise a list, e.g.
-//     https.start(443);                                         // all interfaces
-//     modbus.listen(502, InterfaceSet::of({eth}));              // Ethernet only
+//     runtime.start<"https">(443);                              // all interfaces
+//     runtime.start<"modbus">(502, InterfaceSet::of({eth}));    // Ethernet only
 //     DhcpServer{stack, usb, ...}                               // one interface
 #pragma once
 

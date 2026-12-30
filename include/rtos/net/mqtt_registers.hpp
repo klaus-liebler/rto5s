@@ -78,6 +78,7 @@ struct MqttRegistersConfig {
 template <class Stack, std::size_t N, class Client = MqttClient<Stack>>
 class MqttRegisters {
 public:
+    using NetParts = NetPartList<Client>;
     using Selection = std::bitset<N>;
     /// Unix time in ms, 0: unknown (then the messages have no "time").
     using Clock = std::uint64_t (*)() noexcept;
@@ -92,13 +93,13 @@ public:
     MqttRegisters(const MqttRegisters&) = delete;
     MqttRegisters& operator=(const MqttRegisters&) = delete;
 
-    void start(const MqttRegistersConfig& config) noexcept {
+    void start(NetGrant<MqttRegisters> grant, const MqttRegistersConfig& config) noexcept {
         contract_assert(valid_mqtt_topic(config.base, mqtt_max_base) && config.interval_ms != 0);
         stop();
         config_ = config;
         status_topic_size_ = topic(status_topic_, "/status").size();
         config_.client.connect.will = {.topic = status_topic(), .payload = "offline", .retain = true};
-        client_.start(config_.client);
+        client_.start(grant.part(client_), config_.client);
     }
 
     void stop() noexcept {

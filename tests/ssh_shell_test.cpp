@@ -16,6 +16,7 @@
 // wolfSSH's headers need winsock2.h on Windows (RTOS_WOLFSSH_HOST_FLAGS forces it in); it brings
 // objbase.h's `#define interface struct`, which would break the stack's identifiers of that name
 #undef interface
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/ssh_shell.hpp"
 
@@ -119,7 +120,7 @@ protected:
         authorized[0] = pub.substr(0, pub.find('\n'));
         ASSERT_EQ(context.init(server_memory, {bytes(host_key, sizeof host_key), authorized}, 2, {pool_sizes, pool_counts}),
                   SshInitResult::Ok);
-        ASSERT_TRUE(shell.start(port));
+        ASSERT_TRUE(shell.start(granted(shell), port));
 
         WOLFSSL_HEAP_HINT* hint = nullptr;
         std::array<word32, 9> sizes{}, counts{};

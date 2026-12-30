@@ -171,7 +171,7 @@ void on_bound(void*, const net::DhcpLease& lease, bool) noexcept {
 }
 const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, nullptr, nullptr};
 net::DhcpClient<Stack> dhcp{stack, 0, "rto5s-esp32s3", dhcp_handler};
-net::NetRuntime<Stack> runtime{stack};
+net::NetRuntime runtime{stack, net::service<"dhcp">(dhcp)};
 
 void forward_to_station(std::int32_t id) noexcept {
     if (station != nullptr) {
@@ -199,8 +199,7 @@ void network(const std::uint8_t* mac) {
     const net::InterfaceId id = stack.attach(*station);
     report("station attached to the stack", id == 0);
     stack.set_random([](void*) noexcept { return g_wifi_osi_funcs._random(); }, nullptr);
-    report("DHCP client started", dhcp.start());
-    runtime.add(dhcp, "dhcp");
+    report("DHCP client started", runtime.start<"dhcp">());
     const rtos::Tick t0 = kernel.now();
     const rtos::Tick end = t0 + RTOS_WIFI_SERVE_MS;
     bool reported = false;

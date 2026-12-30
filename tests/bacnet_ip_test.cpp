@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "trace_fixture.hpp"
 #include "rtos/bacnet/device.hpp"
@@ -76,7 +77,7 @@ protected:
 
 TEST_F(BacnetIpTest, AnnouncesAndAnswersWhoIsOnTheSubnet) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     auto f = bacnet_frames();
     ASSERT_EQ(f.size(), 1u);  // the I-Am at start
@@ -95,7 +96,7 @@ TEST_F(BacnetIpTest, AnnouncesAndAnswersWhoIsOnTheSubnet) {
 
 TEST_F(BacnetIpTest, UnicastRequestGetsUnicastResponse) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     (void)bacnet_frames();
     bank.set_input(0, 72);
@@ -111,7 +112,7 @@ TEST_F(BacnetIpTest, UnicastRequestGetsUnicastResponse) {
 
 TEST_F(BacnetIpTest, RoutedRequestIsAnsweredThroughTheRouter) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     (void)bacnet_frames();
     // from station 0x42 on network 9, through the router at the peer address
@@ -132,7 +133,7 @@ TEST_F(BacnetIpTest, RoutedRequestIsAnsweredThroughTheRouter) {
 
 TEST_F(BacnetIpTest, NormalModeNaksBbmdMessages) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     (void)bacnet_frames();
     deliver(udp(bip, bip, bvlc(bn::BvlcFunction::ReadBdt, {})));
@@ -148,7 +149,7 @@ TEST_F(BacnetIpTest, BbmdForwardsBroadcastsAndServesForeignDevices) {
     const std::array<bn::BdtEntry, 2> bdt{{{{device_ip.value, bip}, 0xFFFF'FFFF}, {{peer_bbmd.value, bip}, 0xFFFF'FFFF}}};
     prime_arp(gateway, gateway_mac);  // the peer BBMD is reached through the gateway
     rtos::net::BacnetIpServer<TestStack> server{stack, device, {.mode = bn::IpMode::Bbmd, .bdt = bdt}};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     auto f = bacnet_frames();
     // I-Am: local broadcast + Forwarded-NPDU to the peer BBMD (via the gateway), not to itself
@@ -204,7 +205,7 @@ TEST_F(BacnetIpTest, BbmdRebroadcastsTwoHopForwardsFromPeers) {
     const std::array<bn::BdtEntry, 2> bdt{{{{device_ip.value, bip}, 0xFFFF'FFFF}, {{peer_bbmd.value, bip}, 0xFFFF'FFFF}}};
     prime_arp(gateway, gateway_mac);  // the peer BBMD is reached through the gateway
     rtos::net::BacnetIpServer<TestStack> server{stack, device, {.mode = bn::IpMode::Bbmd, .bdt = bdt}};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     (void)bacnet_frames();
     // Forwarded-NPDU from the peer (via the gateway's MAC) by unicast, origin 10.1.0.9
@@ -227,7 +228,7 @@ TEST_F(BacnetIpTest, ForeignDeviceRegistersAndDistributesBroadcasts) {
     constexpr Ipv4Address bbmd = Ipv4Address::from(192, 168, 77, 1);
     rtos::net::BacnetIpServer<TestStack> server{
         stack, device, {.mode = bn::IpMode::Foreign, .fd_bbmd = bbmd, .fd_ttl_s = 60}};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     server.service();
     poll();
     auto f = bacnet_frames();
@@ -251,7 +252,7 @@ TEST_F(BacnetIpTest, ForeignDeviceRegistersAndDistributesBroadcasts) {
 
 TEST_F(BacnetIpTest, MalformedDatagramsAreCounted) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     poll();
     (void)bacnet_frames();
     deliver(udp(bip, bip, bytes({0x81, 0x0A, 0x00, 0x09, 0x01})));           // length mismatch
@@ -265,7 +266,7 @@ TEST_F(BacnetIpTest, MalformedDatagramsAreCounted) {
 
 TEST_F(BacnetIpTest, TracesRequestsWithObjectPropertyAndValue) {
     rtos::net::BacnetIpServer<TestStack> server{stack, device};
-    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(server.start(granted(server)));
     test::TraceLog log;
     server.set_trace(log.sink());
     const auto request = [&](std::initializer_list<int> apdu) {

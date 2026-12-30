@@ -47,6 +47,7 @@ add_executable(rtos_tests
     ipv6_test.cpp
     net_services_test.cpp
     dhcp_dns_test.cpp
+    net_slots_test.cpp
     tcp_server_test.cpp
     http_redirect_test.cpp
     dhcp_server_test.cpp
@@ -132,6 +133,27 @@ target_link_libraries(app_config_test PRIVATE rtos_kernel GTest::gtest_main)
 rtos_app_config(app_config_test app_config)
 target_compile_options(app_config_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME app_config COMMAND app_config_test --gtest_brief=1)
+
+# Programs with too few places in the stack or a service that is not in the NetRuntime's list must not
+# compile, and the error must say why (tests/net_slots/reject.cpp; the compiler only checks, no output).
+set(net_slots_sources ${CMAKE_CURRENT_SOURCE_DIR}/net_slots/reject.cpp)
+set(net_slots_command ${CMAKE_CXX_COMPILER} -std=c++26 -fcontracts -fsyntax-only -Wall -Wextra -Werror
+    -I${PROJECT_SOURCE_DIR}/include ${net_slots_sources})
+add_test(NAME net_slots_accepts COMMAND ${net_slots_command} -DCASE=0)
+function(net_slots_rejects name case message)
+    add_test(NAME net_slots_${name} COMMAND ${net_slots_command} -DCASE=${case})
+    set_tests_properties(net_slots_${name} PROPERTIES PASS_REGULAR_EXPRESSION "error: [^\n]*${message}")
+endfunction()
+net_slots_rejects(tcp_listeners 1 "the services need 2 TCP listeners \\(modbus 1, server 1\\), the stack has 1: raise tcp_listeners")
+net_slots_rejects(udp_sockets 2 "the services need 4 UDP sockets \\(dhcp 1, dns 2, mdns 1\\), the stack has 3: raise udp_sockets")
+net_slots_rejects(event_handlers 3 "the services need 2 event handlers \\(dhcp 1, mdns 1\\), the stack has 1: raise event_handlers")
+net_slots_rejects(unlisted_start 4 "no service \"opcua\" in the NetRuntime's list \\(modbus, server, dhcp, dns, mdns\\)")
+net_slots_rejects(undeclared_server 5 "must declare it in a public NetParts")
+net_slots_rejects(wrong_parts 6 "this part is not in the service's NetParts")
+net_slots_rejects(same_name 7 "two services in the NetRuntime's list have the same name")
+net_slots_rejects(more_starts 8 "more starts than listed")
+net_slots_rejects(start_past_runtime 9 "NetGrant")
+net_slots_rejects(ignored_result 10 "ignoring return value")
 
 # rtos::fs::Fat against a PC's FAT: dosfstools and mtools check what fat_tool writes, fat_tool reads
 # what they write (tools/fat_compat.py). They are in the rto5s-fuzz image (presets linux-asan); on

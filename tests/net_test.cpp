@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 
 namespace {
@@ -121,7 +122,7 @@ TEST_F(NetTest, UdpDispatchAndReply) {
         }
     } echo{&stack, {}};
     const UdpHandler handler{&echo, &Echo::received};
-    ASSERT_TRUE(stack.udp_bind(7, handler));
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 7, handler));
 
     deliver(udp(40000, 7, as_bytes("hello")));
     EXPECT_EQ(echo.got, "hello");
@@ -138,7 +139,7 @@ TEST_F(NetTest, UdpDispatchAndReply) {
 TEST_F(NetTest, MulticastNeedsJoin) {
     int count = 0;
     const UdpHandler handler{&count, [](void* c, const UdpDatagram&) noexcept { ++*static_cast<int*>(c); }};
-    stack.udp_bind(5353, handler);
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 5353, handler));
     const Ipv4Address mdns = Ipv4Address::from(224, 0, 0, 251);
     deliver(udp(5353, 5353, as_bytes("x"), mdns));
     EXPECT_EQ(count, 0);
@@ -204,7 +205,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(stack.tcp().listen(port, handler));
+        ASSERT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), port, handler));
     }
 
     /// Three-way handshake; afterwards peer_seq is the next peer sequence number.
@@ -251,7 +252,7 @@ protected:
     using NetTestOf<S>::eth;
     void SetUp() override {
         NetTestOf<S>::SetUp();
-        ASSERT_TRUE(stack.subscribe(events));
+        ASSERT_TRUE(stack.subscribe(granted(EventHandlerSlot{}), events));
     }
 
     std::vector<ArpFrame> arp_sent() {
@@ -488,9 +489,9 @@ TEST_F(TwoInterfaceTest, UdpSocketsPerInterface) {
         static void received(void* self, const UdpDatagram&) noexcept { ++static_cast<Counter*>(self)->n; }
     } on_eth, on_usb;
     const UdpHandler h_eth{&on_eth, &Counter::received}, h_usb{&on_usb, &Counter::received};
-    ASSERT_TRUE(stack.udp_bind(67, h_eth, InterfaceSet::of({eth})));
-    ASSERT_TRUE(stack.udp_bind(67, h_usb, InterfaceSet::of({usb_if})));
-    EXPECT_FALSE(stack.udp_bind(67, h_eth));  // all interfaces would overlap
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 67, h_eth, InterfaceSet::of({eth})));
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 67, h_usb, InterfaceSet::of({usb_if})));
+    EXPECT_FALSE(stack.udp_bind(granted(UdpSocketSlot{}), 67, h_eth));  // all interfaces would overlap
     deliver(udp(68, 67, as_bytes("a"), Ipv4Address::broadcast()));
     usb.rx.push_back(udp(68, 67, as_bytes("b"), Ipv4Address::broadcast(), usb_peer));
     poll();
@@ -504,8 +505,8 @@ TEST_F(TwoInterfaceTest, TcpListenerOnChosenInterfacesOnly) {
         static void on(void* self, TcpConnectionBase&) noexcept { ++static_cast<Counter*>(self)->accepted; }
     } modbus;
     const TcpHandler h{&modbus, &Counter::on, nullptr, nullptr, nullptr};
-    ASSERT_TRUE(stack.tcp().listen(502, h, InterfaceSet::of({eth})));
-    EXPECT_FALSE(stack.tcp().listen(502, h));  // overlaps on eth
+    ASSERT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), 502, h, InterfaceSet::of({eth})));
+    EXPECT_FALSE(stack.tcp().listen(granted(TcpListenerSlot{}), 502, h));  // overlaps on eth
     usb.rx.push_back(tcp(5000, 502, 1, 0, tcp_flag::syn, {}, 8192, 1460, usb_ip, usb_peer));
     poll();
     EXPECT_EQ(modbus.accepted, 0);
@@ -518,7 +519,7 @@ TEST_F(TwoInterfaceTest, TcpListenerOnChosenInterfacesOnly) {
 
 TEST_F(TwoInterfaceTest, SynOnInterfaceWithoutListenerIsReset) {
     const TcpHandler h{nullptr, nullptr, nullptr, nullptr, nullptr};
-    ASSERT_TRUE(stack.tcp().listen(502, h, InterfaceSet::of({usb_if})));
+    ASSERT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), 502, h, InterfaceSet::of({usb_if})));
     deliver(tcp(5000, 502, 1, 0, tcp_flag::syn, {}, 8192, 1460));  // on eth
     const auto f = sent();
     ASSERT_EQ(f.size(), 1u);
@@ -527,9 +528,9 @@ TEST_F(TwoInterfaceTest, SynOnInterfaceWithoutListenerIsReset) {
 
 TEST_F(TwoInterfaceTest, ListenersShareAPortOnDisjointInterfaces) {
     const TcpHandler a{nullptr, nullptr, nullptr, nullptr, nullptr}, b{nullptr, nullptr, nullptr, nullptr, nullptr};
-    EXPECT_TRUE(stack.tcp().listen(80, a, InterfaceSet::of({eth})));
-    EXPECT_TRUE(stack.tcp().listen(80, b, InterfaceSet::of({usb_if})));
-    EXPECT_FALSE(stack.tcp().listen(80, a, InterfaceSet::of({eth, usb_if})));
+    EXPECT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), 80, a, InterfaceSet::of({eth})));
+    EXPECT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), 80, b, InterfaceSet::of({usb_if})));
+    EXPECT_FALSE(stack.tcp().listen(granted(TcpListenerSlot{}), 80, a, InterfaceSet::of({eth, usb_if})));
 }
 
 TEST_F(TwoInterfaceTest, LinkChangesAreReported) {
@@ -539,7 +540,7 @@ TEST_F(TwoInterfaceTest, LinkChangesAreReported) {
                                 static_cast<std::vector<std::pair<InterfaceId, bool>>*>(c)->emplace_back(i, up);
                             },
                             nullptr, nullptr};
-    ASSERT_TRUE(stack.subscribe(h));  // both links are up already (first poll in SetUp)
+    ASSERT_TRUE(stack.subscribe(granted(EventHandlerSlot{}), h));  // both links are up already (first poll in SetUp)
     usb.link = false;
     poll();
     usb.link = true;
@@ -1182,7 +1183,7 @@ TEST_F(NetTest, IpIdIsNoCounter) {
 TEST_F(NetTest, MalformedUdpIsNotDelivered) {
     int received = 0;
     const UdpHandler handler{&received, [](void* n, const UdpDatagram&) noexcept { ++*static_cast<int*>(n); }};
-    ASSERT_TRUE(stack.udp_bind(7777, handler));
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 7777, handler));
     const std::string payload = "data";
     struct Case {
         const char* name;

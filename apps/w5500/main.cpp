@@ -248,7 +248,7 @@ net::DhcpClient<Stack> dhcp{stack, eth_if, "w5500",
                              }}};
 net::TcpServer<Stack, HttpSession, 3> http{stack};
 LinkService link_service;
-net::NetRuntime<Stack> runtime{stack};
+net::NetRuntime runtime{stack, net::service<"link">(link_service), net::service<"dhcp">(dhcp), net::service<"http">(http)};
 
 Kernel::Thread net_thread;
 alignas(16) std::array<std::byte, 8 * 1024> net_stack;
@@ -264,11 +264,9 @@ void net_main(void*) {
     }
     (void)stack.attach(e);
     stack.set_random([](void*) noexcept { return target::random(); }, nullptr);
-    dhcp.start();
-    (void)http.listen(80);
-    runtime.add(link_service, "link");
-    runtime.add(dhcp, "dhcp");
-    runtime.add(http, "http");
+    if (!runtime.start<"dhcp">() || !runtime.start<"http">(80)) {
+        print("net: a service did not start\n");
+    }
     for (;;) {
         const std::uint32_t wake = runtime.run_once(kernel.now());
         (void)kernel.notify_wait(slot_wake, runtime.sleep_ms(wake, kernel.now()));

@@ -11,6 +11,7 @@
 
 #include <string_view>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/dhcp_server.hpp"
 #include "rtos/usb/cdc_ncm.hpp"
@@ -430,7 +431,7 @@ TEST_F(UsbNcmStackTest, AnswersArpAndPingOverUsb) {
 
 TEST_F(UsbNcmStackTest, DhcpServerLeasesAnAddressOverUsb) {
     rtos::net::DhcpServer<rtos::net::Stack<test::TestPool>> dhcpd{stack, usb_if, {.first = host_ip, .count = 1}};
-    ASSERT_TRUE(dhcpd.start());
+    ASSERT_TRUE(dhcpd.start(granted(dhcpd)));
     link_up();
     pass();
     pass();

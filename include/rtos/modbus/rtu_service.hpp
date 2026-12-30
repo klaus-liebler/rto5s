@@ -7,7 +7,7 @@
 //
 //   rtos::usb::CdcAcm<> acm{...};
 //   rtos::modbus::RtuService rtu{acm, stack, registers, 1};   // stack: clock (now_ms)
-//   runtime.add(usb_device); runtime.add(rtu);                  // after the USB device
+//   net::NetRuntime runtime{stack, net::service<"usb">(usb_device), net::service<"rtu">(rtu)};  // after the USB device
 #pragma once
 
 #include <array>

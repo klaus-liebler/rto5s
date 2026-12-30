@@ -36,6 +36,7 @@ constexpr auto indexed_references = ua::IndexReferences(nodes, app_references, &
 constexpr ua::AddressSpace space(nodes, indexed_references, &ua::kNs0Full);
 
 rtos::net::OpcUaServer<Stack, 2> opcua{stack, space, "opc.tcp://my-device.local:4840"};
+net::NetRuntime runtime{stack, net::service<"opcua">(opcua)};
 
 // in the network thread, after TlsServerContext::initialize_library():
 ua::SetApplicationIdentity({.applicationUri = "urn:my-company:my-device",
@@ -44,8 +45,7 @@ ua::SetApplicationIdentity({.applicationUri = "urn:my-company:my-device",
 ua::SetClock([] noexcept { return sntp.unix_ms(kernel.now()); }, [] noexcept { return kernel.now64(); });
 opcua.init({opcua_cert_der, opcua_key_der, ca_der}, {});   // {}: share the TLS pool
 ua::registers::Bind(registers);
-opcua.start();                                             // port 4840, all interfaces
-runtime.add(opcua, "opcua");
+if (!runtime.start<"opcua">()) ...                         // port 4840, all interfaces
 ```
 
 ### Application identity

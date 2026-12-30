@@ -5,8 +5,8 @@
 //
 //   rtos::net::SshServerContext ssh_context;                  // host key, authorized keys, pool
 //   rtos::net::SshShell<Stack, 2> shell{stack, ssh_context, &run_command, nullptr, "esp32s3> "};
-//   shell.start(22);
-//   runtime.add(shell, "ssh");                                 // network thread
+//   net::NetRuntime runtime{stack, ..., net::service<"ssh">(shell)};  // network thread
+//   runtime.start<"ssh">(22);
 //
 //   ssh -i <key> admin@192.168.7.1                             # any user name, an authorized key
 //
@@ -52,8 +52,9 @@ public:
     SshShell(const SshShell&) = delete;
     SshShell& operator=(const SshShell&) = delete;
 
-    bool start(std::uint16_t port = default_port, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+    [[nodiscard]] bool start(NetGrant<SshShell> grant, std::uint16_t port = default_port,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
+        return tcp_.start(grant.part(tcp_), port, on);
     }
 
     // ---- NetService ------------------------------------------------------------------------
@@ -173,6 +174,9 @@ private:
     std::string_view banner_;
     SshShellStats stats_{};
     TcpServer<Stack, Session, MaxSessions> tcp_;
+
+public:
+    using NetParts = NetPartList<decltype(tcp_)>;
 };
 
 }  // namespace rtos::net

@@ -118,8 +118,8 @@ public:
     WifiManager(const WifiManager&) = delete;
     WifiManager& operator=(const WifiManager&) = delete;
 
-    /// Loads the credentials and starts: joining them, or the access point.
-    void begin() noexcept {
+    /// Loads the credentials and starts: joining them, or the access point (NetRuntime::start).
+    void start(net::NetGrant<WifiManager>) noexcept {
         const std::uint32_t now = clock_();
         has_credentials_ = store_.load(credentials_) && !credentials_.empty();
         lost_since_ = now;

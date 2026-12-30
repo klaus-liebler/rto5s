@@ -8,7 +8,7 @@
 //
 //   rtos::wifi::Dual<Radio, Pool> wifi{radio, sta_pool, ap_pool, sta_mac, ap_mac, clock, random};
 //   stack.attach(wifi.station()); stack.attach(wifi.access_point());
-//   runtime.add(wifi, "wifi");              // one NetService for both roles and the scan
+//   net::NetRuntime runtime{stack, net::service<"wifi">(wifi), ...};  // one NetService for both roles and the scan
 //
 // - Received frames are sorted to the roles by their receiver address: the station's, the access
 //   point's (BSSID); group frames, beacons and probe responses by their BSSID or transmitter (the

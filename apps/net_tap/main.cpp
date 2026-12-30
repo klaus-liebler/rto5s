@@ -31,6 +31,7 @@
 
 #include "rtos/net/dhcpv6.hpp"
 #include "rtos/net/mdns.hpp"
+#include "rtos/net/service.hpp"
 #include "rtos/net/stack.hpp"
 
 namespace net = rtos::net;
@@ -157,6 +158,22 @@ const net::NetEventHandler events{
                                                                     : "duplicate");
     }};
 
+/// TCP and UDP echo on port 7, TCP discard on port 9, the events on stdout.
+struct Echo {
+    using NetParts = net::NetPartList<net::TcpListenerSlot, net::TcpListenerSlot, net::UdpSocketSlot, net::EventHandlerSlot>;
+    [[nodiscard]] bool start(net::NetGrant<Echo> grant) noexcept {
+        const auto listener = grant.part(net::TcpListenerSlot{});
+        return stack.subscribe(grant.part(net::EventHandlerSlot{}), events) && stack.tcp().listen(listener, 7, tcp_echo) &&
+               stack.tcp().listen(listener, 9, tcp_discard) &&
+               stack.udp_bind(grant.part(net::UdpSocketSlot{}), 7, udp_echo);
+    }
+    void service() noexcept {}
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept { return 0; }
+} echo_service;
+
+net::NetRuntime runtime{stack, net::service<"echo">(echo_service), net::service<"mdns">(mdns),
+                        net::service<"dhcpv6">(dhcpv6)};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -181,12 +198,8 @@ int main(int argc, char** argv) {
     static TapDriver driver{pool, argv[1]};
     const net::InterfaceId tap = stack.attach(driver, v4);
     stack.set_random(&random32, nullptr);
-    stack.subscribe(events);
-    stack.tcp().listen(7, tcp_echo);
-    stack.tcp().listen(9, tcp_discard);
-    stack.udp_bind(7, udp_echo);
-    mdns.start();
-    dhcpv6.start(
+    bool started = runtime.start<"echo">() && runtime.start<"mdns">();
+    started = started && runtime.start<"dhcpv6">(
         [](void*, net::InterfaceId, const net::Dhcpv6Info& info) noexcept {
             std::printf("dhcpv6: dns ");
             print_ip(net::IpAddress{info.dns[0]});
@@ -195,12 +208,14 @@ int main(int argc, char** argv) {
             std::printf("\n");
         },
         nullptr);
+    if (!started) {
+        std::fprintf(stderr, "net_tap: a service did not start\n");
+        return 1;
+    }
     std::printf("net_tap: %s, nd_trust_unsolicited %d\n", argv[1], TapCfg::nd_trust_unsolicited ? 1 : 0);
     static_cast<void>(tap);
     for (;;) {
-        stack.poll(now_ms());
-        mdns.service();
-        dhcpv6.service();
+        (void)runtime.run_once(now_ms());
         pollfd p{driver.fd(), POLLIN, 0};
         ::poll(&p, 1, 10);  // the services' timers are coarser than 10 ms
     }

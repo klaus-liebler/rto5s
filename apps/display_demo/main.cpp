@@ -167,7 +167,7 @@ struct LinkWatch {
     }
 };
 LinkWatch link_watch;
-net::NetRuntime<Stack> runtime{stack};
+net::NetRuntime runtime{stack, net::service<"link">(link_watch), net::service<"dhcp">(dhcp), net::service<"mdns">(mdns)};
 
 // ---- what the demo shows and sets -------------------------------------------------------
 struct State {
@@ -517,11 +517,9 @@ void net_main(void*) {
     stack.set_random([](void*) noexcept { return board::Rng::next(); }, nullptr);
     board::nvic::ipr(Ethernet::irq_number) = 6u << (8 - board::irq_priority_bits);
     board::nvic::enable(Ethernet::irq_number);
-    mdns.start();
-    dhcp.start();
-    runtime.add(link_watch, "link");
-    runtime.add(dhcp, "dhcp");
-    runtime.add(mdns, "mdns");
+    if (!runtime.start<"mdns">() || !runtime.start<"dhcp">()) {
+        board::print("net: a service did not start\n");
+    }
     for (;;) {
         const std::uint32_t wake = runtime.run_once(kernel.now());
         (void)kernel.notify_wait(slot_wake, runtime.sleep_ms(wake, kernel.now()));

@@ -24,6 +24,7 @@ inline constexpr std::uint64_t ntp_unix_offset_s = 2'208'988'800ull;  // 1900-01
 template <class Stack>
 class SntpClient {
 public:
+    using NetParts = NetPartList<UdpSocketSlot>;
     static constexpr std::size_t message_size = 48;
     static constexpr std::uint32_t retry_ms = 2000;
     static constexpr std::uint8_t max_retries = 3;
@@ -35,8 +36,8 @@ public:
     SntpClient(const SntpClient&) = delete;
     SntpClient& operator=(const SntpClient&) = delete;
 
-    bool start() noexcept {
-        if (!stack_.udp_bind(local_port_, handler_)) {
+    [[nodiscard]] bool start(NetGrant<SntpClient> grant) noexcept {
+        if (!stack_.udp_bind(grant.part(UdpSocketSlot{}), local_port_, handler_)) {
             return false;
         }
         next_ms_ = stack_.now_ms();

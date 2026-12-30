@@ -230,7 +230,6 @@ std::optional<Upload> update_upload;
 using Manager = web::Manager<Server, WifiPlugin, SystemPluginT>;
 std::optional<Manager> manager;
 std::optional<Server> server;
-net::NetRuntime<Stack> runtime{stack};
 
 void print_ip(std::uint32_t protocol_form) {
     for (int i = 0; i < 4; ++i) {
@@ -248,7 +247,8 @@ void on_committed(void*, const up::ReceiveResult& r) noexcept {
     }
 }
 
-bool start_web() {
+/// The TLS context, the web manager and the server (started by net_main).
+bool make_web() {
     if (!net::TlsServerContext::initialize_library(
             [](std::span<std::byte> out) noexcept {
                 Rng::fill(out);
@@ -269,7 +269,7 @@ bool start_web() {
     manager->attach(*server, max_https_sessions);
     update_upload->on_committed(&on_committed, nullptr);
     server->set_upload(update_upload->handler());
-    return server->start(443);  // and the redirect from http:// on port 80
+    return true;
 }
 
 Kernel::Thread net_thread;
@@ -332,18 +332,25 @@ void net_main(void*) {
                          web::WifiManagerSettings{.hostname = "esp32s3",
                                                   .ap = {.ssid = std::string_view(ap_ssid.data(), 12),
                                                          .passphrase = "rto5s-setup", .channel = 1}});
-    if (!start_web() || !dhcp_server.start() || !mdns.start()) {
+    if (!make_web()) {
         con::write("[wm] services failed\n");
         return;
     }
-    runtime.add(*roles, "wifi");
-    runtime.add(*wifi_control, "wifi-control");
-    runtime.add(*wifi_manager, "wifi-manager");
-    runtime.add(dhcp_server, "dhcpd");
-    runtime.add(mdns, "mdns");
-    runtime.add(*server, "https");
-    runtime.add(*system_plugin, "system");  // its restart (RequestRestart) runs in service()
-    wifi_manager->begin();
+    net::NetRuntime runtime{stack,  // here: the parts in std::optional exist now
+                            net::service<"wifi">(*roles),
+                            net::service<"wifi-control">(*wifi_control),
+                            net::service<"wifi-manager">(*wifi_manager),
+                            net::service<"dhcpd">(dhcp_server),
+                            net::service<"mdns">(mdns),
+                            net::service<"https">(*server),
+                            net::service<"system">(*system_plugin)};  // its restart (RequestRestart) runs in service()
+    if (!runtime.start<"https">(443) ||  // and the redirect from http:// on port 80
+        !runtime.start<"dhcpd">() || !runtime.start<"mdns">()) {
+        con::write("[wm] services failed\n");
+        return;
+    }
+    runtime.start<"wifi-control">();
+    runtime.start<"wifi-manager">();
 
     bool ap = false;
     auto sta = web::StaState::idle;

@@ -6,6 +6,7 @@
 #include <array>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "fuzz_main.hpp"
 #include "rtos/modbus/register_bank.hpp"
 #include "rtos/net/mqtt_registers.hpp"
@@ -70,7 +71,7 @@ void fuzz_one(std::span<const std::uint8_t> input) {
     NoDns dns;
     rtos::modbus::RegisterBank<8, 8> bank;
     net::MqttRegisters<StubStack, 2, net::MqttClient<StubStack, 64, NoDns>> gateway{stack, dns, bank, variables};
-    gateway.start({.client = {.host = "1.2.3.4", .connect = {.client_id = "c"}}, .base = "x"});
+    gateway.start(granted(gateway), {.client = {.host = "1.2.3.4", .connect = {.client_id = "c"}}, .base = "x"});
     gateway.service();  // connects
     gateway.service();  // CONNECT
     auto& rx = stack.tcp_.connection.rx;

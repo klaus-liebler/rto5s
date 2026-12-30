@@ -339,7 +339,6 @@ constexpr net::InterfaceId ap_if = 1;
 using Control = web::DualWifiControl<Roles, Stack>;
 std::optional<Control> control;
 net::DhcpServer<Stack, 4> dhcp_server{stack, ap_if, {.first = net::Ipv4Address::from(192, 168, 4, 2), .count = 4}};
-net::NetRuntime<Stack> runtime{stack};
 
 Kernel::Thread net_thread;
 alignas(16) std::array<std::byte, 16 * 1024> net_stack;
@@ -631,13 +630,14 @@ void net_main(void*) {
     const net::InterfaceId ap_attached = stack.attach(roles->access_point(), {ap_ip, ap_mask, {}});
     contract_assert(sta_attached == sta_if && ap_attached == ap_if);
     control.emplace(*roles, stack, sta_if, hostname, ap_ip);
-    if (!dhcp_server.start()) {
+    net::NetRuntime runtime{stack,  // here: the parts in std::optional exist now
+                            net::service<"wifi">(*roles), net::service<"wifi-control">(*control),
+                            net::service<"dhcpd">(dhcp_server)};
+    runtime.start<"wifi-control">();
+    if (!runtime.start<"dhcpd">()) {
         con::write("[cycle] DHCP server failed\n");
         return;
     }
-    runtime.add(*roles, "wifi");
-    runtime.add(*control, "wifi-control");
-    runtime.add(dhcp_server, "dhcpd");
 
     con::write("[cycle] console now at 921600 baud\n");
     console_baud();

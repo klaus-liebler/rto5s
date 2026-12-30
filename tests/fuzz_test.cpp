@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "fuzz_support.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/dhcp.hpp"
@@ -155,12 +156,13 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(stack.tcp().listen(echo_port, echo.handler));
-        ASSERT_TRUE(mdns.start());
-        ASSERT_TRUE(sntp.start());
-        ASSERT_TRUE(dhcp_server.start());
-        ASSERT_TRUE(modbus.start(modbus_port));
+        ASSERT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), echo_port, echo.handler));
+        ASSERT_TRUE(mdns.start(granted(mdns)));
+        ASSERT_TRUE(sntp.start(granted(sntp)));
+        ASSERT_TRUE(dhcp_server.start(granted(dhcp_server)));
+        ASSERT_TRUE(modbus.start(granted(modbus), modbus_port));
         const std::array servers{peer_ip};
+        resolver.start(granted(resolver));
         resolver.set_servers(servers);
         for (int i = 0; i < 100 && !mdns.ready(eth); ++i) {
             step(50);

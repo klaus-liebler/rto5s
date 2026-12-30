@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "nor_flash.hpp"
 #include "update_file_fixture.hpp"
 #include "rtos/storage/nvs.hpp"
@@ -198,7 +199,7 @@ struct Fixture {
         }
         server.handler = manager.websocket_handler();
         manager.attach(server, server.open.size());
-        plugin.begin();
+        plugin.start(rtos::net::granted(plugin));
         server.connect(0);
     }
     template <class Payload>

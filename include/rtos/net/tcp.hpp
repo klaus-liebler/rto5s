@@ -54,6 +54,7 @@
 #include "rtos/net/checksum.hpp"
 #include "rtos/net/interface.hpp"
 #include "rtos/net/packet.hpp"
+#include "rtos/net/slots.hpp"
 
 namespace rtos::net {
 
@@ -420,7 +421,9 @@ public:
     /// Accept connections to `port` arriving on the interfaces in `on` (default: all).
     /// Listeners may share a port when their interface sets do not overlap; a SYN on
     /// an interface without a listener is answered with RST.
-    bool listen(std::uint16_t port, const TcpHandler& handler, InterfaceSet on = InterfaceSet::all()) noexcept {
+    /// False: the port is in use there (or the table is full; the NetRuntime's list rules that out, slots.hpp).
+    [[nodiscard]] bool listen(NetGrant<TcpListenerSlot>, std::uint16_t port, const TcpHandler& handler,
+                              InterfaceSet on = InterfaceSet::all()) noexcept {
         if (on.empty()) {
             return false;
         }

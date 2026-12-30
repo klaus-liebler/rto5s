@@ -323,11 +323,8 @@ struct WifiDualControl : ::testing::Test {
         device_stack.set_random([](void*) noexcept -> std::uint32_t { return 100000; }, nullptr);
         router_stack.poll(now_ms);
         device_stack.poll(now_ms);
-        ASSERT_TRUE(router_dhcp.start());
-        ASSERT_TRUE(router_loop.add(router));
-        ASSERT_TRUE(router_loop.add(router_dhcp));
-        ASSERT_TRUE(device_loop.add(device));
-        ASSERT_TRUE(device_loop.add(control));
+        ASSERT_TRUE(router_loop.start<"dhcpd">());
+        device_loop.start<"control">();
     }
     void run(std::uint32_t ms) {
         for (std::uint32_t t = 0; t < ms; t += 10) {
@@ -347,7 +344,10 @@ struct WifiDualControl : ::testing::Test {
     net::DhcpServer<IpStack> router_dhcp{router_stack, 0, {.first = net::Ipv4Address::from(192, 168, 178, 20),
                                                            .count = 2, .router = router_ip}};
     Control control{device, device_stack, 0, "esp32s3", device_ap_ip};
-    net::NetRuntime<IpStack> router_loop{router_stack}, device_loop{device_stack};
+    net::NetRuntime<IpStack, net::ListedService<"wifi", IpRouter>, net::ListedService<"dhcpd", decltype(router_dhcp)>>
+        router_loop{router_stack, net::service<"wifi">(router), net::service<"dhcpd">(router_dhcp)};
+    net::NetRuntime<IpStack, net::ListedService<"wifi", IpDevice>, net::ListedService<"control", Control>>
+        device_loop{device_stack, net::service<"wifi">(device), net::service<"control">(control)};
 };
 
 TEST_F(WifiDualControl, ConnectScansJoinsAndTakesALease) {

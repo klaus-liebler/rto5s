@@ -167,10 +167,11 @@ RTOS_CM33_BIND_KERNEL(kernel)
 RTOS_DMA_BUFFER Pool packet_pool;
 RTOS_DMA_BUFFER Ethernet ethernet{packet_pool, board::mac_address(), board::phy_address};
 Stack stack{packet_pool};
-net::NetRuntime<Stack> runtime{stack};
 // ... DhcpClient, MdnsResponder, HttpsServer, ModbusTcpServer, OpcUaServer ...
+// all of them once in a list, checked against NetConfig at compile time (networking.md)
+net::NetRuntime runtime{stack, net::service<"dhcp">(dhcp), net::service<"https">(server) /* , ... */};
 
-// the one network thread: attach, init, start, runtime.add(), loop
+// the one network thread: attach, init, runtime.start<"...">(), loop
 void net_main(void*);
 
 // driver interrupts wake the network thread
@@ -263,7 +264,7 @@ All limits are compile-time constants. Size them from the numbers the firmware p
 | What | Where | Measured by |
 |---|---|---|
 | packet buffers | `PacketPool<N>` | `static_assert` budget: RX ring + receive reserve + one segment per TCP connection |
-| TCP connections, listeners, UDP sockets | `NetConfig` | count your servers and clients |
+| TCP connections, listeners, UDP sockets | `NetConfig` | listeners and UDP sockets: a missing one is a compile error with both numbers; connections: count your servers and clients |
 | wolfSSL pool | bucket sizes and counts in `TlsServerContext::init` | `tls: pool peak …` every 10 s (`tls_memory.hpp`), the failure counter must stay 0 under full load |
 | HTTPS sessions, OPC UA sessions, Modbus clients | template arguments | |
 | thread stacks | stack arrays | frames along the deepest path (`arm-none-eabi-objdump -d`, `sub sp`); RSA-2048 needs ~13.5 KB |

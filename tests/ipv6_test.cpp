@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "rtos/net/address.hpp"
 #include "rtos/net/checksum.hpp"
 #include "rtos/net/dhcpv6.hpp"
@@ -195,7 +196,7 @@ protected:
 
     void SetUp() override {
         stack.set_random([](void*) noexcept -> std::uint32_t { return 100000; }, nullptr);  // delays: 900 ms
-        stack.subscribe(handler);
+        ASSERT_TRUE(stack.subscribe(granted(EventHandlerSlot{}), handler));
     }
 
     void poll(std::uint32_t advance_ms = 0) {
@@ -915,7 +916,7 @@ TEST_F(Ipv6Stack, Udp) {
                          {d.source, d.source_port, d.interface,
                           std::string(reinterpret_cast<const char*>(d.payload.data()), d.payload.size())});
                  }};
-    ASSERT_TRUE(stack.udp_bind(5000, h));
+    ASSERT_TRUE(stack.udp_bind(granted(UdpSocketSlot{}), 5000, h));
     const auto datagram = [&](std::uint16_t port, bool zero_checksum) {
         std::vector<std::byte> u(8 + 3);
         store_be16(u.data(), 4000);
@@ -962,7 +963,7 @@ TEST_F(Ipv6Stack, TcpHandshake) {
     answer_ns(sent());
     (void)sent();
     TcpHandler h{};
-    ASSERT_TRUE(stack.tcp().listen(80, h));
+    ASSERT_TRUE(stack.tcp().listen(granted(TcpListenerSlot{}), 80, h));
     std::vector<std::byte> syn(24);
     store_be16(syn.data(), 40000);
     store_be16(syn.data() + 2, 80);
@@ -1337,6 +1338,7 @@ TEST_F(Ipv6Router, DnsAaaa) {
     const Ipv6Address server = *parse_ipv6("2001:db8:99::53");
     DnsResolver<S> resolver{stack};
     const std::array<IpAddress, 1> servers{IpAddress{server}};
+    resolver.start(granted(resolver));
     resolver.set_servers(servers);
     std::vector<std::optional<IpAddress>> results;
     const auto resolve = [&](std::string_view name, DnsFamily family = DnsFamily::any) {
@@ -1440,7 +1442,7 @@ TEST_F(Ipv6Router, DnsAaaa) {
 // as additional record, 6.2) and QU queries by unicast.
 TEST_F(Ipv6Stack, MdnsOverIpv6) {
     MdnsResponder<S> mdns{stack, "fcu"};
-    ASSERT_TRUE(mdns.start());
+    ASSERT_TRUE(mdns.start(granted(mdns)));
     std::vector<Frame6> v6;
     for (int i = 0; i < 60; ++i) {
         poll(250);
@@ -1541,7 +1543,7 @@ TEST_F(Ipv6Router, StatelessDhcpv6) {
     bring_up();
     Dhcpv6Client<S> client{stack};
     std::vector<Dhcpv6Info> infos;
-    ASSERT_TRUE(client.start(
+    ASSERT_TRUE(client.start(granted(client),
         [](void* c, InterfaceId, const Dhcpv6Info& i) noexcept {
             static_cast<std::vector<Dhcpv6Info>*>(c)->push_back(i);
         },

@@ -49,11 +49,11 @@ rtos::usb::Device<UsbController> usb{controller, descriptors, functions};
 // in the network thread
 const auto usb_if = stack.attach(ncm, {192.168.7.1/24, no gateway});
 rtos::net::DhcpServer<Stack> dhcpd{stack, usb_if, {.first = 192.168.7.10, .count = 2}};
-dhcpd.start();
 rtos::modbus::RtuService<rtos::usb::CdcAcm<>, Stack> rtu{acm, stack, registers, 1, 5};
-runtime.add(usb, "usb");      // first: drains the controller's events
-runtime.add(dhcpd, "dhcpd");
-runtime.add(rtu, "rtu");
+net::NetRuntime runtime{stack,
+                        net::service<"usb">(usb),  // first: drains the controller's events
+                        net::service<"dhcpd">(dhcpd), net::service<"rtu">(rtu)};
+if (!runtime.start<"dhcpd">()) ...
 ```
 
 Once the NCM interface is attached, mDNS answers on it, and HTTPS, Modbus TCP and OPC UA are reachable over USB, all without further code (see [Networking: interfaces](networking.md#interfaces)).

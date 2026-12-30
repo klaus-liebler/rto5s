@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "trace_fixture.hpp"
 #include "rtos/net/mqtt_client.hpp"
@@ -106,6 +107,7 @@ struct Packet {
 class BrokerTest : public NetTest {
 protected:
     static constexpr std::uint16_t port = 1883;
+    BrokerTest() { dns.start(granted(dns)); }
     DnsResolver<TestStack> dns{stack};
     std::uint16_t client_port = 0;
     std::uint32_t expected = 0;  // next byte from the client
@@ -198,7 +200,7 @@ protected:
         return packets();
     }
     void connect() {
-        client.start({.host = "192.168.77.1", .connect = {.client_id = "c"}});
+        client.start(granted(client), {.host = "192.168.77.1", .connect = {.client_id = "c"}});
         (void)pass();
         const auto p = pass();
         ASSERT_EQ(p.size(), 1u);
@@ -341,7 +343,7 @@ TEST_F(MqttClientTest, TracesTopicsAndTheConnection) {
 
 TEST_F(MqttClientTest, ReconnectsWithGrowingPauses) {
     answer_syn = false;
-    client.start({.host = "192.168.77.1", .connect = {.client_id = "c"}});
+    client.start(granted(client), {.host = "192.168.77.1", .connect = {.client_id = "c"}});
     (void)pass();
     for (const std::uint32_t pause : {1000u, 2000u, 4000u, 8000u, 16'000u, 32'000u, 64'000u, 64'000u}) {
         const int before = syns;
@@ -359,7 +361,7 @@ TEST_F(MqttClientTest, ReconnectsWithGrowingPauses) {
 }
 
 TEST_F(MqttClientTest, RefusedByTheBroker) {
-    client.start({.host = "192.168.77.1", .connect = {.client_id = "c"}});
+    client.start(granted(client), {.host = "192.168.77.1", .connect = {.client_id = "c"}});
     (void)pass();
     (void)pass();
     reply("\x20\2\0\5"s);
@@ -369,7 +371,7 @@ TEST_F(MqttClientTest, RefusedByTheBroker) {
 }
 
 TEST_F(MqttClientTest, NoAnswerToConnect) {
-    client.start({.host = "192.168.77.1", .connect = {.client_id = "c"}});
+    client.start(granted(client), {.host = "192.168.77.1", .connect = {.client_id = "c"}});
     (void)pass();
     (void)pass();
     (void)pass(9'000);
@@ -411,7 +413,7 @@ TEST_F(MqttClientTest, BrokerClosesTheConnection) {
 
 TEST_F(MqttClientTest, ResolvesAName) {
     dns.set_servers(std::array{peer_ip});
-    client.start({.host = "broker", .connect = {.client_id = "c"}});
+    client.start(granted(client), {.host = "broker", .connect = {.client_id = "c"}});
     poll();
     client.service();
     EXPECT_EQ(client.state(), MqttState::Resolving);
@@ -429,7 +431,7 @@ TEST_F(MqttClientTest, ResolvesAName) {
 }
 
 TEST_F(MqttClientTest, UnknownNameAndNoServerAreRetried) {
-    client.start({.host = "broker", .connect = {.client_id = "c"}});
+    client.start(granted(client), {.host = "broker", .connect = {.client_id = "c"}});
     (void)pass();
     EXPECT_EQ(client.last_error(), MqttError::NoNetwork);
     dns.set_servers(std::array{peer_ip});
@@ -503,7 +505,7 @@ protected:
         return out;
     }
     void connect() {
-        gateway.start({.client = {.host = "192.168.77.1", .connect = {.client_id = "c"}}, .base = "fab/fcu"});
+        gateway.start(granted(gateway), {.client = {.host = "192.168.77.1", .connect = {.client_id = "c"}}, .base = "fab/fcu"});
         (void)pass();
         ASSERT_EQ(other.size(), 1u);
         other.clear();
@@ -595,7 +597,7 @@ TEST_F(MqttRegistersTest, SetRefuses) {
 }
 
 TEST_F(MqttRegistersTest, StopAndWill) {
-    gateway.start({.client = {.host = "192.168.77.1", .connect = {.client_id = "c"}}, .base = "fab/fcu"});
+    gateway.start(granted(gateway), {.client = {.host = "192.168.77.1", .connect = {.client_id = "c"}}, .base = "fab/fcu"});
     (void)pass();
     ASSERT_EQ(other.size(), 1u);
     EXPECT_NE(other[0].body.find("\0\x0E" "fab/fcu/status\0\7offline"s), std::string::npos);

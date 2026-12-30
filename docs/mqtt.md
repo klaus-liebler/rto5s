@@ -20,8 +20,10 @@ static_assert(net::valid_mqtt_variables(variables));
 
 net::MqttRegisters<Stack, variables.size()> mqtt{stack, dns, registers, variables, &unix_ms};
 mqtt.select(0b01);                                              // publish Led when it changes
-mqtt.start({.client = {.host = "broker.example", .connect = {.client_id = "fcu"}}, .base = "fcu"});
-runtime.add(mqtt, "mqtt");                                      // one service, the client included
+net::NetRuntime runtime{stack, net::service<"dns">(dns), net::service<"mqtt">(mqtt)};  // the client included
+runtime.start<"dns">();
+runtime.start<"mqtt">(net::MqttRegistersConfig{
+    .client = {.host = "broker.example", .connect = {.client_id = "fcu"}}, .base = "fcu"});
 ```
 
 `select()` may be called at any time. `start()` with another configuration replaces the connection. The text in the configuration must stay valid until `stop()`.

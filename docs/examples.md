@@ -111,9 +111,9 @@ The file is long because it also prints diagnostics. Its structure is what matte
 using Pool = net::PacketPool<32>;                         // 32 packet buffers
 using Ethernet = h5::Ethernet<Pool, 8>;                   // ETH driver with 8 RX descriptors
 struct NetConfig : net::DefaultStackConfig {              // stack limits
-    static constexpr std::size_t udp_sockets = 6;
+    static constexpr std::size_t udp_sockets = 5;         // DHCP, mDNS, SNTP, 2 DNS queries
     static constexpr std::size_t tcp_connections = 10;
-    static constexpr std::size_t tcp_listeners = 3;       // HTTPS, Modbus TCP, OPC UA
+    static constexpr std::size_t tcp_listeners = 4;       // HTTPS and its redirect, Modbus TCP, OPC UA
     static constexpr std::size_t tcp_bulk_connections = 2;
 };
 using Stack = net::Stack<Pool, NetConfig>;
@@ -200,6 +200,11 @@ A write from Modbus or from OPC UA ends in the same `RegisterBank`, and its writ
 ### 5. The network thread
 
 ```cpp
+net::NetRuntime runtime{stack,  // the services, in the order they run
+                        net::service<"app">(app_tasks), net::service<"dhcp">(dhcp),   net::service<"dns">(dns),
+                        net::service<"mdns">(mdns),     net::service<"sntp">(sntp),   net::service<"https">(server),
+                        net::service<"modbus">(modbus), net::service<"opcua">(opcua)};
+
 void net_main(void*) {
     board::init_ethernet();
     ethernet.init(board::sysclk_hz);
@@ -215,15 +220,12 @@ void net_main(void*) {
     opcua.init({opcua_cert, opcua_key, ca_cert}, {});           // shares the TLS pool
     ua::registers::Bind(registers);
 
-    mdns.start(net::InterfaceSet::all(), &on_mdns_renamed);
-    dhcp.start();
-    sntp.start();
-    server.start(443);
-    modbus.start();
-    opcua.start();
-    runtime.add(app_tasks, "app");  runtime.add(dhcp, "dhcp");  runtime.add(dns, "dns");
-    runtime.add(mdns, "mdns");      runtime.add(sntp, "sntp");  runtime.add(server, "https");
-    runtime.add(modbus, "modbus");  runtime.add(opcua, "opcua");
+    runtime.start<"dns">();
+    if (!runtime.start<"app">() || !runtime.start<"mdns">(net::InterfaceSet::all(), &on_mdns_renamed) ||
+        !runtime.start<"dhcp">() || !runtime.start<"sntp">() || !runtime.start<"https">(443) ||
+        !runtime.start<"modbus">() || !runtime.start<"opcua">()) {
+        board::print("net: a service did not start\n");
+    }
 
     for (;;) {
         const std::uint32_t wake = runtime.run_once(kernel.now());
@@ -238,7 +240,7 @@ extern "C" void ETH_IRQHandler() noexcept {
 }
 ```
 
-Adding a service means constructing it, starting it and calling `runtime.add()` once more. The loop never changes.
+Adding a service means constructing it, one more entry in the list and `runtime.start<"name">()`. The loop never changes. If the stack then has too few listeners, UDP sockets or event handlers, the build stops and says how many are needed ([Networking](networking.md#the-list-of-services)).
 
 ### 6. `main()` and the stack size
 

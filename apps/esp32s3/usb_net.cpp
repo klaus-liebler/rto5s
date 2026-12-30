@@ -341,7 +341,12 @@ bool rng_fill(std::span<std::byte> out) noexcept {
 }
 
 // ---- the network thread: USB device, stack, services --------------------------------------
-net::NetRuntime<Stack> runtime{stack};
+net::NetRuntime runtime{stack,
+                        net::service<"dhcpd">(dhcp_server),
+                        net::service<"mdns">(mdns),
+                        net::service<"https">(server),
+                        net::service<"ssh">(shell),
+                        net::service<"console">(serial_console)};
 Kernel::Thread net_thread;
 alignas(16) std::array<std::byte, 24 * 1024> net_stack;
 constexpr std::size_t slot_wake = 0;
@@ -379,15 +384,11 @@ bool start_services() {
     usb_if = stack.attach(ncm, {device_ip, netmask, net::Ipv4Address::any()});
     contract_assert(usb_if == 0);
     server.set_api(api_handler);
-    if (!dhcp_server.start() || !mdns.start() || !server.start(443) || !shell.start(22)) {
+    if (!runtime.start<"dhcpd">() || !runtime.start<"mdns">() || !runtime.start<"https">(443) ||
+        !runtime.start<"ssh">(22)) {
         con::write("[net] a service did not start\n");
         return false;
     }
-    runtime.add(dhcp_server, "dhcpd");
-    runtime.add(mdns, "mdns");
-    runtime.add(server, "https");
-    runtime.add(shell, "ssh");
-    runtime.add(serial_console, "console");
     return true;
 }
 

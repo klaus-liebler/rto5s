@@ -131,7 +131,6 @@ void on_bound(void*, const net::DhcpLease& lease, bool) noexcept {
 }
 const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, nullptr, nullptr};
 net::DhcpClient<Stack> dhcp{stack, 0, "rto5s-esp32s3", dhcp_handler};
-net::NetRuntime<Stack> runtime{stack};
 
 #if RTOS_WIFI_HTTPS
 constexpr unsigned char server_certificate[] = {
@@ -162,7 +161,7 @@ const std::array<net::HttpResource, 1> resources{{
 const Server::WebSocketHandler no_websocket{};
 Server server{stack, tls_context, resources, "/ws", no_websocket};
 
-bool start_https() {
+bool init_https() {
     if (!net::TlsServerContext::initialize_library(
             [](std::span<std::byte> out) noexcept {
                 Rng::fill(out);
@@ -175,8 +174,7 @@ bool start_https() {
     (void)s3::wolfcrypt::enable_accelerators();
     return tls_context.init(tls_memory, {as_span(server_certificate), as_span(server_private_key)},
                             static_cast<int>(max_https_sessions), {tls_bucket_sizes, tls_bucket_counts},
-                            net::TlsKeyExchange::P256Only) == net::TlsInitResult::Ok &&
-           server.start(443);
+                            net::TlsKeyExchange::P256Only) == net::TlsInitResult::Ok;
 }
 #endif
 
@@ -217,8 +215,8 @@ std::optional<w::Bss> find(const w::MacAddress& own, std::string_view name) {
 }
 
 /// Runs the network until `done` or `ms` have passed.
-template <class Done>
-void run_for(rtos::Tick ms, Done done) {
+template <class Runtime, class Done>
+void run_for(Runtime& runtime, rtos::Tick ms, Done done) {
     const rtos::Tick t0 = kernel.now();
     while (kernel.now() - t0 < ms && !done()) {
         const std::uint32_t wake = runtime.run_once(kernel.now());
@@ -248,10 +246,15 @@ void main_entry(void*) {
         wlan.emplace(radio, packet_pool, own, clock_ms, random_fill);
         report("the link is attached to the stack", stack.attach(*wlan) == 0);
         stack.set_random([](void*) noexcept { return Rng::next(); }, nullptr);
-        runtime.add(*wlan, "wifi");
+        net::NetRuntime runtime{stack,  // here: the link exists now
+                                net::service<"wifi">(*wlan),
+#if RTOS_WIFI_HTTPS
+                                net::service<"https">(server),
+#endif
+                                net::service<"dhcp">(dhcp)};
         const rtos::Tick t0 = kernel.now();
         report("join() accepts the BSS", wlan->join(*bss, pmk));
-        run_for(5000, [] { return wlan->link_up() || wlan->state() == Link::State::failed; });
+        run_for(runtime, 5000, [] { return wlan->link_up() || wlan->state() == Link::State::failed; });
         con::write("[net] link up after ");
         con::write_dec(kernel.now() - t0);
         con::write(" ms, channel ");
@@ -259,10 +262,9 @@ void main_entry(void*) {
         con::write("\n");
         report("associated, keys in (link up)", wlan->link_up());
 
-        report("DHCP client started", dhcp.start());
-        runtime.add(dhcp, "dhcp");
+        report("DHCP client started", runtime.start<"dhcp">());
         const rtos::Tick d0 = kernel.now();
-        run_for(30'000, [] { return dhcp_bound; });
+        run_for(runtime, 30'000, [] { return dhcp_bound; });
         report("DHCP lease over the own Wi-Fi", dhcp_bound);
         if (dhcp_bound) {
             con::write("[net] dhcp: bound ");
@@ -273,12 +275,11 @@ void main_entry(void*) {
             con::write_dec(RTOS_WIFI_SERVE_MS);
             con::write(" ms\n");
 #if RTOS_WIFI_HTTPS
-            report("HTTPS server started", start_https());
-            runtime.add(server, "https");
+            report("HTTPS server started", init_https() && runtime.start<"https">(443));
 #endif
             con::flush();
             const auto before = wlan->stats();
-            run_for(RTOS_WIFI_SERVE_MS, [] { return !wlan->link_up(); });
+            run_for(runtime, RTOS_WIFI_SERVE_MS, [] { return !wlan->link_up(); });
             const auto& after = wlan->stats();
             con::write("[net] while serving: rx ");
             con::write_dec(after.rx_frames - before.rx_frames);

@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "../net_grant.hpp"
 #include "../net_fixture.hpp"
 #include "rtos/bacnet/device.hpp"
 #include "rtos/modbus/register_bank.hpp"
@@ -131,7 +132,7 @@ public:
         bank.set_input(0, 215);   // 21.5 °C
         bank.set_input(1, 30);    // within the limits
         bank.set_holding(1, 200);
-        server.start();
+        ASSERT_TRUE(server.start(granted(server)));
         step(0);
     }
 

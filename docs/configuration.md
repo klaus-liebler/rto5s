@@ -118,10 +118,10 @@ where rto5s takes ESP-IDF's choice. The column names the lwIP option.
 | `arp_trust_unsolicited` | false | (lwIP merges) | RFC 826 merge instead of replies to own requests only ([security](security.md)) |
 | `gratuitous_arp_interval_ms` | 0 | ESP-IDF `LWIP_ESP_GRATUITOUS_ARP`: 60 s | periodic gratuitous ARP; 0: only when an address is taken and when its link comes back (as lwIP does) |
 | `multicast_groups` | 2 | | multicast groups per interface |
-| `udp_sockets` | 4 | | UDP ports bound at a time |
-| `event_handlers` | 8 | | subscribers of link and address events |
+| `udp_sockets` | 4 | | UDP ports bound at a time; the services of the runtime are counted, too few is a compile error ([networking](networking.md#the-list-of-services)) |
+| `event_handlers` | 8 | | subscribers of link and address events; checked like `udp_sockets` |
 | `tcp_connections` | 4 | `MEMP_NUM_TCP_PCB` 5 | TCP connections (TIME_WAIT included) |
-| `tcp_listeners` | 2 | | listening ports |
+| `tcp_listeners` | 2 | | listening ports (HTTPS takes two: its redirect from port 80); checked like `udp_sockets` |
 | `tcp_tx_segments`, `tcp_rx_segments` | 4, 4 | `TCP_WND` 4 x MSS | segments in flight / queued per connection; the receive window is `tcp_rx_segments` x MSS |
 | `tcp_bulk_connections` | 0 | | bulk connections sending at a time ([fairness](networking.md)); 0 = no limit |
 | `tcp_mss` | 1460 | `TCP_MSS` 536 (ESP-IDF 1440) | our MSS (Ethernet) |

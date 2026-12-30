@@ -9,8 +9,10 @@
 //   stack.attach(radio_roles.access_point());  // interface 1: a DhcpServer of the application
 //   rtos::web::DualWifiControl<decltype(radio_roles), Stack> wifi{radio_roles, stack, 0, "esp32s3",
 //                                                                 ap_address};
-//   runtime.add(radio_roles, "wifi"); runtime.add(wifi, "wifi-control");
 //   rtos::web::WifiManager<decltype(wifi), Store> manager{wifi, store, clock, settings};
+//   net::NetRuntime runtime{stack, net::service<"wifi">(radio_roles), net::service<"wifi-control">(wifi),
+//                           net::service<"wifi-manager">(manager), ...};
+//   runtime.start<"wifi-control">(); runtime.start<"wifi-manager">();
 //
 // sta_connect(ssid, passphrase): the PMK is derived (PBKDF2, 4096 rounds: once per connect, in
 // the network thread), the network comes from the last scan or a new one, then Dual::join; the
@@ -20,11 +22,14 @@
 
 #include <algorithm>
 #include <array>
+#include <contracts>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
 #include "rtos/net/dhcp.hpp"
+#include "rtos/net/slots.hpp"
 #include "rtos/web/wifi_manager.hpp"
 #include "rtos/wifi/dual.hpp"
 #include "rtos/wifi/wpa_crypto.hpp"
@@ -40,6 +45,7 @@ namespace rtos::web {
 template <class DualT, class Stack>
 class DualWifiControl {
 public:
+    using NetParts = net::NetPartList<net::DhcpClient<Stack>>;
     /// Joins in a row after the BSS ended the association, before the connect fails, and the
     /// pause before each (see service()).
     static constexpr unsigned max_rejoins = 3;
@@ -52,6 +58,9 @@ public:
         : dual_(dual), stack_(stack), ap_address_(ap_address), dhcp_(stack, sta_interface, host_name, handler_) {}
     DualWifiControl(const DualWifiControl&) = delete;
     DualWifiControl& operator=(const DualWifiControl&) = delete;
+
+    /// Once, before the first sta_connect(): the DHCP client starts with the first link.
+    void start(net::NetGrant<DualWifiControl> grant) noexcept { grant_ = grant; }
 
     // ---- WifiControl ---------------------------------------------------------------------------
     bool ap_start(const ApSettings& ap) noexcept { return dual_.ap_start(ap.ssid, ap.passphrase, ap.channel); }
@@ -67,7 +76,9 @@ public:
     [[nodiscard]] bool scan_busy() const noexcept { return dual_.scan_busy(); }
     [[nodiscard]] std::span<const wifi::Bss> scan_results() const noexcept { return dual_.scan_results(); }
 
+    /// Before start() it is an error of the program.
     bool sta_connect(std::string_view ssid, std::string_view passphrase) noexcept {
+        contract_assert(grant_);
         sta_disconnect();
         if (ssid.empty() || ssid.size() > wifi::max_ssid ||
             (!passphrase.empty() && !wifi::pmk_from_passphrase(passphrase, ssid, pmk_))) {
@@ -141,7 +152,7 @@ public:
                     // new link itself (DhcpClient::on_link): a bound() follows
                     phase_ = Phase::addressing;
                     bound_ = false;
-                    if (!dhcp_started_ && !(dhcp_started_ = dhcp_.start())) {
+                    if (!dhcp_started_ && !(dhcp_started_ = dhcp_.start(grant_->part(dhcp_)))) {
                         fail(Failure::dhcp);
                     }
                 } else if (link == LinkState::failed || link == LinkState::idle) {
@@ -242,6 +253,7 @@ private:
     net::Ipv4Address ap_address_;
     typename net::DhcpClient<Stack>::Handler handler_{this, &on_bound, &on_lost, nullptr};
     net::DhcpClient<Stack> dhcp_;
+    std::optional<net::NetGrant<DualWifiControl>> grant_;  ///< from start()
     net::DhcpLease lease_{};
     wifi::Pmk pmk_{};
     std::array<char, 33> ssid_{};

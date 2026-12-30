@@ -3,7 +3,7 @@
 // MQTT 3.1.1 client over TCP: a network-thread service (service.hpp) that keeps one connection to a
 // broker.
 //
-//   start(config)      connects and, whenever the connection is lost, connects again: after 1 s,
+//   start(config)      (NetRuntime::start; again with the kept NetGrant) connects and, whenever the connection is lost, connects again: after 1 s,
 //                      doubled up to 64 s while it keeps failing, plus up to 1 s at random (many
 //                      devices, one broker that restarts)
 //   Handler::online    the broker accepted us: subscribe and publish the current state here. The
@@ -39,6 +39,7 @@
 
 #include "rtos/mqtt/packet.hpp"
 #include "rtos/net/dns_resolver.hpp"
+#include "rtos/net/slots.hpp"
 #include "rtos/net/tcp.hpp"
 #include "rtos/time.hpp"
 #include "rtos/trace.hpp"
@@ -95,7 +96,7 @@ public:
     MqttClient(const MqttClient&) = delete;
     MqttClient& operator=(const MqttClient&) = delete;
 
-    void start(const MqttClientConfig& config) noexcept {
+    void start(NetGrant<MqttClient>, const MqttClientConfig& config) noexcept {
         contract_assert(!config.host.empty() && config.connect.keep_alive_s >= 2);
         stop();
         config_ = config;

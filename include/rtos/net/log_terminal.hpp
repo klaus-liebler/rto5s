@@ -7,8 +7,8 @@
 //
 //   rtos::net::SshServerContext ssh_context;      // host key, authorized keys, static pool
 //   rtos::net::LogTerminal<Stack, Journal, 2> terminal{stack, ssh_context, journal};
-//   terminal.start(22);
-//   runtime.add(terminal, "log-terminal");        // network thread
+//   net::NetRuntime runtime{stack, ..., net::service<"log-terminal">(terminal)};  // network thread
+//   runtime.start<"log-terminal">(22);
 //
 // Keys: Ctrl-C, Ctrl-D or q end the session. Lines are coloured by level (ANSI).
 //
@@ -61,8 +61,9 @@ public:
     LogTerminal(const LogTerminal&) = delete;
     LogTerminal& operator=(const LogTerminal&) = delete;
 
-    bool start(std::uint16_t port = default_port, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+    [[nodiscard]] bool start(NetGrant<LogTerminal> grant, std::uint16_t port = default_port,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
+        return tcp_.start(grant.part(tcp_), port, on);
     }
 
     // ---- NetService ------------------------------------------------------------------------
@@ -206,6 +207,9 @@ private:
     Journal& journal_;
     LogTerminalStats stats_{};
     TcpServer<Stack, Session, MaxSessions> tcp_;
+
+public:
+    using NetParts = NetPartList<decltype(tcp_)>;
 };
 
 }  // namespace rtos::net

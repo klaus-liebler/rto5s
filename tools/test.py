@@ -43,8 +43,9 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "update": (r"(include/rtos|src)/update/", ["update"], {}),  # update files, firmware and package slots
     "web": (r"include/rtos/web/|web/protocol/", ["web_manager", "wifi_dual"], {}),  # web manager, its plugins and driver adapters
     "wifi": (r"(include/rtos|src)/wifi/", ["wifi80211", "wifi_wpa", "wifi_link", "wifi_ap", "wifi_dual", "wifi_power_save", "wifi_iq"], {"esp32s3": "esp32s3_wifi"}),  # 802.11 upper MAC
-    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|web/",  # web/: fcu_net's web app
-            ["net", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"], NET),
+    "net": (r"include/rtos/net/|src/net/|apps/net/|emulation/net_test|tests/net_(slots/|grant)|web/",  # web/: fcu_net's web app
+            ["net", "net_slots", "ipv6", "net_services", "dhcp*", "tcp_server", "tls", "http*", "websocket*", "fuzz", "ssh", "ssh_shell", "mqtt", "modbus"],
+            {**NET, "host": "net_slots"}),  # net_slots: programs that must not compile (tests/net_slots)
     "auth": (r"(include/rtos|src)/auth/", ["auth"], {}),
     "modbus": (r"include/rtos/modbus/", ["modbus"], NET),
     "json": (r"include/rtos/json/|tests/json_suite", ["json", "mqtt"], {}),

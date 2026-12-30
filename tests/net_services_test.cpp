@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/dns.hpp"
 #include "rtos/net/mdns.hpp"
@@ -100,7 +101,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(mdns.start());
+        ASSERT_TRUE(mdns.start(granted(mdns)));
     }
 
     void step(std::uint32_t ms) {
@@ -267,7 +268,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(sntp.start());
+        ASSERT_TRUE(sntp.start(granted(sntp)));
     }
 
     /// Server reply to `request`, with receive time `t2` and transmit time `t3` (unix seconds).

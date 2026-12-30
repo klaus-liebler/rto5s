@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "net_fixture.hpp"
+#include "net_grant.hpp"
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/dhcp_server.hpp"
 #include "rtos/net/service.hpp"
@@ -67,7 +68,8 @@ protected:
     DhcpServer<TestStack> server{device, 0, {.first = pool_first, .count = 2, .lease_s = 60}};
     DhcpClient<TestStack>::Handler handler{this, &on_bound, nullptr, nullptr};
     DhcpClient<TestStack> client{pc, 0, "pc", handler};
-    NetRuntime<TestStack> device_loop{device}, pc_loop{pc};
+    NetRuntime<TestStack, ListedService<"dhcpd", decltype(server)>> device_loop{device, service<"dhcpd">(server)};
+    NetRuntime<TestStack, ListedService<"dhcp", decltype(client)>> pc_loop{pc, service<"dhcp">(client)};
     std::uint32_t now = 1000;
     std::optional<DhcpLease> lease;
     int renewals = 0;
@@ -80,10 +82,8 @@ protected:
         device.set_random([](void*) noexcept -> std::uint32_t { return 4711; }, nullptr);
         pc.set_random([](void*) noexcept -> std::uint32_t { return 100000; }, nullptr);
         device.poll(now);
-        ASSERT_TRUE(server.start());
-        ASSERT_TRUE(client.start());
-        ASSERT_TRUE(device_loop.add(server));
-        ASSERT_TRUE(pc_loop.add(client));
+        ASSERT_TRUE(device_loop.start<"dhcpd">());
+        ASSERT_TRUE(pc_loop.start<"dhcp">());
     }
 
     static void on_bound(void* self, const DhcpLease& l, bool renewed) noexcept {
@@ -138,7 +138,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(server.start());
+        ASSERT_TRUE(server.start(granted(server)));
     }
 
     /// Client message from `mac`; returns the server's reply (type, yiaddr) if any.

@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/http_redirect.hpp"
 #include "rtos/net/https_server.hpp"
@@ -25,7 +26,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(server.start());
+        ASSERT_TRUE(server.start(granted(server)));
     }
 
     struct Peer {
@@ -109,7 +110,7 @@ protected:
 
 TEST_F(HttpsServerRedirect, Port80RedirectsToTheServersPort) {
     static_assert(NetService<Https>);
-    ASSERT_TRUE(https.start(8443));
+    ASSERT_TRUE(https.start(granted(https), 8443));
     deliver(tcp(5000, 80, 100, 0, tcp_flag::syn, {}, 8192, 1460));
     auto f = sent();
     ASSERT_EQ(f.size(), 1u);

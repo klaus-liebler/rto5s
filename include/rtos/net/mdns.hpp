@@ -44,6 +44,7 @@ inline constexpr Ipv6Address mdns_group6 = Ipv6Address::from(0xff02, 0, 0, 0, 0,
 template <class Stack>
 class MdnsResponder {
 public:
+    using NetParts = NetPartList<UdpSocketSlot, EventHandlerSlot>;
     static constexpr std::size_t max_name = 64;
     static constexpr std::uint32_t probe_interval_ms = 250;
     static constexpr std::uint32_t announce_interval_ms = 1000;
@@ -66,7 +67,8 @@ public:
 
     /// Answer on the interfaces in `on` (default: all): join the group there and start
     /// probing where an address exists.
-    bool start(InterfaceSet on = InterfaceSet::all(), RenameCallback renamed = nullptr, void* context = nullptr) noexcept {
+    [[nodiscard]] bool start(NetGrant<MdnsResponder> grant, InterfaceSet on = InterfaceSet::all(),
+                             RenameCallback renamed = nullptr, void* context = nullptr) noexcept {
         on_ = on;
         renamed_ = renamed;
         rename_context_ = context;
@@ -84,7 +86,8 @@ public:
                 restart(id, 0);
             }
         }
-        return stack_.udp_bind(mdns_port, udp_handler_, on_) && stack_.subscribe(events_);
+        return stack_.udp_bind(grant.part(UdpSocketSlot{}), mdns_port, udp_handler_, on_) &&
+               stack_.subscribe(grant.part(EventHandlerSlot{}), events_);
     }
 
     void service() noexcept {

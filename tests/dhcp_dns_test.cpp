@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/net/dhcp.hpp"
 #include "rtos/net/dns.hpp"
@@ -159,7 +160,7 @@ protected:
     /// DISCOVER -> OFFER -> REQUEST -> ACK -> probe. Returns the time of the REQUEST
     /// (lease timers count from it).
     std::uint32_t acquire(std::uint32_t lease_s = 3600) {
-        client.start();
+        EXPECT_TRUE(client.start(granted(client)));
         poll();
         auto d = dhcp_sent();
         EXPECT_EQ(d.size(), 1u);
@@ -191,7 +192,7 @@ protected:
 };
 
 TEST_F(DhcpTest, DiscoverIsBroadcastFromUnconfiguredStack) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const auto frames = sent();
     ASSERT_EQ(frames.size(), 1u);
@@ -214,7 +215,7 @@ TEST_F(DhcpTest, DiscoverIsBroadcastFromUnconfiguredStack) {
 }
 
 TEST_F(DhcpTest, OfferRequestAckConfiguresStack) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2});
@@ -245,7 +246,7 @@ TEST_F(DhcpTest, OfferRequestAckConfiguresStack) {
 }
 
 TEST_F(DhcpTest, ReplyForOtherClientIsIgnored) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid + 1, {.type = 2});
@@ -256,7 +257,7 @@ TEST_F(DhcpTest, ReplyForOtherClientIsIgnored) {
 TEST_F(DhcpTest, DiscoverIsRetransmittedWithBackoff) {
     using Client = DhcpClient<TestStack>;
     static_assert(Client::retry_initial_ms == 2000 && Client::retry_max_ms == 60'000);  // lwIP's 2, 4, ... 60 s
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     ASSERT_EQ(dhcp_sent().size(), 1u);
     poll(Client::retry_initial_ms + jitter_ms - 1);
@@ -299,7 +300,7 @@ TEST_F(DhcpTest, RenewsAtT1WithUnicastToServer) {
 // FreeRTOS-Plus-TCP ProcessDHCPReplies proofs).
 
 TEST_F(DhcpTest, OfferWithoutTypeOrServerIdIsIgnored) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2, .type_option = false});
@@ -311,7 +312,7 @@ TEST_F(DhcpTest, OfferWithoutTypeOrServerIdIsIgnored) {
 }
 
 TEST_F(DhcpTest, TruncatedOptionsAreRejected) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2, .truncated = true});
@@ -334,7 +335,7 @@ TEST_F(DhcpTest, InfiniteLeaseIsCappedNotOverflowed) {
 }
 
 TEST_F(DhcpTest, InconsistentT1T2FallBackToDefaults) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2, .lease_s = 100, .t1_s = 90, .t2_s = 30});  // T1 after T2
@@ -362,7 +363,7 @@ TEST_F(DhcpTest, LeaseExpiresWithoutAnswer) {
 }
 
 TEST_F(DhcpTest, AddressInUseIsDeclined) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2});
@@ -444,7 +445,7 @@ TEST_F(DhcpTest, LostAddressDefenceDeclinesAndStartsOver) {
 }
 
 TEST_F(DhcpTest, NakRestartsDiscovery) {
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     poll();
     const std::uint32_t xid = dhcp_sent().at(0).xid();
     reply(xid, {.type = 2});
@@ -460,7 +461,7 @@ TEST_F(DhcpTest, NakRestartsDiscovery) {
 
 TEST_F(DhcpTest, PreviousLeaseIsRequestedWithInitReboot) {
     const DhcpLease previous{.config = {device_ip, Ipv4Address::from(255, 255, 255, 0), router_ip}, .server = server_ip};
-    client.start(previous);
+    ASSERT_TRUE(client.start(granted(client), previous));
     poll();
     const auto r = dhcp_sent();
     ASSERT_EQ(r.size(), 1u);
@@ -476,7 +477,7 @@ TEST_F(DhcpTest, PreviousLeaseIsRequestedWithInitReboot) {
 }
 
 TEST_F(DhcpTest, PreviousLeaseWithoutAnswerFallsBackToDiscover) {
-    client.start(DhcpLease{.config = {device_ip, Ipv4Address::from(255, 255, 255, 0), router_ip}, .server = server_ip});
+    ASSERT_TRUE(client.start(granted(client), DhcpLease{.config = {device_ip, Ipv4Address::from(255, 255, 255, 0), router_ip}, .server = server_ip}));
     for (int i = 0; i < 40 && client.state() == DhcpClient<TestStack>::State::Rebooting; ++i) {
         poll(1000);
         (void)sent();
@@ -515,7 +516,7 @@ protected:
     void SetUp() override {
         NetTestOf<AutoIpStack>::SetUp();
         stack.set_config(eth, {});
-        ASSERT_TRUE(client.start());
+        ASSERT_TRUE(client.start(granted(client)));
     }
     void run(std::uint32_t ms) {
         for (std::uint32_t t = 0; t < ms; t += 100) {
@@ -566,7 +567,7 @@ protected:
 
 TEST_F(DhcpTest, NoLinkLocalAddressByDefault) {
     static_assert(!DhcpClient<TestStack>::autoip);  // lwIP: LWIP_DHCP_AUTOIP_COOP 0
-    client.start();
+    ASSERT_TRUE(client.start(granted(client)));
     for (int i = 0; i < 300; ++i) {
         poll(1000);
         (void)sent();
@@ -626,6 +627,7 @@ protected:
     void SetUp() override {
         NetTest::SetUp();
         const std::array servers{server_ip, dns2_ip};
+        resolver.start(granted(resolver));
         resolver.set_servers(servers);
         prime_arp(dns2_ip);  // second server on the link, MAC known (as for the peer)
     }

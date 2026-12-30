@@ -81,6 +81,7 @@
 #include "rtos/net/interface.hpp"
 #include "rtos/net/ipv6.hpp"
 #include "rtos/net/packet.hpp"
+#include "rtos/net/slots.hpp"
 #include "rtos/net/tcp.hpp"
 
 namespace rtos::net {
@@ -419,8 +420,14 @@ public:
         return ip6_;
     }
 
-    /// Subscribe to interface events (the handler must stay valid).
-    bool subscribe(const NetEventHandler& handler) noexcept {
+    /// Subscribe to interface events (the handler must stay valid). A handler that is subscribed
+    /// already keeps its place (a service that is stopped and started again).
+    [[nodiscard]] bool subscribe(NetGrant<EventHandlerSlot>, const NetEventHandler& handler) noexcept {
+        for (const auto* h : handlers_) {
+            if (h == &handler) {
+                return true;
+            }
+        }
         for (auto& h : handlers_) {
             if (h == nullptr) {
                 h = &handler;
@@ -453,7 +460,8 @@ public:
 
     /// Deliver datagrams for `port` arriving on the interfaces in `on` (default: all).
     /// Sockets may share a port when their interface sets do not overlap.
-    bool udp_bind(std::uint16_t port, const UdpHandler& handler, InterfaceSet on = InterfaceSet::all()) noexcept {
+    [[nodiscard]] bool udp_bind(NetGrant<UdpSocketSlot>, std::uint16_t port, const UdpHandler& handler,
+                                InterfaceSet on = InterfaceSet::all()) noexcept {
         if (on.empty()) {
             return false;
         }

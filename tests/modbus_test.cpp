@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "trace_fixture.hpp"
 #include "rtos/modbus/modbus.hpp"
@@ -369,7 +370,7 @@ protected:
         config = cfg;
         server.reset();
         server = std::make_unique<Server>(stack, bank, config);
-        ASSERT_TRUE(server->start(port));
+        ASSERT_TRUE(server->start(granted(*server), port));
     }
 
     void SetUp() override {

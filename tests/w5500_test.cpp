@@ -13,6 +13,7 @@
 #include <deque>
 #include <vector>
 
+#include "net_grant.hpp"
 #include "net_fixture.hpp"
 #include "rtos/devices/w5500.hpp"
 #include "rtos/net/dhcp.hpp"
@@ -667,7 +668,7 @@ TEST_F(W5500Stack, AnswersArpAndReportsTheLink) {
     const NetEventHandler handler{.context = &links, .link_changed = [](void* c, InterfaceId, bool up) noexcept {
                                       static_cast<std::vector<bool>*>(c)->push_back(up);
                                   }};
-    ASSERT_TRUE(stack.subscribe(handler));
+    ASSERT_TRUE(stack.subscribe(granted(EventHandlerSlot{}), handler));
     stack.poll(now);
     EXPECT_TRUE(links.empty());
     sim.link(true);
@@ -697,7 +698,11 @@ TEST_F(W5500Stack, PendingFramesKeepTheThreadAwake) {
     stack.attach(eth, Ipv4Config{test::device_ip, Ipv4Address::from(255, 255, 255, 0), test::peer_ip});
     stack.poll(now);
     sim.wire.clear();
-    NetRuntime<test::TestStack> runtime{stack};
+    struct Idle {
+        void service() noexcept {}
+        [[nodiscard]] std::uint32_t next_deadline() const noexcept { return 0; }
+    } idle;
+    NetRuntime runtime{stack, service<"idle">(idle)};
     EXPECT_GT(runtime.sleep_ms(runtime.run_once(now), now), 1u);
     for (std::size_t i = 0; i < Device::config.rx_burst + 2; ++i) {
         sim.receive(arp_request());

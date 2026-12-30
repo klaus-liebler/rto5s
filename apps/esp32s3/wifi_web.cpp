@@ -194,7 +194,6 @@ void on_lost(void*) noexcept { con::write("[net] dhcp: lease lost\n"); }
 const net::DhcpClient<Stack>::Handler dhcp_handler{nullptr, &on_bound, &on_lost, nullptr};
 net::DhcpClient<Stack> dhcp{stack, wifi_if, "esp32s3", dhcp_handler};
 
-net::NetRuntime<Stack> runtime{stack};
 Kernel::Thread net_thread;
 alignas(16) std::array<std::byte, 24 * 1024> net_stack;
 constexpr std::size_t slot_wake = 0;
@@ -584,6 +583,17 @@ bool start_wifi(std::uint8_t (&mac)[6]) {
     return true;
 }
 
+net::NetRuntime runtime{stack,
+                        net::service<"wifi">(link),
+                        net::service<"dhcp">(dhcp),
+                        net::service<"mdns">(mdns),
+#if RTOS_WEATHER
+                        net::service<"https">(server),
+                        net::service<"weather">(weather)};
+#else
+                        net::service<"https">(server)};
+#endif
+
 void net_main(void*) {
     Adapter::start(kernel);
     Adapter::set_event_handler(&on_wifi_event);
@@ -620,17 +630,12 @@ void net_main(void*) {
     }
 
     link.begin();
-    (void)dhcp.start();
-    (void)mdns.start();
     server.set_api(api_handler);
-    (void)server.start(443);
-    runtime.add(link, "wifi");
-    runtime.add(dhcp, "dhcp");
-    runtime.add(mdns, "mdns");
-    runtime.add(server, "https");
+    if (!runtime.start<"dhcp">() || !runtime.start<"mdns">() || !runtime.start<"https">(443)) {
+        con::write("[net] a service did not start\n");
+    }
 #if RTOS_WEATHER
     weather.begin();
-    runtime.add(weather, "weather");
 #endif
     con::write("[net] services up: dhcp, mdns esp32s3.local, https\n");
     for (;;) {

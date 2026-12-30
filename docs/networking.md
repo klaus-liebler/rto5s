@@ -19,7 +19,28 @@ The IP stack ([include/rtos/net](../include/rtos/net)) is a zero-copy dual stack
        shared: TCP, UDP, packet pool, routing (directly connected net, else the first interface with a gateway)
 ```
 
-A **service** is anything with `void service() noexcept` and `std::uint32_t next_deadline() const noexcept` ([service.hpp](../include/rtos/net/service.hpp)). Services receive network input through the stack's callbacks during `Stack::poll()`, in the same thread. They react to address and link changes through `stack.subscribe(NetEventHandler)` instead of polling.
+A **service** is anything with `void service() noexcept` and `std::uint32_t next_deadline() const noexcept` ([service.hpp](../include/rtos/net/service.hpp)). Services receive network input through the stack's callbacks during `Stack::poll()`, in the same thread. They react to address and link changes through `stack.subscribe()` instead of polling.
+
+### The list of services
+
+The application names its services once, as the arguments of the runtime. The order of the list is the order they run in:
+
+```cpp
+net::NetRuntime runtime{stack, net::service<"dhcp">(dhcp), net::service<"dns">(dns), net::service<"https">(server),
+                        net::service<"modbus", 2>(modbus)};          // started twice, on different interfaces
+
+// in the network thread
+runtime.start<"dns">();
+if (!runtime.start<"dhcp">() || !runtime.start<"https">(443) ||      // the arguments of the service's start()
+    !runtime.start<"modbus">(502, InterfaceSet::of({eth})) || !runtime.start<"modbus", 1>(502, InterfaceSet::of({usb}))) ...
+```
+
+- **Places are counted at compile time.** Every service states which places of the stack it takes (`NetParts`, [slots.hpp](../include/rtos/net/slots.hpp)): TCP listeners, UDP sockets, event handlers. If the sum is larger than the stack's configuration, the build stops: `the services need 2 TCP listeners (modbus 1, server 1), the stack has 1: raise tcp_listeners in its configuration`. More places than needed are allowed.
+- **A service that is not in the list cannot be started.** `start()` needs a `NetGrant`, which only the runtime makes. `Tcp::listen()`, `udp_bind()` and `subscribe()` need one too, and only for places the service has declared.
+- `start()` returns `false` when the service could not start (for example, the port is in use); the result must not be ignored. A service without `start()` only stands in the list.
+- As a member of a class, the type is written out: `NetRuntime<Stack, ListedService<"https", Server>, ...> runtime{stack, service<"https">(server), ...}`.
+- The number of TCP connections is not checked: how many are open at once depends on the clients.
+- Checked at run time only: `DnsResolver` must have been started before `resolve()` (a contract), and an entry started more often than the list says with the same index. Two runtimes on one stack are not added up.
 
 ## Protocols
 
@@ -60,8 +81,8 @@ const std::array<net::HttpResource, 2> resources{{
 }};
 const Server::WebSocketHandler ws{context, &on_opened, &on_message, &on_closed};
 net::HttpsServer<Stack, 6> server{stack, tls_context, resources, "/ws", ws, {.ws_ping_interval_ms = 20'000}};
-server.start(443);
-runtime.add(server, "https");
+net::NetRuntime runtime{stack, net::service<"https">(server)};
+if (!runtime.start<"https">(443)) ...
 ```
 
 - **Records:** one `write()` makes one TLS record (at most 4 KB). A WebSocket message, header and payload together, is always exactly one record.
@@ -79,7 +100,7 @@ The server belongs to the network thread. Other threads, such as a control loop 
 ```cpp
 rtos::net::WebSocketOutbox<Server, 2048, Kernel::Lock> outbox{server};
 outbox.set_wake([](void*) noexcept { kernel.notify(net_tcb, slot_wake, 1, rtos::NotifyAction::SetBits); }, nullptr);
-runtime.add(outbox, "ws-outbox");
+net::NetRuntime runtime{stack, net::service<"https">(server), net::service<"ws-outbox">(outbox)};
 
 outbox.broadcast(status);        // any thread or kernel-aware ISR, never waits
 outbox.send(session, reply);
@@ -99,8 +120,8 @@ ssh -i certs/ssh_client.key.pem log@fcu.local       # any user name; the key dec
 net::SshServerContext ssh;                                  // host key, authorized keys, own pool
 ssh.init(ssh_memory, {.host_key_der = host_key, .authorized_keys = keys}, 2, {sizes, counts});
 net::LogTerminal<Stack, Journal, 2> terminal{stack, ssh, journal};
-terminal.start(22);
-runtime.add(terminal, "ssh");
+net::NetRuntime runtime{stack, net::service<"ssh">(terminal)};
+if (!runtime.start<"ssh">(22)) ...
 ```
 
 - **Optional** (CMake option `RTOS_SSH`, default `ON`): a product without the log terminal sets `RTOS_SSH` to `OFF` before `add_subdirectory(rto5s)`. Then neither wolfSSH nor `ssh.cpp` is built, and wolfSSL goes without Ed25519 and SHA-512, which only SSH needs: about 70 KB less flash (wolfSSL's certificate and key code links Ed25519 whenever it is configured, used or not).
@@ -134,9 +155,9 @@ Which interfaces a service serves is an `InterfaceSet` ([interface.hpp](../inclu
 
 | Service | Call | Default |
 |---|---|---|
-| TCP server, HTTPS, Modbus TCP, OPC UA | `server.listen(port, set)` / `https.start(443, set)` | all |
-| UDP socket | `stack.udp_bind(port, handler, set)` | all |
-| mDNS | `mdns.start(set, ...)` | all |
+| TCP server, HTTPS, Modbus TCP, OPC UA | `runtime.start<"https">(443, set)` | all |
+| UDP socket | `stack.udp_bind(grant, port, handler, set)` | all |
+| mDNS | `runtime.start<"mdns">(set, ...)` | all |
 | DHCP client, DHCP server | constructor with *one* `InterfaceId` | per interface |
 
 A port may be bound more than once if the sets do not overlap, e.g. two different servers on port 80, one per interface. A SYN on an interface without a matching listener is answered with RST. Replies leave through the interface that owns the local address (strong host model).
@@ -145,7 +166,7 @@ A port may be bound more than once if the sets do not overlap, e.g. two differen
 
 1. **Driver:** [`usb::CdcNcm`](../include/rtos/usb/cdc_ncm.hpp) is a USB function and a `NetDriver` ([driver.hpp](../include/rtos/net/driver.hpp)) at the same time. It takes its buffers from the same packet pool as Ethernet.
 2. **Attach:** `const auto usb = stack.attach(ncm, {192.168.7.1/24, no gateway});` (`Cfg::interfaces`, default 2).
-3. **Addresses for the PC:** `net::DhcpServer<Stack> dhcpd{stack, usb, {.first = 192.168.7.10, .count = 2}}; dhcpd.start(); runtime.add(dhcpd);` The server hands out no router, so the PC does not route its internet traffic through the device.
+3. **Addresses for the PC:** `net::DhcpServer<Stack> dhcpd{stack, usb, {.first = 192.168.7.10, .count = 2}};`, listed as `net::service<"dhcpd">(dhcpd)` and started with `runtime.start<"dhcpd">()`. The server hands out no router, so the PC does not route its internet traffic through the device.
 4. **Automatic:** mDNS answers on the new interface with its address, and HTTPS, Modbus TCP and OPC UA are reachable there too.
 
 ## Your own server
@@ -162,11 +183,23 @@ struct MySession {                            // one connection
     std::uint32_t deadline() const noexcept;  // next deadline (0: none)
 };
 rtos::net::TcpServer<Stack, MySession, 4> my{stack};
-my.listen(5000, rtos::net::InterfaceSet::of({eth}));  // Ethernet only; without a set: all
-runtime.add(my, "my");
+net::NetRuntime runtime{stack, net::service<"my">(my)};
+if (!runtime.start<"my">(5000, net::InterfaceSet::of({eth}))) ...  // Ethernet only; without a set: all
 ```
 
-Keep `pump()` short and bounded. Expensive work becomes a background step (`BackgroundSession`), and large responses use `set_bulk()`. UDP services bind with `stack.udp_bind(port, handler)` and are services too ([dhcp.hpp](../include/rtos/net/dhcp.hpp), [mdns.hpp](../include/rtos/net/mdns.hpp)). [tcp_server_test.cpp](../tests/tcp_server_test.cpp) shows how to test a server on the host.
+Keep `pump()` short and bounded. Expensive work becomes a background step (`BackgroundSession`), and large responses use `set_bulk()`. UDP services are services too ([dhcp.hpp](../include/rtos/net/dhcp.hpp), [mdns.hpp](../include/rtos/net/mdns.hpp)). They declare their socket and pass the grant on:
+
+```cpp
+struct Echo {
+    using NetParts = net::NetPartList<net::UdpSocketSlot>;             // one UDP socket
+    [[nodiscard]] bool start(net::NetGrant<Echo> grant) noexcept {
+        return stack.udp_bind(grant.part(net::UdpSocketSlot{}), 7, on_datagram);
+    }
+    void service() noexcept;
+    std::uint32_t next_deadline() const noexcept;
+};
+```
+ [tcp_server_test.cpp](../tests/tcp_server_test.cpp) shows how to test a server on the host.
 
 ## Ethernet driver (STM32H5)
 

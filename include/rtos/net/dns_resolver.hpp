@@ -2,6 +2,7 @@
 //
 // DNS stub resolver (RFC 1035) for IPv4 and IPv6 addresses (A and AAAA records, RFC 3596).
 //
+//   start()                  once, before the first resolve() (NetRuntime::start)
 //   resolve(name, callback, context, family)
 //                            asks the configured servers (IPv4 from DHCP option 6, IPv6 from
 //                            RDNSS or DHCPv6); the callback gets the address or nullopt
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <contracts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -39,6 +41,7 @@ enum class DnsFamily : std::uint8_t { v4, v6, any };
 template <class Stack, std::size_t CacheEntries = 4, std::size_t MaxQueries = 2>
 class DnsResolver {
 public:
+    using NetParts = NetPartArray<UdpSocketSlot, MaxQueries>;  ///< a socket with a random port per query
     static constexpr std::size_t max_name = 127;
     static constexpr std::uint16_t server_port = 53;
     static constexpr std::uint32_t attempt_ms = 2000;
@@ -56,6 +59,9 @@ public:
 
     DnsResolver(const DnsResolver&) = delete;
     DnsResolver& operator=(const DnsResolver&) = delete;
+
+    /// Allows resolve(): the resolver is in the NetRuntime's list, its sockets are counted.
+    void start(NetGrant<DnsResolver> grant) noexcept { grant_ = grant; }
 
     /// Up to two servers (both families); unspecified entries are ignored.
     void set_servers(std::span<const IpAddress> servers) noexcept {
@@ -90,8 +96,10 @@ public:
 
     /// Resolve `name`; `callback` runs from service()/poll() (or right here for a cache
     /// hit). False if the name is invalid, no server is known or all query slots are busy.
+    /// Before start() it is an error of the program.
     bool resolve(std::string_view name, Callback callback, void* context,
                  DnsFamily family = DnsFamily::any) noexcept {
+        contract_assert(grant_);
         if (name.empty() || name.size() > max_name) {
             return false;
         }
@@ -260,7 +268,7 @@ private:
         unbind(q);
         for (int tries = 0; tries < 8 && q.port == 0; ++tries) {
             const auto port = static_cast<std::uint16_t>(49152 + stack_.random32() % 16384);
-            if (stack_.udp_bind(port, q.handler)) {
+            if (stack_.udp_bind(grant_->part(UdpSocketSlot{}), port, q.handler)) {
                 q.port = port;
             }
         }
@@ -386,6 +394,7 @@ private:
     }
 
     Stack& stack_;
+    std::optional<NetGrant<DnsResolver>> grant_;  ///< from start()
     std::array<IpAddress, 2> servers_{};
     std::size_t server_count_ = 0;
     std::array<Query, MaxQueries> queries_{};

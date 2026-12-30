@@ -31,7 +31,7 @@ namespace net = rtos::net;
 
 struct NetConfig : net::DefaultStackConfig {
     static constexpr std::size_t interfaces = 1;
-    static constexpr std::size_t udp_sockets = 5;  // DHCP, DNS, mDNS, SNTP, echo
+    static constexpr std::size_t udp_sockets = 6;  // DHCP, 2 DNS queries, mDNS, SNTP, UDP port
     static constexpr std::size_t tcp_connections = 4;
     static constexpr std::size_t tcp_listeners = 1;
     static constexpr std::size_t rx_reserve = 4;
@@ -73,7 +73,6 @@ struct EchoSession {
 RTOS_DMA_BUFFER Pool pool;
 NullDriver driver;
 Stack stack{pool};
-net::NetRuntime<Stack> runtime{stack};
 net::DhcpClient<Stack> dhcp{stack, 0, "fcu", {}};
 net::DnsResolver<Stack> dns{stack};
 net::MdnsResponder<Stack> mdns{stack, "fcu"};
@@ -83,6 +82,22 @@ net::TcpServer<Stack, EchoSession, 4> echo{stack};
 volatile std::uint32_t datagrams = 0;
 void on_datagram(void*, const net::UdpDatagram&) noexcept { datagrams = datagrams + 1; }
 const net::UdpHandler udp_handler{nullptr, &on_datagram};
+struct UdpPort {
+    using NetParts = net::NetPartList<net::UdpSocketSlot>;
+    [[nodiscard]] bool start(net::NetGrant<UdpPort> grant, std::uint16_t port) noexcept {
+        return stack.udp_bind(grant.part(net::UdpSocketSlot{}), port, udp_handler);
+    }
+    void service() noexcept {}
+    [[nodiscard]] std::uint32_t next_deadline() const noexcept { return 0; }
+} udp_port;
+
+net::NetRuntime runtime{stack,
+                        net::service<"dhcp">(dhcp),
+                        net::service<"dns">(dns),
+                        net::service<"mdns">(mdns),
+                        net::service<"sntp">(sntp),
+                        net::service<"echo">(echo),
+                        net::service<"udp">(udp_port)};
 
 void on_resolved(void*, std::string_view, std::optional<net::IpAddress>) noexcept {}
 
@@ -92,21 +107,14 @@ int main() {
     board::init();
     board::print("\nrto5s IP stack footprint\n");
     (void)stack.attach(driver);
-    (void)dhcp.start();
-    (void)mdns.start();
-    (void)sntp.start();
-    (void)echo.listen(7);
-    (void)stack.udp_bind(9, udp_handler);
+    const bool started = runtime.start<"dhcp">() && runtime.start<"mdns">() && runtime.start<"sntp">() &&
+                         runtime.start<"echo">(7) && runtime.start<"udp">(9);
+    runtime.start<"dns">();
     (void)dns.resolve("pool.ntp.org", &on_resolved, nullptr);
-    runtime.add(dhcp, "dhcp");
-    runtime.add(dns, "dns");
-    runtime.add(mdns, "mdns");
-    runtime.add(sntp, "sntp");
-    runtime.add(echo, "echo");
     for (std::uint32_t now = 0; now < 5000; now += 10) {
         (void)runtime.run_once(now);
     }
-    board::print(driver.sent != 0 ? "SIZE RESULT: PASS\n" : "SIZE RESULT: FAIL (nothing sent)\n");
+    board::print(started && driver.sent != 0 ? "SIZE RESULT: PASS\n" : "SIZE RESULT: FAIL (nothing sent)\n");
     board::flush();
     for (;;) {
     }

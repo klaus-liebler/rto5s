@@ -169,8 +169,9 @@ public:
     HttpRedirectServer& operator=(const HttpRedirectServer&) = delete;
 
     /// Listen on `port` on the interfaces in `on` (default: all).
-    bool start(std::uint16_t port = default_port, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+    [[nodiscard]] bool start(NetGrant<HttpRedirectServer> grant, std::uint16_t port = default_port,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
+        return tcp_.start(grant.part(tcp_), port, on);
     }
 
     // ---- NetService ------------------------------------------------------------
@@ -281,6 +282,9 @@ private:
     TcpServer<Stack, Session, MaxClients> tcp_;
     HttpRedirectConfig config_;
     HttpRedirectStats stats_{};
+
+public:
+    using NetParts = NetPartList<decltype(tcp_)>;
 };
 
 }  // namespace rtos::net

@@ -43,8 +43,8 @@
 //
 // Plain HTTP: start() also listens on port 80 and answers every request there with a
 // redirect to https:// on the same host and path (HttpRedirectServer, http_redirect.hpp):
-// always on, so the stack needs a listener and a connection for it next to the HTTPS
-// sessions (Cfg::tcp_listeners, tcp_connections).
+// always on, so the stack needs a listener (counted at compile time, slots.hpp) and a
+// connection for it next to the HTTPS sessions (Cfg::tcp_listeners, tcp_connections).
 //
 // No heap: sessions are a fixed table; wolfSSL allocates from the TLS context's
 // static pool.
@@ -199,9 +199,10 @@ public:
 
     /// Serve HTTPS on `port` on the interfaces in `on` (default: all), and the redirect to it on
     /// http_port. False when either listener could not be set up.
-    bool start(std::uint16_t port = 443, InterfaceSet on = InterfaceSet::all()) noexcept {
+    [[nodiscard]] bool start(NetGrant<HttpsServer> grant, std::uint16_t port = 443,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
         redirect_.redirect_to(port);
-        return tcp_.listen(port, on) && redirect_.start(http_port, on);
+        return tcp_.start(grant.part(tcp_), port, on) && redirect_.start(grant.part(redirect_), http_port, on);
     }
 
     // ---- NetService ------------------------------------------------------------
@@ -1189,6 +1190,9 @@ private:
     int last_handshake_error_ = 0;
     std::uint8_t handshakes_ = 0;  ///< handshakes running (max_handshakes)
     std::uint32_t stale_handshakes_ = 0;  ///< handshakes dropped for holding a turn too long
+
+public:
+    using NetParts = NetPartList<decltype(tcp_), decltype(redirect_)>;
 };
 
 }  // namespace rtos::net

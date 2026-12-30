@@ -57,7 +57,7 @@ A workaround is allowed only when it
 - What ARMv7-M and ARMv8-M share lives in `port/cortex_m`; the CPU ports (`cortex_m33`, `cortex_m4`) contain only the context switch and what their architecture adds.
 
 ## Network architecture
-- Everything network runs in one thread: `NetRuntime` (stack poll, services, flush). New servers are services added to the runtime; TCP servers implement a `TcpSession` for `TcpServer` instead of their own connection handling.
+- Everything network runs in one thread: `NetRuntime` (stack poll, services, flush). The application lists its services once (`NetRuntime runtime{stack, service<"name">(x), ...}`): the TCP listeners, UDP sockets and event handlers they declare (`NetParts`) are checked against the stack configuration at compile time, and only a listed service can be started. New servers are services in that list; TCP servers implement a `TcpSession` for `TcpServer` instead of their own connection handling.
 - Several interfaces: drivers satisfy `NetDriver` and are `attach`ed to the stack; services take an `InterfaceId` where it matters (DHCP, sending broadcasts) and react to `NetEventHandler` events instead of polling.
 - Which interfaces a server, listener or socket serves is an `InterfaceSet` parameter, default all; never hard-code one interface for a service that could run on several.
 - Fairness in the single network thread (service.hpp): foreground work (`service()`, TCP/UDP callbacks) must be short and bounded. Expensive work (TLS handshakes, large responses) is background work in bounded steps (`BackgroundSession`), and large downloads use `set_bulk()` connections. Every fairness rule is backed by a host test that checks the transmit order (`https_fairness_test.cpp`).

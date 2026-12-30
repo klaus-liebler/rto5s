@@ -175,6 +175,7 @@ public:
     };
 
     using Cfg = typename Stack::Config;
+    using NetParts = NetPartList<UdpSocketSlot, EventHandlerSlot>;
     static constexpr std::uint32_t retry_initial_ms = Cfg::dhcp_retry_initial_ms;
     static constexpr std::uint32_t retry_max_ms = Cfg::dhcp_retry_max_ms;
     static constexpr bool autoip = Cfg::dhcp_autoip;
@@ -189,9 +190,9 @@ public:
     DhcpClient(const DhcpClient&) = delete;
     DhcpClient& operator=(const DhcpClient&) = delete;
 
-    bool start() noexcept {
-        if (!stack_.udp_bind(dhcp::client_port, udp_handler_, InterfaceSet::of({interface_})) ||
-            !stack_.subscribe(events_)) {
+    [[nodiscard]] bool start(NetGrant<DhcpClient> grant) noexcept {
+        if (!stack_.udp_bind(grant.part(UdpSocketSlot{}), dhcp::client_port, udp_handler_, InterfaceSet::of({interface_})) ||
+            !stack_.subscribe(grant.part(EventHandlerSlot{}), events_)) {
             return false;
         }
         restart(0);
@@ -199,8 +200,8 @@ public:
     }
 
     /// Start with the lease the application kept from an earlier run (INIT-REBOOT, see the header).
-    bool start(const DhcpLease& previous) noexcept {
-        if (!start()) {
+    [[nodiscard]] bool start(NetGrant<DhcpClient> grant, const DhcpLease& previous) noexcept {
+        if (!start(grant)) {
             return false;
         }
         if (previous.config.address != Ipv4Address::any()) {

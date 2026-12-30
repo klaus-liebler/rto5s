@@ -66,8 +66,9 @@ public:
     ModbusTcpServer& operator=(const ModbusTcpServer&) = delete;
 
     /// Serve Modbus TCP on `port` on the interfaces in `on` (default: all).
-    bool start(std::uint16_t port = default_port, InterfaceSet on = InterfaceSet::all()) noexcept {
-        return tcp_.listen(port, on);
+    [[nodiscard]] bool start(NetGrant<ModbusTcpServer> grant, std::uint16_t port = default_port,
+                             InterfaceSet on = InterfaceSet::all()) noexcept {
+        return tcp_.start(grant.part(tcp_), port, on);
     }
 
     // ---- NetService ------------------------------------------------------------
@@ -200,6 +201,9 @@ private:
     ModbusTcpStats stats_{};
     InterfaceActivity<Stack::max_interfaces> activity_;
     trace::Sink trace_{};
+
+public:
+    using NetParts = NetPartList<decltype(tcp_)>;
 };
 
 }  // namespace rtos::net

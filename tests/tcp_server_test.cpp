@@ -8,6 +8,7 @@
 #include <string>
 
 #include "net_fixture.hpp"
+#include "net_grant.hpp"
 #include "rtos/net/service.hpp"
 #include "rtos/net/tcp_server.hpp"
 
@@ -71,7 +72,7 @@ protected:
 
     void SetUp() override {
         NetTest::SetUp();
-        ASSERT_TRUE(server.listen(port));
+        ASSERT_TRUE(server.start(granted(server), port));
     }
 
     struct Peer {
@@ -142,8 +143,7 @@ TEST_F(TcpServerTest, FinishedSessionFreesItsSlotAtOnce) {
 }
 
 TEST_F(TcpServerTest, DeadlinePumpsWithoutEvents) {
-    NetRuntime<TestStack> runtime{stack};
-    ASSERT_TRUE(runtime.add(server, "line"));
+    NetRuntime runtime{stack, service<"line">(server)};
     (void)connect(5000);
     const std::uint32_t wake = runtime.run_once(now);
     EXPECT_EQ(wake, now + LineSession::idle_timeout);

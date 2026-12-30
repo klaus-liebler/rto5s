@@ -154,10 +154,8 @@ protected:
         wolfSSL_CTX_SetIORecv(client_ctx, &client_receive);
         wolfSSL_CTX_SetIOSend(client_ctx, &client_send);
         stack.set_random([](void*) noexcept -> std::uint32_t { return 100000; }, nullptr);
-        ASSERT_TRUE(server.start(https_port));
-        ASSERT_TRUE(echo.start(echo_port));
-        runtime.add(server, "https");
-        runtime.add(echo, "modbus");
+        ASSERT_TRUE(runtime.start<"https">(https_port));
+        ASSERT_TRUE(runtime.start<"modbus">(echo_port));
         // The device learns the peer's MAC the only way it accepts: the peer pings, the
         // device asks for the peer's MAC to answer, network() replies.
         std::vector<std::byte> ip(20 + 12);
@@ -472,7 +470,8 @@ protected:
     Server server{stack, tls, resources, "/ws", ws};
     rtos::modbus::RegisterBank<32, 0> registers;
     ModbusServer echo{stack, registers};
-    NetRuntime<FStack> runtime{stack};
+    NetRuntime<FStack, ListedService<"https", Server>, ListedService<"modbus", ModbusServer>> runtime{
+        stack, service<"https">(server), service<"modbus">(echo)};
     std::uint32_t now = 1000;
 
     // ---- the peers ------------------------------------------------------------------
