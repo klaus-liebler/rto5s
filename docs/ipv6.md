@@ -178,7 +178,9 @@ after the section of the IPv6 Ready Core test specification they cover:
 - NDP: every neighbor cache transition of RFC 4861 Appendix C, router/prefix lists, lifetimes,
   Redirect, RA option validation (hop limit 255, link-local source, ICMP code 0);
 - SLAAC + DAD incl. collisions, the 2-hour rule, RFC 7217 stability;
-- MLDv2 reports and query handling, MLDv1 fallback;
+- MLDv2 reports and query handling (general and per group), leaving a group, MLDv1 fallback;
+- the stack polled only at `next_deadline()`: DAD, solicitations, reports and lifetimes on time.
+  A lifetime counts from the arrival of its frame, also when the thread slept for minutes before;
 - TCP/UDP over IPv6, dual-stack listener, PMTU;
 - AFL++ harness `tests/fuzz/ipv6.cpp` (Linux preset) for the input path.
 
