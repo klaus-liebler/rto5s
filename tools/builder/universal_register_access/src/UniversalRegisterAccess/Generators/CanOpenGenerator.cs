@@ -242,9 +242,14 @@ public static class CanOpenGenerator
         string Cob(Pdo p) => p.Number <= o.ValidPdosPerDirection ? $"$NODEID+{H(p.FunctionCode, 3)}" : "0x80000000";
         string CobName(Pdo p) => p.Number <= o.ValidPdosPerDirection ? "COB-ID" : "COB-ID (Bit 31 gesetzt = abgeschaltet)";
         string Transmission(bool tx) => tx ? "Uebertragungsart (254 = bei Aenderung und nach Ereignis-Timer)" : "Uebertragungsart (254 = wirkt sofort)";
+        // All 8 entries the slave serves (dynamic mapping, rtos::canopen::Slave: 1600h/1A00h sub 1-8), the
+        // unused ones as 0: a master that configures PDOs from the EDS sees how many objects it may map.
+        const int MappingEntries = 8;
         List<(string, int, string, object, int)> Mapping(Pdo p) =>
             [("Anzahl abgebildeter Werte", U8, "rw", p.Entries.Count, 0),
-             .. p.Entries.Select((e, k) => ($"Wert {k + 1}: {Naming.ScreamingSnake(e.Register.Name)}", U32, "rw", (object)H(MapValue(p, e), 8), 0))];
+             .. p.Entries.Select((e, k) => ($"Wert {k + 1}: {Naming.ScreamingSnake(e.Register.Name)}", U32, "rw", (object)H(MapValue(p, e), 8), 0)),
+             .. Enumerable.Range(p.Entries.Count + 1, MappingEntries - p.Entries.Count)
+                 .Select(k => ($"Wert {k}: frei", U32, "rw", (object)"0x00000000", 0))];
         foreach (var p in rpdos)
         {
             Record(0x1400 + p.Number - 1, $"RPDO {p.Number} Kommunikation: {Region(p)}", "0x9",
