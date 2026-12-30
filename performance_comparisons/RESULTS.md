@@ -29,8 +29,13 @@ Why the numbers are what they are:
 | fixed-block pool allocate + free (FreeRTOS: heap_4 64 B) | 207 | 183 | **183** | 269 | 174 / 269 |
 
 Three runs of each image gave identical averages. Between images the placement of the code matters: the
-"no guards" column is another image, not the isolated cost of the guard. The causes of the increase since
-2026-11-30 have not been traced.
+"no guards" column is another image, not the isolated cost of the guard. 
+The increase since 2026-11-30 came with commit 4177177 (measured before and after it: queue round trip 962 / 1106,
+notify 448 / 494): kbench's `Config` was a type in an anonymous namespace, which gave the whole `Kernel<Port, Config>`
+internal linkage; `Kernel<Port>` with the shared `DefaultConfig` has external linkage, and at `-Os` GCC inlines and
+specialises it less (`switch_context()` is now a call from PendSV). Today's kernel with a `Config` of internal linkage:
+notify 487, semaphore 392, queue round trip 989, interrupt 536, pool 174; with link-time optimisation
+(`rtos_add_firmware(... LTO)`): 442 / 360 / 951 / 496 / 175 (FreeRTOS was not built with LTO).
 
 2026-11-30, Caches off (rto5s / FreeRTOS): notify 1922 / 1194, ping-pong 4851 / 4271, semaphore -> waiter
 1974 / 1437, semaphore no waiter 458 / 532, queue round trip 4396 / 5733, queue send + receive
@@ -86,6 +91,9 @@ RAM; allocation sizes do not depend on the emulator).
 | Find a node (`FindNode`, every ns0 id) | 434 cycles average, 735 worst (2026-11-30: 374, 647) | - |
 | Read BrowseName through the Read service path | 1 340 cycles average, 1 782 worst (1 219, 1 541) | - |
 | Browse Server (26 forward references) / Objects (4) | 3 057 / 891 cycles (3 032 / 817) | - |
+
+FindNode went from 374 to 431 cycles with commit 41dae03 (measured before and after it): application nodes and
+references are stored compactly, which saves the FCU 161 KB of flash.
 
 ## Ethernet on the wire
 
