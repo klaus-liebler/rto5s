@@ -101,8 +101,9 @@ Compare the names with the table below.
 Both switched off, the image is the same, byte for byte, as before they existed (compared for 22
 firmware images on the STM32H563, H743 and F103). Switched on, both together take 570 to 990 bytes of
 flash and 72 to 80 bytes of RAM, plus the guard in each stack on the M4/M7; `stack_guard` adds five
-instructions to a context switch on the M4/M7 (counted in the disassembly, not measured) and none on
-the M33.
+instructions to a context switch on the M4/M7 - 9 cycles (22.5 ns at 400 MHz) on the STM32H743,
+[measured](../performance_comparisons/RESULTS.md#cost-of-the-stack-guard) - and none on the M33;
+`fault_record` adds none on any core.
 
 ### `rto5s_config::net`
 
