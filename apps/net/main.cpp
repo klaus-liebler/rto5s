@@ -96,7 +96,10 @@ namespace {
 
 // The kernel's and the network stack's settings: config/rto5s_config.hpp.
 using Port = board::Port;
-using Kernel = rtos::Kernel<Port>;
+// Config has internal linkage: the kernel of this program is then known to be used here only, and GCC
+// inlines and specialises it at -Os (performance_comparisons/RESULTS.md, "Kernel service latencies").
+struct Config : rtos::DefaultConfig {};
+using Kernel = rtos::Kernel<Port, Config>;
 
 }  // namespace
 

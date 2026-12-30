@@ -2,7 +2,7 @@
 
 NUCLEO-H743ZI2 (STM32H743ZIT6, Cortex-M7, 400 MHz from the HSI, flash wait states as
 `rcc::configure_clocks` sets them for VOS1), GCC 16.2 `-Os`. **Run times: 2026-12-30, rto5s 2077e58** with
-the benchmark changes of 2442421 (kernel latencies, Thread-Metric, namespace 0 cycles, Ethernet). Everything
+the benchmark changes of this branch, built without link-time optimisation unless stated (kernel latencies, Thread-Metric, namespace 0 cycles, Ethernet). Everything
 marked 2026-11-30, the footprints, lines of code and tests are from the earlier run (caches off: 8a8fd87).
 FreeRTOS-Kernel 54c60e7 (V11.1.0+, ARM_CM4F), open62541 9e92391 (v1.5.9-853),
 lwIP a33328d (2.2.2-dev), TinyUSB befe85e (0.21.0), Thread-Metric from Eclipse ThreadX b2868c3.
@@ -17,25 +17,26 @@ Why the numbers are what they are:
 
 | Path | rto5s | lean | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
 |---|---:|---:|---:|---:|---:|
-| notify -> waiting thread runs | 692 | 531 | 494 | **359** | 467 / 360 |
-| notify ping-pong, 2 switches | 1807 | 1271 | 1243 | **1153** | 1180 / 1153 |
-| semaphore give -> waiting thread runs | 599 | 420 | **414** | 429 | 408 / 429 |
-| semaphore give + take, no waiter | 159 | 108 | **107** | 152 | 108 / 152 |
-| queue round trip via a thread, 2 switches | 1578 | 1144 | **1106** | 1580 | 987 / 1580 |
-| queue send + receive, same thread | 214 | 156 | **156** | 191 | 136 / 191 |
-| interrupt -> notified thread runs (kernel-aware level, `notify_from_isr<Level>`) | 727 | 544 | 527 | **383** | 521 / 383 |
-| interrupt -> notified thread runs (zero-latency level, lock-free) | 735 | 620 | 583 | not allowed | 545 / - |
+| notify -> waiting thread runs | 643 | 476 | 487 | **359** | 467 / 360 |
+| notify ping-pong, 2 switches | 1640 | 1185 | **1136** | 1153 | 1180 / 1153 |
+| semaphore give -> waiting thread runs | 606 | 383 | **392** | 429 | 408 / 429 |
+| semaphore give + take, no waiter | 155 | 107 | **107** | 152 | 108 / 152 |
+| queue round trip via a thread, 2 switches | 1419 | 1029 | **989** | 1580 | 987 / 1580 |
+| queue send + receive, same thread | 176 | 136 | **136** | 191 | 136 / 191 |
+| interrupt -> notified thread runs (kernel-aware level, `notify_from_isr<Level>`) | 690 | 548 | 536 | **383** | 521 / 383 |
+| interrupt -> notified thread runs (zero-latency level, lock-free) | 706 | 541 | 565 | not allowed | 545 / - |
 | interrupt -> handler entry | 21 | 21 | 21 | 19 | 18 / 19 |
-| fixed-block pool allocate + free (FreeRTOS: heap_4 64 B) | 207 | 183 | **183** | 269 | 174 / 269 |
+| fixed-block pool allocate + free (FreeRTOS: heap_4 64 B) | 207 | 174 | **174** | 269 | 174 / 269 |
 
-Three runs of each image gave identical averages. Between images the placement of the code matters: the
-"no guards" column is another image, not the isolated cost of the guard. 
-The increase since 2026-11-30 came with commit 4177177 (measured before and after it: queue round trip 962 / 1106,
-notify 448 / 494): kbench's `Config` was a type in an anonymous namespace, which gave the whole `Kernel<Port, Config>`
-internal linkage; `Kernel<Port>` with the shared `DefaultConfig` has external linkage, and at `-Os` GCC inlines and
-specialises it less (`switch_context()` is now a call from PendSV). Today's kernel with a `Config` of internal linkage:
-notify 487, semaphore 392, queue round trip 989, interrupt 536, pool 174; with link-time optimisation
-(`rtos_add_firmware(... LTO)`): 442 / 360 / 951 / 496 / 175 (FreeRTOS was not built with LTO).
+Repeated runs of an image give identical averages. Between images the placement of the code matters: the
+"no guards" column is another image, not the isolated cost of the guard.
+
+`Config` has internal linkage in kbench, the Thread-Metric layer and `apps/net`. Commit 4177177 had replaced it by
+`Kernel<Port>` with the shared `DefaultConfig`: external linkage, and at `-Os` GCC inlines and specialises the
+kernel less (`switch_context()` became a call from PendSV). Measured with 2077e58 in that form (lean, no guards):
+notify 494, ping-pong 1243, semaphore 414, queue round trip 1106, interrupt 527, pool 183. In `fcu_net` (contracts,
+statistics and guards on, probe thread, 1000 runs) internal linkage gives notify 700 -> 636, interrupt -> thread
+766 -> 725 cycles and 256 bytes less flash.
 
 2026-11-30, Caches off (rto5s / FreeRTOS): notify 1922 / 1194, ping-pong 4851 / 4271, semaphore -> waiter
 1974 / 1437, semaphore no waiter 458 / 532, queue round trip 4396 / 5733, queue send + receive
@@ -45,14 +46,14 @@ notify 487, semaphore 392, queue round trip 989, interrupt 536, pool 174; with l
 
 | Test | rto5s | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
 |---|---:|---:|---:|---:|
-| Basic processing (calibration, no kernel) | 2 921 554 | 2 921 584 | 2 921 967 | 2 921 625 / 2 921 974 |
-| Cooperative scheduling | 37 125 771 | 47 548 313 | **65 706 656** | 47 822 201 / 65 706 239 |
-| Preemptive scheduling | 15 876 555 | 22 299 895 | **22 772 443** | 22 832 759 / 22 389 286 |
-| Interrupt processing | 57 899 419 | 66 275 540 | **69 351 811** | 66 275 024 / 69 351 811 |
-| Interrupt preemption processing | 10 714 977 | 15 459 046 | **15 745 175** | 15 419 993 / 17 096 067 |
-| Message processing | 41 711 919 | 50 382 487 | **56 107 945** | 50 770 512 / 53 318 671 |
-| Synchronization processing | 74 507 914 | **98 326 986** | 77 404 278 | 99 142 102 / 77 404 729 |
-| Memory allocation (FreeRTOS: heap_4) | 54 766 858 | **64 145 453** | 44 107 137 | 64 148 235 / 43 946 244 |
+| Basic processing (calibration, no kernel) | 2 921 627 | 2 921 631 | 2 921 967 | 2 921 625 / 2 921 974 |
+| Cooperative scheduling | 38 102 148 | 47 589 979 | **65 706 656** | 47 822 201 / 65 706 239 |
+| Preemptive scheduling | 17 549 990 | 22 574 970 | **22 772 443** | 22 832 759 / 22 389 286 |
+| Interrupt processing | 58 394 097 | 66 277 485 | **69 351 811** | 66 275 024 / 69 351 811 |
+| Interrupt preemption processing | 11 790 464 | 15 692 487 | **15 745 175** | 15 419 993 / 17 096 067 |
+| Message processing | 41 901 549 | 50 591 988 | **56 107 945** | 50 770 512 / 53 318 671 |
+| Synchronization processing | 74 510 133 | **98 329 664** | 77 404 278 | 99 142 102 / 77 404 729 |
+| Memory allocation (FreeRTOS: heap_4) | 56 309 905 | **64 147 485** | 44 107 137 | 64 148 235 / 43 946 244 |
 
 One run per image. The FreeRTOS sources are the same in both runs; its shifts (interrupt preemption -8 %,
 message +5 %, preemptive +2 %) show how much the image around the kernel moves a result.
@@ -62,7 +63,40 @@ preemptive 5 475 821 / 6 429 996, interrupt 14 488 117 / 21 041 467, interrupt p
 3 360 611 / 4 991 254, message 13 363 360 / 12 525 167, synchronization 20 180 800 / 19 856 662,
 memory 19 088 894 / 9 338 569.
 
+## Link-time optimisation on both sides
+
+Everything in the image with LTO (`CMAKE_INTERPROCEDURAL_OPTIMIZATION`, presets `perfcmp-h743-*-lto`), as the FCU
+firmware's release builds are; rto5s "lean, no guards", Ethernet with contracts. rto5s / reference:
+
+| | without LTO | with LTO |
+|---|---:|---:|
+| notify -> waiting thread runs, cycles | 487 / **359** | 450 / **328** |
+| notify ping-pong, 2 switches | **1136** / 1153 | 1036 / **1023** |
+| semaphore give -> waiting thread runs | **392** / 429 | **376** / 417 |
+| queue round trip via a thread | **989** / 1580 | **963** / 1530 |
+| queue send + receive, same thread | **136** / 191 | **129** / 164 |
+| interrupt -> notified thread runs | 536 / **383** | 514 / **373** |
+| pool allocate + free / heap_4 | **174** / 269 | **179** / 251 |
+| Thread-Metric cooperative, M | 47.6 / **65.7** | 49.3 / **66.0** |
+| Thread-Metric preemptive, M | 22.6 / **22.8** | **23.9** / 23.8 |
+| Thread-Metric interrupt, M | 66.3 / **69.4** | 71.7 / **84.4** |
+| Thread-Metric interrupt preemption, M | 15.7 / **15.7** | **18.2** / 17.8 |
+| Thread-Metric message, M | 50.6 / **56.1** | 63.1 / **81.7** |
+| Thread-Metric synchronization, M | **98.3** / 77.4 | 110.1 / **118.8** |
+| Thread-Metric memory, M | **64.1** / 44.1 | **69.3** / 52.6 |
+| Kernel flash (size_* images minus baseline), B | **3 504** / 5 352 | **3 536** / 4 836 |
+| TCP board -> PC / PC -> board, 16 segments, Mbit/s | 92.2, 78.0 / 92.8, 72.5 | 94.7, 78.5 / 94.8, 74.7 |
+| PLC VM `MACHINE` `-O2` (`-Os`), M instructions/s | 11.8 (9.9) | 12.6 (10.5) |
+| FindNode in the full namespace 0, cycles | 434 | 509 |
+
+FreeRTOS gains more from LTO than rto5s, probably because its kernel is C files compiled apart from the application, while rto5s is
+headers the compiler already sees whole (not traced). The lead in Thread-Metric synchronization exists only without LTO.
+With LTO, one of five rto5s TCP send runs fell to 80.6 Mbit/s (without: 83.8); lwIP had no such run.
+
 ## Flash and RAM
+
+The kernel row is from 2026-11-30, with contracts and without LTO; the variants of today are in the table above
+(the defaults, with contracts, statistics, stack guard and fault record: 5 092 B). The other rows are without LTO, too.
 
 The same application on both implementations, the component's share of the image
 (`tools/footprints.py`, link maps):

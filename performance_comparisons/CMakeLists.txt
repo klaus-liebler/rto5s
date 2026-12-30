@@ -71,6 +71,10 @@ rtos_add_firmware(perfcmp_freertos_kbench SOURCES kernel/freertos_kbench.cpp ${P
 # ---- kernel footprint: the same application on both kernels, minus the bare board --------
 rtos_add_firmware(perfcmp_size_baseline SOURCES kernel/size_baseline.cpp LIBRARIES rtos_board_fcu)
 rtos_add_firmware(perfcmp_size_rto5s SOURCES kernel/size_rto5s.cpp LIBRARIES rtos_board_fcu)
+if(RTOS_PERFCMP_LEAN)  # the footprint of the same variant as the latencies
+    rtos_app_config(perfcmp_size_rto5s ${PROJECT_SOURCE_DIR}/apps/kbench/config/lean)
+    perfcmp_port_guards(perfcmp_size_rto5s)
+endif()
 rtos_add_firmware(perfcmp_size_freertos SOURCES kernel/size_freertos.cpp LIBRARIES perfcmp_freertos rtos_board_fcu)
 
 # ---- Thread-Metric (Eclipse ThreadX utility/benchmarks/thread_metric) on both kernels ---------

@@ -35,6 +35,8 @@ Results: [RESULTS.md](RESULTS.md) (the numbers of the last run, with date and co
   discovery, encryption and logging.
 - rto5s keeps its contracts (`quick_enforce`) and run statistics. The **lean** builds
   (`perfcmp-h743-lean`) show rto5s with FreeRTOS' feature set: contracts off, run statistics off.
+  `perfcmp-h743-lean-noguards` also drops the MPU stack guard and the fault record. The `*-lto` presets build
+  both sides with link-time optimisation; never compare one side with LTO to the other without.
 - Thread-Metric follows the published rules (1 kHz tick, no time slicing, 30 s period). The test
   interrupt is a software-pended NVIC interrupt (the original's SVC is the start-up SVC of both
   kernels). FreeRTOS has no fixed-block pool: its memory test uses heap_4, as the published

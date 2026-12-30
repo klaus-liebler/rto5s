@@ -155,6 +155,33 @@
       }
     },
     {
+      "name": "perfcmp-h743-lto",
+      "inherits": "perfcmp-h743",
+      "displayName": "perfcmp-h743 with link-time optimisation, rto5s and the reference projects alike",
+      "binaryDir": "${sourceDir}/build/perfcmp-h743-lto",
+      "cacheVariables": {
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON"
+      }
+    },
+    {
+      "name": "perfcmp-h743-noguards-lto",
+      "inherits": "perfcmp-h743-noguards",
+      "displayName": "perfcmp-h743-noguards with link-time optimisation, rto5s and the reference projects alike",
+      "binaryDir": "${sourceDir}/build/perfcmp-h743-noguards-lto",
+      "cacheVariables": {
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON"
+      }
+    },
+    {
+      "name": "perfcmp-h743-lean-noguards-lto",
+      "inherits": "perfcmp-h743-lean-noguards",
+      "displayName": "perfcmp-h743-lean-noguards with link-time optimisation, rto5s and the reference projects alike",
+      "binaryDir": "${sourceDir}/build/perfcmp-h743-lean-noguards-lto",
+      "cacheVariables": {
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON"
+      }
+    },
+    {
       "name": "perfcmp-lean",
       "inherits": "perfcmp",
       "displayName": "perfcmp with rto5s reduced to the FreeRTOS feature set (no contracts, no run statistics)",
@@ -326,6 +353,18 @@
     {
       "name": "perfcmp-h743-lean-noguards",
       "configurePreset": "perfcmp-h743-lean-noguards"
+    },
+    {
+      "name": "perfcmp-h743-lto",
+      "configurePreset": "perfcmp-h743-lto"
+    },
+    {
+      "name": "perfcmp-h743-noguards-lto",
+      "configurePreset": "perfcmp-h743-noguards-lto"
+    },
+    {
+      "name": "perfcmp-h743-lean-noguards-lto",
+      "configurePreset": "perfcmp-h743-lean-noguards-lto"
     },
     {
       "name": "perfcmp-h743-nocache",
