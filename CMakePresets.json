@@ -29,12 +29,13 @@
     {
       "name": "host-coverage",
       "inherits": "host",
-      "displayName": "Host unit tests with gcov instrumentation (gcovr report in build/coverage)",
+      "displayName": "Host unit tests with gcov instrumentation (tools/coverage.py)",
       "binaryDir": "${sourceDir}/build/coverage",
       "cacheVariables": {
         "CMAKE_C_FLAGS": "--coverage -O0 -fprofile-update=atomic",
         "CMAKE_CXX_FLAGS": "--coverage -O0 -fprofile-update=atomic",
-        "CMAKE_EXE_LINKER_FLAGS": "--coverage"
+        "CMAKE_EXE_LINKER_FLAGS": "--coverage",
+        "RTOS_HOST_SANITIZERS": "none"
       }
     },
     {
@@ -58,6 +59,19 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "RTOS_FUZZ": "ON"
+      }
+    },
+    {
+      "name": "linux-coverage",
+      "inherits": "linux",
+      "displayName": "Host unit tests with gcov instrumentation (Linux, GCC 16; tools/coverage.py)",
+      "binaryDir": "${sourceDir}/build/linux-coverage",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "--coverage -O0 -fprofile-update=atomic",
+        "CMAKE_CXX_FLAGS": "--coverage -O0 -fprofile-update=atomic",
+        "CMAKE_EXE_LINKER_FLAGS": "--coverage",
+        "RTOS_HOST_SANITIZERS": "none"
       }
     },
     {
@@ -274,6 +288,10 @@
       "configurePreset": "linux-asan"
     },
     {
+      "name": "linux-coverage",
+      "configurePreset": "linux-coverage"
+    },
+    {
       "name": "linux-afl",
       "configurePreset": "linux-afl"
     },
@@ -360,6 +378,13 @@
     {
       "name": "linux-asan",
       "configurePreset": "linux-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-coverage",
+      "configurePreset": "linux-coverage",
       "output": {
         "outputOnFailure": true
       }

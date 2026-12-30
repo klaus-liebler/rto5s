@@ -29,9 +29,10 @@ endif()
 
 # Host builds only. trap: UBSan in trap mode (no runtime library: the MinGW host tests);
 # address: AddressSanitizer + UBSan with reports, for every library of the build - Linux only
-# (MinGW has no ASan), the presets linux-asan and linux-afl (docs/fuzzing.md).
-set(RTOS_HOST_SANITIZERS "trap" CACHE STRING "Host sanitizers: trap | address")
-set_property(CACHE RTOS_HOST_SANITIZERS PROPERTY STRINGS trap address)
+# (MinGW has no ASan), the presets linux-asan and linux-afl (docs/fuzzing.md);
+# none: the coverage presets (UBSan's checks would count as branches).
+set(RTOS_HOST_SANITIZERS "trap" CACHE STRING "Host sanitizers: trap | address | none")
+set_property(CACHE RTOS_HOST_SANITIZERS PROPERTY STRINGS trap address none)
 if(NOT CMAKE_CROSSCOMPILING AND RTOS_HOST_SANITIZERS STREQUAL "address")
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)

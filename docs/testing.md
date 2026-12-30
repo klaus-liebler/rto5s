@@ -37,6 +37,30 @@ Always build through the preset: it puts the GCC DLLs on the PATH, and `cmake --
 
 Fixtures: [net_fixture.hpp](../tests/net_fixture.hpp) connects stacks and simulated peers, and checks after every network test that all packet buffers went back to the pool. [usb_fixture.hpp](../tests/usb_fixture.hpp) is a simulated USB host, [opcua_service_harness.hpp](../tests/opcua_service_harness.hpp) calls OPC UA services without TCP.
 
+### Coverage
+
+```
+dotnet run --project tools/builder/rto5s_builder -- Generate --preset host-coverage --binary-dir build/coverage
+cmake --preset host-coverage && cmake --build --preset host-coverage
+python tools/coverage.py --files 20
+```
+
+On Linux (GCC 16) the preset is `linux-coverage` and the build tree `build/linux-coverage`. [tools/coverage.py](../tools/coverage.py) runs `rtos_tests` and the other ctest tests of the build in about a minute and prints the figures, with `--files` the files with the most uncovered lines. It needs gcovr 8 (`python -m pip install gcovr`).
+
+| Host tests, same rule for both | 30.11.2026 (e5d3f67) | 30.12.2026 |
+|---|---|---|
+| Test cases (`rtos_tests`) | 928 | 1669 |
+| Files of include, src and port that the tests compile | 158 | 319 |
+| Lines | 93.2 % of 12 096 | 93.9 % of 29 657 |
+| Functions | 97.4 % | 98.3 % |
+| Branches | 69.9 % | 74.6 % |
+
+Measured on Linux with GCC 16.2 and gcovr 8.8; the November column is `rtos_tests` alone. In December `fat_compat`, `canopen_python` and `canopen_lely` did not run (their tools were not on that machine).
+
+**One source line counts once.** rto5s is made of templates, and gcov reports a line once for every instance of its template. gcovr by default adds these up, so each stack configuration that a new test file uses adds the same source again, mostly uncovered, because a test exercises only its part of the stack. [tcp.hpp](../include/rtos/net/tcp.hpp) has 1259 lines and counted as 5827. That is why the default figures fell from 87 % to 68 % of the lines between November and December, while the coverage of the source itself fell by under two points (93.2 % to 91.5 %, before the tests for the error paths of BACnet, the file systems, HTTPS and IPv6 were added). `tools/coverage.py` therefore uses `--merge-lines`, and counts functions by their definition. A line is covered if any test ran it in any configuration. The coverage builds have no UBSan (`RTOS_HOST_SANITIZERS=none`): its checks would count as branches.
+
+**What the figure leaves out.** It covers only files that a host test compiles. 183 files, about 32 000 lines, are in no host test. Some 12 000 of them are tables without logic (the OPC UA standard address space, display fonts). The rest is almost entirely in `port/`: start-up code, context switch, clock trees, register definitions and drivers that need the chip. The emulators and the board test these (levels 2 to 4), and no line coverage is measured there.
+
 ### Fuzzing
 
 [fuzz_test.cpp](../tests/fuzz_test.cpp) and [usb_fuzz_test.cpp](../tests/usb_fuzz_test.cpp) are mutation fuzzers for the receive path with all services, and for the parsers (HTTP, WebSocket, DNS names, DHCP options, Modbus, OPC UA, USB SETUP, NTB). They run deterministically with a fixed seed: GCC has no libFuzzer, and MinGW has no AddressSanitizer. They find contract violations, crashes and UBSan errors, hangs, lost packet buffers, and a stack that no longer answers afterwards. They do not find reads past the end of a buffer: that is what the Linux presets `linux-asan` (all host tests under ASan + UBSan) and `linux-afl` (AFL++ harnesses for the parsers, the OPC UA server, the EtherCAT slave and the PLC verifier) are for, see [fuzzing.md](fuzzing.md).

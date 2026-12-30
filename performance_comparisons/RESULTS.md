@@ -147,7 +147,7 @@ part, not the effort per feature.
 | Emulated target | self-test of every chip in QEMU and Renode (19 ctest cases), network, SD, USB and stepper tests in Renode, black-box penetration test | demo builds | Zephyr build | - | - |
 | Real hardware | this benchmark suite (`run_hw.py`, `net_bench.py`) | - (public CI) | interoperability tests | - | hardware-in-the-loop tests in CI (`test/hil`) |
 | Fuzzing | deterministic mutation fuzzers in every test run, 9 AFL++ harnesses (one hour: 437 M executions) | CBMC proofs | OSS-Fuzz | AFL harnesses | OSS-Fuzz (cifuzz) |
-| Coverage of the host tests | 87.1 % lines, 92.9 % functions, 67.3 % branches (gcov, the 145 files the host tests compile) | codecov | codecov | - | - |
+| Coverage of the host tests | 93.9 % lines, 98.3 % functions, 74.6 % branches (30.12.2026, 1669 test cases; gcov, the 319 files the host tests compile, each source line counted once: [rule](../docs/testing.md#coverage)) | codecov | codecov | - | - |
 
 Host test functions per area (783 TEST macros; 927 ctest cases with the parameterised ones): OPC UA 185, IP stack and services 157, USB 91, ports and drivers 76, kernel
 and synchronisation 68, PLC 46, EtherCAT 36, Modbus 30, authentication 23, storage 17, other 54.

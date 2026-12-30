@@ -13,7 +13,8 @@ and the fuzzers in [Fuzzing](fuzzing.md).
 |---|---|
 | Production code (include, src, port) | 78 400 lines of C++26 |
 | Tests, emulator peripheral models and the board runner (tests, emulation, tools/hwtest) | 45 900 lines (C++, Python, C#) |
-| Host test cases (GoogleTest, `rtos_tests`) | 1272 in 62 files |
+| Host test cases (GoogleTest, `rtos_tests`) | 1272 in 62 files (30.12.2026: 1669 in 90 files) |
+| Coverage of the host tests (30.12.2026) | 93.9 % of the lines, 98.3 % of the functions, 74.6 % of the branches of the 319 files they compile ([rule and command](testing.md#coverage)) |
 | Further host tests (ctest) | 4: `fat_compat`, `bacnet_vts`, `canopen_python`, `canopen_lely` |
 | Emulator tests (QEMU, Renode) | 23 in 6 presets, 6 chips (STM32H563, H743, G431, F103, F407, ESP32-S3) |
 | Fuzzing | 2 host mutation fuzzers (fixed seed, every run), 11 AFL++ harnesses, every host test under AddressSanitizer + UBSan (Linux) |
