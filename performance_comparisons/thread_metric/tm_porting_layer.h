@@ -17,9 +17,14 @@
 extern "C" {
 #endif
 void tm_cause_interrupt(void);
+int tm_printf(const char* format, ...);
 #ifdef __cplusplus
 }
 #endif
+
+/* The suite's reports go straight to the console: printf itself ends in the log journal
+   (rtos/log/stdio_retarget.hpp), which these images do not print. */
+#define printf tm_printf
 
 #define TM_CAUSE_INTERRUPT tm_cause_interrupt();
 

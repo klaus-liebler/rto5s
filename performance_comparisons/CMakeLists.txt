@@ -41,9 +41,22 @@ if(RTOS_PERFCMP_LEAN)
                       ${PERFCMP_EXTRA_SOURCES} LIBRARIES rtos_board_fcu CONFIG ${PROJECT_SOURCE_DIR}/apps/kbench/config/lean)
 endif()
 
+# rto5s images without the MPU stack guard and the fault record (rto5s_config::port, both on by
+# default): FreeRTOS in this comparison has neither.
+option(RTOS_PERFCMP_NO_PORT_GUARDS "rto5s comparison images without stack_guard and fault_record" OFF)
+function(perfcmp_port_guards target)
+    if(RTOS_PERFCMP_NO_PORT_GUARDS)
+        target_compile_definitions(${target} PRIVATE PERFCMP_NO_PORT_GUARDS)
+    endif()
+endfunction()
+if(RTOS_PERFCMP_LEAN)
+    perfcmp_port_guards(perfcmp_rto5s_kbench_lean)
+endif()
+
 # ---- kernel: rto5s kbench (apps/kbench) and its FreeRTOS counterpart -------------------------
 rtos_add_firmware(perfcmp_rto5s_kbench SOURCES ${PROJECT_SOURCE_DIR}/apps/kbench/main.cpp ${PERFCMP_EXTRA_SOURCES}
                   LIBRARIES rtos_board_fcu CONFIG ${PROJECT_SOURCE_DIR}/apps/kbench/config)
+perfcmp_port_guards(perfcmp_rto5s_kbench)
 add_library(perfcmp_freertos STATIC
     ${RTOS_FREERTOS_DIR}/tasks.c ${RTOS_FREERTOS_DIR}/queue.c ${RTOS_FREERTOS_DIR}/list.c
     ${FREERTOS_PORT_SOURCES} ${RTOS_FREERTOS_DIR}/portable/MemMang/heap_4.c)
@@ -89,6 +102,7 @@ foreach(test ${TM_TESTS})
             else()
                 rtos_app_config(${fw} ${PROJECT_SOURCE_DIR}/apps/kbench/config)
             endif()
+            perfcmp_port_guards(${fw})
         endif()
         set_source_files_properties(${TM_DIR}/tm_${test}_test.c PROPERTIES COMPILE_OPTIONS "-w")
     endforeach()
@@ -175,9 +189,11 @@ rtos_add_firmware(perfcmp_usb_tinyusb SOURCES usb/usb_footprint_tinyusb.c usb/us
 
 
 # ---- IP stack on the wire (NUCLEO-H743ZI or the FCU): rto5s and lwIP on the same Ethernet driver ----
-rtos_add_firmware(perfcmp_netbench_rto5s SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu)
+rtos_add_firmware(perfcmp_netbench_rto5s SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu CONFIG net/config)
+perfcmp_port_guards(perfcmp_netbench_rto5s)
 # the same with a sampling profiler (net/sampling_profiler.hpp, profile.py)
-rtos_add_firmware(perfcmp_netbench_rto5s_prof SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu)
+rtos_add_firmware(perfcmp_netbench_rto5s_prof SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu CONFIG net/config)
+perfcmp_port_guards(perfcmp_netbench_rto5s_prof)
 target_compile_definitions(perfcmp_netbench_rto5s_prof PRIVATE PERFCMP_PROFILE=1)
 add_library(perfcmp_lwip_bench STATIC ${perfcmp_lwip_sources})
 target_include_directories(perfcmp_lwip_bench PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/net/lwip_bench
@@ -193,5 +209,6 @@ target_compile_definitions(perfcmp_lwip_bench16 PUBLIC PERFCMP_TCP_SEGMENTS=16)
 target_compile_options(perfcmp_lwip_bench16 PRIVATE -w)
 rtos_add_firmware(perfcmp_netbench_lwip16 SOURCES net/net_bench_lwip.cpp LIBRARIES perfcmp_lwip_bench16 rtos_board_fcu)
 target_compile_options(perfcmp_netbench_lwip16 PRIVATE -Wno-missing-field-initializers)
-rtos_add_firmware(perfcmp_netbench_rto5s16 SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu)
+rtos_add_firmware(perfcmp_netbench_rto5s16 SOURCES net/net_bench_rto5s.cpp LIBRARIES rtos_board_fcu CONFIG net/config)
+perfcmp_port_guards(perfcmp_netbench_rto5s16)
 target_compile_definitions(perfcmp_netbench_rto5s16 PRIVATE PERFCMP_TCP_SEGMENTS=16)

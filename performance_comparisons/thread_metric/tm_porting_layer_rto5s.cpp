@@ -122,7 +122,13 @@ void tm_cause_interrupt(void) { tm_port::cause_interrupt(); }
 
 void TIM2_IRQHandler() noexcept { tm_port::run_test_interrupt(); }
 
-int _write(int, const char* data, int length) { return tm_port::write(data, length); }
+int tm_printf(const char* format, ...) {
+    std::va_list args;
+    va_start(args, format);
+    const int length = tm_port::vprint(format, args);
+    va_end(args);
+    return length;
+}
 
 void tm_main(void);
 }

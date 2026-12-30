@@ -7,7 +7,9 @@
 // "TM RESULT: FAIL" when the suite printed an ERROR line.
 #pragma once
 
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string_view>
 
@@ -45,8 +47,7 @@ inline void run_test_interrupt() {
     }
 }
 
-/// newlib's _write: the suite reports through printf (newlib may hand over a character at a
-/// time, so the result lines are recognized line by line).
+/// The suite's report text (tm_printf), result lines are recognized line by line.
 inline int write(const char* data, int length) {
     static bool failed = false;
     static bool done = false;
@@ -72,6 +73,13 @@ inline int write(const char* data, int length) {
     }
     board::flush();
     return length;
+}
+
+/// printf of the suite: formatted on the caller's stack, no heap.
+inline int vprint(const char* format, std::va_list args) {
+    char text[160];
+    const int length = std::vsnprintf(text, sizeof text, format, args);
+    return length <= 0 ? length : write(text, length < static_cast<int>(sizeof text) ? length : static_cast<int>(sizeof text) - 1);
 }
 
 }  // namespace tm_port

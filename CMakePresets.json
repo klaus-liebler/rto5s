@@ -137,6 +137,24 @@
       }
     },
     {
+      "name": "perfcmp-h743-noguards",
+      "inherits": "perfcmp-h743",
+      "displayName": "perfcmp-h743 with rto5s without stack guard and fault record",
+      "binaryDir": "${sourceDir}/build/perfcmp-h743-noguards",
+      "cacheVariables": {
+        "RTOS_PERFCMP_NO_PORT_GUARDS": "ON"
+      }
+    },
+    {
+      "name": "perfcmp-h743-lean-noguards",
+      "inherits": "perfcmp-h743-lean",
+      "displayName": "perfcmp-h743-lean with rto5s without stack guard and fault record",
+      "binaryDir": "${sourceDir}/build/perfcmp-h743-lean-noguards",
+      "cacheVariables": {
+        "RTOS_PERFCMP_NO_PORT_GUARDS": "ON"
+      }
+    },
+    {
       "name": "perfcmp-lean",
       "inherits": "perfcmp",
       "displayName": "perfcmp with rto5s reduced to the FreeRTOS feature set (no contracts, no run statistics)",
@@ -300,6 +318,14 @@
     {
       "name": "perfcmp-h743",
       "configurePreset": "perfcmp-h743"
+    },
+    {
+      "name": "perfcmp-h743-noguards",
+      "configurePreset": "perfcmp-h743-noguards"
+    },
+    {
+      "name": "perfcmp-h743-lean-noguards",
+      "configurePreset": "perfcmp-h743-lean-noguards"
     },
     {
       "name": "perfcmp-h743-nocache",
