@@ -42,6 +42,29 @@ statistics and guards on, probe thread, 1000 runs) internal linkage gives notify
 1974 / 1437, semaphore no waiter 458 / 532, queue round trip 4396 / 5733, queue send + receive
 502 / 779, interrupt -> thread 2110 / 1210, pool 559 / heap_4 1252.
 
+## Cost of the stack guard
+
+One switch between two threads of the same priority by `yield()`, from the counter read in one thread to
+the counter read in the other ([apps/switchbench](../apps/switchbench/main.cpp)), 2026-12-30: 10 000
+switches per run, caches on, SysTick off, contracts and run statistics on, `fault_record` on in both
+images. Cycles, min / median / max:
+
+| Code moved by | `stack_guard` on | off | Difference |
+|---|---:|---:|---:|
+| 0 bytes | 289 / 298 / 325 | 281 / 289 / 310 | 8 / 9 / 15 |
+| 8 bytes | 289 / 298 / 329 | 281 / 289 / 312 | 8 / 9 / 17 |
+| 16 bytes | 289 / 298 / 325 | 281 / 289 / 310 | 8 / 9 / 15 |
+| 24 bytes | 290 / 298 / 330 | 281 / 289 / 311 | 9 / 9 / 19 |
+
+The guard costs 9 cycles (22.5 ns), 3 % of a switch. The placement moves the median by 0 and the
+minimum by at most 1 cycle. Three rounds, each image written and started anew, gave the same numbers. Without
+FPU use in the threads; the guard's instructions do not depend on it.
+
+```
+cmake --build --preset nucleo-h743
+python performance_comparisons/run_hw.py --build build/nucleo-h743 --port COM10 --only switchbench
+```
+
 ## Thread-Metric, 30 s periods (higher is better), caches on
 
 | Test | rto5s | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |

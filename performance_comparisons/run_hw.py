@@ -3,6 +3,7 @@
 """Run comparison images on real hardware: flash over the ST-LINK, collect the console.
 
     python performance_comparisons/run_hw.py --build build/perfcmp-h743 --port COM10 [--only REGEX]
+        [--stlink SERIAL]     with several ST-LINKs connected
 
 For a NUCLEO-H743ZI(2) (presets perfcmp-h743, perfcmp-h743-nocache): STM32CubeProgrammer's CLI
 writes and verifies the ELF and resets the board; the console (USART3 on the ST-LINK VCP,
@@ -35,7 +36,14 @@ IMAGES = [
     # the PLC VM (apps/plcbench; also in the build tree of preset nucleo-h743)
     ("apps/stm32h743/h743_plcbench.elf", "rto5s plcbench (VM -Os)", "PLCBENCH RESULT", 60),
     ("apps/stm32h743/h743_plcbench_o2.elf", "rto5s plcbench (VM -O2)", "PLCBENCH RESULT", 60),
+    # the kernel self-test (restarts once: a real stack overflow, then the check of its fault record)
+    ("apps/stm32h743/h743_selftest.elf", "rto5s selftest", "SELFTEST RESULT", 90),
 ]
+# one context switch with and without the MPU stack guard, alternating (apps/switchbench)
+for pad in (0, 8, 16, 24):
+    for guard in (1, 0):
+        IMAGES.append((f"apps/stm32h743/h743_switchbench_guard{guard}_pad{pad}.elf",
+                       f"rto5s switchbench guard={guard} pad={pad}", "SWITCH RESULT", 30))
 for test in ["basic_processing", "cooperative_scheduling", "preemptive_scheduling", "interrupt_processing",
              "interrupt_preemption_processing", "message_processing", "synchronization_processing", "memory_allocation"]:
     for os_name, banner in (("rto5s", "Thread-Metric on rto5s"), ("freertos", "Thread-Metric on FreeRTOS")):
@@ -62,10 +70,10 @@ $p.Close()
 [Console]::Out.Write($text)
 """
 
-KEEP = re.compile(r"NS0 |PLCBENCH|KBENCH|SIZE RESULT|O6 |Thread-Metric|Time Period Total|TM RESULT|ERROR")
+KEEP = re.compile(r"NS0 |PLCBENCH|KBENCH|SIZE RESULT|O6 |Thread-Metric|Time Period Total|TM RESULT|ERROR|selftest|SELFTEST|SWITCH")
 
 
-def run_image(elf: Path, port: str, banner: str, tag: str, timeout: int) -> str:
+def run_image(elf: Path, port: str, banner: str, tag: str, timeout: int, stlink: str = "") -> str:
     go = Path(tempfile.gettempdir()) / "perfcmp_run_hw.go"
     go.unlink(missing_ok=True)
     reader = subprocess.Popen(["powershell", "-NoProfile", "-Command",
@@ -73,7 +81,8 @@ def run_image(elf: Path, port: str, banner: str, tag: str, timeout: int) -> str:
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     time.sleep(2.0)  # the port is open and drained before the flash resets the board
     go.touch()
-    flash = subprocess.run([str(PROGRAMMER), "-c", "port=SWD", "mode=UR", "-w", str(elf), "-v", "-rst"],
+    flash = subprocess.run([str(PROGRAMMER), "-c", "port=SWD", *([f"sn={stlink}"] if stlink else []), "mode=UR",
+                            "-w", str(elf), "-v", "-rst"],
                            capture_output=True, text=True, errors="replace")
     if flash.returncode != 0:
         reader.kill()
@@ -88,6 +97,7 @@ def main() -> int:
     ap.add_argument("--build", type=Path, required=True)
     ap.add_argument("--port", default="COM10")
     ap.add_argument("--only", default="")
+    ap.add_argument("--stlink", default="", help="serial number of the ST-LINK")
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
     out_path = args.out or args.build / "perfcmp_results_hw.txt"
@@ -99,7 +109,7 @@ def main() -> int:
             elf = args.build / rel
             if not elf.exists():
                 continue
-            text = run_image(elf, args.port, banner, tag, timeout)
+            text = run_image(elf, args.port, banner, tag, timeout, args.stlink)
             ok = f"{tag}: PASS" in text
             failed += not ok
             out.write(f"=== {rel} (hardware): {'PASS' if ok else 'FAIL'}\n")

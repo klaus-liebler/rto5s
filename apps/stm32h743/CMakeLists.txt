@@ -38,6 +38,16 @@ set_source_files_properties(${PROJECT_SOURCE_DIR}/src/plc/vm.cpp PROPERTIES COMP
 target_compile_definitions(h743_plcbench PRIVATE PLCBENCH_VARIANT="-Os")
 target_compile_definitions(h743_plcbench_o2 PRIVATE PLCBENCH_VARIANT="-O2")
 
+# cycles of one context switch with and without the MPU stack guard, at four placements of the code
+# (apps/switchbench), on a NUCLEO-H743ZI
+foreach(guard 1 0)
+    foreach(pad 0 8 16 24)
+        set(fw h743_switchbench_guard${guard}_pad${pad})
+        rtos_add_firmware(${fw} SOURCES ../switchbench/main.cpp LIBRARIES rtos_board_fcu CONFIG ../switchbench/config)
+        target_compile_definitions(${fw} PRIVATE SWITCHBENCH_STACK_GUARD=${guard} SWITCHBENCH_PAD=${pad})
+    endforeach()
+endforeach()
+
 # compile check of all chip drivers (instantiated with a 400 MHz clock tree, not linked)
 add_library(rtos_h743_drivers_check OBJECT drivers_check.cpp)
 target_link_libraries(rtos_h743_drivers_check PRIVATE rtos_stm32h743)

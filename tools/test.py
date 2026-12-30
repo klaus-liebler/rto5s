@@ -32,7 +32,7 @@ PACKAGES: dict[str, tuple[str, list[str], dict[str, str]]] = {
     "foreign": (r"include/rtos/foreign/", ["foreign_heap"], {"esp32s3": "."}),  # OS adapter objects of foreign code (Wi-Fi blobs)
     "h563": (r"port/(stm32h563|cortex_m33)/|boards/fcu/", ["cortex_m_port", "port_config"], {"arm": "."}),
     "g431": (r"port/(stm32g431|cortex_m4)/|apps/stm32g431/", ["cortex_m_port", "port_config_g4"], {"arm-g431": "."}),
-    "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/(stm32h743|hwtest)/", ["cortex_m_port", "port_config_h7"], {"arm-h743": "."}),
+    "h743": (r"port/(stm32h743|cortex_m7|cortex_m4)/|boards/fcu_rev3/|apps/(stm32h743|hwtest|switchbench)/", ["cortex_m_port", "port_config_h7"], {"arm-h743": "."}),
     "f103": (r"port/(stm32f103|cortex_m3)/|apps/stm32f103/", ["port_config_f1"], {"arm-f103": "."}),
     "f407": (r"port/(stm32f407|cortex_m4)/|apps/stm32f407/", ["cortex_m_port", "port_config_f4"], {"arm-f407": "."}),
     "esp32s3": (r"port/(esp32s3|xtensa_lx7)/|apps/esp32s3/|cmake/xtensa-esp32s3|tools/esp_image\.py|tools/ulp_embed\.py|tools/riscv/|tools/gen_esp32s3_(signals|wifi_osi|wifi_regulatory|phy_init_data)\.py|tools/wifi_(frames|trace_diff|phy_trace_check)\.py|emulation/qemu-esp32/|tests/esp32s3_profile/|boards/no_profile/",
