@@ -62,7 +62,7 @@ extern "C" {
 void* __real_malloc(std::size_t);
 void __real_free(void*);
 
-void* __wrap__sbrk(std::ptrdiff_t increment) {
+[[gnu::used]] void* __wrap__sbrk(std::ptrdiff_t increment) {
     if (increment < 0 || arena_used + static_cast<std::size_t>(increment) > arena.size()) {
         return reinterpret_cast<void*>(-1);
     }
@@ -71,7 +71,7 @@ void* __wrap__sbrk(std::ptrdiff_t increment) {
     return p;
 }
 
-void* __wrap_malloc(std::size_t n) {
+[[gnu::used]] void* __wrap_malloc(std::size_t n) {
     auto* p = static_cast<std::byte*>(__real_malloc(n + header));
     if (p == nullptr) {
         return nullptr;
@@ -83,7 +83,7 @@ void* __wrap_malloc(std::size_t n) {
     return p + header;
 }
 
-void __wrap_free(void* q) {
+[[gnu::used]] void __wrap_free(void* q) {
     if (q == nullptr) {
         return;
     }
@@ -94,7 +94,7 @@ void __wrap_free(void* q) {
     __real_free(p);
 }
 
-void* __wrap_calloc(std::size_t count, std::size_t size) {
+[[gnu::used]] void* __wrap_calloc(std::size_t count, std::size_t size) {
     const std::size_t n = count * size;
     void* p = __wrap_malloc(n);
     if (p != nullptr) {
@@ -103,7 +103,7 @@ void* __wrap_calloc(std::size_t count, std::size_t size) {
     return p;
 }
 
-void* __wrap_realloc(void* q, std::size_t n) {
+[[gnu::used]] void* __wrap_realloc(void* q, std::size_t n) {
     if (q == nullptr) {
         return __wrap_malloc(n);
     }

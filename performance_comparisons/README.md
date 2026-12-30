@@ -56,6 +56,7 @@ cmake --preset perfcmp-h743-lean && cmake --build --preset perfcmp-h743-lean
 python performance_comparisons/run_hw.py --build build/perfcmp-h743 --port COM10
 python performance_comparisons/net_bench.py --elf build/perfcmp-h743/performance_comparisons/perfcmp_netbench_rto5s16.elf --serial COM10
 python performance_comparisons/tools/footprints.py --build build/perfcmp-h743 --product build/arm-h743
+python performance_comparisons/tools/footprints_lto.py --ref build/perfcmp-h743 --lto build/perfcmp-h743-lto
 python performance_comparisons/run_o6_full_heap.py                   # open62541 FULL in Renode
 python performance_comparisons/tools/count_loc.py
 ```

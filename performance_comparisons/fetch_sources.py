@@ -29,9 +29,11 @@ REPOS = [
      "eeb15c51735012383d926a23ff4f62955eb11c64", ["Schema"]),
     ("lwip", "https://github.com/lwip-tcpip/lwip.git", "a33328d0ee94ad4d4656dcf80cc60b83cba941e2", None),
     ("tinyusb", "https://github.com/hathach/tinyusb.git", "befe85e0e07afc0c87ca78598821c461d4229bc5", None),
-    # TinyUSB's dependencies for the STM32H5 (tools/get_deps.py pins the same commits)
+    # TinyUSB's dependencies for the STM32H5 and STM32H7 (tools/get_deps.py pins the same commits)
     ("tinyusb/hw/mcu/st/cmsis_device_h5", "https://github.com/STMicroelectronics/cmsis_device_h5.git",
      "884b8dc78e41cbfca008363342b17f4a9e8641f7", None),
+    ("tinyusb/hw/mcu/st/cmsis_device_h7", "https://github.com/STMicroelectronics/cmsis_device_h7.git",
+     "45b818cab6ee2806e3a27c80e330957223424392", None),
     ("tinyusb/lib/CMSIS_5", "https://github.com/ARM-software/CMSIS_5.git",
      "2b7495b8535bdcb306dac29b9ded4cfb679d7e5c", ["CMSIS/Core/Include"]),
     ("threadx", "https://github.com/eclipse-threadx/threadx.git", "b2868c3d2849aab95d04cedcf8885d3f81798c86",

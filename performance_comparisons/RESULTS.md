@@ -13,7 +13,57 @@ well (preset `perfcmp-h743-lean-noguards`), the FreeRTOS feature set - FreeRTOS 
 Why the numbers are what they are:
 [docs/performance.md](../docs/performance.md).
 
-## Kernel service latencies (kbench), caches on
+## The comparison: both sides with link-time optimisation
+
+These are the figures to quote. Everything in the image is built with LTO (`CMAKE_INTERPROCEDURAL_OPTIMIZATION`,
+presets `perfcmp-h743-*-lto`), as the FCU firmware's release builds are, `-Os`; rto5s "lean, no guards", Ethernet
+with contracts. The columns without LTO show what it changes; the sections after this one are without LTO.
+
+| | rto5s | reference | rto5s, no LTO | reference, no LTO |
+|---|---:|---:|---:|---:|
+| **Kernel, cycles (FreeRTOS)** | | | | |
+| notify -> waiting thread runs | 450 | **328** | 487 | **359** |
+| notify ping-pong, 2 switches | 1036 | **1023** | **1136** | 1153 |
+| semaphore give -> waiting thread runs | **376** | 417 | **392** | 429 |
+| queue round trip via a thread | **963** | 1530 | **989** | 1580 |
+| queue send + receive, same thread | **129** | 164 | **136** | 191 |
+| interrupt -> notified thread runs | 514 | **373** | 536 | **383** |
+| pool allocate + free / heap_4 | **179** | 251 | **174** | 269 |
+| **Thread-Metric, M per 30 s (FreeRTOS)** | | | | |
+| cooperative scheduling | 49.3 | **66.0** | 47.6 | **65.7** |
+| preemptive scheduling | **23.9** | 23.8 | 22.6 | **22.8** |
+| interrupt processing | 71.7 | **84.4** | 66.3 | **69.4** |
+| interrupt preemption processing | **18.2** | 17.8 | 15.69 | **15.75** |
+| message processing | 63.1 | **81.7** | 50.6 | **56.1** |
+| synchronization processing | 110.1 | **118.8** | **98.3** | 77.4 |
+| memory allocation / heap_4 | **69.3** | 52.6 | **64.1** | 44.1 |
+| **TCP, window 16 x 1460 B, Mbit/s (lwIP)** | | | | |
+| board -> PC | 94.7 (80.6-95.0) | 94.8 (94.3-95.0) | 92.2 | 92.8 |
+| PC -> board | **78.5** (78.5-79.7) | 74.7 (69.1-76.2) | **78.0** | 72.5 |
+| board CPU, board -> PC / PC -> board | 36.5 / 30.5 % | **22.0 / 25.4 %** | 35.7 / 30.6 % | 20.7 / 23.5 % |
+| **Flash, bytes** | | | | |
+| Kernel (`size_*` images minus baseline; FreeRTOS) | **3 536** | 4 836 | **3 504** | 5 352 |
+| IP stack (lwIP without / with assertions) | **21 410** | 33 447 / 40 662 | **21 805** | 36 046 / 39 426 |
+| USB CDC-ACM + driver (TinyUSB) | **5 581** | 7 778 | **5 249** | 9 211 |
+| OPC UA server, base namespace 0 (open62541 MINIMAL / REDUCED) | **64 464** | 130 635 / 188 715 | **62 004** | 135 505 / 197 723 |
+| OPC UA server, full namespace 0 (open62541 FULL) | **301 477** | 2 277 070, does not fit | **299 017** | 2 453 131, does not fit |
+| **rto5s only** | | | | |
+| PLC VM `MACHINE`, `-Os` / `-O2`, M instructions/s | 10.5 / 12.6 | | 9.9 / 11.8 | |
+| FindNode in the full namespace 0, average / worst cycles | 509 / 900 | | 434 / 735 | |
+| Read BrowseName, average / worst cycles | 1054 / 1288 | | 1340 / 1782 | |
+
+FreeRTOS gains more from LTO than rto5s, probably because its kernel is C files compiled apart from the
+application, while rto5s is headers the compiler already sees whole (not traced). In Thread-Metric synchronization
+rto5s leads only without LTO. One of five rto5s TCP send runs fell to 80.6 Mbit/s (without LTO: 83.8); lwIP had no
+such run.
+
+How the flash is attributed with LTO, when the link map names no source files: `tools/footprints_lto.py`. Its
+cross-check, the whole image minus the baseline, gives for the IP stack 22 876 against 35 048 / 42 327 bytes. The
+OPC UA server is taken by its names from `fcu_net`; what LTO inlined from it into the network thread's function is
+not in the figure (that function grew by 5.9 KB for all services together). open62541 has no encryption, rto5s
+includes its Basic256Sha256 glue; wolfCrypt is in neither.
+
+## Kernel service latencies (kbench), caches on, without LTO
 
 | Path | rto5s | lean | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
 |---|---:|---:|---:|---:|---:|
@@ -65,7 +115,7 @@ cmake --build --preset nucleo-h743
 python performance_comparisons/run_hw.py --build build/nucleo-h743 --port COM10 --only switchbench
 ```
 
-## Thread-Metric, 30 s periods (higher is better), caches on
+## Thread-Metric, 30 s periods (higher is better), caches on, without LTO
 
 | Test | rto5s | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
 |---|---:|---:|---:|---:|
@@ -86,40 +136,9 @@ preemptive 5 475 821 / 6 429 996, interrupt 14 488 117 / 21 041 467, interrupt p
 3 360 611 / 4 991 254, message 13 363 360 / 12 525 167, synchronization 20 180 800 / 19 856 662,
 memory 19 088 894 / 9 338 569.
 
-## Link-time optimisation on both sides
+## Flash and RAM, without LTO
 
-Everything in the image with LTO (`CMAKE_INTERPROCEDURAL_OPTIMIZATION`, presets `perfcmp-h743-*-lto`), as the FCU
-firmware's release builds are; rto5s "lean, no guards", Ethernet with contracts. rto5s / reference:
-
-| | without LTO | with LTO |
-|---|---:|---:|
-| notify -> waiting thread runs, cycles | 487 / **359** | 450 / **328** |
-| notify ping-pong, 2 switches | **1136** / 1153 | 1036 / **1023** |
-| semaphore give -> waiting thread runs | **392** / 429 | **376** / 417 |
-| queue round trip via a thread | **989** / 1580 | **963** / 1530 |
-| queue send + receive, same thread | **136** / 191 | **129** / 164 |
-| interrupt -> notified thread runs | 536 / **383** | 514 / **373** |
-| pool allocate + free / heap_4 | **174** / 269 | **179** / 251 |
-| Thread-Metric cooperative, M | 47.6 / **65.7** | 49.3 / **66.0** |
-| Thread-Metric preemptive, M | 22.6 / **22.8** | **23.9** / 23.8 |
-| Thread-Metric interrupt, M | 66.3 / **69.4** | 71.7 / **84.4** |
-| Thread-Metric interrupt preemption, M | 15.7 / **15.7** | **18.2** / 17.8 |
-| Thread-Metric message, M | 50.6 / **56.1** | 63.1 / **81.7** |
-| Thread-Metric synchronization, M | **98.3** / 77.4 | 110.1 / **118.8** |
-| Thread-Metric memory, M | **64.1** / 44.1 | **69.3** / 52.6 |
-| Kernel flash (size_* images minus baseline), B | **3 504** / 5 352 | **3 536** / 4 836 |
-| TCP board -> PC / PC -> board, 16 segments, Mbit/s | 92.2, 78.0 / 92.8, 72.5 | 94.7, 78.5 / 94.8, 74.7 |
-| PLC VM `MACHINE` `-O2` (`-Os`), M instructions/s | 11.8 (9.9) | 12.6 (10.5) |
-| FindNode in the full namespace 0, cycles | 434 | 509 |
-
-FreeRTOS gains more from LTO than rto5s, probably because its kernel is C files compiled apart from the application, while rto5s is
-headers the compiler already sees whole (not traced). The lead in Thread-Metric synchronization exists only without LTO.
-With LTO, one of five rto5s TCP send runs fell to 80.6 Mbit/s (without: 83.8); lwIP had no such run.
-
-## Flash and RAM
-
-The kernel row is from 2026-11-30, with contracts and without LTO; the variants of today are in the table above
-(the defaults, with contracts, statistics, stack guard and fault record: 5 092 B). The other rows are without LTO, too.
+All rows are from 2026-11-30, the kernel with contracts; the flash of today is in the comparison above.
 
 The same application on both implementations, the component's share of the image
 (`tools/footprints.py`, link maps):
@@ -152,7 +171,7 @@ RAM; allocation sizes do not depend on the emulator).
 FindNode went from 374 to 431 cycles with commit 41dae03 (measured before and after it): application nodes and
 references are stored compactly, which saves the FCU 161 KB of flash.
 
-## Ethernet on the wire
+## Ethernet on the wire, without LTO
 
 Both stacks on the same rto5s Ethernet driver, the PC (USB Gigabit adapter, Windows) directly at
 the board's 100 Mbit/s port; 8 s per TCP test, 4000 UDP echoes; board CPU = network work beyond
