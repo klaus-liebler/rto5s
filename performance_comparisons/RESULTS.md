@@ -3,7 +3,7 @@
 NUCLEO-H743ZI2 (STM32H743ZIT6, Cortex-M7, 400 MHz from the HSI, flash wait states as
 `rcc::configure_clocks` sets them for VOS1), GCC 16.2 `-Os`. **Run times: 2026-12-30, rto5s 2077e58** with
 the benchmark changes of this branch, built without link-time optimisation unless stated (kernel latencies, Thread-Metric, namespace 0 cycles, Ethernet). Everything
-marked 2026-11-30, the footprints, lines of code and tests are from the earlier run (caches off: 8a8fd87).
+marked 2026-11-30, the tests are from the earlier run (caches off: 8a8fd87).
 FreeRTOS-Kernel 54c60e7 (V11.1.0+, ARM_CM4F), open62541 9e92391 (v1.5.9-853),
 lwIP a33328d (2.2.2-dev), TinyUSB befe85e (0.21.0), Thread-Metric from Eclipse ThreadX b2868c3.
 Times in core cycles (DWT_CYCCNT; 400 cycles = 1 us), averages of 1000 runs. "rto5s": the
@@ -221,14 +221,15 @@ does not have; [docs/performance.md](../docs/performance.md) has the details.
 ## Lines of code
 
 Physical lines that are neither blank nor comment-only, the parts of each project that do what
-the rto5s component does (`tools/count_loc.py`):
+the rto5s component does (`tools/count_loc.py`), counted 2026-12-30 without the generated namespace 0 tables
+(2026-11-30: 1 715, 4 903, 3 554, 1 577):
 
 | Component | rto5s | Reference |
 |---|---:|---:|
-| Kernel + Cortex-M7 port | 1 715 | FreeRTOS 11 874 |
-| OPC UA server (binary, sessions, view, attributes, subscriptions) | 4 903 | open62541 48 367 |
-| IP stack (ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, mDNS, SNTP) | 3 554 | lwIP 24 835 |
-| USB device (core, CDC-ACM, CDC-NCM, STM32 OTG_FS driver) | 1 577 | TinyUSB 11 501 |
+| Kernel + Cortex-M7 port | 2 238 | FreeRTOS 11 874 |
+| OPC UA server (binary, sessions, view, attributes, subscriptions) | 5 293 | open62541 48 367 |
+| IP stack (ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, mDNS, SNTP) | 4 554 | lwIP 24 835 |
+| USB device (core, CDC-ACM, CDC-NCM, STM32 OTG_FS driver) | 1 860 | TinyUSB 11 501 |
 
 The references carry more features than the rto5s parts in some places (FreeRTOS: SMP and MPU
 code paths in tasks.c; open62541: methods, events, node management; lwIP: more options; TinyUSB:

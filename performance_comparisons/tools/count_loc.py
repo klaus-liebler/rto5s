@@ -56,7 +56,8 @@ def main() -> None:
           "include/list.h", "include/portable.h", "include/projdefs.h", "include/stack_macros.h",
           "portable/GCC/ARM_CM4F/port.c", "portable/GCC/ARM_CM4F/portmacro.h"], None),
         ("OPC UA server (binary, sessions, view, attributes, subscriptions)", "rto5s", ROOT,
-         ["include/rtos/opcua/*.hpp", "src/opcua/*.cpp", "src/opcua/*.hpp", "include/rtos/net/opcua_server.hpp"], None),
+         ["include/rtos/opcua/*.hpp", "src/opcua/*.cpp", "src/opcua/*.hpp", "include/rtos/net/opcua_server.hpp"],
+         r"/ns0_full\.hpp"),  # generated tables, like the generated namespace 0 of open62541
         ("OPC UA server (binary, sessions, view, attributes, subscriptions)", "open62541", s / "open62541",
          ["src/server/*.c", "src/server/*.h", "src/ua_securechannel.c", "src/ua_securechannel.h",
           "src/ua_securechannel_crypto.c", "src/ua_types.c", "src/ua_types_encoding_binary.c",
