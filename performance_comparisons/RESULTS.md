@@ -1,53 +1,58 @@
 # Results
 
-NUCLEO-H743ZI (STM32H743ZIT6, Cortex-M7, 400 MHz from the HSI, flash wait states as
-`rcc::configure_clocks` sets them for VOS1), GCC 16.2 `-Os`, 2026-11-30. rto5s with the commit of this file
-(the caches-off rows: commit 8a8fd87); FreeRTOS-Kernel 54c60e7 (V11.1.0+, ARM_CM4F), open62541 9e92391 (v1.5.9-853),
+NUCLEO-H743ZI2 (STM32H743ZIT6, Cortex-M7, 400 MHz from the HSI, flash wait states as
+`rcc::configure_clocks` sets them for VOS1), GCC 16.2 `-Os`. **Run times: 2026-12-30, rto5s 2077e58** with
+the benchmark changes of 2442421 (kernel latencies, Thread-Metric, namespace 0 cycles, Ethernet). Everything
+marked 2026-11-30, the footprints, lines of code and tests are from the earlier run (caches off: 8a8fd87).
+FreeRTOS-Kernel 54c60e7 (V11.1.0+, ARM_CM4F), open62541 9e92391 (v1.5.9-853),
 lwIP a33328d (2.2.2-dev), TinyUSB befe85e (0.21.0), Thread-Metric from Eclipse ThreadX b2868c3.
-Times in core cycles (DWT_CYCCNT; 400 cycles = 1 us), averages of 1000 runs. "rto5s lean": the
-FreeRTOS feature set (no contract checks, no run statistics). Why the numbers are what they are:
+Times in core cycles (DWT_CYCCNT; 400 cycles = 1 us), averages of 1000 runs. "rto5s": the
+defaults. "lean": without contract checks and run statistics, but with the MPU stack guard and the fault
+record (`rto5s_config::port`, both on by default since f7c0610). "lean, no guards": without these two as
+well (preset `perfcmp-h743-lean-noguards`), the FreeRTOS feature set - FreeRTOS runs without a stack check.
+Why the numbers are what they are:
 [docs/performance.md](../docs/performance.md).
 
 ## Kernel service latencies (kbench), caches on
 
-| Path | rto5s | rto5s lean | FreeRTOS |
-|---|---:|---:|---:|
-| notify -> waiting thread runs | 621 | 467 | **360** |
-| notify ping-pong, 2 switches | 1590 | 1180 | **1153** |
-| semaphore give -> waiting thread runs | 600 | **408** | 429 |
-| semaphore give + take, no waiter | 154 | **108** | 152 |
-| queue round trip via a thread, 2 switches | 1398 | **987** | 1580 |
-| queue send + receive, same thread | 176 | **136** | 191 |
-| interrupt -> notified thread runs (kernel-aware level, `notify_from_isr<Level>`) | 660 | 521 | **383** |
-| interrupt -> notified thread runs (zero-latency level, lock-free) | 648 | 545 | not allowed |
-| interrupt -> handler entry | 18 | 18 | 19 |
-| fixed-block pool allocate + free (FreeRTOS: heap_4 64 B) | 207 | **174** | 269 |
+| Path | rto5s | lean | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
+|---|---:|---:|---:|---:|---:|
+| notify -> waiting thread runs | 692 | 531 | 494 | **359** | 467 / 360 |
+| notify ping-pong, 2 switches | 1807 | 1271 | 1243 | **1153** | 1180 / 1153 |
+| semaphore give -> waiting thread runs | 599 | 420 | **414** | 429 | 408 / 429 |
+| semaphore give + take, no waiter | 159 | 108 | **107** | 152 | 108 / 152 |
+| queue round trip via a thread, 2 switches | 1578 | 1144 | **1106** | 1580 | 987 / 1580 |
+| queue send + receive, same thread | 214 | 156 | **156** | 191 | 136 / 191 |
+| interrupt -> notified thread runs (kernel-aware level, `notify_from_isr<Level>`) | 727 | 544 | 527 | **383** | 521 / 383 |
+| interrupt -> notified thread runs (zero-latency level, lock-free) | 735 | 620 | 583 | not allowed | 545 / - |
+| interrupt -> handler entry | 21 | 21 | 21 | 19 | 18 / 19 |
+| fixed-block pool allocate + free (FreeRTOS: heap_4 64 B) | 207 | 183 | **183** | 269 | 174 / 269 |
 
-Caches off (rto5s / FreeRTOS): notify 1922 / 1194, ping-pong 4851 / 4271, semaphore -> waiter
+Three runs of each image gave identical averages. Between images the placement of the code matters: the
+"no guards" column is another image, not the isolated cost of the guard. The causes of the increase since
+2026-11-30 have not been traced.
+
+2026-11-30, Caches off (rto5s / FreeRTOS): notify 1922 / 1194, ping-pong 4851 / 4271, semaphore -> waiter
 1974 / 1437, semaphore no waiter 458 / 532, queue round trip 4396 / 5733, queue send + receive
 502 / 779, interrupt -> thread 2110 / 1210, pool 559 / heap_4 1252.
 
 ## Thread-Metric, 30 s periods (higher is better), caches on
 
-| Test | rto5s | rto5s lean | FreeRTOS |
-|---|---:|---:|---:|
-| Basic processing (calibration, no kernel) | 2 921 623 | 2 921 625 | 2 921 974 |
-| Cooperative scheduling | 39 452 259 | 47 822 201 | **65 706 239** |
-| Preemptive scheduling | 17 864 232 | **22 832 759** | 22 389 286 |
-| Interrupt processing | 58 115 023 | 66 275 024 | **69 351 811** |
-| Interrupt preemption processing | 12 076 508 | 15 419 993 | **17 096 067** |
-| Message processing | 42 356 679 | 50 770 512 | **53 318 671** |
-| Synchronization processing | 73 595 603 | **99 142 102** | 77 404 729 |
-| Memory allocation (FreeRTOS: heap_4) | 55 787 126 | **64 148 235** | 43 946 244 |
+| Test | rto5s | lean, no guards | FreeRTOS | 2026-11-30: lean / FreeRTOS |
+|---|---:|---:|---:|---:|
+| Basic processing (calibration, no kernel) | 2 921 554 | 2 921 584 | 2 921 967 | 2 921 625 / 2 921 974 |
+| Cooperative scheduling | 37 125 771 | 47 548 313 | **65 706 656** | 47 822 201 / 65 706 239 |
+| Preemptive scheduling | 15 876 555 | 22 299 895 | **22 772 443** | 22 832 759 / 22 389 286 |
+| Interrupt processing | 57 899 419 | 66 275 540 | **69 351 811** | 66 275 024 / 69 351 811 |
+| Interrupt preemption processing | 10 714 977 | 15 459 046 | **15 745 175** | 15 419 993 / 17 096 067 |
+| Message processing | 41 711 919 | 50 382 487 | **56 107 945** | 50 770 512 / 53 318 671 |
+| Synchronization processing | 74 507 914 | **98 326 986** | 77 404 278 | 99 142 102 / 77 404 729 |
+| Memory allocation (FreeRTOS: heap_4) | 54 766 858 | **64 145 453** | 44 107 137 | 64 148 235 / 43 946 244 |
 
-Against commit 8a8fd87 (before the interrupt path with a compile-time level and the yield
-through PendSV): cooperative +18 % (33.6 M), interrupt processing +29 % (45.0 M), interrupt
-preemption +10 % (11.0 M), preemptive -6 % (19.0 M); the kbench thread paths moved by -1 to +8 %.
-Their instructions did not change: the same kbench image with the yield check removed from the
-switch gives the same numbers within 2 %, and the move follows where the linker places the code
-(see "Where rto5s is slower").
+One run per image. The FreeRTOS sources are the same in both runs; its shifts (interrupt preemption -8 %,
+message +5 %, preemptive +2 %) show how much the image around the kernel moves a result.
 
-Caches off (rto5s / FreeRTOS): basic 404 703 / 404 999, cooperative 10 289 984 / 23 835 475,
+2026-11-30, Caches off (rto5s / FreeRTOS): basic 404 703 / 404 999, cooperative 10 289 984 / 23 835 475,
 preemptive 5 475 821 / 6 429 996, interrupt 14 488 117 / 21 041 467, interrupt preemption
 3 360 611 / 4 991 254, message 13 363 360 / 12 525 167, synchronization 20 180 800 / 19 856 662,
 memory 19 088 894 / 9 338 569.
@@ -78,31 +83,38 @@ RAM; allocation sizes do not depend on the emulator).
 | Flash | **247 KB** of tables (nodes 110 KB at 20 B, references 79 KB at 6 B, inverse index 26 KB, names 33 KB); the FCU image grew by 230 KB | 2 454 KB of code (the generated node functions): **does not fit** the 2 MB flash |
 | RAM for the address space | **0 B** | heap after start-up 1 664 KB in 93 719 allocations, peak 1 877 KB, allocator arena 2 791 KB |
 | Stack while starting | - | 258 KB (more than the 128 KB DTCM: the first run overflowed it) |
-| Find a node (`FindNode`, every ns0 id) | 374 cycles average, 647 worst | - |
-| Read BrowseName through the Read service path | 1 219 cycles average, 1 541 worst | - |
-| Browse Server (26 forward references) / Objects (4) | 3 032 / 817 cycles | - |
+| Find a node (`FindNode`, every ns0 id) | 434 cycles average, 735 worst (2026-11-30: 374, 647) | - |
+| Read BrowseName through the Read service path | 1 340 cycles average, 1 782 worst (1 219, 1 541) | - |
+| Browse Server (26 forward references) / Objects (4) | 3 057 / 891 cycles (3 032 / 817) | - |
 
 ## Ethernet on the wire
 
 Both stacks on the same rto5s Ethernet driver, the PC (USB Gigabit adapter, Windows) directly at
 the board's 100 Mbit/s port; 8 s per TCP test, 4000 UDP echoes; board CPU = network work beyond
-the idle loop (`net/net_load.hpp`). Windows and the USB adapter dominate the round trip.
+the idle loop (`net/net_load.hpp`). Windows and the USB adapter dominate the round trip. rto5s with contracts,
+without stack guard and fault record (preset `perfcmp-h743-noguards`). TCP: median of 5 runs (16 segments)
+resp. 3 runs (4 segments), the stacks in turns; in brackets the range.
 
 | | rto5s | lwIP |
 |---|---|---|
-| UDP echo 64 B: median / p99, CPU | 1.24 / 1.42 ms, **1.5 %** | 1.24 / 1.58 ms, 3.0 % |
-| UDP echo 1024 B: median / p99, CPU | 1.46 / 1.63 ms, **5.5 %** | 1.45 / 1.68 ms, 5.8 % |
-| TCP PC -> board, window 4 x 1460 B | 34.2 Mbit/s, 12.7 % | 34.1 Mbit/s, 12.9 % |
-| TCP board -> PC, window 4 x 1460 B | 34.4 Mbit/s, 13.8 % | 35.0 Mbit/s, **9.5 %** |
-| TCP PC -> board, window 16 x 1460 B | **77.2 Mbit/s**, 28.1 % | 62.0 Mbit/s, 20.3 % |
-| TCP board -> PC, window 16 x 1460 B | 94.5 Mbit/s (1 of 3 runs stalled), 35.2 % | **94.8 Mbit/s**, 21.2 % |
+| UDP echo 64 B: median / p99, CPU | 1.14 / 2.70 ms, **1.8 %** | 1.14 / 2.66 ms, 2.7 % |
+| UDP echo 1024 B: median / p99, CPU | 1.36 / 4.01 ms, 5.8 % | 1.35 / 3.19 ms, **5.5 %** |
+| TCP PC -> board, window 4 x 1460 B | 35.4 Mbit/s (34.6-35.8), 14.2 % | 35.3 Mbit/s (34.8-36.2), **13.2 %** |
+| TCP board -> PC, window 4 x 1460 B | 34.5 Mbit/s (34.5-34.6), 14.5 % | 35.6 Mbit/s (35.0-36.2), **9.6 %** |
+| TCP PC -> board, window 16 x 1460 B | **78.0 Mbit/s** (76.6-81.3), 30.6 % | 72.5 Mbit/s (69.1-75.3), 23.5 % |
+| TCP board -> PC, window 16 x 1460 B | 92.2 Mbit/s (83.8-93.4), 35.7 % | **92.8 Mbit/s** (92.3-93.7), 20.7 % |
+
+2026-11-30, window 16: rto5s 77.2 / 94.5 Mbit/s (receive / send, 1 of 3 send runs stalled), lwIP 62.0 / 94.8.
+UDP figures: the runs with 4000 echoes of the 16-segment images.
 
 The 4-segment window (rto5s' default) limits both to window / round trip; with 16 segments both
-send at line rate (94.9 Mbit/s of TCP payload is the RMII maximum). rto5s sends with `write()`
+send close to line rate (94.9 Mbit/s of TCP payload is the RMII maximum). rto5s sends with `write()`
 (one copy into the segment, like lwIP's copy into the driver buffer) and receives with
 `consume()` (no copy, like lwIP).
 
 ## Where rto5s is slower, and why
+
+The figures in this section are those of 2026-11-30.
 
 Each gap below was traced to its causes with instruction traces (`kbench` in an emulator, used
 only to attribute instructions), cycle measurements and the sampling profiler on the board. The
