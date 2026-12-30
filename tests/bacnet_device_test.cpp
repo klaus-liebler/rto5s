@@ -5,12 +5,15 @@
 // Byte vectors from ANSI/ASHRAE 135-2020 Annex F where it has an example (F.3.5 ReadProperty).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "rtos/bacnet/device.hpp"
@@ -67,16 +70,23 @@ struct Sent {
 class FakeLink final : public Link {
 public:
     std::vector<Sent> sent;
+    IpMode mode = IpMode::Normal;
     bool send(const Address& to, bool, std::span<const std::byte> apdu) noexcept override {
         sent.push_back({to, {apdu.begin(), apdu.end()}});
         return true;
     }
     std::size_t port_count() const noexcept override { return 1; }
     PortInfo port(std::size_t) const noexcept override {
-        return {.name = "eth", .up = true, .ip = 0xC0A8'4D02, .mask = 0xFFFF'FF00, .gateway = 0xC0A8'4DFE};
+        return {.name = "eth", .up = true, .ip = 0xC0A8'4D02, .mask = 0xFFFF'FF00, .gateway = 0xC0A8'4DFE, .link_speed = 100e6f,
+                .mode = mode, .network_number = 5, .accept_fd_registrations = true, .fd_bbmd = {0x0A01'0001, 47808},
+                .fd_ttl_s = 60};
     }
-    void encode_bdt(std::size_t, Writer&) const noexcept override {}
-    void encode_fdt(std::size_t, Writer&) const noexcept override {}
+    void encode_bdt(std::size_t, Writer& w) const noexcept override {
+        encode_bdt_entry(w, {{0x0A01'0001, 47808}, 0xFFFF'FFFF});
+    }
+    void encode_fdt(std::size_t, Writer& w) const noexcept override {
+        encode_fdt_entry(w, {{0x0A01'0009, 47808}, 60, 0}, 42);
+    }
 };
 
 constexpr Address client = Address::ip(0, 0xC0A8'4D01, 47808);
@@ -955,6 +965,498 @@ TEST_F(BacnetDeviceTest, TrendLogRecordsAndReadRange) {
 TEST_F(BacnetDeviceTest, TrendLogPausesWithoutClock) {
     run(3000);
     EXPECT_EQ(read_value(tl1, PropertyId::RecordCount).unsigned_value, 0u);
+}
+
+// ---- every property, every service ------------------------------------------------------------------
+
+constexpr ObjectId np1{ObjectType::NetworkPort, 1};
+
+/// A client (YABE, a building controller) reads whatever Property_List names: each of those must
+/// answer, in all three port modes (the Network Port object's list depends on the mode).
+TEST_F(BacnetAlarmTest, EveryListedPropertyReads) {
+    EXPECT_EQ(confirmed(ConfirmedService::SubscribeCovProperty,
+                        [](Writer& w) {
+                            w.context_unsigned(0, 3);
+                            w.context_object_id(1, ai5);
+                            w.context_boolean(2, false);
+                            w.context_unsigned(3, 60);
+                            w.opening(4);
+                            w.context_enumerated(0, 85);
+                            w.closing(4);
+                            w.context_real(5, 5.0f);
+                        }),
+              simple_ack(ConfirmedService::SubscribeCovProperty));  // Active_COV_Subscriptions is not empty
+    for (const IpMode mode : {IpMode::Normal, IpMode::Foreign, IpMode::Bbmd}) {
+        link.mode = mode;
+        for (const ObjectId oid : {ai5, ao1, bi1, bo1, mso1, ai2, bi2, nc1, tl1, np1, device}) {
+            std::vector<std::uint32_t> listed;
+            const auto list = ack_value(read(oid, PropertyId::PropertyList));
+            for (Reader r(list); !r.done();) {
+                Value v;
+                ASSERT_TRUE(r.application(v));
+                listed.push_back(v.unsigned_value);
+            }
+            EXPECT_FALSE(listed.empty());
+            for (const std::uint32_t id : listed) {
+                const auto p = static_cast<PropertyId>(id);
+                const auto answer = read(oid, p);
+                if (p == PropertyId::LogBuffer) {
+                    EXPECT_EQ(answer, error(ConfirmedService::ReadProperty, ErrorClass::Property, ErrorCode::ReadAccessDenied));
+                    continue;  // ReadRange only (12.25.14)
+                }
+                ASSERT_GE(answer.size(), 3u);
+                EXPECT_EQ(answer[0], std::byte{0x30}) << "object type " << static_cast<int>(oid.type) << " property " << id;
+            }
+        }
+    }
+}
+
+TEST_F(BacnetDeviceTest, NetworkPortDescribesTheInterface) {
+    const auto octets = [&](PropertyId p) {
+        const Value v = read_value(np1, p);
+        return std::vector<std::byte>(v.octets.begin(), v.octets.end());
+    };
+    EXPECT_EQ(octets(PropertyId::IpAddress), bytes({192, 168, 77, 2}));
+    EXPECT_EQ(octets(PropertyId::IpSubnetMask), bytes({255, 255, 255, 0}));
+    EXPECT_EQ(octets(PropertyId::IpDefaultGateway), bytes({192, 168, 77, 254}));
+    EXPECT_EQ(read_value(np1, PropertyId::BacnetIpUdpPort).unsigned_value, 47808u);
+    EXPECT_EQ(read_value(np1, PropertyId::LinkSpeed).real, 100e6f);
+    EXPECT_EQ(read_value(np1, PropertyId::NetworkNumber).unsigned_value, 5u);
+    EXPECT_EQ(read_value(np1, PropertyId::NetworkNumberQuality).unsigned_value,
+              static_cast<std::uint32_t>(NetworkNumberQuality::Configured));
+    link.mode = IpMode::Foreign;
+    EXPECT_EQ(read_value(np1, PropertyId::FdSubscriptionLifetime).unsigned_value, 60u);
+    // BACnetHostNPort 10.1.0.1:47808
+    EXPECT_EQ(ack_value(read(np1, PropertyId::FdBbmdAddress)),
+              bytes({0x0E, 0x1C, 10, 1, 0, 1, 0x0F, 0x1A, 0xBA, 0xC0}));
+    link.mode = IpMode::Bbmd;
+    // BACnetBDTEntry: { [0] BACnetHostNPort, [1] mask }; BACnetFDTEntry: { [0] address, [1] TTL, [2] left }
+    EXPECT_EQ(ack_value(read(np1, PropertyId::BbmdBroadcastDistributionTable)),
+              bytes({0x0E, 0x0E, 0x1C, 10, 1, 0, 1, 0x0F, 0x1A, 0xBA, 0xC0, 0x0F, 0x1C, 255, 255, 255, 255}));
+    EXPECT_EQ(ack_value(read(np1, PropertyId::BbmdForeignDeviceTable)),
+              bytes({0x0D, 0x06, 10, 1, 0, 9, 0xBA, 0xC0, 0x19, 60, 0x29, 42}));
+}
+
+/// Commissioning over BACnet: the alarm parameters take their type, refuse every other one and
+/// values out of range, and an accepted value reads back.
+TEST_F(BacnetDeviceTest, AlarmParametersAreCheckedAndReadBack) {
+    using Encode = std::function<void(Writer&)>;
+    const Encode text = [](Writer& w) { w.character_string("x"); };
+    const auto real = [](float v) -> Encode { return [v](Writer& w) { w.real(v); }; };
+    const auto number = [](std::uint32_t v) -> Encode { return [v](Writer& w) { w.unsigned_(v); }; };
+    const auto choice = [](std::uint32_t v) -> Encode { return [v](Writer& w) { w.enumerated(v); }; };
+    const auto flags = [](std::uint64_t bits, unsigned count) -> Encode {
+        return [=](Writer& w) {
+            BitString b;
+            for (unsigned i = 0; i < count; ++i) {
+                b.set(i, ((bits >> i) & 1u) != 0);
+            }
+            w.bit_string(b);
+        };
+    };
+    struct Case {
+        ObjectId object;
+        PropertyId property;
+        Encode good;
+        Encode bad;  ///< the right type, out of range (empty: every value is allowed)
+    };
+    const std::vector<Case> cases{
+        {ai2, PropertyId::HighLimit, real(70), real(INFINITY)},
+        {ai2, PropertyId::LowLimit, real(-5), real(NAN)},
+        {ai2, PropertyId::Deadband, real(3), real(-1)},
+        {ai2, PropertyId::LimitEnable, flags(0b01, 2), {}},
+        {ai2, PropertyId::EventEnable, flags(0b101, 3), {}},
+        {ai2, PropertyId::NotifyType, choice(1), choice(2)},
+        {ai2, PropertyId::TimeDelay, number(7), number(0x1'0000)},
+        {ai2, PropertyId::NotificationClass, number(4), {}},
+        {ai2, PropertyId::EventDetectionEnable, [](Writer& w) { w.boolean(false); }, {}},
+        {bi2, PropertyId::AlarmValue, choice(0), choice(2)},
+    };
+    for (const Case& c : cases) {
+        const auto id = static_cast<std::uint32_t>(c.property);
+        EXPECT_EQ(write(c.object, c.property, text),
+                  error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::InvalidDataType)) << id;
+        if (c.bad) {
+            EXPECT_EQ(write(c.object, c.property, c.bad),
+                      error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::ValueOutOfRange)) << id;
+        }
+        EXPECT_EQ(write(c.object, c.property, c.good), simple_ack(ConfirmedService::WriteProperty)) << id;
+        std::array<std::byte, 16> expected{};
+        Writer w(expected);
+        c.good(w);
+        EXPECT_EQ(ack_value(read(c.object, c.property)), std::vector<std::byte>(w.data().begin(), w.data().end())) << id;
+    }
+}
+
+TEST_F(BacnetDeviceTest, NotificationClassPrioritiesAndAckRequired) {
+    EXPECT_EQ(read_value(nc1, PropertyId::Priority, 0).unsigned_value, 3u);  // the array's size
+    EXPECT_EQ(read_value(nc1, PropertyId::Priority, 2).unsigned_value, 50u);
+    EXPECT_EQ(read(nc1, PropertyId::Priority, 4),
+              error(ConfirmedService::ReadProperty, ErrorClass::Property, ErrorCode::InvalidArrayIndex));
+    const auto priorities = [&](std::initializer_list<unsigned> v) {
+        return write(nc1, PropertyId::Priority, [&](Writer& w) {
+            for (const unsigned p : v) {
+                w.unsigned_(p);
+            }
+        });
+    };
+    EXPECT_EQ(priorities({1, 2, 3}), simple_ack(ConfirmedService::WriteProperty));
+    EXPECT_EQ(ack_value(read(nc1, PropertyId::Priority)), bytes({0x21, 1, 0x21, 2, 0x21, 3}));
+    // a wrong list changes nothing
+    EXPECT_EQ(priorities({9, 256, 9}),
+              error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::ValueOutOfRange));
+    EXPECT_EQ(priorities({9, 9}),
+              error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::InvalidDataType));
+    EXPECT_EQ(priorities({9, 9, 9, 9}),
+              error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::InvalidDataType));
+    EXPECT_EQ(ack_value(read(nc1, PropertyId::Priority)), bytes({0x21, 1, 0x21, 2, 0x21, 3}));
+    EXPECT_EQ(write(nc1, PropertyId::AckRequired, [](Writer& w) { w.unsigned_(1); }),
+              error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::InvalidDataType));
+    EXPECT_EQ(write(nc1, PropertyId::AckRequired,
+                    [](Writer& w) {
+                        BitString b;
+                        b.set(0, false);
+                        b.set(1, true);
+                        b.set(2, false);
+                        w.bit_string(b);
+                    }),
+              simple_ack(ConfirmedService::WriteProperty));
+    EXPECT_EQ(read_value(nc1, PropertyId::AckRequired).bit_string.bits, 0b010u);
+}
+
+/// A recipient given by its device instance: a Who-Is asks for it, its I-Am binds the address,
+/// and only then do notifications go there (16.10). A third device replaces the oldest binding.
+TEST_F(BacnetAlarmTest, DeviceRecipientIsBoundByItsIAm) {
+    const auto recipient = [](std::uint32_t instance) {
+        return [instance](Writer& w) {
+            BitString days, transitions;
+            for (unsigned d = 0; d < 7; ++d) {
+                days.set(d);
+            }
+            for (unsigned t = 0; t < 3; ++t) {
+                transitions.set(t);
+            }
+            w.bit_string(days);
+            w.time({0, 0, 0, 0});
+            w.time({23, 59, 59, 99});
+            w.context_object_id(0, {ObjectType::Device, instance});
+            w.unsigned_(77);
+            w.boolean(false);
+            w.bit_string(transitions);
+        };
+    };
+    const auto i_am = [&](std::uint32_t instance) {
+        unconfirmed(UnconfirmedService::IAm, [&](Writer& w) {
+            w.object_id({ObjectType::Device, instance});
+            w.unsigned_(1476);
+            w.enumerated(3);
+            w.unsigned_(0);
+        });
+    };
+    link.sent.clear();
+    std::array<std::byte, 64> request{};
+    Writer w(request);
+    w.u8(0x00);
+    w.u8(5);
+    w.u8(invoke);
+    w.u8(static_cast<std::uint8_t>(ConfirmedService::WriteProperty));
+    w.context_object_id(0, nc1);
+    w.context_enumerated(1, static_cast<std::uint32_t>(PropertyId::RecipientList));
+    w.opening(3);
+    recipient(9)(w);
+    w.closing(3);
+    dev.receive(client, w.data(), now);
+    ASSERT_EQ(link.sent.size(), 2u);  // the Who-Is 9..9 and the acknowledgement
+    EXPECT_EQ(link.sent[0].apdu, bytes({0x10, 0x08, 0x09, 9, 0x19, 9}));
+    bank.set_input(2, 55);
+    run(1500);
+    EXPECT_TRUE(notifications().empty());  // no address yet
+    i_am(9);
+    bank.set_input(2, 30);
+    run(1500);
+    EXPECT_EQ(notifications(), (std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 0}}));  // to-normal, at the client
+    // Device_Address_Binding: the storage has two places, the third device replaces the oldest
+    const auto bound = [&] {
+        std::vector<std::uint32_t> out;
+        const auto list = ack_value(read(device, PropertyId::DeviceAddressBinding));
+        for (Reader r(list); !r.done();) {
+            Value o, net, mac;
+            if (!r.application(o) || !r.application(net) || !r.application(mac)) {
+                ADD_FAILURE() << "not a BACnetAddressBinding";
+                break;
+            }
+            EXPECT_EQ(mac.octets.size(), 6u);
+            out.push_back(o.object_id.instance);
+        }
+        std::ranges::sort(out);
+        return out;
+    };
+    now += 100;
+    i_am(10);
+    EXPECT_EQ(bound(), (std::vector<std::uint32_t>{9, 10}));
+    now += 100;
+    i_am(9);  // heard again: 10 is now the oldest
+    now += 100;
+    i_am(11);
+    EXPECT_EQ(bound(), (std::vector<std::uint32_t>{9, 11}));
+    i_am(123);  // our own instance is never bound
+    EXPECT_EQ(bound(), (std::vector<std::uint32_t>{9, 11}));
+    // the enrollment filter by device finds the object with this recipient only
+    const auto enrolled = [&](std::uint32_t instance) {
+        return confirmed(ConfirmedService::GetEnrollmentSummary, [&](Writer& e) {
+            e.context_enumerated(0, 0);
+            e.opening(1);
+            e.opening(0);
+            e.context_object_id(0, {ObjectType::Device, instance});
+            e.closing(0);
+            e.context_unsigned(1, 77);
+            e.closing(1);
+        });
+    };
+    EXPECT_GT(enrolled(9).size(), 3u);
+    EXPECT_EQ(enrolled(8).size(), 3u);
+}
+
+TEST_F(BacnetDeviceTest, TrendLogSettingsAndReadRangeByTime) {
+    clock_ms = 1'795'869'296'000;
+    for (int v = 1; v <= 4; ++v) {
+        bank.set_input(0, static_cast<std::uint16_t>(v));
+        run(1000);
+    }
+    // the time stamps of the records, as ReadRange gives them
+    const auto range = [&](const std::function<void(Writer&)>& spec) {
+        const auto ack = confirmed(ConfirmedService::ReadRange, [&](Writer& w) {
+            w.context_object_id(0, tl1);
+            w.context_enumerated(1, static_cast<std::uint32_t>(PropertyId::LogBuffer));
+            spec(w);
+        });
+        std::vector<std::pair<DateTime, float>> out;
+        Reader r{std::span(ack).subspan(3)};
+        ObjectId oid;
+        std::uint32_t prop = 0, count = 0;
+        BitString f;
+        EXPECT_TRUE(r.context_object_id(0, oid) && r.context_enumerated(1, prop) && r.context_bit_string(3, f) &&
+                    r.context_unsigned(4, count) && r.opening(5));
+        while (!r.failed() && !r.next_is_closing(5)) {
+            Value d, t;
+            float v = 0;
+            BitString status;
+            EXPECT_TRUE(r.opening(0) && r.application(d) && r.application(t) && r.closing(0) && r.opening(1) &&
+                        r.context_real(2, v) && r.closing(1) && r.context_bit_string(2, status));
+            out.emplace_back(DateTime{d.date, t.time}, v);
+        }
+        return out;
+    };
+    const auto all = range([](Writer&) {});
+    ASSERT_EQ(all.size(), 4u);
+    const auto by_time = [&](const DateTime& reference, std::int32_t count) {
+        std::vector<float> out;
+        for (const auto& [stamp, value] : range([&](Writer& w) {
+                 w.opening(7);
+                 w.date(reference.date);
+                 w.time(reference.time);
+                 w.signed_(count);
+                 w.closing(7);
+             })) {
+            out.push_back(value);
+        }
+        return out;
+    };
+    // newer than the second record, older than the third: the reference itself is not part of it (15.8.1.1.4.3)
+    EXPECT_EQ(by_time(all[1].first, 10), (std::vector<float>{all[2].second, all[3].second}));
+    EXPECT_EQ(by_time(all[1].first, 1), (std::vector<float>{all[2].second}));
+    EXPECT_EQ(by_time(all[2].first, -1), (std::vector<float>{all[1].second}));
+    EXPECT_TRUE(by_time(all[3].first, 1).empty());
+    EXPECT_TRUE(by_time(all[0].first, -1).empty());
+
+    // Enable FALSE stops the log and leaves a status record; the interval has a lower limit
+    const auto set = [&](PropertyId p, const std::function<void(Writer&)>& v) { return write(tl1, p, v); };
+    const auto ok = simple_ack(ConfirmedService::WriteProperty);
+    const auto type_error = error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::InvalidDataType);
+    EXPECT_EQ(set(PropertyId::Enable, [](Writer& w) { w.unsigned_(0); }), type_error);
+    EXPECT_EQ(set(PropertyId::StopWhenFull, [](Writer& w) { w.unsigned_(0); }), type_error);
+    EXPECT_EQ(set(PropertyId::LogInterval, [](Writer& w) { w.boolean(true); }), type_error);
+    EXPECT_EQ(set(PropertyId::LogInterval, [](Writer& w) { w.unsigned_(9); }),
+              error(ConfirmedService::WriteProperty, ErrorClass::Property, ErrorCode::ValueOutOfRange));
+    EXPECT_EQ(set(PropertyId::Enable, [](Writer& w) { w.boolean(false); }), ok);
+    const std::uint32_t total = read_value(tl1, PropertyId::TotalRecordCount).unsigned_value;
+    run(3000);
+    EXPECT_EQ(read_value(tl1, PropertyId::TotalRecordCount).unsigned_value, total);
+    EXPECT_EQ(set(PropertyId::LogInterval, [](Writer& w) { w.unsigned_(200); }), ok);
+    EXPECT_EQ(read_value(tl1, PropertyId::LogInterval).unsigned_value, 200u);
+    EXPECT_EQ(set(PropertyId::Enable, [](Writer& w) { w.boolean(true); }), ok);
+    run(4000);  // the status record of the switch-on and one record every 2 s
+    const std::uint32_t grown = read_value(tl1, PropertyId::TotalRecordCount).unsigned_value - total;
+    EXPECT_GE(grown, 3u);
+    EXPECT_LE(grown, 4u);
+    // Stop_When_Full with a full buffer: nothing more is recorded
+    EXPECT_EQ(set(PropertyId::StopWhenFull, [](Writer& w) { w.boolean(true); }), ok);
+    run(3000);
+    const std::uint32_t full = read_value(tl1, PropertyId::TotalRecordCount).unsigned_value;
+    run(6000);
+    EXPECT_EQ(read_value(tl1, PropertyId::TotalRecordCount).unsigned_value, full);
+}
+
+/// Every service, cut off after each of its octets and with each octet replaced: always exactly one
+/// answer to a confirmed request, with its invoke id, and the device goes on working. (What the bytes
+/// do beyond the buffer shows the linux-asan preset.)
+TEST_F(BacnetAlarmTest, DamagedRequestsGetExactlyOneAnswer) {
+    const DateTime when{{126, 11, 28, 6}, {14, 0, 0, 0}};
+    const auto recipient_process = [](Writer& w) {
+        w.opening(1);
+        w.opening(0);
+        w.opening(1);
+        w.unsigned_(0);
+        const std::array<std::byte, 6> mac{std::byte{192}, std::byte{168}, std::byte{77}, std::byte{1}, std::byte{0xBA}, std::byte{0xC0}};
+        w.octet_string(mac);
+        w.closing(1);
+        w.closing(0);
+        w.context_unsigned(1, 77);
+        w.closing(1);
+    };
+    const std::vector<std::pair<ConfirmedService, std::function<void(Writer&)>>> requests{
+        {ConfirmedService::AcknowledgeAlarm,
+         [&](Writer& w) {
+             w.context_unsigned(0, 1);
+             w.context_object_id(1, ai2);
+             w.context_enumerated(2, 3);
+             w.context_timestamp(3, when);
+             w.context_character_string(4, "operator");
+             w.context_timestamp(5, when);
+         }},
+        {ConfirmedService::GetEnrollmentSummary,
+         [&](Writer& w) {
+             w.context_enumerated(0, 1);
+             recipient_process(w);
+             w.context_enumerated(2, 3);
+             w.context_enumerated(3, 5);
+             w.opening(4);
+             w.context_unsigned(0, 0);
+             w.context_unsigned(1, 255);
+             w.closing(4);
+             w.context_unsigned(5, 1);
+         }},
+        {ConfirmedService::GetEventInformation, [](Writer& w) { w.context_object_id(0, ai2); }},
+        {ConfirmedService::SubscribeCov,
+         [](Writer& w) {
+             w.context_unsigned(0, 3);
+             w.context_object_id(1, ai5);
+             w.context_boolean(2, false);
+             w.context_unsigned(3, 60);
+         }},
+        {ConfirmedService::SubscribeCovProperty,
+         [](Writer& w) {
+             w.context_unsigned(0, 3);
+             w.context_object_id(1, ai5);
+             w.context_boolean(2, false);
+             w.context_unsigned(3, 60);
+             w.opening(4);
+             w.context_enumerated(0, 85);
+             w.context_unsigned(1, 1);
+             w.closing(4);
+             w.context_real(5, 5.0f);
+         }},
+        {ConfirmedService::ReadProperty,
+         [](Writer& w) {
+             w.context_object_id(0, mso1);
+             w.context_enumerated(1, static_cast<std::uint32_t>(PropertyId::StateText));
+             w.context_unsigned(2, 1);
+         }},
+        {ConfirmedService::ReadPropertyMultiple,
+         [](Writer& w) {
+             w.context_object_id(0, mso1);
+             w.opening(1);
+             w.context_enumerated(0, static_cast<std::uint32_t>(PropertyId::StateText));
+             w.context_unsigned(1, 2);
+             w.context_enumerated(0, 85);
+             w.closing(1);
+         }},
+        {ConfirmedService::WriteProperty,
+         [](Writer& w) {
+             w.context_object_id(0, ao1);
+             w.context_enumerated(1, 85);
+             w.opening(3);
+             w.real(12);
+             w.closing(3);
+             w.context_unsigned(4, 8);
+         }},
+        {ConfirmedService::WritePropertyMultiple,
+         [](Writer& w) {
+             w.context_object_id(0, ao1);
+             w.opening(1);
+             w.context_enumerated(0, 85);
+             w.opening(2);
+             w.real(12);
+             w.closing(2);
+             w.context_unsigned(3, 8);
+             w.closing(1);
+         }},
+        {ConfirmedService::ReadRange,
+         [&](Writer& w) {
+             w.context_object_id(0, tl1);
+             w.context_enumerated(1, static_cast<std::uint32_t>(PropertyId::LogBuffer));
+             w.opening(7);
+             w.date(when.date);
+             w.time(when.time);
+             w.signed_(2);
+             w.closing(7);
+         }},
+        {ConfirmedService::ReadRange,
+         [](Writer& w) {
+             w.context_object_id(0, tl1);
+             w.context_enumerated(1, static_cast<std::uint32_t>(PropertyId::LogBuffer));
+             w.opening(3);
+             w.unsigned_(1);
+             w.signed_(2);
+             w.closing(3);
+         }},
+        {ConfirmedService::DeviceCommunicationControl,
+         [](Writer& w) {
+             w.context_unsigned(0, 1);
+             w.context_enumerated(1, 0);
+             w.context_character_string(2, "geheim");
+         }},
+        {ConfirmedService::ReinitializeDevice,
+         [](Writer& w) {
+             w.context_enumerated(0, 7);
+             w.context_character_string(1, "geheim");
+         }},
+    };
+    const auto one_answer = [&](std::span<const std::byte> apdu, std::string_view what, std::size_t at) {
+        link.sent.clear();
+        dev.receive(client, apdu, now);
+        std::size_t answers = 0;
+        for (const Sent& s : link.sent) {  // a write may also ask for a device's address (Who-Is)
+            if (s.apdu.size() >= 3 && s.apdu[0] != std::byte{0x10}) {
+                ++answers;
+                EXPECT_EQ(s.apdu[1], std::byte{invoke});
+            }
+        }
+        EXPECT_EQ(answers, 1u) << what << " at " << at << ", service " << static_cast<int>(apdu[3]);
+    };
+    for (const auto& [service, body] : requests) {
+        std::array<std::byte, 128> buf{};
+        Writer w(buf);
+        w.u8(0x00);
+        w.u8(5);
+        w.u8(invoke);
+        w.u8(static_cast<std::uint8_t>(service));
+        body(w);
+        ASSERT_FALSE(w.overflow());
+        for (std::size_t n = 4; n <= w.size(); ++n) {
+            one_answer(w.data().first(n), "cut", n);
+        }
+        for (std::size_t n = 4; n < w.size(); ++n) {
+            for (const int v : {0x00, 0x0E, 0x1F, 0x2E, 0x3E, 0x75, 0xFF}) {
+                const std::byte before = std::exchange(buf[n], static_cast<std::byte>(v));
+                if (service != ConfirmedService::DeviceCommunicationControl) {  // may switch the answers off
+                    one_answer(w.data(), "replaced", n);
+                }
+                buf[n] = before;
+            }
+        }
+    }
+    EXPECT_EQ(read_value(ai5, PropertyId::ObjectName).text(), "Temperatur");
 }
 
 }  // namespace

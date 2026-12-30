@@ -596,6 +596,71 @@ TEST(FlashFs, PowerLossesInARowWhileCleaning) {
     EXPECT_EQ(flash.double_programs, 0);
 }
 
+// ---- a failing flash operation -----------------------------------------------------------------------
+
+/// One read, or one erase or program operation, fails in the middle of a series of changes, and the
+/// flash works again afterwards: the call that met it reports it, what reads back is right, and the
+/// volume keeps its files.
+template <class Flash, FlashFsConfig Config>
+void every_fault(long Flash::* countdown) {
+    const std::string keep = pattern(900, 1), old = pattern(700, 2), next = pattern(1100, 3);
+    long at = 0;
+    for (;; ++at) {
+        ASSERT_LT(at, 5'000);
+        Flash flash;
+        {
+            FlashFs<Flash, Config> fs{flash};
+            ASSERT_TRUE(fs.format() && fs.mount());
+            ASSERT_TRUE(fs.create_directory("/d"));
+            ASSERT_TRUE(write_file(fs, "/d/keep", keep));
+            for (int i = 0; i < 8; ++i) {  // the ring has turned: the cleaner has work
+                ASSERT_TRUE(write_file(fs, "/x", old));
+            }
+            ASSERT_TRUE(fs.unmount());
+        }
+        flash.*countdown = at;
+        bool ok = false, wrote = false, renamed = false;
+        {
+            FlashFs<Flash, Config> fs{flash};
+            ok = fs.mount().has_value();
+            if (ok) {
+                wrote = write_file(fs, "/x", next);
+                ok = wrote;
+                const auto x = read_file(fs, "/x");
+                ok = ok && x;
+                if (x) {
+                    // a short write whose handle then closes commits what was taken: a prefix
+                    EXPECT_TRUE(wrote ? *x == next : *x == old || next.starts_with(*x)) << "operation " << at;
+                }
+                ok = fs.create_directory("/new") && ok;
+                renamed = fs.rename("/x", "/d/y").has_value();
+                ok = ok && renamed;
+                ok = fs.remove("/new") && ok;
+                ok = fs.unmount() && ok;
+            }
+        }
+        const bool reached = flash.faults != 0;
+        flash.*countdown = -1;
+        FlashFs<Flash, Config> fs{flash};
+        ASSERT_TRUE(fs.mount()) << "operation " << at;
+        EXPECT_EQ(read_file(fs, "/d/keep"), std::optional<std::string>(keep)) << "operation " << at;
+        const auto x = renamed ? read_file(fs, "/d/y") : read_file(fs, "/x");
+        if (wrote) {
+            EXPECT_TRUE(x == std::optional(next) || (!renamed && read_file(fs, "/d/y") == std::optional(next))) << "operation " << at;
+        }
+        EXPECT_TRUE(write_file(fs, "/after", old)) << "operation " << at;
+        EXPECT_EQ(flash.double_programs, 0) << "operation " << at;
+        if (!reached) {
+            EXPECT_TRUE(ok);
+            break;
+        }
+    }
+    EXPECT_GT(at, 20);
+}
+
+TEST(FlashFs, AFailingReadIsReported) { every_fault<Small, small_config>(&Small::fail_read); }
+TEST(FlashFs, AFailingProgramOrEraseIsReported) { every_fault<Small, small_config>(&Small::fail_write); }
+
 // ---- random operations against a model --------------------------------------------------------------
 
 template <class Flash, FlashFsConfig Config>

@@ -24,19 +24,28 @@ struct Nor {
     std::vector<bool> programmed = std::vector<bool>(std::size_t{Blocks} * BlockBytes / ProgramBytes, false);
     long ops_left = -1;  ///< >= 0: power fails after this many operations
     long ops = 0;
+    long fail_read = -1;   ///< >= 0: this read (counted from now) fails, once
+    long fail_write = -1;  ///< >= 0: this erase or program unit fails, once (the unit stays as it was)
+    int faults = 0;        ///< failures injected so far
     int double_programs = 0;
     std::vector<int> erases = std::vector<int>(Blocks, 0);
 
     int total_erases() const { return std::accumulate(erases.begin(), erases.end(), 0); }
 
+    bool fault(long& countdown) noexcept {
+        if (countdown < 0 || countdown-- != 0) return false;
+        ++faults;
+        return true;
+    }
     bool power() noexcept {
         ++ops;
+        if (fault(fail_write)) return false;
         if (ops_left == 0) return false;
         if (ops_left > 0) --ops_left;
         return true;
     }
     bool read(std::uint32_t block, std::uint32_t offset, std::span<std::byte> out) noexcept {
-        if (block >= Blocks || offset + out.size() > BlockBytes) return false;
+        if (block >= Blocks || offset + out.size() > BlockBytes || fault(fail_read)) return false;
         std::memcpy(out.data(), &cells[std::size_t{block} * BlockBytes + offset], out.size());
         return true;
     }
