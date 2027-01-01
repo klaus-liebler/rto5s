@@ -175,11 +175,36 @@ void ets_set_appcpu_boot_addr(std::uint32_t address);
     return reinterpret_cast<void*>(-1);
 }
 
-[[noreturn]] void abort() noexcept {
-    esp32s3::console::write("\n*** abort from ");
-    esp32s3::console::write_hex(reinterpret_cast<std::uint32_t>(__builtin_return_address(0)));
-    esp32s3::console::write(" (a contract violation: std::terminate)\n");
-    esp32s3::console::flush();
+/// A violated contract ends here through std::terminate: the return address alone is always the
+/// same, so the callers follow - for xtensa-esp32s3-elf-addr2line -Cfipe <elf> <addresses>.
+[[noreturn, gnu::noinline]] void abort() noexcept {
+    namespace con = esp32s3::console;
+    std::uint32_t pc, sp;
+    // All live windows but this one to their stacks (interrupts.S, spill_all_windows), then the
+    // chain of the windowed ABI: a0 and a1 of the caller are saved below this frame's sp.
+    __asm volatile(
+        "rsil a2, 3\n"
+        "and a12, a12, a12\n rotw 3\n and a12, a12, a12\n rotw 3\n and a12, a12, a12\n rotw 3\n"
+        "and a12, a12, a12\n rotw 3\n and a12, a12, a12\n rotw 4\n" ::: "a2", "memory");
+    __asm volatile("mov %0, a0\n mov %1, a1" : "=r"(pc), "=r"(sp));
+    con::write("\n*** abort (a contract violation: std::terminate), called from");
+    for (unsigned i = 0; i < 16; ++i) {
+        // the top two bits of a return address hold the window increment; - 3: into the call
+        const std::uint32_t at = ((pc & 0x3FFF'FFFFu) | 0x4000'0000u) - 3;
+        if (pc == 0 || sp % 4 != 0 || sp < 0x3FC8'8010u || sp >= 0x3FD0'0000u) {
+            break;
+        }
+        con::write(" ");
+        con::write_hex(at);
+        const auto* saved = reinterpret_cast<const std::uint32_t*>(sp - 16);
+        pc = saved[0];
+        if (saved[1] <= sp) {
+            break;  // the stack grows down: a caller's frame lies above
+        }
+        sp = saved[1];
+    }
+    con::write("\n");
+    con::flush();
     for (;;) {
         __asm volatile("waiti 15");
     }

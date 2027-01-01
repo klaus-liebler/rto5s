@@ -302,10 +302,13 @@ public:
         return lost;
     }
 
-    /// Interrupt on a received frame (route `source` to a CPU interrupt); the handler calls
-    /// receive() until it returns false. Reading IR (on_interrupt) acknowledges.
+    /// Interrupt on a received frame (route `source` to a CPU interrupt). It stays asserted while a
+    /// frame waits: reading IR does not clear RI, only releasing the frame does (SJA1000, 6.4.6),
+    /// and clearing IER in the handler did not help on the chip (QEMU's model differs). So the
+    /// handler itself calls receive() until it returns false; a handler that only wakes a thread
+    /// is entered again at once and no thread ever runs.
     static void enable_rx_irq() noexcept { twai_detail::reg(twai_detail::ier) = twai_detail::int_ri; }
-    /// From the interrupt handler: the latched interrupt flags (IR; reading clears them).
+    /// From the interrupt handler: the latched interrupt flags (IR; reading clears all but RI).
     static std::uint32_t on_interrupt() noexcept { return twai_detail::reg(twai_detail::ir); }
 
     [[nodiscard]] static CanStatus status() noexcept {
